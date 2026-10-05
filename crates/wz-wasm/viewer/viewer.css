@@ -127,7 +127,7 @@ body {
   color: var(--text);
   font: inherit;
   font-size: 13px;
-  cursor:pointer;
+  cursor: pointer;
 }
 .btn:hover {
   border-color: var(--accent);
