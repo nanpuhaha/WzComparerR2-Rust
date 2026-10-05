@@ -108,8 +108,14 @@ threads keep running during a large image.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-pack          # once
-wasm-pack build --target nodejs --out-dir pkg --release   # from crates/wz-wasm
+wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core   # from crates/wz-wasm
 ```
+
+`--out-name wz_core` is required, not cosmetic: the Rust lib target is `wz_wasm`
+(it has to differ from `wz-core`'s own `wz_core`, or two lib targets write the
+same rlib), and wasm-pack names the artefact after the crate otherwise. Without
+the flag the build emits `wz_wasm.js` and every caller below fails to load it.
+See [ADR 0001](docs/adr/0001-wasm-artefact-name.md).
 
 ```js
 const { WzArchive } = require('./pkg/wz_core.js');

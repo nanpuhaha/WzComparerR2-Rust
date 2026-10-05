@@ -1,7 +1,7 @@
 /**
  * Node.js example: read a WZ archive without touching the Rust toolchain.
  *
- *   wasm-pack build --target nodejs --out-dir pkg --release
+ *   wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core
  *   node example.mjs ../../samples/Sample.wz
  *
  * `wasm-pack` is not vendored: `cargo install wasm-pack`.

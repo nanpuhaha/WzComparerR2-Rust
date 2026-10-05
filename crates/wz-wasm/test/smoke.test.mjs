@@ -1,7 +1,7 @@
 /**
  * End-to-end test of the compiled wasm module under Node.
  *
- * Run after `wasm-pack build --target nodejs --out-dir pkg --release`:
+ * Run after `wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core`:
  *
  *   node crates/wz-wasm/test/smoke.test.mjs
  *
@@ -10,6 +10,7 @@
  * arrays that do not survive the JS boundary) that a Rust unit test cannot.
  */
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -23,7 +24,19 @@ let wasm;
 try {
   wasm = require('../pkg/wz_core.js');
 } catch {
-  console.error('pkg/wz_core.js not found. Build it first:\n  wasm-pack build --target nodejs --out-dir pkg --release');
+  // Distinguish "not built" from "built under the wrong name". The lib target is
+  // `wz_wasm` (renamed to fix a cargo rlib collision), and wasm-pack names the
+  // artefact after the crate unless --out-name overrides it. See
+  // docs/adr/0001-wasm-artefact-name.md.
+  const built = existsSync(join(here, '..', 'pkg', 'wz_wasm.js'));
+  console.error(
+    built
+      ? 'pkg/wz_core.js not found but pkg/wz_wasm.js is. The build was named ' +
+        'from the Rust crate rather than from --out-name — rebuild with:\n' +
+        '  wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core'
+      : 'pkg/wz_core.js not found. Build it first:\n' +
+        '  wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core'
+  );
   process.exit(2);
 }
 
