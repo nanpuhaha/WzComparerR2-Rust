@@ -8,6 +8,9 @@ repository.workspace = true
 description = "WebAssembly / Node bindings for wz-core"
 
 [lib]
+# `wz_core` rather than the default `wz_wasm`, so the generated JS module is
+# `wz_core.js` and matches the Python module name.
+name = "wz_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

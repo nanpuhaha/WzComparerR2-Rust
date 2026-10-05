@@ -1,12 +1,10 @@
 /**
  * Node.js example: read a WZ archive without touching the Rust toolchain.
  *
- *   npm install          # in this directory, if you have not already
- *   npx wasm-pack build --target nodejs --out-dir pkg ../crates/wz-wasm
- *   node example.mjs samples/Sample.wz
+ *   wasm-pack build --target nodejs --out-dir pkg --release
+ *   node example.mjs ../../samples/Sample.wz
  *
- * `wasm-pack` is not vendored; install it with `cargo install wasm-pack` if you
- * would rather not go through `npx`.
+ * `wasm-pack` is not vendored: `cargo install wasm-pack`.
  */
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';

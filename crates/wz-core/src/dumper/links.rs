@@ -77,8 +77,10 @@ impl std::fmt::Display for LinkError {
 }
 
 /// Windows `ERROR_ALREADY_EXISTS`.
+#[cfg(windows)]
 const WIN_ERROR_ALREADY_EXISTS: i32 = 183;
 /// Windows `ERROR_TOO_MANY_LINKS`.
+#[cfg(windows)]
 const WIN_ERROR_TOO_MANY_LINKS: i32 = 1142;
 
 fn classify(err: &std::io::Error) -> LinkError {

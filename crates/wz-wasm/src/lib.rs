@@ -228,40 +228,12 @@ fn kind_of(v: Option<&Value>) -> &'static str {
 }
 
 /// One-line rendering of a value, for display in a viewer.
+///
+/// Delegates to the core serialiser rather than reimplementing it: the dumper's
+/// float format (`0.0########`) and its `True`/`False` booleans are part of the
+/// output contract, and a second copy here had already drifted.
 fn describe(v: &Value) -> String {
-    match v {
-        Value::Text(s) | Value::Uol(s) => s.clone(),
-        Value::Short(n) => n.to_string(),
-        Value::Int(n) => n.to_string(),
-        Value::Long(n) => n.to_string(),
-        Value::Float(n) => format_float(f64::from(*n)),
-        Value::Double(n) => format_float(*n),
-        Value::Bool(b) => {
-            if *b {
-                "True"
-            } else {
-                "False"
-            }
-            .to_string()
-        }
-        Value::Vector(v) => format!("({}, {})", v.x, v.y),
-        Value::Convex(points) => format!("{} point(s)", points.len()),
-        Value::Canvas(p) => format!("{}x{}, {} page(s)", p.width, p.height, p.pages),
-        Value::Sound(s) => match &s.format {
-            Some(f) => format!("{} byte(s), {} Hz, {} channel(s)", s.data_len, f.samples_per_sec, f.channels),
-            None => format!("{} byte(s), {} ms", s.data_len, s.ms),
-        },
-        Value::Raw(b) | Value::Video(b) => format!("{} byte(s)", b.data_len),
-    }
-}
-
-/// `0.0########`, the same shape the native dumper writes.
-fn format_float(v: f64) -> String {
-    if v == v.trunc() {
-        format!("{v:.1}")
-    } else {
-        format!("{v:.8}")
-    }
+    v.to_dump_string()
 }
 
 /// Version of the underlying `wz-core`.

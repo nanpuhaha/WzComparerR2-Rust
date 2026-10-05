@@ -19,7 +19,7 @@ and JavaScript/WebAssembly.
 | SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
 | `List.wz`, KMST1125 split archives | working |
 | BC7 / RGBA32Float canvases | parsed, not yet decoded |
-| wasm32 build | compiles as Rust; **not yet verified on a `wasm32` target** (see [Known gaps](#known-gaps)) |
+| wasm32 build | builds and tested under Node |
 
 ## Layout
 
@@ -107,7 +107,8 @@ threads keep running during a large image.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-npx wasm-pack build --target nodejs --out-dir pkg crates/wz-wasm
+cargo install wasm-pack          # once
+wasm-pack build --target nodejs --out-dir pkg --release   # from crates/wz-wasm
 ```
 
 ```js
@@ -123,9 +124,20 @@ const png = archive.canvasPng(0, 'icon');
 
 There is no filesystem in a browser, so the wasm bindings never write files:
 `imageXml`/`imageJson` return strings and `canvasPng`/`soundBytes` return bytes.
-`crates/wz-wasm/wz.d.ts` has the full type surface, and `example.mjs` is a runnable
-Node script. Every call is synchronous and can block for a long time — parse in a
+Types are generated into `pkg/wz_core.d.ts`; `example.mjs` is a runnable Node
+script. Every call is synchronous and can block for a long time — parse in a
 worker if the archive is big.
+
+To try it:
+
+```sh
+node crates/wz-wasm/example.mjs samples/Sample.wz
+node crates/wz-wasm/test/smoke.test.mjs
+```
+
+The test drives the generated JavaScript, so it catches binding mistakes a Rust
+unit test cannot, and it asserts that `imageXml` matches `wzd dump` byte for
+byte.
 
 ## Porting notes
 
@@ -153,9 +165,6 @@ Behaviours that were clearly accidents are *not* reproduced, and are listed abov
 
 ## Known gaps
 
-- The `wasm32-unknown-unknown` target and `wasm-pack` were not available in the
-  development environment, so `wz-wasm` has been compile-checked as an `rlib` only.
-  Run the Node example before trusting it.
 - BC7 and RGBA32Float canvases parse but are not decoded to pixels.
 - PKG2's offset transform is not implemented. A PKG2 header is parsed and
   reported, but `dump` returns an error rather than guessing — the PKG1 formula
@@ -168,6 +177,9 @@ Behaviours that were clearly accidents are *not* reproduced, and are listed abov
 ```sh
 cargo test --workspace                                  # 101 tests
 cargo test -p wz-core -- --ignored --nocapture          # write a fixture to disk
+
+# wasm bindings, after wasm-pack build (see above)
+node crates/wz-wasm/test/smoke.test.mjs                  # 10 tests
 ```
 
 `crates/wz-core/tests/end_to_end.rs` builds a synthetic PKG1 archive in memory
