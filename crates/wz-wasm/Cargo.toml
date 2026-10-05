@@ -8,16 +8,18 @@ repository.workspace = true
 description = "WebAssembly / Node bindings for wz-core"
 
 [lib]
-# `wz_core` rather than the default `wz_wasm`, so the generated JS module is
-# `wz_core.js` and matches the Python module name.
+# The Rust lib is `wz_wasm`, not `wz_core`.
 #
-# The name collides with wz-core's own lib, which cargo reports as a warning and
-# `--all-targets` resolves as a hard error ("multiple candidates for `rlib`
-# dependency `wz_core` found"). Renaming here instead would rename the published
-# JS artefact, so the collision is accepted: the two crates are never built into
-# the same target directory in release, and `cargo build -p wz-core -p wz-cli`
-# (the default members) is unaffected.
-name = "wz_core"
+# It was `wz_core` so wasm-pack would emit `wz_core.js`, matching the Python module
+# name. But wz-core's own lib is also `wz_core`, and two lib targets writing the
+# same `libwz_core.rlib` breaks `cargo test --workspace`: the wz-wasm doctest fails
+# with "multiple candidates for `rlib` dependency `wz_core` found", because cargo
+# cannot tell which of the two rlibs the `wz_core::` paths resolve to.
+#
+# So the crate is `wz_wasm` and wasm-pack is told the JS name separately, via
+# `package.json` in this directory (see wasm-pack's `--out-name`). Callers still
+# `require('./pkg/wz_core.js')`.
+name = "wz_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

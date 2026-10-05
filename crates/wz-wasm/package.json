@@ -1,0 +1,21 @@
+{
+  "name": "wz-wasm",
+  "version": "0.1.0",
+  "description": "WebAssembly / Node bindings for wz-core",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nanpuhaha/WzDumper-Rust"
+  },
+  "files": [
+    "wz_core_bg.wasm",
+    "wz_core.js",
+    "wz_core.d.ts"
+  ],
+  "main": "wz_core.js",
+  "module": "wz_core.js",
+  "types": "wz_core.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}
