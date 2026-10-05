@@ -93,6 +93,30 @@ jobs:
           python3 -m pip install --quiet texture2ddecoder
           python3 crates/wz-core/tests/verify_oracle.py
 
+      # `cargo test` never inspects what gets *shipped*, so a crate can publish
+      # under `license = "MIT"` carrying no licence text and the whole suite stays
+      # green. That happened here: the root LICENSE was real but `cargo package`
+      # only collects files under the crate directory, so no .crate contained one.
+      #
+      # Also guards the five copies of LICENSE against drifting apart, which is
+      # the price of the per-crate copies cargo requires.
+      - name: Assert every crate ships its licence
+        run: |
+          set -eu
+          for crate in wz-core wz-cli wz-python wz-wasm; do
+            if ! grep -qx "$(cat LICENSE)" "crates/$crate/LICENSE"; then
+              echo "::error::crates/$crate/LICENSE differs from the root LICENSE."
+              echo "They must be byte-identical; cargo only ships the per-crate copy."
+              exit 1
+            fi
+            rm -f "target/package/$crate-"*.crate
+            cargo package -p "$crate" --no-verify --quiet
+            if ! tar tzf "target/package/$crate-0.1.0.crate" | grep -qx "$crate-0.1.0/LICENSE"; then
+              echo "::error::$crate-0.1.0.crate contains no LICENSE."
+              exit 1
+            fi
+          done
+
   # ------------------------------------------------------------------ msrv
   msrv:
     name: msrv (declared floor)
