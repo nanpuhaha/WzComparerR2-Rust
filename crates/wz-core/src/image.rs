@@ -25,7 +25,10 @@ pub struct ImageContext {
 
 impl ImageContext {
     pub fn new(key: KeyType) -> Self {
-        ImageContext { keys: Keystream::new(key), string_ref_addend: 0 }
+        ImageContext {
+            keys: Keystream::new(key),
+            string_ref_addend: 0,
+        }
     }
 }
 
@@ -220,7 +223,12 @@ fn read_versioned_subproperty(
     Ok(())
 }
 
-fn parse_canvas(tree: &mut Tree, parent: NodeId, r: &mut Slice, ctx: &mut ImageContext) -> Result<()> {
+fn parse_canvas(
+    tree: &mut Tree,
+    parent: NodeId,
+    r: &mut Slice,
+    ctx: &mut ImageContext,
+) -> Result<()> {
     read_versioned_subproperty(tree, parent, r, ctx)?;
 
     let width = r.read_compressed_i32()?;
@@ -261,13 +269,20 @@ fn parse_raw(tree: &mut Tree, parent: NodeId, r: &mut Slice, ctx: &mut ImageCont
     }
     let len = r.read_compressed_i32()?.max(0);
     let offset = r.pos();
-    tree.get_mut(parent).value =
-        Some(Value::Raw(BlobInfo { offset: offset as u32, data_len: len as u32 }));
+    tree.get_mut(parent).value = Some(Value::Raw(BlobInfo {
+        offset: offset as u32,
+        data_len: len as u32,
+    }));
     r.skip(len as u64);
     Ok(())
 }
 
-fn parse_video(tree: &mut Tree, parent: NodeId, r: &mut Slice, ctx: &mut ImageContext) -> Result<()> {
+fn parse_video(
+    tree: &mut Tree,
+    parent: NodeId,
+    r: &mut Slice,
+    ctx: &mut ImageContext,
+) -> Result<()> {
     r.skip(1);
     if r.read_u8()? == 0x01 {
         r.skip(2);
@@ -279,13 +294,20 @@ fn parse_video(tree: &mut Tree, parent: NodeId, r: &mut Slice, ctx: &mut ImageCo
     r.skip(1); // unknown
     let len = r.read_compressed_i32()?.max(0);
     let offset = r.pos();
-    tree.get_mut(parent).value =
-        Some(Value::Video(BlobInfo { offset: offset as u32, data_len: len as u32 }));
+    tree.get_mut(parent).value = Some(Value::Video(BlobInfo {
+        offset: offset as u32,
+        data_len: len as u32,
+    }));
     r.skip(len as u64);
     Ok(())
 }
 
-fn parse_sound(tree: &mut Tree, parent: NodeId, r: &mut Slice, ctx: &mut ImageContext) -> Result<()> {
+fn parse_sound(
+    tree: &mut Tree,
+    parent: NodeId,
+    r: &mut Slice,
+    ctx: &mut ImageContext,
+) -> Result<()> {
     let ver = r.read_u8()?;
     if ver == 1 && r.read_u8()? == 0x01 {
         r.skip(2);
@@ -406,7 +428,11 @@ mod tests {
         float_bytes.extend_from_slice(&half_bits.to_le_bytes());
 
         let bytes = build_property_image(&[
-            ("name", 0x08, &[3u8.wrapping_neg(), b'a' ^ 0xAA, b'b' ^ 0xAB, b'c' ^ 0xAC]),
+            (
+                "name",
+                0x08,
+                &[3u8.wrapping_neg(), b'a' ^ 0xAA, b'b' ^ 0xAB, b'c' ^ 0xAC],
+            ),
             ("count", 0x03, &[7]),
             ("ratio", 0x04, &float_bytes),
             ("flag", 0x0B, &[1, 0]),

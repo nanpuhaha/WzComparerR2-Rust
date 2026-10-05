@@ -121,12 +121,7 @@ fn entry_key(file_name_with_salt: &str) -> [u8; 16] {
 }
 
 fn read_header(f: &mut Slice, file_name: &str) -> Result<MsHeader> {
-    let rand_byte_count: usize = file_name
-        .chars()
-        .map(|c| c as usize)
-        .sum::<usize>()
-        % 312
-        + 30;
+    let rand_byte_count: usize = file_name.chars().map(|c| c as usize).sum::<usize>() % 312 + 30;
     let rand_bytes = f.read_vec(rand_byte_count)?;
 
     // The salt length is obfuscated with the first random byte.
@@ -157,7 +152,9 @@ fn read_header(f: &mut Slice, file_name: &str) -> Result<MsHeader> {
         )));
     }
 
-    let mut actual = hashed_salt_len.wrapping_add(version as i32).wrapping_add(entry_count);
+    let mut actual = hashed_salt_len
+        .wrapping_add(version as i32)
+        .wrapping_add(entry_count);
     for pair in salt_bytes.chunks_exact(2) {
         actual = actual.wrapping_add(u16::from_le_bytes([pair[0], pair[1]]) as i32);
     }
@@ -169,7 +166,6 @@ fn read_header(f: &mut Slice, file_name: &str) -> Result<MsHeader> {
 
     let pad: usize = file_name.chars().map(|c| (c as usize) * 3).sum::<usize>() % 212 + 33;
     let entry_start = header_start + 9 + pad as u64;
-
 
     let file_name_with_salt = format!("{file_name}{salt}");
     Ok(MsHeader {

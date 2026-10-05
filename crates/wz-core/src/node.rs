@@ -106,7 +106,10 @@ impl Value {
             Value::Convex(v) => format!("{} point(s)", v.len()),
             Value::Canvas(v) => format!("{}x{}, {}", v.width, v.height, v.format),
             Value::Sound(v) => match &v.format {
-                Some(f) => format!("{}, {} Hz, {} channel(s)", v.data_len, f.samples_per_sec, f.channels),
+                Some(f) => format!(
+                    "{}, {} Hz, {} channel(s)",
+                    v.data_len, f.samples_per_sec, f.channels
+                ),
                 None => format!("{}, {} ms", v.data_len, v.ms),
             },
             Value::Raw(v) | Value::Video(v) => format!("{} byte(s)", v.data_len),

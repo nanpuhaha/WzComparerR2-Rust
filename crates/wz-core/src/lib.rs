@@ -37,6 +37,8 @@
 
 #![warn(missing_debug_implementations)]
 
+pub mod bc7;
+pub mod bc7_tables;
 pub mod crypto;
 pub mod dumper;
 pub mod error;
@@ -52,7 +54,7 @@ pub mod structure;
 pub mod tree;
 pub mod wzfile;
 
-pub use dumper::{Dumper, DumpOptions, Format, LinkType};
+pub use dumper::{DumpOptions, Dumper, Format, LinkType};
 pub use error::{Error, Result};
 pub use node::{NodeId, Value};
 pub use png::Decoded;

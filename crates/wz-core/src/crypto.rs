@@ -19,8 +19,6 @@
 use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
 use aes::Aes256;
 
-
-
 /// Which keystream a WZ file (or a WZ region inside it) uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum KeyType {
@@ -89,7 +87,10 @@ pub struct Keystream {
 impl Keystream {
     /// Create a keystream expander for `key_type`.
     pub fn new(key_type: KeyType) -> Self {
-        Keystream { key_type, buf: Vec::new() }
+        Keystream {
+            key_type,
+            buf: Vec::new(),
+        }
     }
 
     /// Which keystream this expander produces.
@@ -216,7 +217,10 @@ fn is_legal_node_name_ascii(bytes: &[u8]) -> bool {
 }
 
 fn is_legal_node_name_utf16(bytes: &[u8]) -> bool {
-    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
     if units.is_empty() {
         return false;
     }

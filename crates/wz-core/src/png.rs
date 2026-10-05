@@ -112,15 +112,11 @@ impl TextureFormat {
                 | TextureFormat::Argb1555
                 | TextureFormat::Rgb565
                 | TextureFormat::R16 => px * 2,
-                TextureFormat::Argb8888
-                | TextureFormat::Rgba1010102
-                | TextureFormat::Raw => px * 4,
-                TextureFormat::Dxt3 | TextureFormat::Dxt5 => {
+                TextureFormat::Argb8888 | TextureFormat::Rgba1010102 | TextureFormat::Raw => px * 4,
+                TextureFormat::Dxt3 | TextureFormat::Dxt5 | TextureFormat::Bc7 => {
                     w.div_ceil(4) * h.div_ceil(4) * 16
                 }
                 TextureFormat::Dxt1 => w.div_ceil(4) * h.div_ceil(4) * 8,
-                // NX pads BC7 rows to a 4 pixel boundary and drops tail rows.
-                TextureFormat::Bc7 => w * (h & !3),
                 TextureFormat::A8 => px,
                 TextureFormat::Rgba32Float => px * 16,
             })
@@ -180,7 +176,10 @@ impl PngInfo {
             h /= s;
         }
         if w <= 0 || h <= 0 {
-            return Err(Error::invalid(format!("canvas has degenerate size {}x{}", w, h)));
+            return Err(Error::invalid(format!(
+                "canvas has degenerate size {}x{}",
+                w, h
+            )));
         }
         Ok((w as usize, h as usize))
     }
@@ -199,25 +198,48 @@ impl PngInfo {
     }
 }
 
-/// A decoded image: RGBA8, or RGBA16 for the single-channel `R16` format.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A decoded image: RGBA8, RGBA16 for the single-channel `R16` format, or
+/// float RGBA for `Rgba32Float`.
+///
+/// `Eq` is deliberately not derived: float samples make it meaningless, and
+/// NaN would make it false anyway.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Decoded {
     /// 8 bits per channel, 4 channels, row-major, no padding.
-    Rgba8 { width: i32, height: i32, data: Vec<u8> },
+    Rgba8 {
+        width: i32,
+        height: i32,
+        data: Vec<u8>,
+    },
     /// 16 bits per channel, 4 channels (`R16` widened to opaque grey).
-    Rgba16 { width: i32, height: i32, data: Vec<u8> },
+    Rgba16 {
+        width: i32,
+        height: i32,
+        data: Vec<u8>,
+    },
+    /// 32-bit float per channel, 4 channels, row major, no padding.
+    ///
+    /// `Rgba32Float` canvases are HDR: values may sit outside `0.0..=1.0`, so
+    /// they are kept as floats rather than clamped into an integer format.
+    Rgba32F {
+        width: i32,
+        height: i32,
+        data: Vec<f32>,
+    },
 }
 
 impl Decoded {
     pub fn width(&self) -> i32 {
         match self {
             Decoded::Rgba8 { width, .. } | Decoded::Rgba16 { width, .. } => *width,
+            Decoded::Rgba32F { width, .. } => *width,
         }
     }
 
     pub fn height(&self) -> i32 {
         match self {
             Decoded::Rgba8 { height, .. } | Decoded::Rgba16 { height, .. } => *height,
+            Decoded::Rgba32F { height, .. } => *height,
         }
     }
 
@@ -409,7 +431,11 @@ pub fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
     // Allocate the RGBA8 buffer once, then let each arm fill it.
     let mut out = vec![0u8; w * h * 4];
     let r8 = |out: Vec<u8>| -> Result<Decoded> {
-        Ok(Decoded::Rgba8 { width: w as i32, height: h as i32, data: out })
+        Ok(Decoded::Rgba8 {
+            width: w as i32,
+            height: h as i32,
+            data: out,
+        })
     };
 
     match info.format {
@@ -481,13 +507,42 @@ pub fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
                     wide[i * 8 + c * 2 + 1] = (v >> 8) as u8;
                 }
             }
-            Ok(Decoded::Rgba16 { width: w as i32, height: h as i32, data: wide })
+            Ok(Decoded::Rgba16 {
+                width: w as i32,
+                height: h as i32,
+                data: wide,
+            })
         }
         Dxt1 => decode_bc(pixels, w, h, BcKind::Dxt1),
         Dxt3 => decode_bc(pixels, w, h, BcKind::Dxt3),
         Dxt5 => decode_bc(pixels, w, h, BcKind::Dxt5),
-        Bc7 => Err(Error::unsupported("BC7 canvases are not decoded")),
-        Rgba32Float => Err(Error::unsupported("RGBA32Float canvases are not decoded")),
+        Bc7 => decode_bc7(pixels, w, h),
+        Rgba32Float => {
+            let need = w * h * 16;
+            if pixels.len() < need {
+                return Err(Error::invalid(format!(
+                    "RGBA32Float canvas: got {} bytes, expected {}",
+                    pixels.len(),
+                    need
+                )));
+            }
+            let mut out = vec![0f32; w * h * 4];
+            for (i, px) in pixels.chunks_exact(16).take(w * h).enumerate() {
+                for c in 0..4 {
+                    out[i * 4 + c] = f32::from_le_bytes([
+                        px[c * 4],
+                        px[c * 4 + 1],
+                        px[c * 4 + 2],
+                        px[c * 4 + 3],
+                    ]);
+                }
+            }
+            Ok(Decoded::Rgba32F {
+                width: w as i32,
+                height: h as i32,
+                data: out,
+            })
+        }
     }
 }
 
@@ -562,7 +617,56 @@ fn decode_bc(pixels: &[u8], w: usize, h: usize, kind: BcKind) -> Result<Decoded>
             }
         }
     }
-    Ok(Decoded::Rgba8 { width: w as i32, height: h as i32, data: out })
+    Ok(Decoded::Rgba8 {
+        width: w as i32,
+        height: h as i32,
+        data: out,
+    })
+}
+
+/// Decode a BC7 page.
+///
+/// Unlike BC1/2/3 there is no per-block size arithmetic to do: every block is 16
+/// bytes regardless of mode, because the mode selects subsets rather than a
+/// different layout. Only the block grid needs padding out to whole 4x4 tiles.
+fn decode_bc7(pixels: &[u8], w: usize, h: usize) -> Result<Decoded> {
+    let blocks_x = w.div_ceil(4);
+    let blocks_y = h.div_ceil(4);
+    let need = blocks_x * blocks_y * 16;
+    if pixels.len() < need {
+        return Err(Error::invalid(format!(
+            "BC7 canvas: got {} bytes, expected {}",
+            pixels.len(),
+            need
+        )));
+    }
+
+    let mut out = vec![0u8; w * h * 4];
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let bo = (by * blocks_x + bx) * 16;
+            let mut block = [0u8; 16];
+            block.copy_from_slice(&pixels[bo..bo + 16]);
+            let texels = crate::bc7::decode_block(&block);
+
+            for py in 0..4usize {
+                for px in 0..4usize {
+                    let x = bx * 4 + px;
+                    let y = by * 4 + py;
+                    if x >= w || y >= h {
+                        continue;
+                    }
+                    let o = (y * w + x) * 4;
+                    out[o..o + 4].copy_from_slice(&texels[py * 4 + px]);
+                }
+            }
+        }
+    }
+    Ok(Decoded::Rgba8 {
+        width: w as i32,
+        height: h as i32,
+        data: out,
+    })
 }
 
 /// The four RGBA entries of a BC colour half.
@@ -578,7 +682,12 @@ fn build_color_palette(c0: u16, c1: u16, is_dxt1: bool) -> [[u8; 4]; 4] {
     if is_dxt1 && c0 <= c1 {
         [opaque(a), opaque(b), opaque(mix(a, b, 2)), [0, 0, 0, 0]]
     } else {
-        [opaque(a), opaque(b), opaque(mix(a, b, 1)), opaque(mix(a, b, 3))]
+        [
+            opaque(a),
+            opaque(b),
+            opaque(mix(a, b, 1)),
+            opaque(mix(a, b, 3)),
+        ]
     }
 }
 
@@ -655,7 +764,11 @@ fn build_alpha_table(a0: u8, a1: u8) -> [u8; 8] {
 }
 
 fn rgb565_to_rgb(v: u16) -> [u8; 3] {
-    [expand5((v >> 11) & 0x1F), expand6((v >> 5) & 0x3F), expand5(v & 0x1F)]
+    [
+        expand5((v >> 11) & 0x1F),
+        expand6((v >> 5) & 0x3F),
+        expand5(v & 0x1F),
+    ]
 }
 
 fn expand4(v: u16) -> u8 {
@@ -674,16 +787,28 @@ fn expand6(v: u16) -> u8 {
 }
 
 /// Encode a [`Decoded`] image as a PNG byte stream.
+///
+/// PNG has no float sample type, so an HDR [`Decoded::Rgba32F`] is tone-mapped
+/// into 16-bit rather than clipped: the divisor is the image's own maximum, which
+/// preserves relative brightness. Use [`Decoded::Rgba32F`] directly when the
+/// float data matters more than being able to write a PNG.
 pub fn encode_png(img: &Decoded) -> Result<Vec<u8>> {
+    // `png` takes the sample buffer by slice, so a tone-mapped float image has to
+    // be materialised first.
+    let mapped;
+    let (color, depth, data) = match img {
+        Decoded::Rgba8 { data, .. } => (png::ColorType::Rgba, png::BitDepth::Eight, data),
+        Decoded::Rgba16 { data, .. } => (png::ColorType::Rgba, png::BitDepth::Sixteen, data),
+        Decoded::Rgba32F { data, .. } => {
+            mapped = tone_map_to_16bit(data);
+            (png::ColorType::Rgba, png::BitDepth::Sixteen, &mapped)
+        }
+    };
     let mut out = Vec::new();
     {
         // `write_header` consumes the encoder and hands back a writer that must
         // be finished explicitly to flush everything into `out`.
         let mut enc = png::Encoder::new(&mut out, img.width() as u32, img.height() as u32);
-        let (color, depth, data) = match img {
-            Decoded::Rgba8 { data, .. } => (png::ColorType::Rgba, png::BitDepth::Eight, data),
-            Decoded::Rgba16 { data, .. } => (png::ColorType::Rgba, png::BitDepth::Sixteen, data),
-        };
         enc.set_color(color);
         enc.set_depth(depth);
         let mut writer = enc.write_header().map_err(png_err)?;
@@ -691,6 +816,30 @@ pub fn encode_png(img: &Decoded) -> Result<Vec<u8>> {
         writer.finish().map_err(png_err)?;
     }
     Ok(out)
+}
+
+/// Scale HDR samples into `u16` by the image's peak value.
+///
+/// A divisor of zero would be undefined, so a fully black (or NaN-only) image is
+/// written as opaque black instead.
+fn tone_map_to_16bit(data: &[f32]) -> Vec<u8> {
+    let peak = data
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold(0f32, |m, v| m.max(*v));
+    let mut out = vec![0u8; data.len() * 2];
+    if peak > 0.0 {
+        for (i, &v) in data.iter().enumerate() {
+            // NaN compares false against everything, so it lands on 0 here.
+            let n = (v / peak).clamp(0.0, 1.0);
+            let q = (n * f32::from(u16::MAX)).round() as u16;
+            out[i * 2] = q as u8;
+            out[i * 2 + 1] = (q >> 8) as u8;
+        }
+    } else {
+        out[3..].iter_mut().step_by(2).for_each(|b| *b = 0xFF);
+    }
+    out
 }
 
 fn png_err(e: png::EncodingError) -> Error {
@@ -725,28 +874,49 @@ mod tests {
     fn argb1555_expansion() {
         let i = info(TextureFormat::Argb1555, 1, 1);
         // 0xFFFF: opaque white. 0x8000: opaque black. 0x7FFF: transparent white.
-        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1, vec![255, 255, 255, 255]);
-        assert_eq!(rgba8(decode_pixels(&i, &[0x00, 0x80]).unwrap()).1, vec![0, 0, 0, 255]);
-        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0x7F]).unwrap()).1, vec![255, 255, 255, 0]);
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1,
+            vec![255, 255, 255, 255]
+        );
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[0x00, 0x80]).unwrap()).1,
+            vec![0, 0, 0, 255]
+        );
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[0xFF, 0x7F]).unwrap()).1,
+            vec![255, 255, 255, 0]
+        );
     }
 
     #[test]
     fn rgb565_expansion() {
         let i = info(TextureFormat::Rgb565, 1, 1);
-        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1, vec![255, 255, 255, 255]);
-        assert_eq!(rgba8(decode_pixels(&i, &[0x00, 0xF8]).unwrap()).1, vec![255, 0, 0, 255]);
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1,
+            vec![255, 255, 255, 255]
+        );
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[0x00, 0xF8]).unwrap()).1,
+            vec![255, 0, 0, 255]
+        );
     }
 
     #[test]
     fn raw_is_bgra() {
         let i = info(TextureFormat::Raw, 1, 1);
-        assert_eq!(rgba8(decode_pixels(&i, &[1, 2, 3, 4]).unwrap()).1, vec![3, 2, 1, 4]);
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[1, 2, 3, 4]).unwrap()).1,
+            vec![3, 2, 1, 4]
+        );
     }
 
     #[test]
     fn argb4444_expansion() {
         let i = info(TextureFormat::Argb4444, 1, 1);
-        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1, vec![255, 255, 255, 255]);
+        assert_eq!(
+            rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1,
+            vec![255, 255, 255, 255]
+        );
     }
 
     #[test]
@@ -780,7 +950,10 @@ mod tests {
         let block = [0x00u8, 0xF8, 0x00, 0xF8, 0, 0, 0, 0];
         let (w, data) = rgba8(decode_pixels(&i, &block).unwrap());
         assert_eq!(w, 4);
-        assert!(data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]), "{data:?}");
+        assert!(
+            data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]),
+            "{data:?}"
+        );
     }
 
     #[test]
@@ -798,10 +971,16 @@ mod tests {
 
         // Indices 0,1,2,3 packed two bits per texel, lowest texel in the low bits.
         let (_, data) = rgba8(decode_pixels(&i, &block([0x00, 0x00, 0x00, 0x00])).unwrap());
-        assert!(data.chunks_exact(4).all(|p| p == [0, 0, 255, 255]), "all index 0: {data:?}");
+        assert!(
+            data.chunks_exact(4).all(|p| p == [0, 0, 255, 255]),
+            "all index 0: {data:?}"
+        );
 
         let (_, data) = rgba8(decode_pixels(&i, &block([0xFF, 0xFF, 0xFF, 0xFF])).unwrap());
-        assert!(data.chunks_exact(4).all(|p| p == [0, 0, 0, 0]), "all index 3: {data:?}");
+        assert!(
+            data.chunks_exact(4).all(|p| p == [0, 0, 0, 0]),
+            "all index 3: {data:?}"
+        );
 
         // 0 | 1<<2 | 2<<4 | 3<<6 == 0xE4 walks the whole palette across one row.
         let (_, data) = rgba8(decode_pixels(&i, &block([0xE4, 0x00, 0x00, 0x00])).unwrap());
@@ -824,7 +1003,10 @@ mod tests {
         block[11] = 0xF8;
         block[12..16].copy_from_slice(&[0, 0, 0, 0]);
         let (_, data) = rgba8(decode_pixels(&i, &block).unwrap());
-        assert!(data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]), "{data:?}");
+        assert!(
+            data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]),
+            "{data:?}"
+        );
     }
 
     #[test]
@@ -863,9 +1045,35 @@ mod tests {
     }
 
     #[test]
-    fn bc7_is_reported_unsupported() {
+    fn bc7_decodes_a_uniform_block() {
+        // Mode 0 with anchor bits pinned: endpoint selection is exercised by the
+        // conformance tests against a reference decoder, so this only asserts the
+        // format is wired up rather than rejected.
         let i = info(TextureFormat::Bc7, 4, 4);
-        assert!(matches!(decode_pixels(&i, &[0u8; 16]), Err(Error::Unsupported(_))));
+        let dec = decode_pixels(&i, &[0u8; 16]).unwrap();
+        assert_eq!(dec.width(), 4);
+        assert_eq!(dec.height(), 4);
+        assert!(matches!(dec, Decoded::Rgba8 { .. }));
+    }
+
+    #[test]
+    fn rgba32float_is_decoded_as_floats() {
+        let i = info(TextureFormat::Rgba32Float, 1, 1);
+        // Raw little-endian f32 per channel; `Rgba32Float` is not half-float.
+        let mut block = Vec::new();
+        for v in [1.0f32, -2.5, 0.5, 100.0] {
+            block.extend_from_slice(&v.to_le_bytes());
+        }
+        match decode_pixels(&i, &block).unwrap() {
+            Decoded::Rgba32F { data, .. } => assert_eq!(data, vec![1.0, -2.5, 0.5, 100.0]),
+            other => panic!("expected Rgba32F, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rgba32float_rejects_a_short_payload() {
+        let i = info(TextureFormat::Rgba32Float, 2, 2);
+        assert!(decode_pixels(&i, &[0u8; 15]).is_err());
     }
 
     #[test]
@@ -894,7 +1102,11 @@ mod tests {
 
     #[test]
     fn png_encoding_produces_signature() {
-        let dec = Decoded::Rgba8 { width: 1, height: 1, data: vec![1, 2, 3, 4] };
+        let dec = Decoded::Rgba8 {
+            width: 1,
+            height: 1,
+            data: vec![1, 2, 3, 4],
+        };
         let bytes = encode_png(&dec).unwrap();
         assert_eq!(&bytes[1..4], b"PNG");
     }

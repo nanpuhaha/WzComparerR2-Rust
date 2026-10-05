@@ -103,7 +103,11 @@ impl Prop {
         // Reserve the entry count; the wide -128 form is a fixed 5 bytes.
         out.push(0x80);
         out.extend_from_slice(&[0, 0, 0, 0]);
-        Prop { out, entries: 0, count_at }
+        Prop {
+            out,
+            entries: 0,
+            count_at,
+        }
     }
 
     fn scalar(&mut self, name: &str, flag: u8, payload: &[u8]) -> &mut Self {
@@ -216,13 +220,13 @@ impl Prop {
             vint(samples.len() as i32, o); // data length
             vint(500, o); // duration, ms
             o.push(0x02); // a format block follows
-            // The DirectShow media type, in wire order.
+                          // The DirectShow media type, in wire order.
             o.extend_from_slice(&sound::MEDIATYPE_STREAM);
             o.extend_from_slice(&sound::MEDIASUBTYPE_WAVE);
             o.push(0x01); // FixedSizeSamples
             o.push(0x00); // TemporalCompression
             o.extend_from_slice(&[0u8; 16]); // FormatType
-            // ...then the format block itself.
+                                             // ...then the format block itself.
             vint(18, o); // packed WAVEFORMATEX size
             o.extend_from_slice(&wave_format_ex_pcm(rate));
             o.extend_from_slice(&samples);
@@ -387,7 +391,10 @@ fn build_wz(nodes: &[Node]) -> Vec<u8> {
         .map(|(i, _)| {
             let offset_pos = dir_start + i as u64;
             let target = dir_start + i as u64;
-            Slot { offset_pos, hashed: solve_hashed(HEADER_LEN, hv, offset_pos, target) }
+            Slot {
+                offset_pos,
+                hashed: solve_hashed(HEADER_LEN, hv, offset_pos, target),
+            }
         })
         .collect();
 
@@ -397,7 +404,10 @@ fn build_wz(nodes: &[Node]) -> Vec<u8> {
     let mut image_slots = Vec::with_capacity(images.len());
     for (i, (_, payload)) in images.iter().enumerate() {
         let offset_pos = 1000 + i as u64; // any value works; the hash sets the target
-        image_slots.push(Slot { offset_pos, hashed: solve_hashed(HEADER_LEN, hv, offset_pos, cursor) });
+        image_slots.push(Slot {
+            offset_pos,
+            hashed: solve_hashed(HEADER_LEN, hv, offset_pos, cursor),
+        });
         cursor += payload.len() as u64;
     }
     let data_end = cursor;
@@ -468,7 +478,6 @@ fn all_images(nodes: &[Node]) -> Vec<(String, &Vec<u8>)> {
     out
 }
 
-
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -506,10 +515,7 @@ fn sample_archive() -> Vec<u8> {
 
     build_wz(&[
         Node::Img("Flat.img".into(), flat),
-        Node::Dir(
-            "Item".into(),
-            vec![Node::Img("100.img".into(), sub)],
-        ),
+        Node::Dir("Item".into(), vec![Node::Img("100.img".into(), sub)]),
     ])
 }
 
@@ -629,7 +635,11 @@ fn decodes_a_canvas_to_rgba() {
     }
 
     match wz.canvas_page(img, canvas, 0).unwrap() {
-        png::Decoded::Rgba8 { width, height, data } => {
+        png::Decoded::Rgba8 {
+            width,
+            height,
+            data,
+        } => {
             assert_eq!((width, height), (2, 2));
             assert_eq!(&data[0..4], &[255, 0, 0, 255], "red texel");
             assert_eq!(&data[4..8], &[0, 255, 0, 255], "green texel");
@@ -677,14 +687,35 @@ fn dumps_xml_with_assets() {
 
     // Element shapes, matching WzXmlExtractor.
     assert!(text.contains("<imgdir name=\"Flat.img\">"), "{text}");
-    assert!(text.contains("<string name=\"name\" value=\"hello\""), "{text}");
-    assert!(text.contains("<int name=\"count\" value=\"1234\""), "{text}");
-    assert!(text.contains("<float name=\"ratio\" value=\"0.5\""), "{text}");
-    assert!(text.contains("<boolean name=\"flag\" value=\"True\""), "{text}");
-    assert!(text.contains("<vector name=\"origin\" x=\"-3\" y=\"7\""), "{text}");
+    assert!(
+        text.contains("<string name=\"name\" value=\"hello\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("<int name=\"count\" value=\"1234\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("<float name=\"ratio\" value=\"0.5\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("<boolean name=\"flag\" value=\"True\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("<vector name=\"origin\" x=\"-3\" y=\"7\""),
+        "{text}"
+    );
     assert!(text.contains("<convex name=\"hull\">"), "{text}");
-    assert!(text.contains("<canvas name=\"icon\" width=\"2\" height=\"2\">"), "{text}");
-    assert!(text.contains("<uol name=\"alias\" value=\"icon\">"), "{text}");
+    assert!(
+        text.contains("<canvas name=\"icon\" width=\"2\" height=\"2\">"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<uol name=\"alias\" value=\"icon\">"),
+        "{text}"
+    );
     assert!(text.contains("<raw name=\"blob\">"), "{text}");
     assert!(text.contains("<sound name=\"beep\">"), "{text}");
     assert!(text.contains("<imgdir name=\"nested\">"), "{text}");
@@ -718,7 +749,10 @@ fn dumps_json_with_assets() {
     let mut wz = Structure::load(&path).unwrap();
     let stats = dump(&mut wz, &out, Format::Json, LinkType::Copy, true);
 
-    let json_path = out.join("Sample.wz").join("Sample.wz").join("Flat.img.json");
+    let json_path = out
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img.json");
     assert!(json_path.is_file(), "expected {}", json_path.display());
     let text = std::fs::read_to_string(&json_path).unwrap();
 
@@ -765,7 +799,11 @@ fn honours_the_link_type() {
             .join("Flat.img")
             .join("Flat.img")
             .join("icon.png");
-        assert!(icon.is_file(), "{} mode did not write the canvas", kind.name());
+        assert!(
+            icon.is_file(),
+            "{} mode did not write the canvas",
+            kind.name()
+        );
     }
 }
 
@@ -794,7 +832,10 @@ fn version_suffix_and_overwrite_behaviour() {
     let mut wz = Structure::load(&path).unwrap();
     Dumper::new(
         &mut wz,
-        DumpOptions { output_root: out.clone(), ..Default::default() },
+        DumpOptions {
+            output_root: out.clone(),
+            ..Default::default()
+        },
     )
     .dump_all()
     .unwrap();
@@ -803,7 +844,10 @@ fn version_suffix_and_overwrite_behaviour() {
     let mut wz = Structure::load(&path).unwrap();
     let mut dumper = Dumper::new(
         &mut wz,
-        DumpOptions { output_root: out.clone(), ..Default::default() },
+        DumpOptions {
+            output_root: out.clone(),
+            ..Default::default()
+        },
     );
     dumper.dump_all().unwrap();
     assert_eq!(dumper.folder_name(), "Sample.wz-1");
@@ -820,7 +864,10 @@ fn overwriting_replaces_the_output_folder() {
     let mut wz = Structure::load(&path).unwrap();
     Dumper::new(
         &mut wz,
-        DumpOptions { output_root: out.clone(), ..Default::default() },
+        DumpOptions {
+            output_root: out.clone(),
+            ..Default::default()
+        },
     )
     .dump_all()
     .unwrap();
@@ -828,13 +875,20 @@ fn overwriting_replaces_the_output_folder() {
     let mut wz = Structure::load(&path).unwrap();
     Dumper::new(
         &mut wz,
-        DumpOptions { output_root: out.clone(), overwrite: true, ..Default::default() },
+        DumpOptions {
+            output_root: out.clone(),
+            overwrite: true,
+            ..Default::default()
+        },
     )
     .dump_all()
     .unwrap();
 
     assert!(out.join("Sample.wz").is_dir());
-    assert!(!out.join("Sample.wz-1").exists(), "overwrite must not create a suffix");
+    assert!(
+        !out.join("Sample.wz-1").exists(),
+        "overwrite must not create a suffix"
+    );
 }
 
 #[test]
@@ -858,12 +912,18 @@ fn cancellation_stops_the_dump() {
     ctx.cancel();
     let mut dumper = Dumper::with_context(
         &mut wz,
-        DumpOptions { output_root: out.clone(), ..Default::default() },
+        DumpOptions {
+            output_root: out.clone(),
+            ..Default::default()
+        },
         ctx.clone(),
     );
     dumper.dump_all().unwrap();
     assert!(ctx.cancelled());
-    assert_eq!(dumper.stats.images_dumped, 0, "nothing should have been written");
+    assert_eq!(
+        dumper.stats.images_dumped, 0,
+        "nothing should have been written"
+    );
 }
 
 #[test]
@@ -887,7 +947,9 @@ fn loads_a_standalone_img() {
     let mut wz = Structure::load(&p).unwrap();
     assert_eq!(wz.image_count, 1);
     assert_eq!(wz.encryption, "None");
-    let node = wz.image_node(0).expect("a standalone img has one image node");
+    let node = wz
+        .image_node(0)
+        .expect("a standalone img has one image node");
     assert_eq!(wz.tree.get(node).text, "Solo.img");
 
     wz.extract_image(0).unwrap();
@@ -902,13 +964,7 @@ fn loads_a_standalone_img() {
 }
 
 /// Run one dump and return its stats.
-fn dump(
-    wz: &mut Structure,
-    out: &Path,
-    format: Format,
-    link: LinkType,
-    assets: bool,
-) -> Stats {
+fn dump(wz: &mut Structure, out: &Path, format: Format, link: LinkType, assets: bool) -> Stats {
     let mut dumper = Dumper::new(
         wz,
         DumpOptions {

@@ -248,19 +248,47 @@ fn try_random_header_32(file: &mut Slice) -> Result<Header> {
 }
 
 fn probe_kmst1206(f: &mut Slice) -> Result<Header> {
-    try_random_header_64(f, 353, &KMST1206_HASH1, &KMST1206_HASH2, &KMST1206_DATA, true)
+    try_random_header_64(
+        f,
+        353,
+        &KMST1206_HASH1,
+        &KMST1206_HASH2,
+        &KMST1206_DATA,
+        true,
+    )
 }
 
 fn probe_kmst1205(f: &mut Slice) -> Result<Header> {
-    try_random_header_64(f, 163, &KMST1205_HASH1, &KMST1205_HASH2, &KMST1205_DATA, false)
+    try_random_header_64(
+        f,
+        163,
+        &KMST1205_HASH1,
+        &KMST1205_HASH2,
+        &KMST1205_DATA,
+        false,
+    )
 }
 
 fn probe_kmst1204(f: &mut Slice) -> Result<Header> {
-    try_random_header_64(f, 200, &KMST1204_HASH1, &KMST1204_HASH2, &KMST1204_DATA, false)
+    try_random_header_64(
+        f,
+        200,
+        &KMST1204_HASH1,
+        &KMST1204_HASH2,
+        &KMST1204_DATA,
+        false,
+    )
 }
 
 fn probe_kmst1202(f: &mut Slice) -> Result<Header> {
-    try_random_header_64(f, 150, &KMST1202_HASH1, &KMST1202_HASH2, &KMST1202_DATA, false)
+    try_random_header_64(
+        f,
+        150,
+        &KMST1202_HASH1,
+        &KMST1202_HASH2,
+        &KMST1202_DATA,
+        false,
+    )
 }
 
 fn probe_kmst1201(f: &mut Slice) -> Result<Header> {
@@ -296,7 +324,9 @@ pub fn parse(file: &mut Slice) -> Result<Header> {
             return Ok(h);
         }
     }
-    Err(Error::invalid("unrecognised WZ header (no PKG1/PKG2 signature)"))
+    Err(Error::invalid(
+        "unrecognised WZ header (no PKG1/PKG2 signature)",
+    ))
 }
 
 fn parse_pkg1(file: &mut Slice) -> Result<Header> {
@@ -305,11 +335,15 @@ fn parse_pkg1(file: &mut Slice) -> Result<Header> {
     let data_size = file.read_i64()?;
     let header_size = file.read_i32()?;
     if header_size <= 0 || header_size as u64 > file_size {
-        return Err(Error::invalid(format!("PKG1 header size {header_size} is out of range")));
+        return Err(Error::invalid(format!(
+            "PKG1 header size {header_size} is out of range"
+        )));
     }
     let copyright_len = header_size as u64 - file.pos();
     let copyright_bytes = file.read_vec(copyright_len as usize)?;
-    let copyright = String::from_utf8_lossy(&copyright_bytes).trim_end_matches('\0').to_string();
+    let copyright = String::from_utf8_lossy(&copyright_bytes)
+        .trim_end_matches('\0')
+        .to_string();
 
     // KMST1132 removed the 2 byte encver, so sniff for it: read two bytes at
     // the start of the data section and check the value looks like a version.
@@ -354,11 +388,15 @@ fn parse_pkg2(file: &mut Slice) -> Result<Header> {
     let data_size = file.read_i64()?;
     let header_size = file.read_i32()?;
     if header_size <= 0 || header_size as u64 > file_size {
-        return Err(Error::invalid(format!("PKG2 header size {header_size} is out of range")));
+        return Err(Error::invalid(format!(
+            "PKG2 header size {header_size} is out of range"
+        )));
     }
     let copyright_len = header_size as u64 - file.pos();
     let copyright_bytes = file.read_vec(copyright_len as usize)?;
-    let copyright = String::from_utf8_lossy(&copyright_bytes).trim_end_matches('\0').to_string();
+    let copyright = String::from_utf8_lossy(&copyright_bytes)
+        .trim_end_matches('\0')
+        .to_string();
     let hash1 = file.read_u32()?;
     let hash2 = file.read_u32()?;
     let dir_start = file.pos();

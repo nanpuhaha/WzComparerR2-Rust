@@ -95,15 +95,13 @@ fn classify(err: &std::io::Error) -> LinkError {
             Some(WIN_ERROR_TOO_MANY_LINKS) => return LinkError::TooManyLinks,
             // Privilege / filesystem refusals all mean "links not available".
             Some(1) | Some(5) | Some(50) | Some(1314) => {
-                return LinkError::Unsupported(std::io::Error::new(
-                    err.kind(),
-                    err.to_string(),
-                ))
+                return LinkError::Unsupported(std::io::Error::new(err.kind(), err.to_string()))
             }
             _ => {}
         }
     }
-    if err.kind() == std::io::ErrorKind::Unsupported || err.kind() == std::io::ErrorKind::PermissionDenied
+    if err.kind() == std::io::ErrorKind::Unsupported
+        || err.kind() == std::io::ErrorKind::PermissionDenied
     {
         return LinkError::Unsupported(std::io::Error::new(err.kind(), err.to_string()));
     }
@@ -152,7 +150,9 @@ fn symlink_dir(link: &Path, target: &Path) -> std::io::Result<()> {
 pub fn link_file(kind: LinkType, link: &Path, target: &Path) -> std::result::Result<(), LinkError> {
     match kind {
         LinkType::Copy => {
-            std::fs::copy(target, link).map(|_| ()).map_err(|e| classify(&e))?;
+            std::fs::copy(target, link)
+                .map(|_| ())
+                .map_err(|e| classify(&e))?;
             Ok(())
         }
         LinkType::Hard => {
@@ -180,9 +180,7 @@ pub fn link_file(kind: LinkType, link: &Path, target: &Path) -> std::result::Res
 /// Create a link to a directory.
 pub fn link_dir(kind: LinkType, link: &Path, target: &Path) -> std::result::Result<(), LinkError> {
     match kind {
-        LinkType::Copy => {
-            copy_dir(target, link).map_err(|e| classify(&e))
-        }
+        LinkType::Copy => copy_dir(target, link).map_err(|e| classify(&e)),
         LinkType::Hard => {
             // Hard links cannot target directories on any supported platform.
             copy_dir(target, link).map_err(|e| classify(&e))
@@ -292,7 +290,10 @@ mod tests {
         // A hard link over an existing file must be recognised, so the caller
         // knows to delete and retry instead of giving up.
         let err = std::fs::hard_link(&target, &existing).unwrap_err();
-        assert!(matches!(classify(&err), LinkError::AlreadyExists), "{err:?}");
+        assert!(
+            matches!(classify(&err), LinkError::AlreadyExists),
+            "{err:?}"
+        );
 
         // Re-linking through the helper succeeds because it replaces the file.
         link_file(LinkType::Hard, &existing, &target).unwrap();

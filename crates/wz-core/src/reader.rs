@@ -45,11 +45,18 @@ impl Slice {
             path: Some(path.clone()),
             source: e,
         })?;
-        let len = file
-            .seek(SeekFrom::End(0))
-            .map_err(|e| Error::Io { path: Some(path.clone()), source: e })?;
+        let len = file.seek(SeekFrom::End(0)).map_err(|e| Error::Io {
+            path: Some(path.clone()),
+            source: e,
+        })?;
         file.seek(SeekFrom::Start(0)).ok();
-        Ok(Slice { source: Source::File(file), path, base: 0, len, pos: 0 })
+        Ok(Slice {
+            source: Source::File(file),
+            path,
+            base: 0,
+            len,
+            pos: 0,
+        })
     }
 
     /// Create a full window over bytes already in memory.
@@ -57,7 +64,13 @@ impl Slice {
     /// `name` only appears in diagnostics; nothing is opened.
     pub fn from_bytes(bytes: Vec<u8>, name: impl Into<PathBuf>) -> Self {
         let len = bytes.len() as u64;
-        Slice { source: Source::Memory(bytes), path: name.into(), base: 0, len, pos: 0 }
+        Slice {
+            source: Source::Memory(bytes),
+            path: name.into(),
+            base: 0,
+            len,
+            pos: 0,
+        }
     }
 
     /// `true` when this window is backed by a real file.
@@ -78,15 +91,21 @@ impl Slice {
         }
         let source = match &self.source {
             // A file handle is shared by dup, so sub-windows see the same data.
-            Source::File(f) => Source::File(
-                f.try_clone()
-                    .map_err(|e| Error::Io { path: Some(self.path.clone()), source: e })?,
-            ),
+            Source::File(f) => Source::File(f.try_clone().map_err(|e| Error::Io {
+                path: Some(self.path.clone()),
+                source: e,
+            })?),
             // Memory is copy-on-create: cheap enough for the sizes involved, and
             // it keeps `Slice` free of interior mutability.
             Source::Memory(b) => Source::Memory(b.clone()),
         };
-        Ok(Slice { source, path: self.path.clone(), base, len, pos: 0 })
+        Ok(Slice {
+            source,
+            path: self.path.clone(),
+            base,
+            len,
+            pos: 0,
+        })
     }
 
     /// Path of the backing file.
@@ -139,9 +158,14 @@ impl Slice {
         match &mut self.source {
             Source::File(f) => {
                 f.seek(SeekFrom::Start(self.base + self.pos))
-                    .map_err(|e| Error::Io { path: Some(self.path.clone()), source: e })?;
-                f.read_exact(buf)
-                    .map_err(|e| Error::Io { path: Some(self.path.clone()), source: e })?;
+                    .map_err(|e| Error::Io {
+                        path: Some(self.path.clone()),
+                        source: e,
+                    })?;
+                f.read_exact(buf).map_err(|e| Error::Io {
+                    path: Some(self.path.clone()),
+                    source: e,
+                })?;
             }
             Source::Memory(b) => {
                 let at = (self.base + self.pos) as usize;
@@ -298,11 +322,19 @@ impl Slice {
         let size = self.read_i8()?;
         if size < 0 {
             // Negative: one byte per character, `-128` escapes to a 32 bit length.
-            let n = if size == -128 { self.read_i32()? as usize } else { (-(size as i32)) as usize };
+            let n = if size == -128 {
+                self.read_i32()? as usize
+            } else {
+                (-(size as i32)) as usize
+            };
             Ok((self.read_vec(n)?, StringEncoding::Ascii))
         } else if size > 0 {
             // Positive: two bytes per character, `127` escapes to a 32 bit length.
-            let n = if size == 127 { self.read_i32()? as usize } else { size as usize };
+            let n = if size == 127 {
+                self.read_i32()? as usize
+            } else {
+                size as usize
+            };
             Ok((self.read_vec(n * 2)?, StringEncoding::Utf16))
         } else {
             Ok((Vec::new(), StringEncoding::Empty))
@@ -351,7 +383,11 @@ impl Slice {
     }
 
     /// Read a property name (used for the key of a `Wz_Node`).
-    pub fn read_image_string(&mut self, keys: &mut Keystream, str_ref_addend: i32) -> Result<String> {
+    pub fn read_image_string(
+        &mut self,
+        keys: &mut Keystream,
+        str_ref_addend: i32,
+    ) -> Result<String> {
         match self.read_u8()? {
             0x00 => self.read_string(keys),
             0x01 => {

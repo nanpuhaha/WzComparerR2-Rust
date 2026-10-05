@@ -138,7 +138,10 @@ impl std::fmt::Debug for Context {
 
 impl Context {
     pub fn new(reporter: Arc<dyn Reporter>) -> Self {
-        Context { cancel: Arc::new(AtomicBool::new(false)), reporter }
+        Context {
+            cancel: Arc::new(AtomicBool::new(false)),
+            reporter,
+        }
     }
 
     /// Ask the dump to stop at the next image boundary.
@@ -258,14 +261,15 @@ impl<'a> Dumper<'a> {
         let final_root = unique_dir(&self.extract_root, self.opts().overwrite);
         if final_root != self.extract_root {
             self.wz_dir_name = match final_root.strip_prefix(&self.opts().output_root) {
-                Ok(rel) => rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
+                Ok(rel) => rel
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
                 Err(_) => self.wz_dir_name.clone(),
             };
             self.extract_root = final_root;
         }
-        std::fs::create_dir_all(&self.extract_root).map_err(|e| {
-            Error::io(format!("cannot create output folder: {e}"))
-        })?;
+        std::fs::create_dir_all(&self.extract_root)
+            .map_err(|e| Error::io(format!("cannot create output folder: {e}")))?;
         Ok(())
     }
 
@@ -382,7 +386,8 @@ impl<'a> Dumper<'a> {
     /// Dump one image as `<name>.xml` / `<name>.json`.
     pub fn dump_image(&mut self, img: usize, main_dir: &str) -> Result<()> {
         let name = self.wz.images[img].name.clone();
-        self.ctx.status(format!("Dumping {name}.{}", self.opts.format.name()));
+        self.ctx
+            .status(format!("Dumping {name}.{}", self.opts.format.name()));
 
         if self.opts.verify_checksums && !self.wz.verify_checksum(img)? {
             self.stats.errors += 1;
@@ -517,7 +522,14 @@ impl<'a> Dumper<'a> {
                     xml_attr(out, &node_name);
                     out.push_str("\">");
                     if self.opts.extract_assets {
-                        self.write_sound_prop(img_of(self.wz, node), node, wz_path, None, false, None)?;
+                        self.write_sound_prop(
+                            img_of(self.wz, node),
+                            node,
+                            wz_path,
+                            None,
+                            false,
+                            None,
+                        )?;
                     }
                 }
                 Value::Convex(points) => {
@@ -568,7 +580,11 @@ impl<'a> Dumper<'a> {
         }
 
         out.push_str("</");
-        out.push_str(if is_property { "imgdir" } else { value.as_ref().map(|v| v.xml_tag()).unwrap_or("null") });
+        out.push_str(if is_property {
+            "imgdir"
+        } else {
+            value.as_ref().map(|v| v.xml_tag()).unwrap_or("null")
+        });
         out.push_str(">\n");
         Ok(())
     }
@@ -638,7 +654,14 @@ impl<'a> Dumper<'a> {
                 Value::Sound(_) => {
                     out.begin_object_key(&node_name);
                     if self.opts.extract_assets {
-                        self.write_sound_prop(img_of(self.wz, node), node, wz_path, None, false, None)?;
+                        self.write_sound_prop(
+                            img_of(self.wz, node),
+                            node,
+                            wz_path,
+                            None,
+                            false,
+                            None,
+                        )?;
                     }
                     out.end_object();
                 }
@@ -661,9 +684,7 @@ impl<'a> Dumper<'a> {
                 other => {
                     out.member(&node_name);
                     match other {
-                        Value::Float(f) => {
-                            out.string(&crate::node::format_fixed(*f as f64, 8))
-                        }
+                        Value::Float(f) => out.string(&crate::node::format_fixed(*f as f64, 8)),
                         Value::Double(d) => out.string(&crate::node::format_fixed(*d, 16)),
                         Value::Short(v) => out.int(*v as i64),
                         Value::Int(v) => out.int(*v as i64),
@@ -723,7 +744,8 @@ impl<'a> Dumper<'a> {
         let inlink = self.wz.child_string(canvas_prop, "_inlink");
         let outlink = self.wz.child_string(canvas_prop, "_outlink");
 
-        if self.opts.link_type != LinkType::Copy && (inlink.is_some() || outlink.is_some() || uol.is_some())
+        if self.opts.link_type != LinkType::Copy
+            && (inlink.is_some() || outlink.is_some() || uol.is_some())
         {
             let (target_path, target_file) = if let Some(v) = &inlink {
                 let last = v.rfind('/').unwrap_or(0);
@@ -742,7 +764,9 @@ impl<'a> Dumper<'a> {
                 (
                     rel_join(
                         &self.wz_dir_name,
-                        &strip_wz_ext(&self.wz.full_path_to_file(parent_of(&self.wz.tree, canvas_prop).unwrap_or(NodeId(0)))),
+                        &strip_wz_ext(&self.wz.full_path_to_file(
+                            parent_of(&self.wz.tree, canvas_prop).unwrap_or(NodeId(0)),
+                        )),
                     ),
                     format!("{source_name}.png"),
                 )
@@ -754,7 +778,8 @@ impl<'a> Dumper<'a> {
 
             let mut create_link = true;
             if !full_target.exists() {
-                create_link = self.write_png(wz_path, &file_name, Some(&full_target), canvas_prop, false)?;
+                create_link =
+                    self.write_png(wz_path, &file_name, Some(&full_target), canvas_prop, false)?;
             }
             if create_link {
                 self.ensure_dir(wz_path);
@@ -808,7 +833,10 @@ impl<'a> Dumper<'a> {
                     }
                     Err(e) => {
                         self.stats.errors += 1;
-                        self.ctx.error(format!("error dumping {page}.png to {}: {e}", dir.display()));
+                        self.ctx.error(format!(
+                            "error dumping {page}.png to {}: {e}",
+                            dir.display()
+                        ));
                         return Ok(false);
                     }
                 }
@@ -821,7 +849,10 @@ impl<'a> Dumper<'a> {
                 let bytes = png::encode_png(&decoded)?;
                 let path = match file_path {
                     Some(p) => p.to_path_buf(),
-                    None => self.extract_root.join(wz_path).join(format!("{file_name}.png")),
+                    None => self
+                        .extract_root
+                        .join(wz_path)
+                        .join(format!("{file_name}.png")),
                 };
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;
@@ -832,7 +863,8 @@ impl<'a> Dumper<'a> {
             }
             Err(e) => {
                 self.stats.errors += 1;
-                self.ctx.error(format!("error dumping {file_name}.png to {wz_path}: {e}"));
+                self.ctx
+                    .error(format!("error dumping {file_name}.png to {wz_path}: {e}"));
                 Ok(false)
             }
         }
@@ -848,7 +880,11 @@ impl<'a> Dumper<'a> {
     ) -> Result<()> {
         let resolved_name = self.wz.tree.get(resolved).text.trim().to_string();
         let uol_name = self.wz.tree.get(uol_node).text.trim().to_string();
-        let name = clean_file_name(if copy_name { resolved_name.as_str() } else { uol_name.as_str() });
+        let name = clean_file_name(if copy_name {
+            resolved_name.as_str()
+        } else {
+            uol_name.as_str()
+        });
 
         match self.wz.tree.get(resolved).value.clone() {
             Some(Value::Canvas(_)) => {
@@ -866,7 +902,8 @@ impl<'a> Dumper<'a> {
                     let ext = sound::extension_for(&info, &resolved_name);
                     let link_path = self.extract_root.join(&path).join(format!("{name}{ext}"));
 
-                    let target_dir = rel_join(&self.wz_dir_name, &self.wz.full_path_to_file(resolved));
+                    let target_dir =
+                        rel_join(&self.wz_dir_name, &self.wz.full_path_to_file(resolved));
                     let target_file = format!("{resolved_name}{ext}");
                     let mut target_dir = target_dir;
                     self.ensure_dir(&mut target_dir);
@@ -876,11 +913,25 @@ impl<'a> Dumper<'a> {
                         if let Some(parent) = full_path.parent() {
                             std::fs::create_dir_all(parent)?;
                         }
-                        self.write_sound_prop(img_of(self.wz, resolved), resolved, &path, Some(uol_node), copy_name, Some(&full_path))?;
+                        self.write_sound_prop(
+                            img_of(self.wz, resolved),
+                            resolved,
+                            &path,
+                            Some(uol_node),
+                            copy_name,
+                            Some(&full_path),
+                        )?;
                     }
                     self.make_link(&link_path, &full_path, &path, &name, resolved)?;
                 } else {
-                    self.write_sound_prop(img_of(self.wz, resolved), resolved, wz_path, Some(uol_node), copy_name, None)?;
+                    self.write_sound_prop(
+                        img_of(self.wz, resolved),
+                        resolved,
+                        wz_path,
+                        Some(uol_node),
+                        copy_name,
+                        None,
+                    )?;
                 }
             }
             Some(Value::Uol(_)) => {
@@ -943,7 +994,9 @@ impl<'a> Dumper<'a> {
             None => {
                 let mut dir = wz_path.to_string();
                 self.ensure_dir(&mut dir);
-                self.extract_root.join(dir).join(format!("{file_name}{ext}"))
+                self.extract_root
+                    .join(dir)
+                    .join(format!("{file_name}{ext}"))
             }
         };
         if let Some(parent) = path.parent() {
@@ -976,7 +1029,8 @@ impl<'a> Dumper<'a> {
             Err(links::LinkError::TooManyLinks) => {
                 // Hard-link limit reached: write the pixels instead.
                 self.stats.links_fallback += 1;
-                self.write_png(wz_path, name, Some(link_path), source_node, true).map(|_| ())
+                self.write_png(wz_path, name, Some(link_path), source_node, true)
+                    .map(|_| ())
             }
             Err(e) => {
                 self.stats.warnings += 1;
@@ -1204,7 +1258,9 @@ fn rel_join(base: &str, name: &str) -> String {
 pub fn clean_file_name(name: &str) -> String {
     name.chars()
         .map(|c| {
-            if (c as u32) < 0x20 || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            if (c as u32) < 0x20
+                || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            {
                 '_'
             } else {
                 c
@@ -1231,7 +1287,9 @@ fn unique_dir(base: &Path, overwrite: bool) -> PathBuf {
 
 /// Write via a temporary file so a crash never leaves a half-written asset.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| Error::invalid("output path has no parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::invalid("output path has no parent"))?;
     std::fs::create_dir_all(parent)?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("part");
     let tmp = path.with_extension(format!("{ext}.tmp"));
@@ -1384,7 +1442,10 @@ mod tests {
         w.end_object(); // b
         w.end_object(); // img
         w.end_object(); // document
-        assert_eq!(w.finish().trim(), r#"{"img": {"a": 1, "b": {"c": {"d": "x"}}}}"#);
+        assert_eq!(
+            w.finish().trim(),
+            r#"{"img": {"a": 1, "b": {"c": {"d": "x"}}}}"#
+        );
     }
 
     #[test]

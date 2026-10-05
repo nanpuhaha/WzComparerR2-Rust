@@ -10,6 +10,13 @@ description = "WebAssembly / Node bindings for wz-core"
 [lib]
 # `wz_core` rather than the default `wz_wasm`, so the generated JS module is
 # `wz_core.js` and matches the Python module name.
+#
+# The name collides with wz-core's own lib, which cargo reports as a warning and
+# `--all-targets` resolves as a hard error ("multiple candidates for `rlib`
+# dependency `wz_core` found"). Renaming here instead would rename the published
+# JS artefact, so the collision is accepted: the two crates are never built into
+# the same target directory in release, and `cargo build -p wz-core -p wz-cli`
+# (the default members) is unaffected.
 name = "wz_core"
 crate-type = ["cdylib", "rlib"]
 

@@ -120,7 +120,11 @@ fn detect_kind(bytes: &[u8]) -> ContainerKind {
     // field; if that holds, it is a WZ archive.
     let mut probe = Slice::from_bytes(bytes.to_vec(), "sniff");
     if let Ok(hdr) = header::parse(&mut probe) {
-        return if hdr.is_pkg1() { ContainerKind::ListWz } else { ContainerKind::Wz };
+        return if hdr.is_pkg1() {
+            ContainerKind::ListWz
+        } else {
+            ContainerKind::Wz
+        };
     }
     // A standalone image begins with either a `0x73` tag flag or a negative
     // length prefix; both are impossible at the start of a WZ directory.
@@ -137,9 +141,16 @@ impl Structure {
     pub fn load(path: impl AsRef<Path>) -> Result<Structure> {
         let path = path.as_ref();
         if !path.exists() {
-            return Err(Error::not_found(format!("{} does not exist", path.display())));
+            return Err(Error::not_found(format!(
+                "{} does not exist",
+                path.display()
+            )));
         }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
         match ext.as_str() {
             "img" => Self::load_img(path),
             "ms" | "mn" => Self::load_ms(path),
@@ -195,15 +206,27 @@ impl Structure {
         let name = file_name_of(path);
         let hdr = header::parse(&mut file)?;
         let pre = wzfile::preread(&mut file, &hdr)?;
-        let version = wzfile::detect_pkg1_version(&hdr, &pre, file.file_len()).ok_or_else(|| {
-            Error::invalid(format!("could not determine the client version of '{}'", path.display()))
-        })?;
+        let version =
+            wzfile::detect_pkg1_version(&hdr, &pre, file.file_len()).ok_or_else(|| {
+                Error::invalid(format!(
+                    "could not determine the client version of '{}'",
+                    path.display()
+                ))
+            })?;
         let key = wzfile::detect_key_type(&pre, wzfile::KeyTypeFallback(KeyType::Bms));
 
         let mut tree = Tree::new();
         let root = tree.alloc(name.clone());
         let mut bindings = Vec::new();
-        wzfile::read_dir_tree_into(&mut tree, root, &mut file, &hdr, key, version, &mut bindings)?;
+        wzfile::read_dir_tree_into(
+            &mut tree,
+            root,
+            &mut file,
+            &hdr,
+            key,
+            version,
+            &mut bindings,
+        )?;
 
         let file_index = 0;
         let mut images = Vec::with_capacity(bindings.len());
@@ -238,7 +261,11 @@ impl Structure {
             ms: None,
         };
 
-        let encryption = if key == KeyType::Bms { "None".to_string() } else { key.name().to_string() };
+        let encryption = if key == KeyType::Bms {
+            "None".to_string()
+        } else {
+            key.name().to_string()
+        };
         Ok(Structure {
             files: vec![handle],
             images,
@@ -357,8 +384,10 @@ impl Structure {
     /// mandatory here rather than cosmetic.
     fn merge_ms_bytes(&mut self, path: &Path) -> Result<()> {
         let file_name = file_name_of(path).to_lowercase();
-        let bytes = std::fs::read(path)
-            .map_err(|e| Error::Io { path: Some(path.to_path_buf()), source: e })?;
+        let bytes = std::fs::read(path).map_err(|e| Error::Io {
+            path: Some(path.to_path_buf()),
+            source: e,
+        })?;
         let mut file = Slice::from_bytes(bytes, path);
         let ms = MsFile2::open_bytes(&mut file, &file_name)?;
         self.merge_ms_into(file, path, ms)
@@ -444,7 +473,10 @@ impl Structure {
         let path = path.as_ref();
         let dir = path.parent().unwrap_or(Path::new("."));
         let base_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("Foo");
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(base_name);
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(base_name);
 
         // `LastWzIndex` from the `.ini` is authoritative; otherwise probe.
         let ini = dir.join(format!("{base_name}.ini"));
@@ -490,11 +522,18 @@ impl Structure {
                 let mut names: Vec<PathBuf> = rd
                     .filter_map(|e| e.ok().map(|e| e.path()))
                     .filter(|p| {
-                        let e = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+                        let e = p
+                            .extension()
+                            .and_then(|x| x.to_str())
+                            .unwrap_or("")
+                            .to_lowercase();
                         e == "ms" || e == "mn"
                     })
                     .filter(|p| {
-                        p.file_stem().and_then(|s| s.to_str()).unwrap_or("").starts_with(stem)
+                        p.file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .starts_with(stem)
                     })
                     .collect();
                 names.sort();
@@ -521,7 +560,15 @@ impl Structure {
         self.tree.get_mut(node).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        wzfile::read_dir_tree_into(&mut self.tree, node, &mut file, &hdr, key, version, &mut bindings)?;
+        wzfile::read_dir_tree_into(
+            &mut self.tree,
+            node,
+            &mut file,
+            &hdr,
+            key,
+            version,
+            &mut bindings,
+        )?;
         for b in bindings {
             let img_index = self.images.len();
             self.images.push(ImageMeta {
@@ -560,7 +607,9 @@ impl Structure {
             .images
             .get(img)
             .ok_or_else(|| Error::not_found(format!("image index {img} is out of range")))?;
-        self.files[meta.file].slice.sub(meta.offset, meta.size as u64)
+        self.files[meta.file]
+            .slice
+            .sub(meta.offset, meta.size as u64)
     }
 
     /// `true` when the image is a Lua script rather than a property tree.
@@ -582,7 +631,9 @@ impl Structure {
     /// Parse an image's property tree if it has not been parsed yet.
     pub fn extract_image(&mut self, img: usize) -> Result<()> {
         if img >= self.images.len() {
-            return Err(Error::not_found(format!("image index {img} is out of range")));
+            return Err(Error::not_found(format!(
+                "image index {img} is out of range"
+            )));
         }
         if self.images[img].extracted {
             return Ok(());
@@ -613,7 +664,10 @@ impl Structure {
                 self.tree.clear_children(root);
                 let mut ctx = ImageContext::new(self.key);
                 image::parse_image(&mut self.tree, root, &mut slice, &mut ctx).map_err(|e2| {
-                    Error::invalid(format!("{e2} (also failed with key {}: {e})", self.key.name()))
+                    Error::invalid(format!(
+                        "{e2} (also failed with key {}: {e})",
+                        self.key.name()
+                    ))
                 })?;
                 self.images[img].key = self.key;
                 self.images[img].extracted = true;
@@ -691,7 +745,10 @@ impl Structure {
                         {
                             let i = self.tree.get(cur).image?;
                             {
-                                let p = self.tree.owning_image_node(cur).and_then(|n| self.tree.get(n).parent)?;
+                                let p = self
+                                    .tree
+                                    .owning_image_node(cur)
+                                    .and_then(|n| self.tree.get(n).parent)?;
                                 cur = p;
                                 out_of_image = true;
                             }
@@ -890,7 +947,10 @@ impl Structure {
 type MsFile2 = ms::MsFile;
 
 fn file_name_of(p: &Path) -> String {
-    p.file_name().and_then(|s| s.to_str()).unwrap_or("unknown.wz").to_string()
+    p.file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown.wz")
+        .to_string()
 }
 
 /// Drop a trailing `.wz`, case-insensitively.

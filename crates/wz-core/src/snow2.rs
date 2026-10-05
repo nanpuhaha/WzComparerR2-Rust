@@ -34,8 +34,17 @@ impl Snow2 {
     ///
     /// Only decryption is exposed: MapleStory never encrypts on the client side.
     pub fn new(key: &[u8], iv: Option<[u8; 4]>) -> Snow2 {
-        assert!(key.len() == 16 || key.len() == 32, "SNOW2 key must be 16 or 32 bytes");
-        let mut c = Snow2 { s: [0u32; 16], r1: 0, r2: 0, ks: [0u32; 16], cur: 0 };
+        assert!(
+            key.len() == 16 || key.len() == 32,
+            "SNOW2 key must be 16 or 32 bytes"
+        );
+        let mut c = Snow2 {
+            s: [0u32; 16],
+            r1: 0,
+            r2: 0,
+            ks: [0u32; 16],
+            cur: 0,
+        };
         c.load_key(key, iv);
         c.refresh_keystream();
         c
@@ -121,7 +130,8 @@ impl Snow2 {
     /// is not.
     fn clock(&mut self, i: usize, with_feedback: bool) {
         let out_from_fsm = (self.r1.wrapping_add(self.s[i])) ^ self.r2;
-        self.s[i] = Self::a_mul(self.s[i]) ^ self.s[(i + 2) % 16] ^ Self::ainv_mul(self.s[(i + 11) % 16]);
+        self.s[i] =
+            Self::a_mul(self.s[i]) ^ self.s[(i + 2) % 16] ^ Self::ainv_mul(self.s[(i + 11) % 16]);
         if with_feedback {
             self.s[i] ^= out_from_fsm;
         }
@@ -150,7 +160,8 @@ impl Snow2 {
     pub fn decrypt(&mut self, buf: &mut [u8]) {
         let words = buf.len() / 4;
         for w in 0..words {
-            let v = u32::from_le_bytes([buf[w * 4], buf[w * 4 + 1], buf[w * 4 + 2], buf[w * 4 + 3]]);
+            let v =
+                u32::from_le_bytes([buf[w * 4], buf[w * 4 + 1], buf[w * 4 + 2], buf[w * 4 + 3]]);
             let d = v.wrapping_sub(self.ks[self.cur]);
             buf[w * 4..w * 4 + 4].copy_from_slice(&d.to_le_bytes());
             self.cur += 1;
@@ -166,7 +177,8 @@ impl Snow2 {
     pub fn encrypt(&mut self, buf: &mut [u8]) {
         let words = buf.len() / 4;
         for w in 0..words {
-            let v = u32::from_le_bytes([buf[w * 4], buf[w * 4 + 1], buf[w * 4 + 2], buf[w * 4 + 3]]);
+            let v =
+                u32::from_le_bytes([buf[w * 4], buf[w * 4 + 1], buf[w * 4 + 2], buf[w * 4 + 3]]);
             let e = v.wrapping_add(self.ks[self.cur]);
             buf[w * 4..w * 4 + 4].copy_from_slice(&e.to_le_bytes());
             self.cur += 1;

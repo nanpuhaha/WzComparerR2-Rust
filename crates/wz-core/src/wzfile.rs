@@ -72,7 +72,10 @@ fn dir_entry_string_addend(header: &Header) -> i32 {
 /// Names are skipped rather than decoded so that key detection can run on the
 /// raw bytes afterwards.
 pub fn preread(file: &mut Slice, header: &Header) -> Result<DirTree> {
-    let mut tree = DirTree { dir_start: header.dir_start(), ..Default::default() };
+    let mut tree = DirTree {
+        dir_start: header.dir_start(),
+        ..Default::default()
+    };
     let mut reader = file.sub(header.dir_start(), file.file_len() - header.dir_start())?;
     reader.seek(0);
     let addend = dir_entry_string_addend(header);
@@ -169,8 +172,7 @@ pub fn compute_pkg1_hash_version(version: u32) -> u32 {
 
 /// `WzVersionVerifier.Pkg1VersionIterator.CalcEncryptedVersion`.
 fn calc_encrypted_version(hash_version: u32) -> u32 {
-    0xFF
-        ^ ((hash_version >> 24) & 0xFF)
+    0xFF ^ ((hash_version >> 24) & 0xFF)
         ^ ((hash_version >> 16) & 0xFF)
         ^ ((hash_version >> 8) & 0xFF)
         ^ (hash_version & 0xFF)
@@ -210,28 +212,34 @@ pub fn pkg1_candidate_versions(header: &Header) -> Vec<Pkg1Version> {
     };
     if h.encver_missing {
         let v = 777;
-        return vec![Pkg1Version { wz_version: v, hash_version: compute_pkg1_hash_version(v) }];
+        return vec![Pkg1Version {
+            wz_version: v,
+            hash_version: compute_pkg1_hash_version(v),
+        }];
     }
     let mut out = Vec::new();
     for v in 1..=i16::MAX as u32 {
         let hv = compute_pkg1_hash_version(v);
         if calc_encrypted_version(hv) == h.encver as u32 {
-            out.push(Pkg1Version { wz_version: v, hash_version: hv });
+            out.push(Pkg1Version {
+                wz_version: v,
+                hash_version: hv,
+            });
         }
     }
     out
 }
 
 /// Check that decoded offsets tile the data section without overlapping.
-fn validate_offsets(
-    tree: &DirTree,
-    header_len: u32,
-    hash_version: u32,
-    file_len: u64,
-) -> bool {
+fn validate_offsets(tree: &DirTree, header_len: u32, hash_version: u32, file_len: u64) -> bool {
     let mut ranges: Vec<(u64, u64)> = Vec::new();
     for node in &tree.nodes {
-        let offs = pkg1_calc_offset(header_len, hash_version, node.offset_pos, node.hashed_offset);
+        let offs = pkg1_calc_offset(
+            header_len,
+            hash_version,
+            node.offset_pos,
+            node.hashed_offset,
+        );
         if node.is_image() {
             let len = node.data_len;
             if (offs as i64) < tree.dir_end as i64 || len < 0 {
@@ -262,7 +270,9 @@ fn validate_offsets(
 /// Find the PKG1 version whose decoded offsets are self-consistent.
 pub fn detect_pkg1_version(header: &Header, tree: &DirTree, file_len: u64) -> Option<Pkg1Version> {
     let header_len = header.header_size();
-    pkg1_candidate_versions(header).into_iter().find(|&candidate| validate_offsets(tree, header_len, candidate.hash_version, file_len))
+    pkg1_candidate_versions(header)
+        .into_iter()
+        .find(|&candidate| validate_offsets(tree, header_len, candidate.hash_version, file_len))
 }
 
 /// Detect the keystream from the preread's first entry name.
@@ -336,7 +346,9 @@ fn read_level_into(
 ) -> Result<()> {
     let count = r.read_compressed_i32()?;
     if count < 0 {
-        return Err(Error::invalid(format!("negative directory entry count {count}")));
+        return Err(Error::invalid(format!(
+            "negative directory entry count {count}"
+        )));
     }
     let mut subdir_nodes: Vec<NodeId> = Vec::new();
 
@@ -410,11 +422,8 @@ mod tests {
     fn encrypted_version_is_an_xor_checksum() {
         // 0xFF xor every byte of the derived key.
         let hv = compute_pkg1_hash_version(777);
-        let expected = 0xFFu32
-            ^ ((hv >> 24) & 0xFF)
-            ^ ((hv >> 16) & 0xFF)
-            ^ ((hv >> 8) & 0xFF)
-            ^ (hv & 0xFF);
+        let expected =
+            0xFFu32 ^ ((hv >> 24) & 0xFF) ^ ((hv >> 16) & 0xFF) ^ ((hv >> 8) & 0xFF) ^ (hv & 0xFF);
         assert_eq!(calc_encrypted_version(hv), expected);
     }
 
@@ -460,7 +469,7 @@ mod tests {
         assert_ne!(a, 200);
     }
 
-/// Invert [`pkg1_calc_offset`], so tests can plant a known payload offset.
+    /// Invert [`pkg1_calc_offset`], so tests can plant a known payload offset.
     ///
     /// The forward transform rotates by an amount derived from the value being
     /// rotated, so the amount is not directly recoverable. Instead we try all 32
@@ -524,7 +533,7 @@ mod tests {
         bytes.extend_from_slice(&encver.to_le_bytes());
         bytes.push(1); // one entry
         bytes.push(TYPE_IMAGE); // node type 0x04: inline name, image payload
-        // Inline image name; BMS means only the wire mask is left to undo.
+                                // Inline image name; BMS means only the wire mask is left to undo.
         let name = b"T.img";
         bytes.push((name.len() as i8).wrapping_neg() as u8);
         for (i, b) in name.iter().enumerate() {

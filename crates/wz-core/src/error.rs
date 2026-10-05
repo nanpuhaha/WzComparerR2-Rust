@@ -10,7 +10,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub enum Error {
     /// Underlying I/O failure, annotated with the path we were working on.
-    Io { path: Option<PathBuf>, source: std::io::Error },
+    Io {
+        path: Option<PathBuf>,
+        source: std::io::Error,
+    },
 
     /// The bytes on disk do not match the expected WZ layout.
     InvalidData(String),
@@ -63,7 +66,10 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Io { path: Some(p), source } => write!(f, "I/O error on '{}': {}", p.display(), source),
+            Error::Io {
+                path: Some(p),
+                source,
+            } => write!(f, "I/O error on '{}': {}", p.display(), source),
             Error::Io { path: None, source } => write!(f, "I/O error: {}", source),
             Error::InvalidData(m) => write!(f, "invalid WZ data: {}", m),
             Error::Unsupported(m) => write!(f, "unsupported: {}", m),
@@ -84,6 +90,9 @@ impl std::error::Error for Error {
 
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
-        Error::Io { path: None, source: e }
+        Error::Io {
+            path: None,
+            source: e,
+        }
     }
 }

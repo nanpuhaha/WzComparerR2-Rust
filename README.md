@@ -15,10 +15,10 @@ and JavaScript/WebAssembly.
 | --- | --- |
 | PKG1 archives, XML/JSON output, assets | working, byte-compatible with the original |
 | Randomised PKG2 headers | parsed, but dumping refuses (see [Known gaps](#known-gaps)) |
-| Canvas decoding (Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5) | working |
+| Canvas decoding (Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5, BC7) | working |
 | SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
 | `List.wz`, KMST1125 split archives | working |
-| BC7 / RGBA32Float canvases | parsed, not yet decoded |
+| RGBA32Float canvases | decoded to HDR floats, tone-mapped for PNG output |
 | wasm32 build | builds and tested under Node |
 
 ## Layout
@@ -165,7 +165,6 @@ Behaviours that were clearly accidents are *not* reproduced, and are listed abov
 
 ## Known gaps
 
-- BC7 and RGBA32Float canvases parse but are not decoded to pixels.
 - PKG2's offset transform is not implemented. A PKG2 header is parsed and
   reported, but `dump` returns an error rather than guessing — the PKG1 formula
   applied to a PKG2 file yields plausible-looking but wrong offsets.
@@ -175,7 +174,7 @@ Behaviours that were clearly accidents are *not* reproduced, and are listed abov
 ## Tests
 
 ```sh
-cargo test --workspace                                  # 101 tests
+cargo test --workspace                                  # 107 tests
 cargo test -p wz-core -- --ignored --nocapture          # write a fixture to disk
 
 # wasm bindings, after wasm-pack build (see above)
@@ -185,6 +184,17 @@ node crates/wz-wasm/test/smoke.test.mjs                  # 10 tests
 `crates/wz-core/tests/end_to_end.rs` builds a synthetic PKG1 archive in memory
 and round-trips it, so the suite needs no game files. `samples/Sample.wz` is that
 same fixture, checked in so the CLI and the bindings have something to open.
+
+`crates/wz-core/tests/bc7_conformance.rs` checks the BC7 decoder against 728 blocks
+generated from an independent reference decoder (`texture2ddecoder`, wrapping
+bcdec) covering all eight modes. The vectors are checked in, so the test needs no
+Python; `crates/wz-core/tests/verify_oracle.py` re-checks them against a live
+install of the reference, and `gen_bc7_vectors.py` regenerates them.
+
+`RGBA32Float` canvases decode to `Decoded::Rgba32F`. PNG has no float sample type,
+so writing one tone-maps the image to 16-bit using its own peak value, which keeps
+relative brightness instead of clipping. Read `Decoded` directly when the floats
+matter more than having a PNG.
 
 ## License
 
