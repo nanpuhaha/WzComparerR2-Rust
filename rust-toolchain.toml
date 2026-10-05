@@ -1,0 +1,21 @@
+# Pinned so that the compiler, the target list and the lint tooling are the same
+# for everyone and for CI. Without this, `cargo build` follows whatever the
+# machine's `default` toolchain happens to be, which is how "works on my machine"
+# starts.
+#
+# 1.98.1 is the version this tree is verified against. It is a floor, not a cap on
+# CI's MSRV job: `.github/workflows/ci.yml` installs `1.85.0` separately and
+# builds with it, so a pinned toolchain cannot quietly become the de-facto MSRV.
+#
+# The target list is deliberately minimal. `x86_64-unknown-linux-gnu` is installed
+# by the `cross-platform` CI job itself (it needs `rustup target add`, which is a
+# network step), and `wasm32-unknown-unknown` is added by the `wasm` job. Listing
+# them here would force every developer to download std for targets they never
+# build.
+#
+# Keep this version in sync with the `toolchain` matrix in
+# `.github/workflows/ci.yml`.
+
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]

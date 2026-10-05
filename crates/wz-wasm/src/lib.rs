@@ -85,7 +85,9 @@ impl WzArchive {
     #[wasm_bindgen(js_name = "fromBytes")]
     pub fn from_bytes(data: &[u8], name: &str) -> Result<WzArchive, JsValue> {
         let wz = Structure::from_bytes(data.to_vec(), name).map_err(to_js_err)?;
-        Ok(WzArchive { inner: std::sync::Mutex::new(wz) })
+        Ok(WzArchive {
+            inner: std::sync::Mutex::new(wz),
+        })
     }
 
     /// Detected client version, or `undefined`.
@@ -109,7 +111,13 @@ impl WzArchive {
     /// Header label, e.g. `"PKG1 (v95)"`.
     #[wasm_bindgen(getter, js_name = "headerLabel")]
     pub fn header_label(&self) -> Option<String> {
-        self.inner.lock().unwrap().files.first().and_then(|f| f.header.as_ref()).map(|h| h.label())
+        self.inner
+            .lock()
+            .unwrap()
+            .files
+            .first()
+            .and_then(|f| f.header.as_ref())
+            .map(|h| h.label())
     }
 
     /// Image names, in archive order.
@@ -135,13 +143,21 @@ impl WzArchive {
 
     /// Serialise one image to XML, matching the native dumper exactly.
     #[wasm_bindgen(js_name = "imageXml")]
-    pub fn image_xml(&self, image_index: usize, options: Option<Options>) -> Result<String, JsValue> {
+    pub fn image_xml(
+        &self,
+        image_index: usize,
+        options: Option<Options>,
+    ) -> Result<String, JsValue> {
         self.render(image_index, Format::Xml, options)
     }
 
     /// Serialise one image to JSON, matching the native dumper exactly.
     #[wasm_bindgen(js_name = "imageJson")]
-    pub fn image_json(&self, image_index: usize, options: Option<Options>) -> Result<String, JsValue> {
+    pub fn image_json(
+        &self,
+        image_index: usize,
+        options: Option<Options>,
+    ) -> Result<String, JsValue> {
         self.render(image_index, Format::Json, options)
     }
 
@@ -150,7 +166,12 @@ impl WzArchive {
     /// `node_path` is relative to the image root: `"icon"` or `"nested/deep"`.
     /// `page` selects a frame of an animated canvas.
     #[wasm_bindgen(js_name = "canvasPng")]
-    pub fn canvas_png(&self, image_index: usize, node_path: &str, page: u32) -> Result<Uint8Array, JsValue> {
+    pub fn canvas_png(
+        &self,
+        image_index: usize,
+        node_path: &str,
+        page: u32,
+    ) -> Result<Uint8Array, JsValue> {
         let mut wz = self.inner.lock().unwrap();
         let node = locate(&mut wz, image_index, node_path)?;
         let decoded = wz.canvas_page(image_index, node, page).map_err(to_js_err)?;
@@ -175,7 +196,12 @@ impl WzArchive {
 }
 
 impl WzArchive {
-    fn render(&self, image_index: usize, format: Format, options: Option<Options>) -> Result<String, JsValue> {
+    fn render(
+        &self,
+        image_index: usize,
+        format: Format,
+        options: Option<Options>,
+    ) -> Result<String, JsValue> {
         let opts = options.unwrap_or_default();
         // No progress reporting: the caller is blocked for the duration, and a
         // JS callback could not be delivered mid-call anyway.
@@ -202,14 +228,23 @@ fn flatten(tree: &Tree, root: NodeId, base: &str) -> Array {
     let mut stack = vec![(root, base.to_string())];
     while let Some((node, parent)) = stack.pop() {
         let name = tree.get(node).text.clone();
-        let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
+        let path = if parent.is_empty() {
+            name
+        } else {
+            format!("{parent}/{name}")
+        };
         let value = tree.get(node).value.as_ref();
-        let mut fields: Vec<(&str, JsValue)> =
-            vec![("path", JsValue::from_str(&path)), ("type", JsValue::from_str(kind_of(value)))];
+        let mut fields: Vec<(&str, JsValue)> = vec![
+            ("path", JsValue::from_str(&path)),
+            ("type", JsValue::from_str(kind_of(value))),
+        ];
         if let Some(v) = value {
             fields.push(("value", JsValue::from_str(&describe(v))));
         }
-        fields.push(("isCanvas", JsValue::from_bool(matches!(value, Some(Value::Canvas(_))))));
+        fields.push((
+            "isCanvas",
+            JsValue::from_bool(matches!(value, Some(Value::Canvas(_)))),
+        ));
         out.push(&obj(&fields));
 
         // Reversed, because the stack pops in reverse order.

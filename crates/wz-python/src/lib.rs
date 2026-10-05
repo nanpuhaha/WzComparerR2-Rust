@@ -34,9 +34,10 @@ use wz_core::Structure;
 fn to_py_err(e: wz_core::Error) -> PyErr {
     match e {
         wz_core::Error::NotFound(m) => PyValueError::new_err(m),
-        wz_core::Error::Io { path: Some(p), source } => {
-            PyIOError::new_err(format!("{}: {source}", p.display()))
-        }
+        wz_core::Error::Io {
+            path: Some(p),
+            source,
+        } => PyIOError::new_err(format!("{}: {source}", p.display())),
         wz_core::Error::Io { source, .. } => PyIOError::new_err(source.to_string()),
         other => PyRuntimeError::new_err(other.to_string()),
     }
@@ -68,7 +69,12 @@ fn parse_options(opts: Option<&Bound<'_, PyDict>>) -> PyResult<DumpOptions> {
         out.link_type = LinkType::from_name(&name)
             .ok_or_else(|| PyValueError::new_err(format!("unknown link type '{name}'")))?;
     }
-    for key in ["extract_assets", "version_in_folder", "overwrite", "verify_checksums"] {
+    for key in [
+        "extract_assets",
+        "version_in_folder",
+        "overwrite",
+        "verify_checksums",
+    ] {
         if let Some(v) = opts.get_item(key)? {
             match key {
                 "extract_assets" => out.extract_assets = v.is_truthy()?,
@@ -195,7 +201,10 @@ impl WzImage {
     /// Path of the archive this image came from.
     #[getter]
     fn archive(&self) -> String {
-        self.inner.lock().unwrap().files[0].path.display().to_string()
+        self.inner.lock().unwrap().files[0]
+            .path
+            .display()
+            .to_string()
     }
 
     /// Walk this image's property tree.
@@ -268,7 +277,10 @@ impl WzImage {
     }
 
     fn __repr__(&self) -> String {
-        format!("WzImage(index={}, name={:?}, size={})", self.index, self.name, self.size)
+        format!(
+            "WzImage(index={}, name={:?}, size={})",
+            self.index, self.name, self.size
+        )
     }
 }
 
@@ -295,13 +307,21 @@ impl WzFile {
     #[staticmethod]
     fn open(path: PathBuf) -> PyResult<Self> {
         let wz = Structure::load(&path).map_err(to_py_err)?;
-        Ok(WzFile { inner: Arc::new(Mutex::new(wz)) })
+        Ok(WzFile {
+            inner: Arc::new(Mutex::new(wz)),
+        })
     }
 
     /// Archive header label, e.g. `PKG1 (v95)`.
     #[getter]
     fn header(&self) -> Option<String> {
-        self.inner.lock().unwrap().files.first().and_then(|f| f.header.as_ref()).map(|h| h.label())
+        self.inner
+            .lock()
+            .unwrap()
+            .files
+            .first()
+            .and_then(|f| f.header.as_ref())
+            .map(|h| h.label())
     }
 
     /// Detected client version, or `None` when it cannot be determined.
@@ -350,9 +370,7 @@ impl WzFile {
         let wz = self.inner.lock().unwrap();
         format!(
             "WzFile(version={:?}, encryption={:?}, images={})",
-            wz.version,
-            wz.encryption,
-            wz.image_count
+            wz.version, wz.encryption, wz.image_count
         )
     }
 
@@ -402,7 +420,11 @@ impl WzFile {
     ///
     /// Returns a `DumpStats`.
     #[pyo3(signature = (options = None, logger = None))]
-    fn dump(&self, options: Option<&Bound<'_, PyDict>>, logger: Option<Py<PyAny>>) -> PyResult<DumpStats> {
+    fn dump(
+        &self,
+        options: Option<&Bound<'_, PyDict>>,
+        logger: Option<Py<PyAny>>,
+    ) -> PyResult<DumpStats> {
         let opts = parse_options(options)?;
         let reporter = Arc::new(PyReporter {
             log: logger,
@@ -419,7 +441,12 @@ impl WzFile {
 
     /// Dump a single image into `folder`.
     #[pyo3(signature = (index, folder, options = None))]
-    fn dump_image(&self, index: usize, folder: PathBuf, options: Option<&Bound<'_, PyDict>>) -> PyResult<DumpStats> {
+    fn dump_image(
+        &self,
+        index: usize,
+        folder: PathBuf,
+        options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<DumpStats> {
         let mut opts = parse_options(options)?;
         // Single images write into the folder the caller named.
         opts.output_root = folder.parent().map(PathBuf::from).unwrap_or_default();
@@ -430,7 +457,9 @@ impl WzFile {
 
         let mut wz = self.inner.lock().unwrap();
         let mut dumper = Dumper::new(&mut wz, opts);
-        dumper.dump_single_image(index, &folder_name).map_err(to_py_err)?;
+        dumper
+            .dump_single_image(index, &folder_name)
+            .map_err(to_py_err)?;
         Ok(DumpStats::from(dumper.stats))
     }
 }
@@ -441,7 +470,12 @@ fn collect_node(wz: &Structure, id: NodeId) -> Node {
     Node {
         path: wz.full_path(id),
         name: data.text.trim().to_string(),
-        value_type: data.value.as_ref().map(|v| v.xml_tag()).unwrap_or("property").to_string(),
+        value_type: data
+            .value
+            .as_ref()
+            .map(|v| v.xml_tag())
+            .unwrap_or("property")
+            .to_string(),
         is_property: data.is_property(),
         value: data.value.as_ref().map(|v| v.to_dump_string()),
         number_of_children: data.children.len(),
@@ -465,14 +499,19 @@ fn collect_nodes(wz: &Structure, root: NodeId) -> Vec<Node> {
     out
 }
 
-
 /// Decode a canvas and return it as encoded PNG bytes.
 ///
 /// This is the cheapest way to get an image out of Python without writing
 /// anything to disk.
 #[pyfunction]
 #[pyo3(signature = (archive, image_index, node_path, page = 0))]
-fn canvas_png(py: Python<'_>, archive: PathBuf, image_index: usize, node_path: &str, page: u32) -> PyResult<Py<PyBytes>> {
+fn canvas_png(
+    py: Python<'_>,
+    archive: PathBuf,
+    image_index: usize,
+    node_path: &str,
+    page: u32,
+) -> PyResult<Py<PyBytes>> {
     // Detach so a multi-second decode does not block every other thread in the
     // interpreter, then re-acquire to build the result object.
     let bytes = py.allow_threads(move || -> PyResult<Vec<u8>> {
@@ -491,7 +530,12 @@ fn canvas_png(py: Python<'_>, archive: PathBuf, image_index: usize, node_path: &
 /// Extract a sound and return `(payload, extension)`.
 #[pyfunction]
 #[pyo3(signature = (archive, image_index, node_path))]
-fn sound_bytes(py: Python<'_>, archive: PathBuf, image_index: usize, node_path: &str) -> PyResult<(Py<PyBytes>, String)> {
+fn sound_bytes(
+    py: Python<'_>,
+    archive: PathBuf,
+    image_index: usize,
+    node_path: &str,
+) -> PyResult<(Py<PyBytes>, String)> {
     let (bytes, ext) = py.allow_threads(move || -> PyResult<(Vec<u8>, String)> {
         let mut wz = Structure::load(&archive).map_err(to_py_err)?;
         wz.extract_image(image_index).map_err(to_py_err)?;
@@ -510,7 +554,6 @@ fn sound_bytes(py: Python<'_>, archive: PathBuf, image_index: usize, node_path: 
 fn version() -> &'static str {
     wz_core::VERSION
 }
-
 
 /// Register the module with Python.
 ///

@@ -43,6 +43,33 @@ cargo build --workspace        # also the binding crates (host target)
 cargo test --workspace
 ```
 
+The toolchain is pinned in `rust-toolchain.toml`, so `cargo` fetches the same
+compiler for everyone automatically. Minimum supported Rust version: **1.85**
+(see `rust-version` in `Cargo.toml` — it was 1.75, which was never buildable,
+because `clap`'s dependency `clap_lex` needs the `edition2024` cargo feature).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | Gate | Catches |
+| --- | --- | --- |
+| `lint` | `cargo fmt --check`, `cargo clippy --all-features -- -D warnings` | formatting and lint drift |
+| `test` | `cargo test --workspace --all-features` + BC7 oracle re-check | regressions |
+| `msrv` | build with the `rust-version` read from `Cargo.toml` | a false MSRV claim |
+| `cross` | `cargo check` for Linux and macOS | platform-specific code that only builds on the dev machine |
+| `wasm` | `wasm-pack build` from an empty `pkg/`, then the Node smoke test | broken bindings, stale or misnamed artefacts |
+
+`wzd` binaries for Linux, Windows and macOS are built from a `v*` tag.
+
+Run the same gates locally before pushing:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+```
+
 ## CLI
 
 ```sh

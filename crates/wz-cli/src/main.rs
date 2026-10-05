@@ -185,7 +185,11 @@ fn main() {
             graceful_cancel,
         }),
         Command::Info { input, json } => run_info(&input, json),
-        Command::Tree { input, max_depth, json } => run_tree(&input, max_depth, json),
+        Command::Tree {
+            input,
+            max_depth,
+            json,
+        } => run_tree(&input, max_depth, json),
     };
 
     std::process::exit(code);
@@ -230,7 +234,11 @@ fn run_dump(args: DumpArgs) -> i32 {
     }
 
     if args.dry_run {
-        println!("{} file(s) would be dumped into {}", files.len(), args.output.display());
+        println!(
+            "{} file(s) would be dumped into {}",
+            files.len(),
+            args.output.display()
+        );
         for f in &files {
             println!("  {}", f.display());
         }
@@ -252,7 +260,9 @@ fn run_dump(args: DumpArgs) -> i32 {
     // One structure per worker thread: each owns its file handles, so there is
     // no shared mutable state to lock around.
     let workers = if args.threads == 0 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
     } else {
         args.threads
     }
@@ -397,7 +407,11 @@ fn collect_inputs(input: &Path) -> wz_core::Result<Vec<PathBuf>> {
         if !p.is_dir() {
             continue;
         }
-        if p.file_name().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("Packs")) == Some(true) {
+        if p.file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("Packs"))
+            == Some(true)
+        {
             // Packs are merged by their owning archive, not dumped separately.
             continue;
         }
@@ -411,14 +425,15 @@ fn collect_inputs(input: &Path) -> wz_core::Result<Vec<PathBuf>> {
 
     // Biggest last: small archives finish first, so a long tail of big files
     // does not sit idle at the end of the queue.
-    out.sort_by_key(|p| {
-        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
-    });
+    out.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0));
     Ok(out)
 }
 
 fn ext_of(p: &Path) -> String {
-    p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase()
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
 }
 
 /// `123.wz` style shards belong to the base file and must not be dumped alone.
@@ -428,7 +443,10 @@ fn is_shard(p: &Path) -> bool {
         return false;
     };
     !prefix.is_empty()
-        && stem.rsplit('_').next().is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
+        && stem
+            .rsplit('_')
+            .next()
+            .is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Print archive metadata: format, client version, encryption, counts.
@@ -474,7 +492,10 @@ fn run_info(input: &Path, json: bool) -> i32 {
         root.insert("files".into(), serde_json::Value::Array(files));
         root.insert("use_list_wz".into(), wz.use_list_wz.into());
         root.insert("list_entries".into(), wz.list.len().into());
-        println!("{}", serde_json::to_string_pretty(&root).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&root).unwrap_or_default()
+        );
         return 0;
     }
 
@@ -491,7 +512,9 @@ fn run_info(input: &Path, json: bool) -> i32 {
     }
     println!(
         "version     {}",
-        wz.version.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into())
+        wz.version
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "unknown".into())
     );
     println!("encryption  {}", wz.encryption);
     println!("images      {}", wz.image_count);

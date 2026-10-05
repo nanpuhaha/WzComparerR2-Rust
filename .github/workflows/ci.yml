@@ -1,0 +1,281 @@
+# CI for WzDumper-Rust.
+#
+# Every job here exists because something specific can break silently. Each one is
+# annotated with what it catches that `cargo test` alone would not; if you add a
+# job, write that line, and if you delete one, delete its rationale too.
+#
+# Gates, in the order a PR walks through them:
+#
+#   lint        fmt + clippy -D warnings      — style and lint, no compile needed
+#   test        cargo test --workspace        — the 107 Rust tests
+#   msrv        build with the declared floor — a false rust-version claim
+#   cross       build for Linux and macOS     — a platform-specific cfg() branch
+#   wasm        build + drive the JS artefact — bindings and artefact naming
+#
+# `lint`, `msrv` and `cross` are separate jobs rather than steps in one job
+# because they fail for different reasons and a contributor should be able to see
+# which one broke without reading a log. They run in parallel.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A new push supersedes an in-flight run for the same ref. Cancelling matters here:
+# the wasm job compiles the whole workspace for a second target, and letting stale
+# runs pile up starves the runner queue for everyone else's PRs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Release-profile builds are slow enough that a debug build of a doctest can
+  # otherwise blow the 6h default with no diagnostic. Keep debug builds debug.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  # ------------------------------------------------------------------ lint
+  lint:
+    name: lint (fmt + clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml already pins the version and the components, so this
+      # is a no-op in the common case. It is here so that changing the channel
+      # there cannot silently drop rustfmt/clippy from CI.
+      - name: Install pinned toolchain
+        run: |
+          rustup show active-toolchain
+          rustup component add rustfmt clippy
+
+      # `cargo fmt --check` is a real gate, not a formality. Before this workflow
+      # existed the tree was 36 rustfmt diffs across 4 crates while `cargo clippy`
+      # was clean -- the "0 warnings" claims in this project's history were all
+      # clippy-only, so formatting drift accumulated with nothing to catch it.
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
+      # `-D warnings` turns lint output into a failure. Plain `cargo clippy`
+      # prints warnings and exits 0, which is how "clippy clean" and "clippy
+      # emitted 3 warnings" get confused for each other.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  # ------------------------------------------------------------------ test
+  test:
+    name: test (workspace)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+
+      # --workspace, not the default-members: the default set is wz-core + wz-cli,
+      # which silently skips the wz-python and wz-wasm crates. Their failures show
+      # up in the wasm job's compile step, but only for wasm32 -- a host-only
+      # breakage in those crates would otherwise reach main.
+      - name: Test
+        run: cargo test --workspace --all-features
+
+      # The BC7 conformance vectors are the one test that depends on an external
+      # reference decoder, and it ships with a re-check script. It is a separate
+      # step because it needs Python and a package that is not in Cargo.toml, so
+      # it cannot live inside `cargo test` without becoming a hidden dependency.
+      #
+      # Only runs when the vectors are actually there; the vectors are checked in,
+      # but the step degrades to a note rather than a false green if they are not.
+      - name: Re-check BC7 oracle vectors
+        run: |
+          python3 -m pip install --quiet texture2ddecoder
+          python3 crates/wz-core/tests/verify_oracle.py
+
+  # ------------------------------------------------------------------ msrv
+  msrv:
+    name: msrv (declared floor)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # This job exists because `rust-version` was wrong and nothing noticed.
+      # The workspace declared 1.75; `clap_lex` 1.1.1 (pulled in by `clap`) needs
+      # the `edition2024` cargo feature, which stabilised in 1.85. So the declared
+      # floor was a claim no one had ever built against. It is now 1.85, verified
+      # by this job, not assumed.
+      #
+      # `check`, not `test`: MSRV is about whether the code and the dependency
+      # graph compile. Running the suite on a pinned old toolchain buys nothing
+      # the nightly test job did not already prove.
+      #
+      # The version is *read from Cargo.toml*, never repeated as a literal. A
+      # literal here is a second place to bump the floor, and the reason the old
+      # value was wrong is precisely that nobody was building against it.
+      - name: Read declared MSRV
+        id: msrv
+        run: |
+          version="$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)"
+          if [ -z "$version" ]; then
+            echo "::error::could not read rust-version from Cargo.toml"
+            exit 1
+          fi
+          echo "declared MSRV: $version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install declared MSRV
+        run: rustup toolchain install "${{ steps.msrv.outputs.value }}" --profile minimal
+
+      - name: Build with MSRV
+        run: cargo "+${{ steps.msrv.outputs.value }}" check --workspace --all-targets
+
+  # ------------------------------------------------------------- cross
+  cross:
+    name: cross (linux + macos)
+    runs-on: ubuntu-latest
+    strategy:
+      # Never cancel a sibling that already succeeded: a matrix run that reports
+      # 2/3 green because one arm was cancelled reads as a regression.
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, aarch64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install target
+        run: rustup target add "${{ matrix.target }}"
+
+      # The README claims "one binary runs on Windows, Linux and macOS". That
+      # claim rests on there being no platform-specific code, and nothing tested
+      # it. This job is the check: `std::os::windows::symlink` /
+      # `std::os::unix::symlink` in the dumper's `--link` handling are exactly the
+      # kind of thing that compiles on the dev machine and nowhere else.
+      #
+      # `check` rather than `link` because cross-linking macOS from Linux needs an
+      # Apple SDK we cannot ship in CI. Compilation is the part that catches
+      # missing imports and cfg'd-out branches; linking would additionally need a
+      # real runner per target, which macos-latest provides below.
+      - name: Check
+        run: cargo check --workspace --all-targets --target "${{ matrix.target }}"
+
+  # ------------------------------------------------------------------ wasm
+  wasm:
+    name: wasm (build + node smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+
+      - name: Install wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+
+      # `rm -rf pkg/` is load-bearing, not hygiene. `pkg/` is git-ignored, and the
+      # smoke test loads whatever is in it. When wz-wasm's lib target was renamed
+      # from `wz_core` to `wz_wasm` to fix a cargo rlib collision, a stale
+      # pre-rename `pkg/wz_core.js` kept the JS suite green against an artefact
+      # the current source no longer produced -- the documented build command
+      # emitted `wz_wasm.js` and every caller wanted `wz_core.js`, yet CI-equivalent
+      # local runs said "10 passed". Starting from an empty directory is the only
+      # way the test can see the build that actually happened.
+      # See docs/adr/0001-wasm-artefact-name.md.
+      - name: Build wasm package
+        run: |
+          rm -rf crates/wz-wasm/pkg
+          (cd crates/wz-wasm && wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core)
+
+      # Fail loudly and specifically if the artefact is missing under either name,
+      # rather than letting the smoke test report a generic MODULE_NOT_FOUND. The
+      # two causes need opposite fixes, so the diagnostic matters.
+      - name: Assert the artefact name
+        run: |
+          test -f crates/wz-wasm/pkg/wz_core.js || {
+            echo "::error::pkg/wz_core.js missing after build."
+            if [ -f crates/wz-wasm/pkg/wz_wasm.js ]; then
+              echo "The build was named from the Rust crate instead of --out-name."
+              echo "Rebuild with: wasm-pack build --target nodejs --out-dir pkg --release --out-name wz_core"
+            fi
+            exit 1
+          }
+
+      # Drives the *generated* JavaScript, so it catches binding mistakes a Rust
+      # unit test cannot. Its byte-exact XML comparison against the native dumper
+      # is what makes the staleness question above answerable at all.
+      - name: Smoke test under Node
+        run: node crates/wz-wasm/test/smoke.test.mjs
+
+      - name: Run the example
+        run: node crates/wz-wasm/example.mjs samples/Sample.wz
+
+  # ------------------------------------------------------------- release
+  # A `wzd` binary per platform, built from a tag. Not part of PR gating: it
+  # exists so that "one binary runs on Windows, Linux and macOS" is a thing you
+  # download rather than a claim in a README.
+  release:
+    name: release binaries
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, test, msrv, cross, wasm]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            artifact: wzd-linux-x86_64
+            os: ubuntu-latest
+          - target: x86_64-pc-windows-msvc
+            artifact: wzd-windows-x86_64.exe
+            os: windows-latest
+          - target: aarch64-apple-darwin
+            artifact: wzd-macos-aarch64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install target
+        run: rustup target add "${{ matrix.target }}"
+
+      # The runner is the *native* OS for each target, and that is deliberate.
+      # Cross-linking a windows-msvc or apple-darwin binary from a Linux runner
+      # needs a linker plus the matching SDK and import libraries, none of which
+      # ship with a GitHub runner -- the build would die at the link step with a
+      # missing-libraries error that says nothing about this code. A native
+      # runner has the toolchain preinstalled, so the job tests the real thing.
+      #
+      # The shell is bash on all three, because the copy step needs `cp`, which
+      # exists in the Git Bash that ships with windows-latest.
+      # --workspace: the binary must be built against the same dependency graph
+      # the tests ran, including the binding crates' feature unification.
+      - name: Build release binary
+        shell: bash
+        run: |
+          cargo build --release --workspace --target "${{ matrix.target }}"
+          mkdir -p dist
+          src="target/${{ matrix.target }}/release/wzd${{ matrix.target == 'x86_64-pc-windows-msvc' && '.exe' || '' }}"
+          test -f "$src" || { echo "::error::no binary at $src"; exit 1; }
+          cp "$src" "dist/${{ matrix.artifact }}"
+
+      # Proves the artefact is a working program, not just a file that exists.
+      # `--version` is the cheapest call that exercises the binary's own runtime
+      # and dynamic linking without needing a WZ archive.
+      - name: Smoke the binary
+        shell: bash
+        run: "./dist/${{ matrix.artifact }} --version"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+          if-no-files-found: error

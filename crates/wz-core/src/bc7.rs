@@ -206,7 +206,11 @@ pub fn decode_block(block: &[u8; 16]) -> [[u8; 4]; 16] {
             *c = if num_partitions == 1 {
                 // No table: the subset is always 0 and only the mode decides which
                 // texels are anchors.
-                if is_anchor(mode, row, col) { 0x80 } else { 0 }
+                if is_anchor(mode, row, col) {
+                    0x80
+                } else {
+                    0
+                }
             } else {
                 // No anchor flags: the partition tables assign subsets only. The
                 // passing modes confirm every texel reads its full index width.
@@ -245,7 +249,11 @@ pub fn decode_block(block: &[u8; 16]) -> [[u8; 4]; 16] {
                 // Secondary plane, also row-major. Its bit width is decided by the
                 // *position*, not by the mode: the anchor is always (0, 0) and takes
                 // one bit less, exactly like the primary plane's base case.
-                let bits = if index_bits2 > 0 && row == 0 && col == 0 { index_bits2 - 1 } else { index_bits2 };
+                let bits = if index_bits2 > 0 && row == 0 && col == 0 {
+                    index_bits2 - 1
+                } else {
+                    index_bits2
+                };
                 let ai = bs.bits(bits) as usize;
                 // An index selection bit swaps which plane drives colour and which
                 // drives alpha.
@@ -299,7 +307,7 @@ pub fn decode_block(block: &[u8; 16]) -> [[u8; 4]; 16] {
 const PLANE_ORDER: [usize; 4] = [2, 1, 0, 3];
 
 // Whether texel `(row, col)` is an anchor ("fix-up") in a single-subset mode, and
-    // therefore has one index bit fewer than its neighbours.
+// therefore has one index bit fewer than its neighbours.
 //
 // The counts differ per mode and getting one wrong shifts every later index:
 //   - mode 6 has a single anchor, at (0, 0)

@@ -17,8 +17,10 @@ description = "WebAssembly / Node bindings for wz-core"
 # cannot tell which of the two rlibs the `wz_core::` paths resolve to.
 #
 # So the crate is `wz_wasm` and wasm-pack is told the JS name separately, via
-# `package.json` in this directory (see wasm-pack's `--out-name`). Callers still
-# `require('./pkg/wz_core.js')`.
+# `--out-name wz_core` on the build command. Callers still `require('./pkg/wz_core.js')`.
+# package.json in this directory declares the same name for consumers, but it is
+# NOT what controls the build -- wasm-pack rewrites it from the crate name.
+# See docs/adr/0001-wasm-artefact-name.md.
 name = "wz_wasm"
 crate-type = ["cdylib", "rlib"]
 
