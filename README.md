@@ -9,6 +9,9 @@ The C# original was a GUI tool. This port keeps the parsing and serialisation
 behaviour and replaces the window with a CLI, plus library bindings for Python
 and JavaScript/WebAssembly.
 
+Licensed under the MIT licence of the original, with its copyright notice
+preserved in [LICENSE](LICENSE).
+
 ## Status
 
 | Area | State |
