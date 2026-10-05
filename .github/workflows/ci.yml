@@ -11,6 +11,7 @@
 #   msrv        build with the declared floor — a false rust-version claim
 #   cross       build for Linux and macOS     — a platform-specific cfg() branch
 #   wasm        build + drive the JS artefact — bindings and artefact naming
+#   viewer      real browser, web target      — the browser code path
 #
 # `lint`, `msrv` and `cross` are separate jobs rather than steps in one job
 # because they fail for different reasons and a contributor should be able to see
@@ -240,6 +241,79 @@ jobs:
       - name: Run the example
         run: node crates/wz-wasm/example.mjs samples/Sample.wz
 
+  # ---------------------------------------------------------------- viewer
+  # The browser code path, which the `wasm` job cannot reach.
+  #
+  # Everything above loads `--target nodejs`, a build with no `init()` and no
+  # fetch. The web target is a different artefact with a different startup
+  # handshake, and it had never been executed by anything -- the README claimed
+  # browser support that no test touched. This job drives the real page in real
+  # Chrome, over http, because `init()` fetches the `.wasm` and fails on
+  # `file://`.
+  viewer:
+    name: viewer (browser, web target)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+
+      - name: Install wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+
+      # Same reasoning as the `wasm` job: `pkg-web/` is git-ignored, and a stale
+      # artefact here would be tested instead of the current source. This build
+      # additionally uses `--target web`, so the two jobs compile different
+      # artefacts and cannot mask each other's failure.
+      - name: Build the web target
+        run: |
+          rm -rf crates/wz-wasm/pkg-web
+          (cd crates/wz-wasm && wasm-pack build --target web --out-dir pkg-web --release --out-name wz_core)
+
+      # Assert the artefact name here too. Same ADR, same reason, and this job
+      # does not depend on the `wasm` job having run first.
+      - name: Assert the artefact name
+        run: |
+          test -f crates/wz-wasm/pkg-web/wz_core.js || {
+            echo "::error::pkg-web/wz_core.js missing after build."
+            echo "Rebuild with --out-name wz_core; see docs/adr/0001-wasm-artefact-name.md"
+            exit 1
+          }
+
+      # The suite needs a served origin, and the web target's `init()` fetches the
+      # `.wasm`, so `file://` is not an option. Started before the test runs, not
+      # after: a step that follows the test would leave the test connecting to a
+      # dead port and failing with a timeout that says nothing about the cause.
+      # Left running for the rest of the job; the runner reaps it at job end.
+      - name: Serve the viewer
+        run: |
+          cd crates/wz-wasm
+          nohup python3 -m http.server 8731 --bind 127.0.0.1 >/tmp/http.log 2>&1 &
+          for _ in $(seq 1 50); do
+            if curl -sf -o /dev/null http://127.0.0.1:8731/viewer/index.html; then
+              echo "server up"
+              exit 0
+            fi
+            sleep 0.2
+          done
+          echo "::error::the static server never came up"
+          cat /tmp/http.log
+          exit 1
+
+      # Chrome is preinstalled on ubuntu-latest. The test skips loudly rather
+      # than failing when no browser is found, so an unexpected runner change
+      # produces a visible note, not a mystery failure.
+      - name: Drive the viewer in a real browser
+        run: node crates/wz-wasm/viewer/browser.test.mjs
+
   # ------------------------------------------------------------- release
   # A `wzd` binary per platform, built from a tag. Not part of PR gating: it
   # exists so that "one binary runs on Windows, Linux and macOS" is a thing you
@@ -247,7 +321,7 @@ jobs:
   release:
     name: release binaries
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, test, msrv, cross, wasm]
+    needs: [lint, test, msrv, cross, wasm, viewer]
     strategy:
       fail-fast: false
       matrix:

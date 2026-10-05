@@ -16,5 +16,9 @@
 
 # wasm-pack output.
 /crates/wz-wasm/pkg/
+# The `--target web` build the browser viewer loads. Separate from `pkg/`: the
+# two artefacts are built from the same source with different glue, and mixing
+# them up is how you end up testing the Node build in a browser.
+/crates/wz-wasm/pkg-web/
 /crates/wz-wasm/node_modules/
 /crates/wz-wasm/package-lock.json

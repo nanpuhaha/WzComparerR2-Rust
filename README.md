@@ -22,7 +22,8 @@ preserved in [LICENSE](LICENSE).
 | SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
 | `List.wz`, KMST1125 split archives | working |
 | RGBA32Float canvases | decoded to HDR floats, tone-mapped for PNG output |
-| wasm32 build | builds and tested under Node |
+| wasm32 build (Node) | builds and tested under Node |
+| wasm32 build (web) + browser viewer | working, driven by a browser test suite |
 
 ## Layout
 
@@ -31,6 +32,7 @@ crates/wz-core     the reader: containers, crypto, PNG, sound, serialisers
 crates/wz-cli      the `wzd` binary
 crates/wz-python   PyO3 bindings, module name `wz_core`
 crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
+  viewer/         browser UI over the web target, driven by a Web Worker
 ```
 
 `wz-core` has no dependency on the others. Everything else is a thin wrapper.
@@ -151,12 +153,16 @@ See [ADR 0001](docs/adr/0001-wasm-artefact-name.md).
 const { WzArchive } = require('./pkg/wz_core.js');
 
 const archive = WzArchive.fromBytes(new Uint8Array(bytes), 'Sample.wz');
-archive.imageNames().forEach((name, i) => {
+for (const [i, name] of Array.from(archive.imageNames()).entries()) {
   console.log(name, archive.flattenImage(i));
   console.log(archive.imageXml(i));
-});
-const png = archive.canvasPng(0, 'icon');
+}
+const png = archive.canvasPng(0, 'icon', 0);
 ```
+
+`canvasPng` takes a page index; `0` is the first frame. `imageNames()` returns a
+wasm-bindgen `Array` — `Array.from` or `for..of` it rather than assuming
+`forEach`.
 
 There is no filesystem in a browser, so the wasm bindings never write files:
 `imageXml`/`imageJson` return strings and `canvasPng`/`soundBytes` return bytes.
@@ -174,6 +180,35 @@ node crates/wz-wasm/test/smoke.test.mjs
 The test drives the generated JavaScript, so it catches binding mistakes a Rust
 unit test cannot, and it asserts that `imageXml` matches `wzd dump` byte for
 byte.
+
+### Browser viewer
+
+There is also a viewer UI at `crates/wz-wasm/viewer/` — open an archive, browse
+its node tree, preview canvases and read the XML/JSON for any node. It uses a
+Web Worker, so a large archive does not freeze the page, and nothing is uploaded:
+the bytes never leave the browser.
+
+The web target is a **different artefact** from the Node one above, with a
+different startup handshake, so it needs its own build:
+
+```sh
+cd crates/wz-wasm
+wasm-pack build --target web --out-dir pkg-web --release --out-name wz_core
+python -m http.server 8731        # then open http://127.0.0.1:8731/viewer/
+```
+
+It must be served over http, not opened as a `file://` URL: the web target's
+`init()` fetches the `.wasm`, and `fetch` on `file://` fails.
+
+To run its test suite (real Chrome, over CDP, no test-framework dependency):
+
+```sh
+node crates/wz-wasm/viewer/browser.test.mjs
+```
+
+This is the only check of the browser code path. The Node smoke test loads the
+`--target nodejs` build, which has no `init()` and no fetch, so it cannot catch a
+breakage in the web target's startup.
 
 ## Porting notes
 
