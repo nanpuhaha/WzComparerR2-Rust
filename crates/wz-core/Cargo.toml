@@ -1,0 +1,20 @@
+[package]
+name = "wz-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure-Rust MapleStory WZ (.wz/.img/.ms) reader and dumper"
+
+[dependencies]
+aes.workspace = true
+flate2.workspace = true
+png.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The integration tests compress fixture payloads with the same deflate backend
+# the reader uses, so the round trip is checked end to end.
+flate2 = { workspace = true }
+serde_json = { workspace = true }

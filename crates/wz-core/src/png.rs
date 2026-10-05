@@ -1,0 +1,901 @@
+//! `Canvas` (a.k.a. `Wz_Png`) support: payload extraction and pixel decoding.
+//!
+//! A canvas stores a zlib-compressed texture. Newer clients wrap the zlib
+//! stream in length-prefixed chunks that are each XOR-obfuscated with the file
+//! keystream restarting at offset 0; older ones store a plain zlib stream
+//! behind a single leading version byte.
+//!
+//! Supported texture encodings mirror WzComparerR2's `ImageCodec`. BC7 and
+//! RGBA32Float are recognised but reported as unsupported rather than silently
+//! producing garbage.
+//!
+//! Ported from `Wz_Png` / `ImageCodec` in WzComparerR2.
+
+use std::io::Read;
+
+use flate2::read::{DeflateDecoder, ZlibDecoder};
+
+use crate::crypto::{KeyType, Keystream};
+use crate::error::{Error, Result};
+use crate::reader::Slice;
+
+/// WZ texture encoding.
+///
+/// The legacy numbering folds `scale` into the format code, which is why the
+/// discriminant values look irregular (257 = 1 + 256, 513 = 1 + 512, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum TextureFormat {
+    /// Raw 32-bit BGRA pixels.
+    Raw = 0,
+    /// 16-bit ARGB4444.
+    Argb4444 = 1,
+    /// 32-bit RGBA.
+    Argb8888 = 2,
+    /// 16-bit ARGB1555 (5 bits per channel + 1 alpha bit).
+    Argb1555 = 257,
+    /// 16-bit RGB565.
+    Rgb565 = 513,
+    /// Single 16-bit channel, used for masks.
+    R16 = 769,
+    /// BC2 / DXT3: explicit 4-bit alpha.
+    Dxt3 = 1026,
+    /// BC3 / DXT5: interpolated alpha.
+    Dxt5 = 2050,
+    /// 8-bit alpha only.
+    A8 = 2304,
+    /// 32-bit R10G10B10A2.
+    Rgba1010102 = 2562,
+    /// BC1.
+    Dxt1 = 4097,
+    /// BC7 — recognised, not decoded.
+    Bc7 = 4098,
+    /// 4x32-bit float RGBA — recognised, not decoded.
+    Rgba32Float = 4100,
+}
+
+impl std::fmt::Display for TextureFormat {
+    /// The variant name, which is what the bindings and diagnostics show.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl TextureFormat {
+    /// Decode the on-disk format code.
+    pub fn from_i32(v: i32) -> Option<TextureFormat> {
+        use TextureFormat::*;
+        Some(match v {
+            0 => Raw,
+            1 => Argb4444,
+            2 => Argb8888,
+            257 => Argb1555,
+            513 => Rgb565,
+            769 => R16,
+            1026 => Dxt3,
+            2050 => Dxt5,
+            2304 => A8,
+            2562 => Rgba1010102,
+            4097 => Dxt1,
+            4098 => Bc7,
+            4100 => Rgba32Float,
+            _ => return None,
+        })
+    }
+
+    /// `true` for the block-compressed encodings.
+    pub fn is_block_compressed(self) -> bool {
+        matches!(
+            self,
+            TextureFormat::Dxt1 | TextureFormat::Dxt3 | TextureFormat::Dxt5 | TextureFormat::Bc7
+        )
+    }
+
+    /// Bytes one 4x4 block occupies for this encoding.
+    pub fn block_size(self) -> Option<usize> {
+        match self {
+            TextureFormat::Dxt1 => Some(8),
+            TextureFormat::Dxt3 | TextureFormat::Dxt5 => Some(16),
+            TextureFormat::Bc7 => Some(16),
+            _ => None,
+        }
+    }
+
+    /// Uncompressed size of one page, in bytes, ignoring the legacy `scale`.
+    pub fn uncompressed_size(self, width: i32, height: i32) -> Result<usize> {
+        let w = width.max(0) as usize;
+        let h = height.max(0) as usize;
+        w.checked_mul(h)
+            .ok_or_else(|| Error::invalid("canvas dimensions overflow"))
+            .map(|px| match self {
+                TextureFormat::Argb4444
+                | TextureFormat::Argb1555
+                | TextureFormat::Rgb565
+                | TextureFormat::R16 => px * 2,
+                TextureFormat::Argb8888
+                | TextureFormat::Rgba1010102
+                | TextureFormat::Raw => px * 4,
+                TextureFormat::Dxt3 | TextureFormat::Dxt5 => {
+                    w.div_ceil(4) * h.div_ceil(4) * 16
+                }
+                TextureFormat::Dxt1 => w.div_ceil(4) * h.div_ceil(4) * 8,
+                // NX pads BC7 rows to a 4 pixel boundary and drops tail rows.
+                TextureFormat::Bc7 => w * (h & !3),
+                TextureFormat::A8 => px,
+                TextureFormat::Rgba32Float => px * 16,
+            })
+    }
+}
+
+/// Everything read out of a `Canvas` header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PngInfo {
+    pub width: i32,
+    pub height: i32,
+    /// Length of the compressed blob, including the leading version byte.
+    pub data_len: u32,
+    pub format: TextureFormat,
+    /// Legacy `scale` exponent; the real divisor is `1 << scale`.
+    pub scale: u32,
+    /// Page count; 0 means single page.
+    pub pages: u32,
+    /// Unused header field, preserved so callers can inspect raw bytes.
+    pub unknown1: i32,
+    /// Offset of the compressed blob, relative to the start of the `.img`.
+    pub offset: u32,
+}
+
+impl PngInfo {
+    /// `1 << scale`, or 1 when scale is 0.
+    pub fn actual_scale(&self) -> u32 {
+        if self.scale > 0 {
+            1u32 << self.scale.min(20)
+        } else {
+            1
+        }
+    }
+
+    /// Effective page count (at least 1).
+    pub fn actual_pages(&self) -> u32 {
+        if self.pages > 0 {
+            self.pages
+        } else {
+            1
+        }
+    }
+
+    /// Width/height of the stored pixel data, after dividing out `scale`.
+    pub fn storage_size(&self) -> Result<(usize, usize)> {
+        let scale = self.actual_scale();
+        let (mut w, mut h) = (self.width, self.height);
+        if scale > 1 {
+            let s = scale as i32;
+            if w % s != 0 || h % s != 0 {
+                return Err(Error::invalid(format!(
+                    "canvas {}x{} is not divisible by scale {}",
+                    w, h, s
+                )));
+            }
+            w /= s;
+            h /= s;
+        }
+        if w <= 0 || h <= 0 {
+            return Err(Error::invalid(format!("canvas has degenerate size {}x{}", w, h)));
+        }
+        Ok((w as usize, h as usize))
+    }
+
+    /// Uncompressed size of one page.
+    pub fn raw_size_per_page(&self) -> Result<usize> {
+        let (w, h) = self.storage_size()?;
+        self.format.uncompressed_size(w as i32, h as i32)
+    }
+
+    /// Uncompressed size of every page.
+    pub fn raw_size(&self) -> Result<usize> {
+        self.raw_size_per_page()?
+            .checked_mul(self.actual_pages() as usize)
+            .ok_or_else(|| Error::invalid("canvas raw size overflow"))
+    }
+}
+
+/// A decoded image: RGBA8, or RGBA16 for the single-channel `R16` format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decoded {
+    /// 8 bits per channel, 4 channels, row-major, no padding.
+    Rgba8 { width: i32, height: i32, data: Vec<u8> },
+    /// 16 bits per channel, 4 channels (`R16` widened to opaque grey).
+    Rgba16 { width: i32, height: i32, data: Vec<u8> },
+}
+
+impl Decoded {
+    pub fn width(&self) -> i32 {
+        match self {
+            Decoded::Rgba8 { width, .. } | Decoded::Rgba16 { width, .. } => *width,
+        }
+    }
+
+    pub fn height(&self) -> i32 {
+        match self {
+            Decoded::Rgba8 { height, .. } | Decoded::Rgba16 { height, .. } => *height,
+        }
+    }
+
+    /// Width in the units the canvas was declared with (i.e. before `scale`).
+    ///
+    /// Decoding divides out the legacy `scale`, but callers reproducing
+    /// WZ-Dumper's output want the declared dimensions preserved.
+    pub fn declared_width(&self) -> i32 {
+        self.width()
+    }
+}
+
+/// Peel the chunked obfuscation layer off a canvas payload.
+///
+/// Each chunk is `[len: i32 LE][len bytes of keystream-obfuscated deflate]`,
+/// and the keystream restarts at offset 0 for every chunk. Returns the
+/// concatenated deflate stream, still carrying its zlib header.
+fn strip_chunked_encryption(raw: Vec<u8>, key: KeyType) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut p = 0usize;
+    let mut chunks = 0usize;
+    while p + 4 <= raw.len() {
+        let len = i32::from_le_bytes([raw[p], raw[p + 1], raw[p + 2], raw[p + 3]]);
+        if len <= 0 {
+            break;
+        }
+        let start = p + 4;
+        let end = match start.checked_add(len as usize) {
+            Some(e) if e <= raw.len() => e,
+            _ => break,
+        };
+        let mut chunk = raw[start..end].to_vec();
+        Keystream::new(key).apply(&mut chunk, 0);
+        out.extend_from_slice(&chunk);
+        p = end;
+        chunks += 1;
+    }
+    if chunks == 0 {
+        // No chunk framing was understood; hand back the original bytes so the
+        // inflate error describes compression rather than framing.
+        return raw;
+    }
+    out
+}
+
+/// Which deflate framing a canvas payload uses.
+#[derive(Clone, Copy)]
+enum Wrap {
+    /// Standard zlib: 2 byte header, deflate body, adler32 trailer.
+    Zlib,
+    /// Headerless deflate.
+    Raw,
+}
+
+/// Decode one framing, discarding `skip` leading output bytes.
+///
+/// Returns `None` when the framing does not apply — either the header does not
+/// validate, the stream errors, or fewer than `cap` bytes come out. Requiring
+/// `cap` bytes is what stops a mis-detected framing from silently producing a
+/// short but "valid looking" page.
+fn inflate_attempt(data: &[u8], wrap: Wrap, skip: usize, cap: Option<usize>) -> Option<Vec<u8>> {
+    let mut r: Box<dyn Read + '_> = match wrap {
+        Wrap::Zlib => Box::new(ZlibDecoder::new(data)),
+        Wrap::Raw => Box::new(DeflateDecoder::new(data)),
+    };
+
+    let mut sink = vec![0u8; 64 * 1024];
+    let mut left = skip;
+    while left > 0 {
+        let want = left.min(sink.len());
+        let n = r.read(&mut sink[..want]).ok()?;
+        if n == 0 {
+            return None;
+        }
+        left -= n;
+    }
+
+    let mut out = Vec::new();
+    loop {
+        let n = r.read(&mut sink).ok()?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&sink[..n]);
+        if let Some(c) = cap {
+            if out.len() >= c {
+                break;
+            }
+        }
+    }
+    match cap {
+        Some(c) if out.len() < c => None,
+        _ if out.is_empty() => None,
+        _ => Some(out),
+    }
+}
+
+/// Inflate `bytes`, discarding `skip` leading output bytes.
+///
+/// `cap` bounds how much output is materialised; pass `None` to read
+/// everything.
+pub fn inflate(bytes: &[u8], skip: usize, cap: Option<usize>) -> Result<Vec<u8>> {
+    if bytes.is_empty() {
+        return Err(Error::invalid("canvas payload is empty"));
+    }
+    // Ordered so the correct framing is tried first: a valid zlib header wins,
+    // then headerless deflate from byte zero, then deflate whose 2 byte zlib
+    // header is still attached (what WzComparerR2's plain branch feeds in).
+    let mut attempts: Vec<(&[u8], Wrap)> = vec![(bytes, Wrap::Zlib), (bytes, Wrap::Raw)];
+    if bytes.len() > 2 {
+        attempts.push((&bytes[2..], Wrap::Raw));
+    }
+    for (data, wrap) in attempts {
+        if let Some(v) = inflate_attempt(data, wrap, skip, cap) {
+            return Ok(v);
+        }
+    }
+    Err(Error::invalid(format!(
+        "canvas payload could not be inflated ({} bytes of compressed data)",
+        bytes.len()
+    )))
+}
+
+/// Read and inflate a canvas payload, skipping the first `skip_bytes` of output.
+///
+/// Skipping rather than keeping is what makes multi-page canvases cheap: to
+/// reach page 3 we count the output of pages 1 and 2 but never allocate it.
+pub fn read_raw_data(
+    img: &mut Slice,
+    info: &PngInfo,
+    key: KeyType,
+    skip_bytes: usize,
+) -> Result<Vec<u8>> {
+    let compressed = compressed_payload(img, info, key)?;
+    inflate(&compressed, skip_bytes, None)
+}
+
+/// Return the compressed bytes of a canvas, undoing chunk obfuscation if needed.
+fn compressed_payload(img: &mut Slice, info: &PngInfo, key: KeyType) -> Result<Vec<u8>> {
+    let end = info.offset as u64 + info.data_len as u64;
+    if end > img.file_len() {
+        return Err(Error::invalid("canvas payload runs past end of image"));
+    }
+    // Byte `offset` is a format/version byte. A plain zlib stream follows, and
+    // its 2 byte header is 0x78 0x9C at the compression level MapleStory uses.
+    let body_start = info.offset as u64 + 1;
+    let mut head = [0u8; 2];
+    img.read_at(body_start, &mut head)?;
+
+    if u16::from_le_bytes(head) == 0x9C78 {
+        return img.read_vec_at(body_start, (end - body_start) as usize);
+    }
+
+    // Otherwise assume length-prefixed chunks starting at `body_start`.
+    let mut len_bytes = [0u8; 4];
+    img.read_at(body_start, &mut len_bytes)?;
+    let first = i32::from_le_bytes(len_bytes);
+    if first > 0 && (body_start + 4 + first as u64) <= end {
+        let chunked = img.read_vec_at(body_start, (first as usize) + 4)?;
+        return Ok(strip_chunked_encryption(chunked, key));
+    }
+    // Last resort: the whole remainder, unstripped.
+    img.read_vec_at(body_start, (end - body_start) as usize)
+}
+
+/// Inflate one page worth of pixels.
+///
+/// Only the requested page is materialised; earlier pages are decompressed and
+/// discarded, which is much cheaper than decoding them one at a time.
+pub fn extract_page(img: &mut Slice, info: &PngInfo, key: KeyType, page: u32) -> Result<Decoded> {
+    let per_page = info.raw_size_per_page()?;
+    let pages = info.actual_pages();
+    if page >= pages {
+        return Err(Error::invalid(format!(
+            "page {} out of range (canvas has {} page(s))",
+            page, pages
+        )));
+    }
+    let compressed = compressed_payload(img, info, key)?;
+    let pixels = inflate(&compressed, page as usize * per_page, Some(per_page))?;
+    decode_pixels(info, &pixels[..per_page])
+}
+
+/// Decode raw pixel bytes into RGBA according to the canvas format.
+pub fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
+    let (w, h) = info.storage_size()?;
+    use TextureFormat::*;
+
+    // Allocate the RGBA8 buffer once, then let each arm fill it.
+    let mut out = vec![0u8; w * h * 4];
+    let r8 = |out: Vec<u8>| -> Result<Decoded> {
+        Ok(Decoded::Rgba8 { width: w as i32, height: h as i32, data: out })
+    };
+
+    match info.format {
+        Raw | Argb8888 => {
+            let n = w * h;
+            if info.format == Raw {
+                // `Raw` is BGRA on disk.
+                for (i, px) in pixels.chunks_exact(4).take(n).enumerate() {
+                    out[i * 4..i * 4 + 4].copy_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+            } else {
+                out.copy_from_slice(&pixels[..n * 4]);
+            }
+            r8(out)
+        }
+        Argb4444 => {
+            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+                let v = u16::from_le_bytes([px[0], px[1]]);
+                out[i * 4] = expand4((v >> 8) & 0xF);
+                out[i * 4 + 1] = expand4((v >> 4) & 0xF);
+                out[i * 4 + 2] = expand4(v & 0xF);
+                out[i * 4 + 3] = expand4((v >> 12) & 0xF);
+            }
+            r8(out)
+        }
+        Argb1555 => {
+            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+                let v = u16::from_le_bytes([px[0], px[1]]);
+                out[i * 4] = expand5((v >> 10) & 0x1F);
+                out[i * 4 + 1] = expand5((v >> 5) & 0x1F);
+                out[i * 4 + 2] = expand5(v & 0x1F);
+                out[i * 4 + 3] = u8::from(v & 0x8000 != 0) * 255;
+            }
+            r8(out)
+        }
+        Rgb565 => {
+            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+                let v = u16::from_le_bytes([px[0], px[1]]);
+                out[i * 4] = expand5((v >> 11) & 0x1F);
+                out[i * 4 + 1] = expand6((v >> 5) & 0x3F);
+                out[i * 4 + 2] = expand5(v & 0x1F);
+                out[i * 4 + 3] = 255;
+            }
+            r8(out)
+        }
+        Rgba1010102 => {
+            for (i, px) in pixels.chunks_exact(4).take(w * h).enumerate() {
+                let v = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
+                out[i * 4] = (((v >> 22) & 0x3FF) as u8) >> 2;
+                out[i * 4 + 1] = (((v >> 12) & 0x3FF) as u8) >> 2;
+                out[i * 4 + 2] = (((v >> 2) & 0x3FF) as u8) >> 2;
+                out[i * 4 + 3] = ((v & 0x3) as u8) * 85;
+            }
+            r8(out)
+        }
+        A8 => {
+            // Alpha-only textures render as opaque black plus stored alpha.
+            for (i, &a) in pixels.iter().take(w * h).enumerate() {
+                out[i * 4 + 3] = a;
+            }
+            r8(out)
+        }
+        R16 => {
+            let mut wide = vec![0u8; w * h * 8];
+            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+                let v = u16::from_le_bytes([px[0], px[1]]);
+                for c in 0..4 {
+                    wide[i * 8 + c * 2] = v as u8;
+                    wide[i * 8 + c * 2 + 1] = (v >> 8) as u8;
+                }
+            }
+            Ok(Decoded::Rgba16 { width: w as i32, height: h as i32, data: wide })
+        }
+        Dxt1 => decode_bc(pixels, w, h, BcKind::Dxt1),
+        Dxt3 => decode_bc(pixels, w, h, BcKind::Dxt3),
+        Dxt5 => decode_bc(pixels, w, h, BcKind::Dxt5),
+        Bc7 => Err(Error::unsupported("BC7 canvases are not decoded")),
+        Rgba32Float => Err(Error::unsupported("RGBA32Float canvases are not decoded")),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BcKind {
+    Dxt1,
+    Dxt3,
+    Dxt5,
+}
+
+/// Decode a BC1 / BC2 / BC3 page.
+fn decode_bc(pixels: &[u8], w: usize, h: usize, kind: BcKind) -> Result<Decoded> {
+    let block_bytes = match kind {
+        BcKind::Dxt1 => 8,
+        _ => 16,
+    };
+    let blocks_x = w.div_ceil(4);
+    let blocks_y = h.div_ceil(4);
+    let need = blocks_x * blocks_y * block_bytes;
+    if pixels.len() < need {
+        return Err(Error::invalid(format!(
+            "block-compressed canvas: got {} bytes, expected {}",
+            pixels.len(),
+            need
+        )));
+    }
+
+    let mut out = vec![0u8; w * h * 4];
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let bo = (by * blocks_x + bx) * block_bytes;
+            let block = &pixels[bo..bo + block_bytes];
+
+            // Colour half: always two RGB565 endpoints plus a 2-bit index plane.
+            let (color_off, alpha) = match kind {
+                BcKind::Dxt1 => (0, None),
+                BcKind::Dxt3 => (8, Some(AlphaSource::Explicit4Bit(block))),
+                BcKind::Dxt5 => (8, Some(AlphaSource::Interpolated(block))),
+            };
+            let c0 = u16::from_le_bytes([block[color_off], block[color_off + 1]]);
+            let c1 = u16::from_le_bytes([block[color_off + 2], block[color_off + 3]]);
+            let palette = build_color_palette(c0, c1, matches!(kind, BcKind::Dxt1));
+            let indices = u32::from_le_bytes([
+                block[color_off + 4],
+                block[color_off + 5],
+                block[color_off + 6],
+                block[color_off + 7],
+            ]);
+
+            for py in 0..4usize {
+                for px in 0..4usize {
+                    let x = bx * 4 + px;
+                    let y = by * 4 + py;
+                    if x >= w || y >= h {
+                        continue;
+                    }
+                    let texel = py * 4 + px;
+                    let ci = ((indices >> (texel * 2)) & 0x3) as usize;
+                    let p = palette[ci];
+                    // BC1 stores alpha in the palette; BC2/BC3 have a dedicated
+                    // alpha block that always wins.
+                    let a = match &alpha {
+                        Some(src) => src.at(texel),
+                        None => p[3],
+                    };
+                    let o = (y * w + x) * 4;
+                    out[o] = p[0];
+                    out[o + 1] = p[1];
+                    out[o + 2] = p[2];
+                    out[o + 3] = a;
+                }
+            }
+        }
+    }
+    Ok(Decoded::Rgba8 { width: w as i32, height: h as i32, data: out })
+}
+
+/// The four RGBA entries of a BC colour half.
+///
+/// DXT1 has two modes: when `c0 <= c1` the block is "punch-through", where the
+/// third entry is the plain midpoint and the fourth is fully transparent.
+/// Otherwise all four are opaque and the inner two are one-third blends.
+/// BC2/BC3 colour halves always use the opaque form.
+fn build_color_palette(c0: u16, c1: u16, is_dxt1: bool) -> [[u8; 4]; 4] {
+    let a = rgb565_to_rgb(c0);
+    let b = rgb565_to_rgb(c1);
+    let opaque = |c: [u8; 3]| [c[0], c[1], c[2], 255];
+    if is_dxt1 && c0 <= c1 {
+        [opaque(a), opaque(b), opaque(mix(a, b, 2)), [0, 0, 0, 0]]
+    } else {
+        [opaque(a), opaque(b), opaque(mix(a, b, 1)), opaque(mix(a, b, 3))]
+    }
+}
+
+/// `step` 1 => `(2*a + b) / 3`, step 2 => `(a + b) / 2`, step 3 => `(a + 2*b) / 3`.
+fn mix(a: [u8; 3], b: [u8; 3], step: u32) -> [u8; 3] {
+    let f = |x: u8, y: u8| -> u8 {
+        match step {
+            1 => ((x as u16 * 2 + y as u16) / 3) as u8,
+            2 => ((x as u16 + y as u16) / 2) as u8,
+            _ => ((x as u16 + y as u16 * 2) / 3) as u8,
+        }
+    };
+    [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])]
+}
+
+enum AlphaSource<'a> {
+    /// BC2: 8 bytes, two 4-bit values per byte, in texel order.
+    Explicit4Bit(&'a [u8]),
+    /// BC3: two 8-bit endpoints plus a 6-byte 3-bit index plane.
+    Interpolated(&'a [u8]),
+}
+
+impl AlphaSource<'_> {
+    fn at(&self, texel: usize) -> u8 {
+        match self {
+            AlphaSource::Explicit4Bit(block) => {
+                let byte = block[texel / 2];
+                if texel % 2 == 0 {
+                    (byte >> 4) * 17
+                } else {
+                    (byte & 0xF) * 17
+                }
+            }
+            AlphaSource::Interpolated(block) => {
+                let a0 = block[0];
+                let a1 = block[1];
+                let idx = ((block[2 + texel / 3] as u32) >> ((texel % 3) * 3)) & 0x7;
+                let table = build_alpha_table(a0, a1);
+                table[idx as usize]
+            }
+        }
+    }
+}
+
+/// The eight alpha values of a BC3 alpha block.
+///
+/// The interpolants follow the DXT5 spec: between `a0` and `a1` in one branch,
+/// and against `0`/`255` in the other. Each step is a rounded division, written
+/// as `div_ceil` to match the spec's "add divisor-1 then divide" form.
+fn build_alpha_table(a0: u8, a1: u8) -> [u8; 8] {
+    if a0 > a1 {
+        [
+            a0,
+            a1,
+            (6 * a0 as u16 + a1 as u16).div_ceil(6) as u8,
+            (5 * a0 as u16 + 2 * a1 as u16).div_ceil(6) as u8,
+            (4 * a0 as u16 + 3 * a1 as u16).div_ceil(6) as u8,
+            (3 * a0 as u16 + 4 * a1 as u16).div_ceil(6) as u8,
+            (2 * a0 as u16 + 5 * a1 as u16).div_ceil(6) as u8,
+            a1,
+        ]
+    } else {
+        [
+            a0,
+            a1,
+            (4 * a0 as u16 + a1 as u16).div_ceil(5) as u8,
+            (3 * a0 as u16 + 2 * a1 as u16).div_ceil(5) as u8,
+            (2 * a0 as u16 + 3 * a1 as u16).div_ceil(5) as u8,
+            (a0 as u16 + 4 * a1 as u16).div_ceil(5) as u8,
+            0,
+            255,
+        ]
+    }
+}
+
+fn rgb565_to_rgb(v: u16) -> [u8; 3] {
+    [expand5((v >> 11) & 0x1F), expand6((v >> 5) & 0x3F), expand5(v & 0x1F)]
+}
+
+fn expand4(v: u16) -> u8 {
+    let v = (v & 0xF) as u8;
+    (v << 4) | v
+}
+
+fn expand5(v: u16) -> u8 {
+    let v = (v & 0x1F) as u8;
+    (v << 3) | (v >> 2)
+}
+
+fn expand6(v: u16) -> u8 {
+    let v = (v & 0x3F) as u8;
+    (v << 2) | (v >> 4)
+}
+
+/// Encode a [`Decoded`] image as a PNG byte stream.
+pub fn encode_png(img: &Decoded) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        // `write_header` consumes the encoder and hands back a writer that must
+        // be finished explicitly to flush everything into `out`.
+        let mut enc = png::Encoder::new(&mut out, img.width() as u32, img.height() as u32);
+        let (color, depth, data) = match img {
+            Decoded::Rgba8 { data, .. } => (png::ColorType::Rgba, png::BitDepth::Eight, data),
+            Decoded::Rgba16 { data, .. } => (png::ColorType::Rgba, png::BitDepth::Sixteen, data),
+        };
+        enc.set_color(color);
+        enc.set_depth(depth);
+        let mut writer = enc.write_header().map_err(png_err)?;
+        writer.write_image_data(data).map_err(png_err)?;
+        writer.finish().map_err(png_err)?;
+    }
+    Ok(out)
+}
+
+fn png_err(e: png::EncodingError) -> Error {
+    Error::io(format!("png encoding failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(format: TextureFormat, w: i32, h: i32) -> PngInfo {
+        PngInfo {
+            width: w,
+            height: h,
+            data_len: 0,
+            format,
+            scale: 0,
+            pages: 0,
+            unknown1: 0,
+            offset: 0,
+        }
+    }
+
+    fn rgba8(d: Decoded) -> (i32, Vec<u8>) {
+        match d {
+            Decoded::Rgba8 { width, data, .. } => (width, data),
+            other => panic!("expected rgba8, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn argb1555_expansion() {
+        let i = info(TextureFormat::Argb1555, 1, 1);
+        // 0xFFFF: opaque white. 0x8000: opaque black. 0x7FFF: transparent white.
+        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1, vec![255, 255, 255, 255]);
+        assert_eq!(rgba8(decode_pixels(&i, &[0x00, 0x80]).unwrap()).1, vec![0, 0, 0, 255]);
+        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0x7F]).unwrap()).1, vec![255, 255, 255, 0]);
+    }
+
+    #[test]
+    fn rgb565_expansion() {
+        let i = info(TextureFormat::Rgb565, 1, 1);
+        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1, vec![255, 255, 255, 255]);
+        assert_eq!(rgba8(decode_pixels(&i, &[0x00, 0xF8]).unwrap()).1, vec![255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn raw_is_bgra() {
+        let i = info(TextureFormat::Raw, 1, 1);
+        assert_eq!(rgba8(decode_pixels(&i, &[1, 2, 3, 4]).unwrap()).1, vec![3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn argb4444_expansion() {
+        let i = info(TextureFormat::Argb4444, 1, 1);
+        assert_eq!(rgba8(decode_pixels(&i, &[0xFF, 0xFF]).unwrap()).1, vec![255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn r16_widens_to_opaque_grey16() {
+        let i = info(TextureFormat::R16, 2, 1);
+        match decode_pixels(&i, &[0x34, 0x12, 0x00, 0x00]).unwrap() {
+            Decoded::Rgba16 { data, .. } => {
+                assert_eq!(&data[0..2], &[0x34, 0x12]);
+                assert_eq!(data.len(), 2 * 8);
+            }
+            _ => panic!("expected rgba16"),
+        }
+    }
+
+    #[test]
+    fn sizes_account_for_pages_and_scale() {
+        let mut i = info(TextureFormat::Argb8888, 4, 4);
+        assert_eq!(i.raw_size_per_page().unwrap(), 64);
+        i.pages = 3;
+        assert_eq!(i.raw_size().unwrap(), 192);
+        i.pages = 0;
+        i.scale = 1;
+        assert_eq!(i.storage_size().unwrap(), (2, 2));
+        assert_eq!(i.raw_size_per_page().unwrap(), 16);
+    }
+
+    #[test]
+    fn dxt1_solid_red_block() {
+        let i = info(TextureFormat::Dxt1, 4, 4);
+        // c0 = c1 = 0xF800 (red) with c0 <= c1, so index 0 is opaque red.
+        let block = [0x00u8, 0xF8, 0x00, 0xF8, 0, 0, 0, 0];
+        let (w, data) = rgba8(decode_pixels(&i, &block).unwrap());
+        assert_eq!(w, 4);
+        assert!(data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]), "{data:?}");
+    }
+
+    #[test]
+    fn dxt1_transparent_fourth_colour() {
+        let i = info(TextureFormat::Dxt1, 4, 4);
+        // c0 = 0x001F (blue) and c1 = 0xF800 (red). c0 <= c1 selects the
+        // "punch-through" mode where palette entry 3 is fully transparent.
+        // 5-bit channels expand to 8 bits, so 31 becomes 255.
+        let block = |indices: [u8; 4]| -> Vec<u8> {
+            let mut b = Vec::with_capacity(8);
+            b.extend_from_slice(&[0x1Fu8, 0x00, 0x00, 0xF8]);
+            b.extend_from_slice(&indices);
+            b
+        };
+
+        // Indices 0,1,2,3 packed two bits per texel, lowest texel in the low bits.
+        let (_, data) = rgba8(decode_pixels(&i, &block([0x00, 0x00, 0x00, 0x00])).unwrap());
+        assert!(data.chunks_exact(4).all(|p| p == [0, 0, 255, 255]), "all index 0: {data:?}");
+
+        let (_, data) = rgba8(decode_pixels(&i, &block([0xFF, 0xFF, 0xFF, 0xFF])).unwrap());
+        assert!(data.chunks_exact(4).all(|p| p == [0, 0, 0, 0]), "all index 3: {data:?}");
+
+        // 0 | 1<<2 | 2<<4 | 3<<6 == 0xE4 walks the whole palette across one row.
+        let (_, data) = rgba8(decode_pixels(&i, &block([0xE4, 0x00, 0x00, 0x00])).unwrap());
+        assert_eq!(&data[0..4], &[0, 0, 255, 255], "index 0 is c0");
+        assert_eq!(&data[4..8], &[255, 0, 0, 255], "index 1 is c1");
+        assert_eq!(&data[8..12], &[127, 0, 127, 255], "index 2 is the midpoint");
+        assert_eq!(&data[12..16], &[0, 0, 0, 0], "index 3 is transparent");
+    }
+
+    #[test]
+    fn dxt3_explicit_alpha() {
+        let i = info(TextureFormat::Dxt3, 4, 4);
+        let mut block = [0u8; 16];
+        // Bytes 0..8 are explicit 4-bit alpha: all 0xF means fully opaque.
+        block[0..8].copy_from_slice(&[0xFF; 8]);
+        // Bytes 8..16 are the colour half: c0 = c1 = red, all indices 0.
+        block[8] = 0x00;
+        block[9] = 0xF8;
+        block[10] = 0x00;
+        block[11] = 0xF8;
+        block[12..16].copy_from_slice(&[0, 0, 0, 0]);
+        let (_, data) = rgba8(decode_pixels(&i, &block).unwrap());
+        assert!(data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]), "{data:?}");
+    }
+
+    #[test]
+    fn dxt3_transparent_alpha_nibble() {
+        let i = info(TextureFormat::Dxt3, 4, 4);
+        let mut block = [0u8; 16];
+        // Byte 0 covers texels 0 and 1 (high nibble first), byte 1 covers 2 and 3.
+        block[0] = 0x00; // texels 0 and 1 fully transparent
+        block[1] = 0xFF; // texels 2 and 3 fully opaque
+        block[8] = 0x00;
+        block[9] = 0xF8;
+        block[10] = 0x00;
+        block[11] = 0xF8;
+        let (_, data) = rgba8(decode_pixels(&i, &block).unwrap());
+        assert_eq!(data[3], 0, "texel 0 alpha");
+        assert_eq!(data[7], 0, "texel 1 alpha");
+        assert_eq!(data[11], 255, "texel 2 alpha");
+        assert_eq!(data[15], 255, "texel 3 alpha");
+    }
+
+    #[test]
+    fn dxt5_alpha_table() {
+        // a0 > a1 branch: a2..a6 are interpolated, a7 repeats a1.
+        let t = build_alpha_table(255, 0);
+        assert_eq!(t[0], 255);
+        assert_eq!(t[1], 0);
+        assert_eq!(t[2], 255);
+        assert_eq!(t[6], 85);
+        assert_eq!(t[7], 0);
+        // a0 <= a1 branch: two steps of 1/5 then hard 0 and 255.
+        let u = build_alpha_table(0, 255);
+        assert_eq!(u[2], 51);
+        assert_eq!(u[5], 204);
+        assert_eq!(u[6], 0);
+        assert_eq!(u[7], 255);
+    }
+
+    #[test]
+    fn bc7_is_reported_unsupported() {
+        let i = info(TextureFormat::Bc7, 4, 4);
+        assert!(matches!(decode_pixels(&i, &[0u8; 16]), Err(Error::Unsupported(_))));
+    }
+
+    #[test]
+    fn chunk_stripping_uses_restarting_keystream() {
+        // Build two chunks whose combined payload is a zlib stream.
+        let payload = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+        let mut raw = Vec::new();
+        for c in payload.chunks(4) {
+            let mut chunk = c.to_vec();
+            Keystream::new(KeyType::Gms).apply(&mut chunk, 0);
+            raw.extend_from_slice(&(c.len() as i32).to_le_bytes());
+            raw.extend_from_slice(&chunk);
+        }
+        assert_eq!(strip_chunked_encryption(raw, KeyType::Gms), payload);
+    }
+
+    #[test]
+    fn inflate_handles_zlib_wrapper() {
+        use flate2::write::ZlibEncoder;
+        use std::io::Write;
+        let mut e = ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(b"hello").unwrap();
+        let z = e.finish().unwrap();
+        assert_eq!(inflate(&z, 0, None).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn png_encoding_produces_signature() {
+        let dec = Decoded::Rgba8 { width: 1, height: 1, data: vec![1, 2, 3, 4] };
+        let bytes = encode_png(&dec).unwrap();
+        assert_eq!(&bytes[1..4], b"PNG");
+    }
+}

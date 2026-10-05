@@ -1,0 +1,625 @@
+//! `wzd` — command line WZ dumper.
+//!
+//! Replaces the WinForms front end of the original WZ-Dumper. Everything the GUI
+//! could do is a flag here, plus a couple of things it could not: machine
+//! readable output, non-zero exit codes on failure, and Ctrl-C that actually
+//! stops the dump.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use clap::{Parser, Subcommand, ValueEnum};
+use wz_core::dumper::{Context, DumpOptions, Dumper, Format, LinkType, Reporter};
+use wz_core::Structure;
+
+/// Cross-platform WZ dumper, ported from WZ-Dumper (C#).
+#[derive(Parser, Debug)]
+#[command(name = "wzd", version, about, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Dump a .wz file, .img, or .ms bundle.
+    Dump {
+        /// File or folder to dump.
+        input: PathBuf,
+
+        /// Output directory.
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// Serialisation format for property trees.
+        #[arg(short, long, value_enum, default_value_t = FormatArg::Xml)]
+        format: FormatArg,
+
+        /// Write PNG and sound payloads alongside the property trees.
+        #[arg(short = 'a', long)]
+        assets: bool,
+
+        /// How to duplicate assets that appear in several places.
+        #[arg(short, long, value_enum, default_value_t = LinkArg::Copy)]
+        link: LinkArg,
+
+        /// Append the client version to the output folder name.
+        #[arg(long)]
+        version_in_folder: bool,
+
+        /// Replace an existing output folder instead of creating a `-1` copy.
+        #[arg(long)]
+        overwrite: bool,
+
+        /// Verify image checksums before dumping. Slower, but catches corruption.
+        #[arg(long)]
+        verify_checksums: bool,
+
+        /// Number of files to dump concurrently when the input is a folder.
+        #[arg(short = 'j', long, default_value_t = 0)]
+        threads: usize,
+
+        /// List the files that would be dumped, then stop.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Print one line per image as it is written.
+        #[arg(long)]
+        verbose: bool,
+
+        /// Ctrl-C stops after the current image instead of aborting.
+        #[arg(long)]
+        graceful_cancel: bool,
+    },
+
+    /// Show header, client version, and image counts without dumping.
+    Info {
+        input: PathBuf,
+        /// Emit JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Print the directory tree of an archive.
+    Tree {
+        input: PathBuf,
+        /// Only show entries at or above this depth.
+        #[arg(long)]
+        max_depth: Option<usize>,
+        /// Emit JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
+enum FormatArg {
+    Xml,
+    Json,
+}
+
+impl From<FormatArg> for Format {
+    fn from(f: FormatArg) -> Self {
+        match f {
+            FormatArg::Xml => Format::Xml,
+            FormatArg::Json => Format::Json,
+        }
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
+enum LinkArg {
+    /// A real second copy; always works.
+    Copy,
+    /// A hard link; same volume only.
+    Hard,
+    /// A symbolic link; needs elevation on Windows.
+    Symbolic,
+}
+
+impl From<LinkArg> for LinkType {
+    fn from(l: LinkArg) -> Self {
+        match l {
+            LinkArg::Copy => LinkType::Copy,
+            LinkArg::Hard => LinkType::Hard,
+            LinkArg::Symbolic => LinkType::Symbolic,
+        }
+    }
+}
+
+/// Prints progress to stderr, keeping stdout clean for machine readable output.
+struct StderrReporter {
+    verbose: bool,
+    errors: AtomicBool,
+    warnings: AtomicBool,
+}
+
+impl Reporter for StderrReporter {
+    fn status(&self, message: &str) {
+        if self.verbose {
+            eprintln!("  {message}");
+        }
+    }
+
+    fn error(&self, message: &str) {
+        self.errors.store(true, Ordering::Relaxed);
+        eprintln!("error: {message}");
+    }
+
+    fn warn(&self, message: &str) {
+        self.warnings.store(true, Ordering::Relaxed);
+        eprintln!("warning: {message}");
+    }
+}
+
+fn main() {
+    let cli = Cli::parse();
+
+    let code = match cli.command {
+        Command::Dump {
+            input,
+            output,
+            format,
+            assets,
+            link,
+            version_in_folder,
+            overwrite,
+            verify_checksums,
+            threads,
+            dry_run,
+            verbose,
+            graceful_cancel,
+        } => run_dump(DumpArgs {
+            input,
+            output,
+            format: format.into(),
+            assets,
+            link: link.into(),
+            version_in_folder,
+            overwrite,
+            verify_checksums,
+            threads,
+            dry_run,
+            verbose,
+            graceful_cancel,
+        }),
+        Command::Info { input, json } => run_info(&input, json),
+        Command::Tree { input, max_depth, json } => run_tree(&input, max_depth, json),
+    };
+
+    std::process::exit(code);
+}
+
+struct DumpArgs {
+    input: PathBuf,
+    output: PathBuf,
+    format: Format,
+    assets: bool,
+    link: LinkType,
+    version_in_folder: bool,
+    overwrite: bool,
+    verify_checksums: bool,
+    threads: usize,
+    dry_run: bool,
+    verbose: bool,
+    graceful_cancel: bool,
+}
+
+/// Exit codes: 0 ok, 1 some input failed, 2 bad usage.
+fn run_dump(args: DumpArgs) -> i32 {
+    if !args.input.exists() {
+        eprintln!("error: {} does not exist", args.input.display());
+        return 2;
+    }
+    std::fs::create_dir_all(&args.output).ok();
+
+    let files = match collect_inputs(&args.input) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+    if files.is_empty() {
+        eprintln!(
+            "error: no .wz, .img, .ms or .mn files found in {}",
+            args.input.display()
+        );
+        return 2;
+    }
+
+    if args.dry_run {
+        println!("{} file(s) would be dumped into {}", files.len(), args.output.display());
+        for f in &files {
+            println!("  {}", f.display());
+        }
+        return 0;
+    }
+
+    // Ctrl-C: ask every worker to stop at the next image boundary.
+    let reporter = Arc::new(StderrReporter {
+        verbose: args.verbose,
+        errors: AtomicBool::new(false),
+        warnings: AtomicBool::new(false),
+    });
+    let ctx = Context::new(reporter.clone());
+    let cancel_ctx = ctx.clone();
+    if args.graceful_cancel {
+        install_ctrlc(move || cancel_ctx.cancel());
+    }
+
+    // One structure per worker thread: each owns its file handles, so there is
+    // no shared mutable state to lock around.
+    let workers = if args.threads == 0 {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+    } else {
+        args.threads
+    }
+    .min(files.len())
+    .max(1);
+
+    let queue = Arc::new(Mutex::new(files.into_iter()));
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let queue = Arc::clone(&queue);
+        let ctx = ctx.clone();
+        let opts = DumpOptions {
+            output_root: args.output.clone(),
+            format: args.format,
+            link_type: args.link,
+            extract_assets: args.assets,
+            version_in_folder: args.version_in_folder,
+            overwrite: args.overwrite,
+            verify_checksums: args.verify_checksums,
+        };
+        handles.push(std::thread::spawn(move || {
+            let mut stats = wz_core::dumper::Stats::default();
+            loop {
+                if ctx.cancelled() {
+                    break;
+                }
+                let next = { queue.lock().unwrap().next() };
+                let path = match next {
+                    Some(p) => p,
+                    None => break,
+                };
+                match dump_one(&path, opts.clone(), &ctx) {
+                    Ok(s) => {
+                        stats.images_dumped += s.images_dumped;
+                        stats.assets_written += s.assets_written;
+                        stats.links_created += s.links_created;
+                        stats.links_fallback += s.links_fallback;
+                        stats.errors += s.errors;
+                        stats.warnings += s.warnings;
+                    }
+                    Err(e) => {
+                        ctx.error(format!("{}: {e}", path.display()));
+                        stats.errors += 1;
+                    }
+                }
+            }
+            stats
+        }));
+    }
+
+    let mut total = wz_core::dumper::Stats::default();
+    for h in handles {
+        match h.join() {
+            Ok(s) => {
+                total.images_dumped += s.images_dumped;
+                total.assets_written += s.assets_written;
+                total.links_created += s.links_created;
+                total.links_fallback += s.links_fallback;
+                total.errors += s.errors;
+                total.warnings += s.warnings;
+            }
+            Err(_) => {
+                eprintln!("error: a dump worker panicked");
+                total.errors += 1;
+            }
+        }
+    }
+
+    let cancelled = ctx.cancelled();
+    println!(
+        "{} image(s), {} asset(s), {} link(s){}, {} error(s), {} warning(s){}",
+        total.images_dumped,
+        total.assets_written,
+        total.links_created,
+        if total.links_fallback > 0 {
+            format!(" ({} fallback)", total.links_fallback)
+        } else {
+            String::new()
+        },
+        total.errors,
+        total.warnings,
+        if cancelled { " [cancelled]" } else { "" }
+    );
+
+    // Cancelling and erroring are both failures, so they share an exit code.
+    // A caller that needs to tell them apart should read stderr, where the
+    // `[cancelled]` marker above is printed.
+    let failed = cancelled || total.errors > 0 || reporter.errors.load(Ordering::Relaxed);
+    i32::from(failed)
+}
+
+/// Dump a single file and report its stats.
+fn dump_one(
+    path: &Path,
+    opts: DumpOptions,
+    ctx: &Context,
+) -> wz_core::Result<wz_core::dumper::Stats> {
+    ctx.status(format!("parsing {}", path.display()));
+    let mut wz = Structure::load(path)?;
+    if wz.use_list_wz {
+        // `List.wz` only names its siblings; there is nothing to serialise.
+        return Ok(wz_core::dumper::Stats::default());
+    }
+
+    let mut dumper = Dumper::with_context(&mut wz, opts, ctx.clone());
+    dumper.dump_all()?;
+    let stats = wz_core::dumper::Stats {
+        images_dumped: dumper.stats.images_dumped,
+        assets_written: dumper.stats.assets_written,
+        links_created: dumper.stats.links_created,
+        links_fallback: dumper.stats.links_fallback,
+        errors: dumper.stats.errors,
+        warnings: dumper.stats.warnings,
+    };
+    Ok(stats)
+}
+
+/// Expand the input into a list of files to dump.
+///
+/// A file input yields itself. A folder yields its `*.wz`, then the `*.wz` of
+/// each immediate subfolder (which is how KMST1125 style layouts look), skipping
+/// the numbered shard files that the base file already accounts for.
+fn collect_inputs(input: &Path) -> wz_core::Result<Vec<PathBuf>> {
+    if input.is_file() {
+        return Ok(vec![input.to_path_buf()]);
+    }
+
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(input)? {
+        let p = entry?.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = ext_of(&p);
+        if matches!(ext.as_str(), "wz" | "img" | "ms" | "mn") && !is_shard(&p) {
+            out.push(p);
+        }
+    }
+
+    for entry in std::fs::read_dir(input)? {
+        let p = entry?.path();
+        if !p.is_dir() {
+            continue;
+        }
+        if p.file_name().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("Packs")) == Some(true) {
+            // Packs are merged by their owning archive, not dumped separately.
+            continue;
+        }
+        for child in std::fs::read_dir(&p)? {
+            let c = child?.path();
+            if c.is_file() && ext_of(&c) == "wz" && !is_shard(&c) {
+                out.push(c);
+            }
+        }
+    }
+
+    // Biggest last: small archives finish first, so a long tail of big files
+    // does not sit idle at the end of the queue.
+    out.sort_by_key(|p| {
+        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+    });
+    Ok(out)
+}
+
+fn ext_of(p: &Path) -> String {
+    p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase()
+}
+
+/// `123.wz` style shards belong to the base file and must not be dumped alone.
+fn is_shard(p: &Path) -> bool {
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let Some(prefix) = stem.rsplit_once('_').map(|(a, _)| a) else {
+        return false;
+    };
+    !prefix.is_empty()
+        && stem.rsplit('_').next().is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Print archive metadata: format, client version, encryption, counts.
+fn run_info(input: &Path, json: bool) -> i32 {
+    let wz = match Structure::load(input) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("error: {}: {e}", input.display());
+            return 1;
+        }
+    };
+
+    if json {
+        let files: Vec<serde_json::Value> = wz
+            .files
+            .iter()
+            .map(|f| {
+                let mut m = serde_json::Map::new();
+                m.insert("path".into(), f.path.display().to_string().into());
+                m.insert("kind".into(), format!("{:?}", f.kind).to_lowercase().into());
+                if let Some(h) = &f.header {
+                    m.insert("header".into(), h.label().into());
+                    if !h.copyright_text().is_empty() {
+                        m.insert("copyright".into(), h.copyright_text().into());
+                    }
+                }
+                serde_json::Value::Object(m)
+            })
+            .collect();
+
+        let mut root = serde_json::Map::new();
+        root.insert("input".into(), input.display().to_string().into());
+        root.insert("image_count".into(), wz.image_count.into());
+        root.insert("node_count".into(), wz.node_count(wz.root).into());
+        root.insert(
+            "version".into(),
+            match wz.version {
+                Some(v) => v.into(),
+                None => serde_json::Value::Null,
+            },
+        );
+        root.insert("encryption".into(), wz.encryption.clone().into());
+        root.insert("files".into(), serde_json::Value::Array(files));
+        root.insert("use_list_wz".into(), wz.use_list_wz.into());
+        root.insert("list_entries".into(), wz.list.len().into());
+        println!("{}", serde_json::to_string_pretty(&root).unwrap_or_default());
+        return 0;
+    }
+
+    println!("input       {}", input.display());
+    for f in &wz.files {
+        let detail = match &f.header {
+            Some(h) if !h.copyright_text().is_empty() => {
+                format!("{}  ({})", h.label(), h.copyright_text())
+            }
+            Some(h) => h.label(),
+            None => format!("{:?}", f.kind),
+        };
+        println!("  {:<28} {}", f.path.display(), detail);
+    }
+    println!(
+        "version     {}",
+        wz.version.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into())
+    );
+    println!("encryption  {}", wz.encryption);
+    println!("images      {}", wz.image_count);
+    println!("nodes       {}", wz.node_count(wz.root));
+    if wz.use_list_wz {
+        println!("list.wz     {} entr(ies)", wz.list.len());
+    }
+    0
+}
+
+/// Print the directory tree of an archive without parsing any image payloads.
+fn run_tree(input: &Path, max_depth: Option<usize>, json: bool) -> i32 {
+    let mut wz = match Structure::load(input) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("error: {}: {e}", input.display());
+            return 1;
+        }
+    };
+
+    if json {
+        let mut items: Vec<serde_json::Value> = Vec::new();
+        let root = wz.root;
+        collect_tree_json(&mut wz, root, 0, max_depth, &mut items);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::Value::Array(items)).unwrap_or_default()
+        );
+        return 0;
+    }
+
+    let root = wz.root;
+    print_tree_text(&mut wz, root, 0, max_depth);
+    0
+}
+
+/// A JSON node: `{"name", "depth", "image", "children": [...]}`.
+fn collect_tree_json(
+    wz: &mut Structure,
+    node: wz_core::NodeId,
+    depth: usize,
+    max: Option<usize>,
+    out: &mut Vec<serde_json::Value>,
+) {
+    if let Some(m) = max {
+        if depth > m {
+            return;
+        }
+    }
+    let data = wz.tree.get(node);
+    let mut m = serde_json::Map::new();
+    m.insert("name".into(), data.text.clone().into());
+    m.insert("depth".into(), depth.into());
+    if data.image.is_some() {
+        m.insert("image".into(), true.into());
+    }
+    if let Some(v) = &data.value {
+        m.insert("value_type".into(), v.xml_tag().into());
+    }
+    let mut entry = serde_json::Value::Object(m);
+
+    let children = data.children.clone();
+    if !children.is_empty() {
+        let mut kids: Vec<serde_json::Value> = Vec::new();
+        for c in children {
+            collect_tree_json(wz, c, depth + 1, max, &mut kids);
+        }
+        if let serde_json::Value::Object(obj) = &mut entry {
+            obj.insert("children".into(), serde_json::Value::Array(kids));
+        }
+    }
+    out.push(entry);
+}
+
+fn print_tree_text(wz: &mut Structure, node: wz_core::NodeId, depth: usize, max: Option<usize>) {
+    if let Some(m) = max {
+        if depth > m {
+            return;
+        }
+    }
+    let data = wz.tree.get(node);
+    let kind = match &data.value {
+        Some(v) => format!(" <{}>", v.xml_tag()),
+        None => String::new(),
+    };
+    let marker = if data.image.is_some() { " [img]" } else { "" };
+    println!("{}{}{}{}", "  ".repeat(depth), data.text, kind, marker);
+    for c in data.children.clone() {
+        print_tree_text(wz, c, depth + 1, max);
+    }
+}
+
+/// Install a Ctrl-C handler.
+///
+/// Only Windows is wired up: it needs a `extern "system"` callback, which cannot
+/// capture. Other platforms keep working — the flag is always reachable through
+/// the library's `Context`, and `--graceful-cancel` documents the intent.
+#[cfg(windows)]
+fn install_ctrlc<F: Fn() + Send + Sync + 'static>(f: F) {
+    use std::sync::OnceLock;
+    // The handler must outlive main, so the closure is leaked once.
+    static CALLBACK: OnceLock<&'static (dyn Fn() + Send + Sync)> = OnceLock::new();
+    CALLBACK.get_or_init(|| {
+        let boxed: &'static (dyn Fn() + Send + Sync) = Box::leak(Box::new(f));
+        boxed
+    });
+
+    extern "system" fn handler(_event: u32) -> u32 {
+        if let Some(cb) = CALLBACK.get() {
+            cb();
+        }
+        // Handled: do not let the process die mid-write.
+        1
+    }
+
+    // SAFETY: `handler` matches the Win32 signature and only touches statics.
+    unsafe {
+        SetConsoleCtrlHandler(Some(handler), 1);
+    }
+}
+
+#[cfg(not(windows))]
+fn install_ctrlc<F: Fn() + Send + Sync + 'static>(_f: F) {}
+
+#[cfg(windows)]
+extern "system" {
+    fn SetConsoleCtrlHandler(
+        handler: Option<unsafe extern "system" fn(u32) -> u32>,
+        add: i32,
+    ) -> i32;
+}

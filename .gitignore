@@ -1,0 +1,20 @@
+/target
+**/*.rs.bk
+
+# Python binding build output. The `.pyd`/`.so` is copied in by hand so it can be
+# imported without a build step; keep it out of the repository.
+/samples/*.pyd
+/samples/*.so
+/samples/*.dylib
+
+# Local tooling config. `settings.json` holds absolute paths into this machine's
+# npx cache, so it is not portable and must not be committed. The skills under
+# `.claude/skills` are plain markdown and are tracked.
+/.claude/settings.json
+/claude.local.json
+.mcp.json
+
+# wasm-pack output.
+/crates/wz-wasm/pkg/
+/crates/wz-wasm/node_modules/
+/crates/wz-wasm/package-lock.json

@@ -1,0 +1,179 @@
+# WzDumper-Rust
+
+A MapleStory WZ reader and dumper in pure Rust, ported from
+[WZ-Dumper](https://github.com/jwseo/WZ-Dumper) (C# / .NET). No .NET runtime, no
+`System.Drawing`, no Windows-only P/Invoke — one binary runs on Windows, Linux
+and macOS.
+
+The C# original was a GUI tool. This port keeps the parsing and serialisation
+behaviour and replaces the window with a CLI, plus library bindings for Python
+and JavaScript/WebAssembly.
+
+## Status
+
+| Area | State |
+| --- | --- |
+| PKG1 archives, XML/JSON output, assets | working, byte-compatible with the original |
+| Randomised PKG2 headers | parsed, but dumping refuses (see [Known gaps](#known-gaps)) |
+| Canvas decoding (Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5) | working |
+| SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
+| `List.wz`, KMST1125 split archives | working |
+| BC7 / RGBA32Float canvases | parsed, not yet decoded |
+| wasm32 build | compiles as Rust; **not yet verified on a `wasm32` target** (see [Known gaps](#known-gaps)) |
+
+## Layout
+
+```
+crates/wz-core     the reader: containers, crypto, PNG, sound, serialisers
+crates/wz-cli      the `wzd` binary
+crates/wz-python   PyO3 bindings, module name `wz_core`
+crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
+```
+
+`wz-core` has no dependency on the others. Everything else is a thin wrapper.
+
+## Building
+
+```sh
+cargo build --release          # wz-core and wzd only
+cargo build --workspace        # also the binding crates (host target)
+cargo test --workspace
+```
+
+## CLI
+
+```sh
+wzd dump Sample.wz -o out/                 # property trees as XML
+wzd dump Sample.wz -o out/ -f json         # ...as JSON
+wzd dump Sample.wz -o out/ -a              # ...plus PNG and sound payloads
+wzd dump Client/ -o out/ -j 8              # a whole folder, 8 workers
+wzd dump Client/ -o out/ --dry-run        # list what would be dumped
+wzd info Sample.wz --json                 # header and counts only
+wzd tree Sample.wz                         # directory tree
+```
+
+Useful flags: `--link {copy,hard,symbolic}` for duplicated assets,
+`--verify-checksums` to detect corruption, `--version-in-folder`, `--overwrite`,
+`--graceful-cancel` to stop on Ctrl-C after the image in flight.
+
+### Output layout
+
+Output matches the original tool, including its quirks:
+
+```
+out/Sample.wz/Sample.wz/Flat.img.xml          property tree
+out/Sample.wz/Sample.wz/Item/100.img.xml      nested images keep their folders
+out/Sample.wz/Sample.wz/Flat.img/Flat.img/icon.png   canvas
+out/Sample.wz/Sample.wz/Flat.img/beep.wav            sound
+```
+
+The doubled path is not a bug. The original writes images to
+`<output>/<image name>`, and because the canvas branch appends the *parent's*
+name again, assets land one level deeper than you would guess. It is preserved
+so existing tooling and diffs keep working.
+
+One intentional difference: JSON output is a single well-formed document, not the
+original's comma-separated stream. Parsers that expected the broken stream will
+need updating.
+
+## Python
+
+```sh
+cargo build --release -p wz-python
+cp target/release/wz_core_py.dll wz_core.pyd    # .pyd on Windows, .so on Linux
+```
+
+```python
+import wz_core
+
+wz = wz_core.WzFile.open("Sample.wz")
+print(wz.header, wz.version, wz.encryption, wz.image_count)
+
+img = wz.find_image("Flat.img")
+for node in img.nodes():
+    print(node.path, node.type, node.value)
+
+png = img.canvas_png("icon")            # bytes; nothing written to disk
+wav, ext = img.sound_bytes("beep")
+
+wz.dump({"output_root": "out", "format": "xml", "extract_assets": True})
+```
+
+`dump` also accepts a `logger` callable, which receives `(level, message)` for
+each status line, error and warning. Decodes release the GIL, so other Python
+threads keep running during a large image.
+
+## JavaScript / WebAssembly
+
+```sh
+rustup target add wasm32-unknown-unknown
+npx wasm-pack build --target nodejs --out-dir pkg crates/wz-wasm
+```
+
+```js
+const { WzArchive } = require('./pkg/wz_core.js');
+
+const archive = WzArchive.fromBytes(new Uint8Array(bytes), 'Sample.wz');
+archive.imageNames().forEach((name, i) => {
+  console.log(name, archive.flattenImage(i));
+  console.log(archive.imageXml(i));
+});
+const png = archive.canvasPng(0, 'icon');
+```
+
+There is no filesystem in a browser, so the wasm bindings never write files:
+`imageXml`/`imageJson` return strings and `canvasPng`/`soundBytes` return bytes.
+`crates/wz-wasm/wz.d.ts` has the full type surface, and `example.mjs` is a runnable
+Node script. Every call is synchronous and can block for a long time — parse in a
+worker if the archive is big.
+
+## Porting notes
+
+Where the original reached for the platform, this port uses the cross-platform
+equivalent:
+
+| C# | Rust |
+| --- | --- |
+| `System.Drawing` bitmap encoding | the `png` crate |
+| `DeflateStream` | `flate2` (rust_backend) |
+| `kernel32` hard-link P/Invoke | `std::fs::hard_link` |
+| `mklink` symbolic link | `std::os::{windows,unix}::fs::symlink_*` |
+| GUI forms | `clap` CLI |
+
+Behaviours that look like bugs in the original are reproduced on purpose, because
+tools consume the output:
+
+- Floats are formatted `0.0########`, booleans as `True`/`False`.
+- A `UOL` becomes `<uol value="..."/>` rather than being inlined.
+- An image root is not treated as a "property", which is what produces the
+  doubled canvas path above.
+
+Behaviours that were clearly accidents are *not* reproduced, and are listed above
+(JSON shape) or in `crates/wz-core/src/dumper/mod.rs` where they occur.
+
+## Known gaps
+
+- The `wasm32-unknown-unknown` target and `wasm-pack` were not available in the
+  development environment, so `wz-wasm` has been compile-checked as an `rlib` only.
+  Run the Node example before trusting it.
+- BC7 and RGBA32Float canvases parse but are not decoded to pixels.
+- PKG2's offset transform is not implemented. A PKG2 header is parsed and
+  reported, but `dump` returns an error rather than guessing — the PKG1 formula
+  applied to a PKG2 file yields plausible-looking but wrong offsets.
+- The offset transform used to check PKG1 entries has no exact inverse, so the
+  end-to-end fixtures compute the `hashed` field directly rather than deriving it.
+
+## Tests
+
+```sh
+cargo test --workspace                                  # 101 tests
+cargo test -p wz-core -- --ignored --nocapture          # write a fixture to disk
+```
+
+`crates/wz-core/tests/end_to_end.rs` builds a synthetic PKG1 archive in memory
+and round-trips it, so the suite needs no game files. `samples/Sample.wz` is that
+same fixture, checked in so the CLI and the bindings have something to open.
+
+## License
+
+MIT.

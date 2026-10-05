@@ -1,0 +1,942 @@
+//! End-to-end tests against synthetic WZ files.
+//!
+//! These assemble real `PKG1` archives byte by byte — header, directory tree,
+//! hashed offsets, and payloads — then dump them and inspect the output. That
+//! exercises the whole chain: header parsing, key detection, version detection,
+//! property parsing, texture decoding, sound extraction, and both serialisers.
+//!
+//! Fixtures are unencrypted (`BMS`), which keeps them readable; the obfuscation
+//! paths are covered by the unit tests in `crypto`.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use wz_core::dumper::{DumpOptions, Dumper, Format, LinkType, Stats};
+use wz_core::{png, sound, Structure};
+
+/// Client version used by the fixtures.
+///
+/// 776 is chosen because the key derived from it is *odd*, which makes the
+/// directory-offset transform invertible — see `wzfile::pkg1_calc_offset`.
+const CLIENT_VERSION: u32 = 776;
+const HEADER_LEN: u32 = 60;
+
+// ---------------------------------------------------------------------------
+// Byte-level helpers
+// ---------------------------------------------------------------------------
+
+/// Emit a WZ variable-length integer.
+///
+/// Always using the wide `-128` escape costs four extra bytes but makes every
+/// field a fixed size, so the builder can compute offsets before writing them.
+fn vint(v: i32, out: &mut Vec<u8>) {
+    out.push(0x80);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn mask_ascii(text: &str, out: &mut Vec<u8>) {
+    out.push((text.len() as i8).wrapping_neg() as u8);
+    for (i, b) in text.bytes().enumerate() {
+        out.push(b ^ (0xAAu8).wrapping_add(i as u8));
+    }
+}
+
+/// A `0x73`-tagged object type name.
+fn tag(name: &str, out: &mut Vec<u8>) {
+    out.push(0x73);
+    mask_ascii(name, out);
+}
+
+/// A `0x00`-flagged property name.
+fn key(name: &str, out: &mut Vec<u8>) {
+    out.push(0x00);
+    mask_ascii(name, out);
+}
+
+/// The WZ image checksum: the sum of every byte.
+fn checksum(bytes: &[u8]) -> i32 {
+    bytes.iter().map(|&b| b as i64).sum::<i64>() as i32
+}
+
+/// Solve for the `hashed` field that makes an offset field decode to `target`.
+///
+/// A directory entry stores two fields: an offset position and a hash. The
+/// transform complements, multiplies by the version key, rotates, and only then
+/// XORs the hash in:
+///
+/// ```text
+/// decoded = (ROL(d, d & 31) ^ hashed) + header_len * 2
+/// ```
+///
+/// Because the hash is applied last, XORing it shifts the decoded value by the
+/// same amount — so a fixture can place payloads wherever it likes by choosing
+/// the hash instead. Solving for the *offset position* would not work: the
+/// rotation amount is derived from the value being rotated, which leaves the
+/// forward map with holes and makes inversion impossible.
+fn solve_hashed(header_len: u32, hash_version: u32, offset_pos: u64, target: u64) -> u32 {
+    // Decode once with hash 0 to recover the pre-XOR value.
+    let base = wz_core::wzfile::pkg1_calc_offset(header_len, hash_version, offset_pos, 0);
+    let pre = base.wrapping_sub(header_len as u64 * 2);
+    (pre ^ target.wrapping_sub(header_len as u64 * 2)) as u32
+}
+
+// ---------------------------------------------------------------------------
+// Property payload builders
+// ---------------------------------------------------------------------------
+
+/// Builds a `"Property"` object payload.
+struct Prop {
+    out: Vec<u8>,
+    entries: usize,
+    /// Where the 5 byte entry count lives, so `finish` can patch it.
+    count_at: usize,
+}
+
+impl Prop {
+    fn new() -> Self {
+        let mut out = Vec::new();
+        tag("Property", &mut out);
+        out.extend_from_slice(&[0, 0]); // two reserved bytes
+        let count_at = out.len();
+        // Reserve the entry count; the wide -128 form is a fixed 5 bytes.
+        out.push(0x80);
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        Prop { out, entries: 0, count_at }
+    }
+
+    fn scalar(&mut self, name: &str, flag: u8, payload: &[u8]) -> &mut Self {
+        key(name, &mut self.out);
+        self.out.push(flag);
+        self.out.extend_from_slice(payload);
+        self.entries += 1;
+        self
+    }
+
+    fn text(&mut self, name: &str, value: &str) -> &mut Self {
+        let mut payload = Vec::new();
+        mask_ascii(value, &mut payload);
+        self.scalar(name, 0x08, &payload)
+    }
+
+    fn int(&mut self, name: &str, value: i32) -> &mut Self {
+        let mut payload = Vec::new();
+        vint(value, &mut payload);
+        self.scalar(name, 0x03, &payload)
+    }
+
+    fn float(&mut self, name: &str, value: f32) -> &mut Self {
+        // A float payload is a compressed int holding the bit pattern.
+        let mut payload = Vec::new();
+        vint(value.to_bits() as i32, &mut payload);
+        self.scalar(name, 0x04, &payload)
+    }
+
+    fn bool(&mut self, name: &str, value: bool) -> &mut Self {
+        self.scalar(name, 0x0B, &[i16::from(value) as u8, 0])
+    }
+
+    /// A nested sub-property.
+    fn child(&mut self, name: &str, inner: Prop) -> &mut Self {
+        let body = inner.finish();
+        self.object(name, |o| o.extend_from_slice(&body))
+    }
+
+    /// A `Canvas`.
+    fn canvas(&mut self, name: &str, w: i32, h: i32, payload: &[u8]) -> &mut Self {
+        let (w, h, payload) = (w, h, payload.to_vec());
+        self.object(name, move |o| {
+            tag("Canvas", o);
+            o.push(0x00); // no sub-property
+            o.push(0x00);
+            vint(w, o);
+            vint(h, o);
+            vint(png::TextureFormat::Argb8888 as i32, o);
+            o.push(0x00); // scale
+            vint(0, o); // pages
+            vint(0, o); // unknown1
+            o.extend_from_slice(&[0, 0]); // reserved
+            o.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            o.extend_from_slice(&payload);
+        })
+    }
+
+    /// A `Shape2D#Vector2D`.
+    fn vector(&mut self, name: &str, x: i32, y: i32) -> &mut Self {
+        self.object(name, |o| {
+            tag("Shape2D#Vector2D", o);
+            vint(x, o);
+            vint(y, o);
+        })
+    }
+
+    /// A `Shape2D#Convex2D`.
+    fn convex(&mut self, name: &str, points: &[(i32, i32)]) -> &mut Self {
+        let points = points.to_vec();
+        self.object(name, move |o| {
+            tag("Shape2D#Convex2D", o);
+            vint(points.len() as i32, o);
+            for (x, y) in &points {
+                tag("Shape2D#Vector2D", o);
+                vint(*x, o);
+                vint(*y, o);
+            }
+        })
+    }
+
+    /// A `UOL` pointing at a sibling node.
+    fn uol(&mut self, name: &str, target: &str) -> &mut Self {
+        let target = target.to_string();
+        self.object(name, move |o| {
+            tag("UOL", o);
+            o.push(0x00);
+            mask_ascii(&target, o);
+        })
+    }
+
+    /// A `RawData` blob.
+    fn raw(&mut self, name: &str, blob: &[u8]) -> &mut Self {
+        let blob = blob.to_vec();
+        self.object(name, move |o| {
+            tag("RawData", o);
+            o.push(0x00); // version 0: no sub-property
+            vint(blob.len() as i32, o);
+            o.extend_from_slice(&blob);
+        })
+    }
+
+    /// A `Sound_DX8` carrying headerless 8-bit mono PCM.
+    fn sound_pcm(&mut self, name: &str, rate: u32, samples: &[u8]) -> &mut Self {
+        let (rate, samples) = (rate, samples.to_vec());
+        self.object(name, move |o| {
+            tag("Sound_DX8", o);
+            o.push(0x01); // version 1
+            o.push(0x00); // no sub-property
+            vint(samples.len() as i32, o); // data length
+            vint(500, o); // duration, ms
+            o.push(0x02); // a format block follows
+            // The DirectShow media type, in wire order.
+            o.extend_from_slice(&sound::MEDIATYPE_STREAM);
+            o.extend_from_slice(&sound::MEDIASUBTYPE_WAVE);
+            o.push(0x01); // FixedSizeSamples
+            o.push(0x00); // TemporalCompression
+            o.extend_from_slice(&[0u8; 16]); // FormatType
+            // ...then the format block itself.
+            vint(18, o); // packed WAVEFORMATEX size
+            o.extend_from_slice(&wave_format_ex_pcm(rate));
+            o.extend_from_slice(&samples);
+        })
+    }
+
+    /// Wrap a type-tagged object in an `Extended` entry (`0x09`).
+    fn object<F: FnOnce(&mut Vec<u8>)>(&mut self, name: &str, f: F) -> &mut Self {
+        key(name, &mut self.out);
+        self.out.push(0x09);
+        let start = self.out.len();
+        self.out.extend_from_slice(&[0, 0, 0, 0]); // length, patched below
+        f(&mut self.out);
+        let len = (self.out.len() - start - 4) as i32;
+        self.out[start..start + 4].copy_from_slice(&len.to_le_bytes());
+        self.entries += 1;
+        self
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        let at = self.count_at + 1; // skip the 0x80 escape byte
+        self.out[at..at + 4].copy_from_slice(&(self.entries as i32).to_le_bytes());
+        self.out
+    }
+}
+
+/// A packed `WAVEFORMATEX` describing 8-bit mono PCM.
+fn wave_format_ex_pcm(rate: u32) -> [u8; 18] {
+    let mut f = [0u8; 18];
+    f[0..2].copy_from_slice(&sound::WAVE_FORMAT_PCM.to_le_bytes());
+    f[2..4].copy_from_slice(&1u16.to_le_bytes()); // channels
+    f[4..8].copy_from_slice(&rate.to_le_bytes());
+    f[8..12].copy_from_slice(&rate.to_le_bytes()); // avg bytes per sec
+    f[12..14].copy_from_slice(&1u16.to_le_bytes()); // block align
+    f[14..16].copy_from_slice(&8u16.to_le_bytes()); // bits per sample
+    f[16..18].copy_from_slice(&0u16.to_le_bytes()); // cbSize
+    f
+}
+
+/// A 2x2 RGBA canvas: a version byte followed by a zlib stream.
+fn canvas_payload(pixels: &[u8; 16]) -> Vec<u8> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(pixels).unwrap();
+    let zlib = enc.finish().unwrap();
+
+    let mut out = vec![0x00u8]; // format / version byte
+    out.extend_from_slice(&zlib);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Archive builder
+// ---------------------------------------------------------------------------
+
+enum Node {
+    /// A sub-directory (`0x03`).
+    Dir(String, Vec<Node>),
+    /// An image (`0x04`).
+    Img(String, Vec<u8>),
+}
+
+impl Node {
+    /// Bytes this entry occupies in its own level's listing:
+    /// node type, masked name, data length, checksum, offset and hash.
+    ///
+    /// Both variable-length integers use the wide `-128` form, so they are a
+    /// fixed 5 bytes each.
+    fn listing_len(&self) -> usize {
+        let name_len = match self {
+            Node::Img(n, _) | Node::Dir(n, _) => n.len(),
+        };
+        1 + 1 + name_len + 5 + 5 + 4 + 4
+    }
+
+    /// Total bytes this subtree's listings occupy, including every level's
+    /// entry count.
+    fn listing_len_recursive(nodes: &[Node]) -> usize {
+        // 5 bytes for this level's entry count.
+        let mut total = 5;
+        for n in nodes {
+            total += n.listing_len();
+        }
+        for n in nodes {
+            if let Node::Dir(_, kids) = n {
+                total += Node::listing_len_recursive(kids);
+            }
+        }
+        total
+    }
+}
+
+/// Emit one directory level, then recurse into each sub-directory.
+///
+/// `slots` walks the pre-assigned `(offset_pos, hashed, target)` triples in the
+/// same order the search produced them.
+fn emit_level(
+    nodes: &[Node],
+    dir_slots: &[Slot],
+    image_slots: &[Slot],
+    dir_idx: &mut usize,
+    img_idx: &mut usize,
+    bytes: &mut Vec<u8>,
+) {
+    vint(nodes.len() as i32, bytes);
+    for n in nodes {
+        match n {
+            Node::Dir(name, _) => {
+                bytes.push(wz_core::wzfile::TYPE_DIRECTORY);
+                mask_ascii(name, bytes);
+                vint(0, bytes); // data length
+                vint(0, bytes); // checksum
+                let s = &dir_slots[*dir_idx];
+                bytes.extend_from_slice(&(s.offset_pos as u32).to_le_bytes());
+                bytes.extend_from_slice(&s.hashed.to_le_bytes());
+                *dir_idx += 1;
+            }
+            Node::Img(name, payload) => {
+                bytes.push(wz_core::wzfile::TYPE_IMAGE);
+                mask_ascii(name, bytes);
+                vint(payload.len() as i32, bytes);
+                vint(checksum(payload), bytes);
+                let s = &image_slots[*img_idx];
+                bytes.extend_from_slice(&(s.offset_pos as u32).to_le_bytes());
+                bytes.extend_from_slice(&s.hashed.to_le_bytes());
+                *img_idx += 1;
+            }
+        }
+    }
+    for n in nodes {
+        if let Node::Dir(_, kids) = n {
+            emit_level(kids, dir_slots, image_slots, dir_idx, img_idx, bytes);
+        }
+    }
+}
+
+/// A pre-assigned offset field: where it sits and what hash it carries.
+struct Slot {
+    offset_pos: u64,
+    hashed: u32,
+}
+
+/// Assemble a `PKG1` archive from a directory tree.
+fn build_wz(nodes: &[Node]) -> Vec<u8> {
+    let header_len = HEADER_LEN as usize;
+    let hv = wz_core::wzfile::compute_pkg1_hash_version(CLIENT_VERSION);
+    let encver = {
+        let mut e = 0xFFu32;
+        for shift in [24, 16, 8, 0] {
+            e ^= (hv >> shift) & 0xFF;
+        }
+        e as u16
+    };
+
+    let dir_start = header_len as u64 + 2; // header + encver
+    let dir_end = dir_start + Node::listing_len_recursive(nodes) as u64;
+
+    // Sub-directory entries must decode to distinct offsets inside the listing.
+    let dirs = all_dirs(nodes);
+    let dir_slots: Vec<Slot> = dirs
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            let offset_pos = dir_start + i as u64;
+            let target = dir_start + i as u64;
+            Slot { offset_pos, hashed: solve_hashed(HEADER_LEN, hv, offset_pos, target) }
+        })
+        .collect();
+
+    // Images are laid out contiguously right after the listing.
+    let images = all_images(nodes);
+    let mut cursor = dir_end;
+    let mut image_slots = Vec::with_capacity(images.len());
+    for (i, (_, payload)) in images.iter().enumerate() {
+        let offset_pos = 1000 + i as u64; // any value works; the hash sets the target
+        image_slots.push(Slot { offset_pos, hashed: solve_hashed(HEADER_LEN, hv, offset_pos, cursor) });
+        cursor += payload.len() as u64;
+    }
+    let data_end = cursor;
+
+    // Header.
+    let mut bytes: Vec<u8> = vec![0u8; header_len];
+    bytes[0..4].copy_from_slice(b"PKG1");
+    bytes[4..12].copy_from_slice(&((data_end - dir_start) as i64).to_le_bytes());
+    bytes[12..16].copy_from_slice(&(header_len as i32).to_le_bytes());
+    bytes.extend_from_slice(&encver.to_le_bytes());
+
+    // Directory listing.
+    {
+        let mut dir_idx = 0usize;
+        let mut img_idx = 0usize;
+        emit_level(
+            nodes,
+            &dir_slots,
+            &image_slots,
+            &mut dir_idx,
+            &mut img_idx,
+            &mut bytes,
+        );
+        assert_eq!(dir_idx, dir_slots.len());
+        assert_eq!(img_idx, image_slots.len());
+    }
+    assert_eq!(
+        bytes.len() as u64,
+        dir_end,
+        "the listing must end exactly where the directory area ends"
+    );
+
+    // Payloads, which are contiguous because the slots were assigned that way.
+    for (_, payload) in &images {
+        bytes.extend_from_slice(payload);
+    }
+    assert_eq!(bytes.len() as u64, data_end);
+    bytes
+}
+
+/// Every sub-directory, in listing order.
+fn all_dirs(nodes: &[Node]) -> Vec<&Node> {
+    let mut out = Vec::new();
+    fn walk<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+        for n in nodes {
+            if let Node::Dir(_, kids) = n {
+                out.push(n);
+                walk(kids, out);
+            }
+        }
+    }
+    walk(nodes, &mut out);
+    out
+}
+
+/// Every image, in listing order, as `(name, payload)`.
+fn all_images(nodes: &[Node]) -> Vec<(String, &Vec<u8>)> {
+    let mut out = Vec::new();
+    fn walk<'a>(nodes: &'a [Node], out: &mut Vec<(String, &'a Vec<u8>)>) {
+        for n in nodes {
+            match n {
+                Node::Img(name, payload) => out.push((name.clone(), payload)),
+                Node::Dir(_, kids) => walk(kids, out),
+            }
+        }
+    }
+    walk(nodes, &mut out);
+    out
+}
+
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+fn tmp_dir(tag: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("wz-e2e-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+/// A two-image archive: one flat, one nested under a sub-directory.
+fn sample_archive() -> Vec<u8> {
+    let mut flat = Prop::new();
+    flat.text("name", "hello")
+        .int("count", 1234)
+        .float("ratio", 0.5)
+        .bool("flag", true)
+        .vector("origin", -3, 7)
+        .convex("hull", &[(0, 0), (10, 0), (10, 10)])
+        .canvas("icon", 2, 2, &canvas_payload(&canvas_pixels()))
+        .uol("alias", "icon")
+        .raw("blob", b"\x01\x02\x03\x04")
+        .sound_pcm("beep", 8000, &[0x80, 0x81, 0x82, 0x83])
+        .child("nested", {
+            let mut inner = Prop::new();
+            inner.text("deep", "value").int("n", -7);
+            inner
+        });
+    let flat = flat.finish();
+
+    let mut sub = Prop::new();
+    sub.text("title", "one hundred").int("price", 100);
+    let sub = sub.finish();
+
+    build_wz(&[
+        Node::Img("Flat.img".into(), flat),
+        Node::Dir(
+            "Item".into(),
+            vec![Node::Img("100.img".into(), sub)],
+        ),
+    ])
+}
+
+/// Red, green, blue, white as a 2x2 RGBA image.
+fn canvas_pixels() -> [u8; 16] {
+    [
+        255, 0, 0, 255, 0, 255, 0, 255, //
+        0, 0, 255, 255, 255, 255, 255, 255,
+    ]
+}
+
+fn write_fixture(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, sample_archive()).unwrap();
+    p
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn loads_an_archive_and_reports_its_shape() {
+    let dir = tmp_dir("load");
+    let path = write_fixture(&dir, "Sample.wz");
+
+    let wz = Structure::load(&path).expect("archive should load");
+    assert_eq!(wz.version, Some(CLIENT_VERSION));
+    assert_eq!(wz.encryption, "None");
+    assert_eq!(wz.image_count, 2);
+    assert!(!wz.use_list_wz);
+
+    // The directory tree is Flat.img plus an Item folder holding 100.img.
+    let root = wz.root;
+    assert!(wz.tree.child(root, "Flat.img").is_some());
+    let item = wz.tree.child(root, "Item").expect("Item directory");
+    assert!(wz.tree.child(item, "100.img").is_some());
+
+    // Checksums should validate for the real payloads.
+    for i in 0..wz.image_count {
+        assert!(wz.verify_checksum(i).unwrap(), "image {i} checksum");
+    }
+}
+
+#[test]
+fn parses_properties_of_every_scalar_type() {
+    let dir = tmp_dir("props");
+    let path = write_fixture(&dir, "Sample.wz");
+    let mut wz = Structure::load(&path).unwrap();
+
+    let root = wz.root;
+    let flat = wz.tree.child(root, "Flat.img").unwrap();
+    wz.extract_image(wz.tree.get(flat).image.unwrap()).unwrap();
+
+    assert_eq!(
+        wz.tree.get(wz.tree.child(flat, "name").unwrap()).value,
+        Some(wz_core::Value::Text("hello".into()))
+    );
+    assert_eq!(
+        wz.tree.get(wz.tree.child(flat, "count").unwrap()).value,
+        Some(wz_core::Value::Int(1234))
+    );
+    assert_eq!(
+        wz.tree.get(wz.tree.child(flat, "ratio").unwrap()).value,
+        Some(wz_core::Value::Float(0.5))
+    );
+    assert_eq!(
+        wz.tree.get(wz.tree.child(flat, "flag").unwrap()).value,
+        Some(wz_core::Value::Bool(true))
+    );
+
+    match &wz.tree.get(wz.tree.child(flat, "origin").unwrap()).value {
+        Some(wz_core::Value::Vector(v)) => assert_eq!((v.x, v.y), (-3, 7)),
+        other => panic!("expected a vector, got {other:?}"),
+    }
+    match &wz.tree.get(wz.tree.child(flat, "hull").unwrap()).value {
+        Some(wz_core::Value::Convex(pts)) => assert_eq!(pts.len(), 3),
+        other => panic!("expected a convex, got {other:?}"),
+    }
+    match &wz.tree.get(wz.tree.child(flat, "alias").unwrap()).value {
+        Some(wz_core::Value::Uol(t)) => assert_eq!(t, "icon"),
+        other => panic!("expected a UOL, got {other:?}"),
+    }
+
+    // A nested sub-property.
+    let nested = wz.tree.child(flat, "nested").unwrap();
+    assert!(wz.tree.get(nested).is_property());
+    assert_eq!(
+        wz.tree.get(wz.tree.child(nested, "deep").unwrap()).value,
+        Some(wz_core::Value::Text("value".into()))
+    );
+    assert_eq!(
+        wz.tree.get(wz.tree.child(nested, "n").unwrap()).value,
+        Some(wz_core::Value::Int(-7))
+    );
+}
+
+#[test]
+fn decodes_a_canvas_to_rgba() {
+    let dir = tmp_dir("canvas");
+    let path = write_fixture(&dir, "Sample.wz");
+    let mut wz = Structure::load(&path).unwrap();
+
+    let root = wz.root;
+    let flat = wz.tree.child(root, "Flat.img").unwrap();
+    let img = wz.tree.get(flat).image.unwrap();
+    wz.extract_image(img).unwrap();
+    let canvas = wz.tree.child(flat, "icon").unwrap();
+
+    match &wz.tree.get(canvas).value {
+        Some(wz_core::Value::Canvas(info)) => {
+            assert_eq!((info.width, info.height), (2, 2));
+            assert_eq!(info.format, png::TextureFormat::Argb8888);
+            assert_eq!(info.actual_pages(), 1);
+        }
+        other => panic!("expected a canvas, got {other:?}"),
+    }
+
+    match wz.canvas_page(img, canvas, 0).unwrap() {
+        png::Decoded::Rgba8 { width, height, data } => {
+            assert_eq!((width, height), (2, 2));
+            assert_eq!(&data[0..4], &[255, 0, 0, 255], "red texel");
+            assert_eq!(&data[4..8], &[0, 255, 0, 255], "green texel");
+            assert_eq!(&data[8..12], &[0, 0, 255, 255], "blue texel");
+            assert_eq!(&data[12..16], &[255, 255, 255, 255], "white texel");
+        }
+        other => panic!("expected RGBA8, got {other:?}"),
+    }
+}
+
+#[test]
+fn wraps_pcm_sounds_in_a_wav_container() {
+    let dir = tmp_dir("sound");
+    let path = write_fixture(&dir, "Sample.wz");
+    let mut wz = Structure::load(&path).unwrap();
+
+    let root = wz.root;
+    let flat = wz.tree.child(root, "Flat.img").unwrap();
+    let img = wz.tree.get(flat).image.unwrap();
+    wz.extract_image(img).unwrap();
+    let beep = wz.tree.child(flat, "beep").unwrap();
+
+    let (bytes, ext) = wz.sound_bytes(img, beep).unwrap();
+    assert_eq!(ext, ".wav");
+    assert_eq!(&bytes[0..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WAVE");
+    // 44 byte header plus the four samples.
+    assert_eq!(bytes.len(), 48);
+    assert_eq!(&bytes[44..], &[0x80, 0x81, 0x82, 0x83]);
+}
+
+#[test]
+fn dumps_xml_with_assets() {
+    let dir = tmp_dir("xml");
+    let path = write_fixture(&dir, "Sample.wz");
+    let out = dir.join("out");
+
+    let mut wz = Structure::load(&path).unwrap();
+    let stats = dump(&mut wz, &out, Format::Xml, LinkType::Copy, true);
+
+    let base = out.join("Sample.wz").join("Sample.wz");
+    let flat_xml = base.join("Flat.img.xml");
+    assert!(flat_xml.is_file(), "expected {}", flat_xml.display());
+    let text = std::fs::read_to_string(&flat_xml).unwrap();
+
+    // Element shapes, matching WzXmlExtractor.
+    assert!(text.contains("<imgdir name=\"Flat.img\">"), "{text}");
+    assert!(text.contains("<string name=\"name\" value=\"hello\""), "{text}");
+    assert!(text.contains("<int name=\"count\" value=\"1234\""), "{text}");
+    assert!(text.contains("<float name=\"ratio\" value=\"0.5\""), "{text}");
+    assert!(text.contains("<boolean name=\"flag\" value=\"True\""), "{text}");
+    assert!(text.contains("<vector name=\"origin\" x=\"-3\" y=\"7\""), "{text}");
+    assert!(text.contains("<convex name=\"hull\">"), "{text}");
+    assert!(text.contains("<canvas name=\"icon\" width=\"2\" height=\"2\">"), "{text}");
+    assert!(text.contains("<uol name=\"alias\" value=\"icon\">"), "{text}");
+    assert!(text.contains("<raw name=\"blob\">"), "{text}");
+    assert!(text.contains("<sound name=\"beep\">"), "{text}");
+    assert!(text.contains("<imgdir name=\"nested\">"), "{text}");
+
+    // Assets land next to the property tree, inside the image folder.
+    let png_path = base.join("Flat.img").join("Flat.img").join("icon.png");
+    assert!(png_path.is_file(), "expected {}", png_path.display());
+    let png_bytes = std::fs::read(&png_path).unwrap();
+    assert_eq!(&png_bytes[1..4], b"PNG", "written file must be a PNG");
+
+    // Sounds use the running path, so they sit beside the property tree rather
+    // than inside the image asset folder.
+    let wav = base.join("Flat.img").join("beep.wav");
+    assert!(wav.is_file(), "expected {}", wav.display());
+
+    // The nested image lands under its directory.
+    let nested = base.join("Item").join("100.img.xml");
+    assert!(nested.is_file(), "expected {}", nested.display());
+
+    assert_eq!(stats.images_dumped, 2);
+    assert!(stats.assets_written >= 2);
+    assert_eq!(stats.errors, 0);
+}
+
+#[test]
+fn dumps_json_with_assets() {
+    let dir = tmp_dir("json");
+    let path = write_fixture(&dir, "Sample.wz");
+    let out = dir.join("out");
+
+    let mut wz = Structure::load(&path).unwrap();
+    let stats = dump(&mut wz, &out, Format::Json, LinkType::Copy, true);
+
+    let json_path = out.join("Sample.wz").join("Sample.wz").join("Flat.img.json");
+    assert!(json_path.is_file(), "expected {}", json_path.display());
+    let text = std::fs::read_to_string(&json_path).unwrap();
+
+    // Integers are real JSON numbers; floats and booleans are strings, matching
+    // WzJsonExtractor's use of C# numeric formatting.
+    assert!(text.contains("\"name\": \"hello\""), "{text}");
+    assert!(text.contains("\"count\": 1234"), "{text}");
+    assert!(text.contains("\"ratio\": \"0.5\""), "{text}");
+    assert!(text.contains("\"flag\": \"True\""), "{text}");
+    assert!(text.contains("\"origin\": {\"x\": -3, \"y\": 7}"), "{text}");
+    assert!(text.contains("\"alias\": \"icon\""), "{text}");
+    assert!(text.contains("\"width\": 2, \"height\": 2"), "{text}");
+
+    // Unlike the original, which emits a stream with trailing commas, this is a
+    // well-formed document and can be parsed directly.
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid JSON ({e}): {text}"));
+    assert_eq!(parsed["Flat.img"]["name"], "hello");
+    assert_eq!(parsed["Flat.img"]["count"], 1234);
+    assert_eq!(parsed["Flat.img"]["ratio"], "0.5");
+    assert_eq!(parsed["Flat.img"]["flag"], "True");
+    assert_eq!(parsed["Flat.img"]["origin"]["x"], -3);
+    assert_eq!(parsed["Flat.img"]["alias"], "icon");
+    assert_eq!(parsed["Flat.img"]["hull"][2]["y"], 10);
+    assert_eq!(parsed["Flat.img"]["nested"]["n"], -7);
+
+    assert_eq!(stats.images_dumped, 2);
+    assert_eq!(stats.errors, 0);
+}
+
+#[test]
+fn honours_the_link_type() {
+    let dir = tmp_dir("links");
+    let path = write_fixture(&dir, "Sample.wz");
+
+    for kind in [LinkType::Copy, LinkType::Hard, LinkType::Symbolic] {
+        let out = dir.join(format!("out-{}", kind.name()));
+        let mut wz = Structure::load(&path).unwrap();
+        let stats = dump(&mut wz, &out, Format::Xml, kind, true);
+        assert_eq!(stats.errors, 0, "{} mode reported errors", kind.name());
+        let icon = out
+            .join("Sample.wz")
+            .join("Sample.wz")
+            .join("Flat.img")
+            .join("Flat.img")
+            .join("icon.png");
+        assert!(icon.is_file(), "{} mode did not write the canvas", kind.name());
+    }
+}
+
+#[test]
+fn version_suffix_and_overwrite_behaviour() {
+    let dir = tmp_dir("layout");
+    let path = write_fixture(&dir, "Sample.wz");
+
+    // The client version can be appended to the folder name.
+    let out = dir.join("out-versioned");
+    let mut wz = Structure::load(&path).unwrap();
+    let dumper = Dumper::new(
+        &mut wz,
+        DumpOptions {
+            output_root: out.clone(),
+            version_in_folder: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(dumper.folder_name(), format!("Sample.wz_v{CLIENT_VERSION}"));
+    drop(dumper);
+
+    // Without it, the plain name is used, and a second run adds a suffix rather
+    // than clobbering the first.
+    let out = dir.join("out-plain");
+    let mut wz = Structure::load(&path).unwrap();
+    Dumper::new(
+        &mut wz,
+        DumpOptions { output_root: out.clone(), ..Default::default() },
+    )
+    .dump_all()
+    .unwrap();
+    assert!(out.join("Sample.wz").is_dir());
+
+    let mut wz = Structure::load(&path).unwrap();
+    let mut dumper = Dumper::new(
+        &mut wz,
+        DumpOptions { output_root: out.clone(), ..Default::default() },
+    );
+    dumper.dump_all().unwrap();
+    assert_eq!(dumper.folder_name(), "Sample.wz-1");
+    drop(dumper);
+    assert!(out.join("Sample.wz-1").is_dir());
+}
+
+#[test]
+fn overwriting_replaces_the_output_folder() {
+    let dir = tmp_dir("overwrite");
+    let path = write_fixture(&dir, "Sample.wz");
+    let out = dir.join("out");
+
+    let mut wz = Structure::load(&path).unwrap();
+    Dumper::new(
+        &mut wz,
+        DumpOptions { output_root: out.clone(), ..Default::default() },
+    )
+    .dump_all()
+    .unwrap();
+
+    let mut wz = Structure::load(&path).unwrap();
+    Dumper::new(
+        &mut wz,
+        DumpOptions { output_root: out.clone(), overwrite: true, ..Default::default() },
+    )
+    .dump_all()
+    .unwrap();
+
+    assert!(out.join("Sample.wz").is_dir());
+    assert!(!out.join("Sample.wz-1").exists(), "overwrite must not create a suffix");
+}
+
+#[test]
+fn cancellation_stops_the_dump() {
+    let dir = tmp_dir("cancel");
+    let path = write_fixture(&dir, "Sample.wz");
+    let out = dir.join("out");
+
+    struct CancelNow;
+    impl wz_core::dumper::Reporter for CancelNow {
+        fn status(&self, _m: &str) {}
+        fn error(&self, m: &str) {
+            // The first canvas error is enough to stop the run; instead we
+            // cancel up front so the test does not depend on error handling.
+            let _ = m;
+        }
+    }
+
+    let mut wz = Structure::load(&path).unwrap();
+    let ctx = wz_core::dumper::Context::new(std::sync::Arc::new(CancelNow));
+    ctx.cancel();
+    let mut dumper = Dumper::with_context(
+        &mut wz,
+        DumpOptions { output_root: out.clone(), ..Default::default() },
+        ctx.clone(),
+    );
+    dumper.dump_all().unwrap();
+    assert!(ctx.cancelled());
+    assert_eq!(dumper.stats.images_dumped, 0, "nothing should have been written");
+}
+
+#[test]
+fn rejects_a_file_that_is_not_a_wz() {
+    let dir = tmp_dir("garbage");
+    let p = dir.join("nope.wz");
+    std::fs::write(&p, b"this is definitely not a WZ archive").unwrap();
+    assert!(Structure::load(&p).is_err());
+}
+
+#[test]
+fn loads_a_standalone_img() {
+    let dir = tmp_dir("img");
+    let mut flat = Prop::new();
+    flat.text("k", "v").int("n", 1);
+    let payload = flat.finish();
+
+    let p = dir.join("Solo.img");
+    std::fs::write(&p, &payload).unwrap();
+
+    let mut wz = Structure::load(&p).unwrap();
+    assert_eq!(wz.image_count, 1);
+    assert_eq!(wz.encryption, "None");
+    let node = wz.image_node(0).expect("a standalone img has one image node");
+    assert_eq!(wz.tree.get(node).text, "Solo.img");
+
+    wz.extract_image(0).unwrap();
+    assert_eq!(
+        wz.tree.get(wz.tree.child(node, "k").unwrap()).value,
+        Some(wz_core::Value::Text("v".into()))
+    );
+    assert_eq!(
+        wz.tree.get(wz.tree.child(node, "n").unwrap()).value,
+        Some(wz_core::Value::Int(1))
+    );
+}
+
+/// Run one dump and return its stats.
+fn dump(
+    wz: &mut Structure,
+    out: &Path,
+    format: Format,
+    link: LinkType,
+    assets: bool,
+) -> Stats {
+    let mut dumper = Dumper::new(
+        wz,
+        DumpOptions {
+            output_root: out.to_path_buf(),
+            format,
+            link_type: link,
+            extract_assets: assets,
+            ..Default::default()
+        },
+    );
+    dumper.dump_all().unwrap();
+    Stats {
+        images_dumped: dumper.stats.images_dumped,
+        assets_written: dumper.stats.assets_written,
+        links_created: dumper.stats.links_created,
+        links_fallback: dumper.stats.links_fallback,
+        errors: dumper.stats.errors,
+        warnings: dumper.stats.warnings,
+    }
+}
+
+/// Write the sample archive to a fixed path so the CLI can be smoke tested.
+///
+/// Ignored by default; run with `--ignored` when changing the reader or dumper.
+#[test]
+#[ignore = "writes a fixture on demand"]
+fn write_sample_archive_to_disk() {
+    let dir = tmp_dir("fixture");
+    write_fixture(&dir, "Sample.wz");
+    println!("wrote {}", dir.join("Sample.wz").display());
+}

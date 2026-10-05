@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/wz-core",
+    "crates/wz-cli",
+    "crates/wz-python",
+    "crates/wz-wasm",
+]
+default-members = [
+    "crates/wz-core",
+    "crates/wz-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+repository = "https://github.com/nanpuhaha/WzDumper-Rust"
+description = "MapleStory WZ file reader and dumper, ported from WZ-Dumper (C#)"
+
+[workspace.dependencies]
+wz-core = { path = "crates/wz-core", version = "0.1.0" }
+
+aes = { version = "0.8", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+png = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
