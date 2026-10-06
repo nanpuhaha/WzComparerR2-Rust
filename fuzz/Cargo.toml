@@ -1,0 +1,34 @@
+[package]
+name = "wz-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.wz-core]
+path = "../crates/wz-core"
+
+# Two targets, because the two container families fail differently: a WZ
+# archive over-reads and panics, an MS bundle over-allocates and aborts. One
+# target that drives both would report the abort as a crash without naming
+# which family produced it.
+[[bin]]
+name = "read_wz"
+path = "fuzz_targets/read_wz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_ms"
+path = "fuzz_targets/read_ms.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

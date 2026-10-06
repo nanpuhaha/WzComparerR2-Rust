@@ -205,7 +205,7 @@ fn read_entries(f: &mut Slice, header: &MsHeader) -> Result<Vec<MsEntry>> {
                 .collect::<Vec<_>>(),
         );
 
-        let mut rest = f.read_vec(4 + 4 + 4 + 4 + 4 + 4 + 16)?;
+        let mut rest = f.read_vec(4 + 4 + 4 + 4 + 4 + 4 + 4 + 16)?;
         cipher.decrypt(&mut rest);
         let g = |o: usize| i32::from_le_bytes([rest[o], rest[o + 1], rest[o + 2], rest[o + 3]]);
         let checksum = g(0);

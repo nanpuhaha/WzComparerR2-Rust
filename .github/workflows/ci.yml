@@ -12,6 +12,7 @@
 #   cross       build for Linux and macOS     — a platform-specific cfg() branch
 #   wasm        build + drive the JS artefact — bindings and artefact naming
 #   viewer      real browser, web target      — the browser code path
+#   fuzz        seeded libFuzzer, bounded runs — the abort catch_unwind cannot see
 #
 # `lint`, `msrv` and `cross` are separate jobs rather than steps in one job
 # because they fail for different reasons and a contributor should be able to see
@@ -314,6 +315,83 @@ jobs:
       - name: Drive the viewer in a real browser
         run: node crates/wz-wasm/viewer/browser.test.mjs
 
+  # ------------------------------------------------------------------ fuzz
+  # The failure class `cargo test` structurally cannot see.
+  #
+  # `tests/malformed.rs` asserts "a WZ reader must never panic", and it runs in
+  # one process with `catch_unwind`. That covers an over-read, but not an
+  # over-allocation: `ms.rs` does `Vec::with_capacity(entry_count)` from a
+  # header field the attacker controls, so a 9-byte input can request ~75 GiB.
+  # Rust's allocator *aborts* on failure — no unwind, no panic, no `Result` —
+  # and `catch_unwind` records that as a clean run. Every in-process harness
+  # reports this class green by construction.
+  #
+  # libFuzzer runs each input in a subprocess, so the abort becomes a non-zero
+  # exit and a `crash`/`oom` artefact under `fuzz/artifacts/`. That is what
+  # makes this a gate rather than a report.
+  #
+  # The run count is fixed and the corpus is committed, so this is reproducible
+  # and cheap enough for every PR. A target that only finds something after an
+  # hour of wall clock is a target this job cannot afford to run.
+  fuzz:
+    name: fuzz (seeded, bounded)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # libFuzzer needs `-Zsanitizer`; the pinned toolchain cannot provide it.
+      # A nightly is therefore required here and only here — it is a testing
+      # tool, never a build target, so the `msrv` job's floor is untouched.
+      - name: Install nightly
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+
+      # The corpus is committed under `fuzz/seeds/`, but `cargo fuzz` reads
+      # `fuzz/corpus/`. Copying in is what makes a fresh clone start from the
+      # known coverage instead of rediscovering it.
+      - name: Seed the corpus
+        run: |
+          mkdir -p fuzz/corpus/read_wz fuzz/corpus/read_ms
+          cp fuzz/seeds/read_wz/* fuzz/corpus/read_wz/ 2>/dev/null || true
+          cp fuzz/seeds/read_ms/* fuzz/corpus/read_ms/ 2>/dev/null || true
+
+      # `-rss_limit_mb` turns an unbounded allocation into an `oom` artefact.
+      # Without it, `i32::MAX` entries just makes the runner swap until the job
+      # times out — a hung job, not a failure, and nothing is written down.
+      - name: Fuzz the MS container
+        run: |
+          cargo +nightly fuzz run read_ms -- \
+            -runs=20000 -max_total_time=120 -rss_limit_mb=2048
+
+      - name: Fuzz the WZ container
+        run: |
+          cargo +nightly fuzz run read_wz -- \
+            -runs=20000 -max_total_time=120 -rss_limit_mb=2048
+
+      # An artefact means the gate found something. Print the repro command so
+      # the failure is actionable from the log alone, and upload it — the
+      # corpus is in the artefact, not in the repository.
+      - name: Fail if anything crashed
+        if: failure() || success()
+        run: |
+          if compgen -G 'fuzz/artifacts/*/*' > /dev/null; then
+            echo "::error::the fuzzer wrote a crash artefact"
+            ls -la fuzz/artifacts/*/
+            echo "::error::replay with: cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>"
+            exit 1
+          fi
+
+      - name: Upload the corpus
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus
+          path: fuzz/corpus
+          retention-days: 7
+          if-no-files-found: ignore
+
   # ------------------------------------------------------------- release
   # A `wzd` binary per platform, built from a tag. Not part of PR gating: it
   # exists so that "one binary runs on Windows, Linux and macOS" is a thing you
@@ -321,7 +399,7 @@ jobs:
   release:
     name: release binaries
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, test, msrv, cross, wasm, viewer]
+    needs: [lint, test, msrv, cross, wasm, viewer, fuzz]
     strategy:
       fail-fast: false
       matrix:
