@@ -220,7 +220,7 @@ impl Structure {
         // Whether the 2-byte `encver` field is present cannot always be told from
         // the header, so try both readings and keep whichever one yields offsets
         // that tile the data section. See `Header::without_encver`.
-        let mut hdr = hdr;
+        let hdr = header::parse(&mut file)?;
         let mut resolved = None;
         for candidate in [Some(hdr.clone()), hdr.without_encver()].into_iter().flatten() {
             let Ok(pre) = wzfile::preread(&mut file, &candidate) else { continue };
