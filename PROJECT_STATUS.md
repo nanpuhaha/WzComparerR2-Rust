@@ -81,62 +81,74 @@ node crates/wz-wasm/test/smoke.test.mjs
 ## The blocker: PKG2
 
 `wzd` cannot read a current MapleStory install. Measured against
-`C:\Nexon\M\Data` (788 archives): **0 of 15 sampled files parse.**
+`C:\Nexon\M\Data` (787 `.wz` files): **none parse.**
 
-Those archives carry randomised PKG2 headers. Everything up to the header works
-— `header::parse` recognises the layout and reports e.g.
-`PKG2/random (353 byte header)`. What is missing is the offset transform and the
-per-image block decoding that follow.
+### Status of the reference implementation
 
-### What already happens
+The reference fork is `C:\Users\jwseo\GitHub\WzComparerR2-seotbeo`. Its KMST 1206
+support is annotated **"KMST1206 POC"** in `Wz_File.cs:134` — proof of concept,
+not a verified implementation. Treat its 1206 constants as a starting point that
+must be validated, not as ground truth. The pre-1206 profiles (1196–1205) are
+longstanding and should be more trustworthy.
 
-`Structure::wz_from_slice` refuses a non-PKG1 header immediately after parsing it,
-naming the detected format. This is deliberate. Previously the PKG1 reader ran
-over PKG2 bytes and failed with `unknown directory node type 0x25`, which reads
-like a parsing bug rather than "unsupported format".
+### Measured against the real install
 
-### The files are KMST 1206
+Of the 787 files, using the offsets in `crates/wz-core/src/header.rs`:
 
-Not "some PKG2" — a specific one. `header::parse` reports
-`PKG2/random (353 byte header)`, and 353 is the constant `probe_kmst1206` tests
-for in `crates/wz-core/src/header.rs`. The client is therefore the newest layout,
-which selects exactly one branch of every table in WzComparerR2:
-
-| Concern | KMST 1206 value |
+| Result | Count |
 | --- | --- |
-| Offset transform | `Pkg2OffsetVersion.KMST1205` → `Pkg2OffsetCalc64V2` |
-| Directory string reader | `Pkg2EntryNameVersion.KMST1206` |
-| Keystream | `Wz_CryptoKeyType.KMST1199` |
-| Hash version | `Pkg2HashVersionCalc64V3` |
-| Entry-count width | 64-bit |
-| Entry name position | `AfterData` |
+| Match the 353-byte KMST 1206 layout | 181 |
+| Match none of the five probed layouts | 488 |
+| Too small for any layout (descriptor stubs) | 118 |
 
-Source: `WzVersionProfile.cs:174` in WzComparerR2. Supporting only 1206 is a
-reasonable first target: it is what current clients ship, and the older variants
-differ mainly in constants and in which directory-string reader they use.
+The 181 matches are **not** evidence that the 1206 path works. Splitting them
+further:
 
-### What implementing it needs
+- The `data_size` field check (`data_size == file_size - 353`) passes for all
+  181, which means the **data offsets are correct** — a 32-bit check passing 181
+  times by chance is impossible.
+- But `ComputeHash2(hash1, hashVersion) == hash2` fails for **all 181**. So the
+  **hash1 / hash2 offsets are wrong**, even though they sit in the same
+  `KMST1206_HASH1` / `KMST1206_HASH2` tables as the correct data offsets.
 
-Ported from `WzComparerR2.WzLib/Compatibility/`, all already cloned locally if
-needed:
+`header.rs` therefore cannot currently identify these files correctly, even
+though it reports a plausible-looking `PKG2/random (353 byte header)` for some of
+them. **This is the first thing to fix, and fixing it is cheap: find the real
+offsets and re-run the check above.**
 
-1. **`WzOffsetCalc.cs`** — `Pkg2OffsetCalc64V2::CalcOffset`, plus
-   `DecryptEntryCount` (64-bit) and `CalcLength`, which decrypts the image
-   length and checksum fields. `ROL` is a 32-bit rotate; `PKG1`'s equivalent in
-   `wzfile.rs` is the closest existing code.
-2. **Directory string reader** — per entry-name version. 1196 reads legacy, 1198
-   mixes two keystreams, and 1199 onward differ again; 1206 has its own. This is
-   the part most likely to be quietly wrong, because a wrong key still yields
-   plausible-looking bytes and the failure shows up much later.
-3. **`Pkg2HashVersionCalc64V3`** — feeds the offset transform.
-4. **Per-image block framing.** PKG2 splits each image into `blockSize` chunks
-   (0x10000 in practice). Each chunk is prefixed by a 4-byte word whose low bits
-   carry the compressed length and a flag for whether the payload is deflated.
-   `Wz_Image.cs` / `Wz_Pkg2_File` in WzComparerR2.
+### What is settled
+
+`hashVersion` for KMST 1206 needs no search. It is derived deterministically
+from a version string by `WzVersionHasher.ComputePkg2HashVersion1206`, and for
+the string in the fork (`"v410_260106_1_A1F3C9E2"`) it evaluates to:
+
+```
+hash_version = 0xA350F4F9CB279DEF
+```
+
+That removes the backtracking search older profiles need. The full key schedule
+is in `Pkg2Kmst1205Hash.cs` and ports directly — `MathHelper.ROL`/`ROR` become
+`rotate_left`/`rotate_right`, `XorShiftRight` is `v ^ (v >> n)`, and
+`XorFold64To32` is `(v as u32) ^ ((v >> 32) as u32)`. Functions needed:
+`ComputeSharedHash`, `ComputeHash2`, `ComputeImageOffset`, `ComputeEntryFieldKey`,
+`ComputeDirectoryCountKey`, `ComputeDirEntryNameKey`.
+
+### What is left after that
+
+1. Correct hash1/hash2 offsets, proven by the `ComputeHash2` round trip.
+2. The KMST 1206 directory-string reader
+   (`Pkg2MixedKeyDirStringReader64` with `Pkg2DirStringKeyV6`), which derives its
+   keys from `Pkg2Kmst1205Hash.ComputeDirEntryNameKey`. A wrong key still yields
+   plausible bytes, so verify against a real file's entry names.
+3. 64-bit entry-count decryption and `CalcLength` for the encrypted
+   length/checksum fields.
+4. Per-image block framing: images are split into `blockSize` chunks (0x10000 in
+   practice), each prefixed by a 4-byte word carrying a compressed length and a
+   deflate flag.
 
 All of it must be verified against real archives, not a synthetic fixture: the
 offset transform has an inverse, so a wrong-but-self-consistent implementation
-produces offsets that look plausible and point at the wrong bytes.
+produces offsets that look fine and point at the wrong bytes.
 
 ### How to verify it
 
