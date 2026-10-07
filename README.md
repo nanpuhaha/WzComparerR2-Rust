@@ -9,6 +9,10 @@ The C# original was a GUI tool. This port keeps the parsing and serialisation
 behaviour and replaces the window with a CLI, plus library bindings for Python
 and JavaScript/WebAssembly.
 
+**Start here:** [PROJECT_STATUS.md](PROJECT_STATUS.md) records what works, what
+does not, and what to know before changing anything — including the PKG2 blocker
+that currently stops `wzd` from reading a live MapleStory install.
+
 Licensed under the MIT licence of the original, with its copyright notice
 preserved in [LICENSE](LICENSE).
 
