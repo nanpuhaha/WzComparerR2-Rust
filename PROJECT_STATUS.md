@@ -95,24 +95,48 @@ naming the detected format. This is deliberate. Previously the PKG1 reader ran
 over PKG2 bytes and failed with `unknown directory node type 0x25`, which reads
 like a parsing bug rather than "unsupported format".
 
+### The files are KMST 1206
+
+Not "some PKG2" — a specific one. `header::parse` reports
+`PKG2/random (353 byte header)`, and 353 is the constant `probe_kmst1206` tests
+for in `crates/wz-core/src/header.rs`. The client is therefore the newest layout,
+which selects exactly one branch of every table in WzComparerR2:
+
+| Concern | KMST 1206 value |
+| --- | --- |
+| Offset transform | `Pkg2OffsetVersion.KMST1205` → `Pkg2OffsetCalc64V2` |
+| Directory string reader | `Pkg2EntryNameVersion.KMST1206` |
+| Keystream | `Wz_CryptoKeyType.KMST1199` |
+| Hash version | `Pkg2HashVersionCalc64V3` |
+| Entry-count width | 64-bit |
+| Entry name position | `AfterData` |
+
+Source: `WzVersionProfile.cs:174` in WzComparerR2. Supporting only 1206 is a
+reasonable first target: it is what current clients ship, and the older variants
+differ mainly in constants and in which directory-string reader they use.
+
 ### What implementing it needs
 
-The directory tree is read the same way as PKG1; what differs is:
+Ported from `WzComparerR2.WzLib/Compatibility/`, all already cloned locally if
+needed:
 
-1. **Offset resolution.** PKG2 stores offsets through `Pkg2OffsetCalc`, which
-   XORs each entry's offset field with a keystream derived from the header's
-   copyright text. Unlike PKG1's `pkg1_calc_offset`, this one has an inverse, so
-   forward and backward conversion must agree.
-2. **Per-image block framing.** PKG2 splits each image into `blockSize` chunks
+1. **`WzOffsetCalc.cs`** — `Pkg2OffsetCalc64V2::CalcOffset`, plus
+   `DecryptEntryCount` (64-bit) and `CalcLength`, which decrypts the image
+   length and checksum fields. `ROL` is a 32-bit rotate; `PKG1`'s equivalent in
+   `wzfile.rs` is the closest existing code.
+2. **Directory string reader** — per entry-name version. 1196 reads legacy, 1198
+   mixes two keystreams, and 1199 onward differ again; 1206 has its own. This is
+   the part most likely to be quietly wrong, because a wrong key still yields
+   plausible-looking bytes and the failure shows up much later.
+3. **`Pkg2HashVersionCalc64V3`** — feeds the offset transform.
+4. **Per-image block framing.** PKG2 splits each image into `blockSize` chunks
    (0x10000 in practice). Each chunk is prefixed by a 4-byte word whose low bits
    carry the compressed length and a flag for whether the payload is deflated.
-3. **PKG2 headers come in variants** — a small one with two 32-bit hashes, and a
-   randomised one whose length identifies the client. Both are already parsed;
-   only the payload path is missing.
+   `Wz_Image.cs` / `Wz_Pkg2_File` in WzComparerR2.
 
-The reference is WzComparerR2's `Wz_Pkg2_File`, `Pkg2Header`, `Pkg2RandomHeader`
-and `Pkg2OffsetCalc`. That is the same source the PKG1 offset code in
-`crates/wz-core/src/wzfile.rs` was ported from, so follow its structure.
+All of it must be verified against real archives, not a synthetic fixture: the
+offset transform has an inverse, so a wrong-but-self-consistent implementation
+produces offsets that look plausible and point at the wrong bytes.
 
 ### How to verify it
 
