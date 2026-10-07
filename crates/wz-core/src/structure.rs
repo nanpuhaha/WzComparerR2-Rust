@@ -205,6 +205,18 @@ impl Structure {
     fn wz_from_slice(mut file: Slice, path: &Path) -> Result<Structure> {
         let name = file_name_of(path);
         let hdr = header::parse(&mut file)?;
+        // Only PKG1's offset transform is implemented. PKG2 uses a different,
+        // partly lossy algorithm, and running the PKG1 reader over a PKG2 file
+        // yields plausible-looking nonsense rather than a clean error, so refuse
+        // here. Doing it before `preread` matters: that runs over raw PKG2 bytes
+        // and would fail with a misleading "unknown directory node type" message.
+        if !hdr.is_pkg1() {
+            return Err(Error::unsupported(format!(
+                "{} is a {} archive; PKG2 is not supported yet",
+                path.display(),
+                hdr.label()
+            )));
+        }
         let pre = wzfile::preread(&mut file, &hdr)?;
         let version =
             wzfile::detect_pkg1_version(&hdr, &pre, file.file_len()).ok_or_else(|| {
@@ -504,7 +516,11 @@ impl Structure {
             m
         };
 
-        let mut s = Self::load_wz(path)?;
+        // Parse the base file directly rather than through `load_wz`: this
+        // function is only reached *because* `load_wz` decided the path is a
+        // KMST1125 folder, so re-entering `load_wz` would recurse until the
+        // stack ran out.
+        let mut s = Self::wz_from_slice(Slice::open(path)?, path)?;
         if let Some(last) = max_index {
             for i in 0..=last {
                 let extra = dir.join(format!("{stem}_{i:03}.wz"));

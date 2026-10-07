@@ -22,3 +22,7 @@
 /crates/wz-wasm/pkg-web/
 /crates/wz-wasm/node_modules/
 /crates/wz-wasm/package-lock.json
+# MSVC intermediate files from tests\tools\build_bc7_ref.ps1
+*.obj
+*.pdb
+*.ilk

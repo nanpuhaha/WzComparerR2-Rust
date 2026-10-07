@@ -339,7 +339,19 @@ fn parse_pkg1(file: &mut Slice) -> Result<Header> {
             "PKG1 header size {header_size} is out of range"
         )));
     }
-    let copyright_len = header_size as u64 - file.pos();
+    // `header_size` is validated against `file_size`, but not against the
+    // cursor. `file.pos()` is 16 here, so a header_size of 1..=15 would make
+    // this subtraction wrap to a ~2^64 length and the `read_vec` below would try
+    // to allocate the address space. The subtraction is on u64, so it cannot
+    // panic on its own — it just produces a length that is nonsense.
+    let copyright_len = (header_size as u64)
+        .checked_sub(file.pos())
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "PKG1 header size {header_size} is smaller than the {}-byte prefix already read",
+                file.pos()
+            ))
+        })?;
     let copyright_bytes = file.read_vec(copyright_len as usize)?;
     let copyright = String::from_utf8_lossy(&copyright_bytes)
         .trim_end_matches('\0')
@@ -392,7 +404,16 @@ fn parse_pkg2(file: &mut Slice) -> Result<Header> {
             "PKG2 header size {header_size} is out of range"
         )));
     }
-    let copyright_len = header_size as u64 - file.pos();
+    // Same underflow as `parse_pkg1`: validated against `file_size` but not
+    // against the cursor. PKG2's cursor is also 16.
+    let copyright_len = (header_size as u64)
+        .checked_sub(file.pos())
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "PKG2 header size {header_size} is smaller than the {}-byte prefix already read",
+                file.pos()
+            ))
+        })?;
     let copyright_bytes = file.read_vec(copyright_len as usize)?;
     let copyright = String::from_utf8_lossy(&copyright_bytes)
         .trim_end_matches('\0')

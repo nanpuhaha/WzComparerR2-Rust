@@ -177,10 +177,35 @@ impl Slice {
     }
 
     /// Read `n` bytes into a fresh vector.
+    ///
+    /// `n` is attacker-controlled at every call site (a length field parsed out
+    /// of the archive), so the bound is checked *before* the allocation. Doing
+    /// it the other way round — allocate, then let `read_exact` refuse — turns
+    /// a 4-byte length field of `0xFFFFFFFF` into a 4 GiB allocation, which
+    /// aborts the process on a 32-bit target and is an OOM kill on 64-bit.
+    /// `read_exact` still re-checks; this is the cheap check that stops the
+    /// allocation, not the one that stops the read.
     pub fn read_vec(&mut self, n: usize) -> Result<Vec<u8>> {
+        let n = self.bounded_len(n)?;
         let mut v = vec![0u8; n];
         self.read_exact(&mut v)?;
         Ok(v)
+    }
+
+    /// Reject a length that cannot fit in this window, before allocating.
+    ///
+    /// The message names the length and the window so a malformed archive is
+    /// diagnosable from the error alone.
+    fn bounded_len(&self, n: usize) -> Result<usize> {
+        if n as u64 > self.remaining() {
+            return Err(Error::invalid(format!(
+                "length {n} exceeds the {} byte(s) left in {} at +{}",
+                self.remaining(),
+                self.path.display(),
+                self.pos
+            )));
+        }
+        Ok(n)
     }
 
     /// Copy `n` bytes to `dst` at `dst_offset` without moving the cursor.
@@ -193,7 +218,21 @@ impl Slice {
     }
 
     /// Copy `n` bytes into a fresh vector at `offset` without moving the cursor.
+    ///
+    /// Same pre-allocation bound as [`Self::read_vec`], checked against
+    /// `offset + n` rather than the cursor, because the read is positioned
+    /// rather than sequential.
     pub fn read_vec_at(&mut self, offset: u64, n: usize) -> Result<Vec<u8>> {
+        if offset
+            .checked_add(n as u64)
+            .is_none_or(|end| end > self.len)
+        {
+            return Err(Error::invalid(format!(
+                "read of {n} bytes at +{offset} runs past end of {} (len {})",
+                self.path.display(),
+                self.len
+            )));
+        }
         let mut v = vec![0u8; n];
         self.read_at(offset, &mut v)?;
         Ok(v)
@@ -323,7 +362,15 @@ impl Slice {
         if size < 0 {
             // Negative: one byte per character, `-128` escapes to a 32 bit length.
             let n = if size == -128 {
-                self.read_i32()? as usize
+                // A *signed* 32-bit escape: a negative value means the length
+                // field is corrupt. `as usize` on a negative i32 sign-extends to
+                // ~1.8e19, so without this the read below asks for a length that
+                // cannot exist and the failure looks like a truncated file rather
+                // than a bad length.
+                let n = self.read_i32()?;
+                let n = usize::try_from(n)
+                    .map_err(|_| Error::invalid(format!("string length {n} is negative")))?;
+                n
             } else {
                 (-(size as i32)) as usize
             };
@@ -331,11 +378,19 @@ impl Slice {
         } else if size > 0 {
             // Positive: two bytes per character, `127` escapes to a 32 bit length.
             let n = if size == 127 {
-                self.read_i32()? as usize
+                let n = self.read_i32()?;
+                let n = usize::try_from(n)
+                    .map_err(|_| Error::invalid(format!("string length {n} is negative")))?;
+                n
             } else {
                 size as usize
             };
-            Ok((self.read_vec(n * 2)?, StringEncoding::Utf16))
+            // `checked_mul`, not `*`: the escape lets `n` reach `i32::MAX`, and
+            // doubling it overflows `usize` on a 32-bit target.
+            let bytes = n
+                .checked_mul(2)
+                .ok_or_else(|| Error::invalid(format!("UTF-16 string length {n} overflows")))?;
+            Ok((self.read_vec(bytes)?, StringEncoding::Utf16))
         } else {
             Ok((Vec::new(), StringEncoding::Empty))
         }

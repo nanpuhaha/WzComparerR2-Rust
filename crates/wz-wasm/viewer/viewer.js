@@ -22,6 +22,12 @@
 
 const $ = (id) => document.getElementById(id);
 
+/** How long one worker round-trip may take before the page gives up on it.
+ *  Generous, because a 200 MB archive legitimately blocks the worker for a
+ *  while — but finite, because silence from a dead worker is otherwise
+ *  indistinguishable from slow work. */
+const TIMEOUT_MS = 30_000;
+
 const ui = {
   meta: $('meta'),
   empty: $('empty'),
@@ -89,7 +95,23 @@ function showError(title, body) {
 function request(payload, transfer) {
   return new Promise((resolve, reject) => {
     const id = state.nextId++;
-    state.pending.set(id, { resolve, reject });
+    // A request gets a deadline. `postMessage` into a worker that died mid-parse
+    // is a silent no-op — no reply, no `error` event, no `messageerror` — so
+    // without this every `await request(...)` hangs forever and the viewer sits
+    // in `loading` with a spinner that never resolves. That is exactly what a
+    // wasm abort inside the worker looks like from the page: the archive is
+    // unopenable, yet indistinguishable from "still working".
+    const timer = setTimeout(() => {
+      if (!state.pending.has(id)) return;
+      state.pending.delete(id);
+      // Drop the worker so the next attempt starts from a clean parser.
+      worker?.terminate();
+      reject(new Error(`${payload.type} timed out after ${Math.round(TIMEOUT_MS / 1000)}s`));
+    }, TIMEOUT_MS);
+    state.pending.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+    });
     worker.postMessage({ ...payload, id }, transfer ?? []);
   });
 }
@@ -189,6 +211,11 @@ async function selectImage(index) {
   const { nodes } = await request({ type: 'image', index });
   state.images.set(index, nodes);
   renderTree(nodes);
+  // Release the previous image's decoded blob *before* the new pane renders.
+  // Leaving it attached shows the last canvas of the image you just left while
+  // the placeholder claims nothing is selected — and the object URL is never
+  // revoked, so switching images repeatedly grows wasm-side and DOM-side memory.
+  releaseAssets();
   ui.detail.hidden = true;
   ui.detailPlaceholder.hidden = false;
 }
@@ -237,11 +264,15 @@ function renderTree(nodes) {
   ui.treeEmpty.hidden = kept.length > 0;
   ui.tree.append(...kept.map((node) => renderItem(node, true)));
   if (kept.length) {
-    // Make the first visible row the tabbable one, so Tab from the filter input
-    // lands in the tree rather than skipping past it.
+    // Roving tabindex still needs exactly one tabbable row.
     const first = ui.tree.querySelector('[role="treeitem"]');
     if (first) first.tabIndex = 0;
-    first?.focus();
+    // …but focus must only move when the user is not typing in the filter.
+    // `renderTree` also runs on every `input` event, so focusing the first row
+    // unconditionally yanked the caret out of the box after ONE character: the
+    // second keystroke went to the tree instead of the input, and the filter was
+    // left holding a single letter with no way to finish typing.
+    if (first && !ui.filter.matches(':focus')) first.focus();
   }
 }
 

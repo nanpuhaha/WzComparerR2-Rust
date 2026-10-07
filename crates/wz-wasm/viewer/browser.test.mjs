@@ -444,6 +444,78 @@ await check('a filter with no match shows the empty note, not a blank pane', asy
   })()`);
 });
 
+// The regression this guards: `renderTree` runs on every `input` event, and it
+// used to call `first.focus()` unconditionally. Typing one character therefore
+// moved focus to the first tree row, and the SECOND character went to the tree
+// instead of the input — the filter was left holding a single letter. Setting
+// `.value` in JS cannot catch this: it dispatches no real keystroke, so the
+// suite needs genuine key events through the input pipeline.
+await check('typing more than one character keeps focus in the filter', async () => {
+  await evalIn(`(() => {
+    const f = document.getElementById('filter');
+    f.focus();
+    f.value = '';
+  })()`);
+  assert.equal(await evalIn("document.activeElement.id"), 'filter');
+  for (const [k, code, vk] of [
+    ['n', 'KeyN', 78],
+    ['e', 'KeyE', 69],
+    ['s', 'KeyS', 83],
+  ]) {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, text: k, unmodifiedText: k, windowsVirtualKeyCode: vk });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  assert.equal(
+    await evalIn("document.getElementById('filter').value"),
+    'nes',
+    'every keystroke must land in the filter'
+  );
+  assert.equal(await evalIn("document.activeElement.id"), 'filter', 'focus must not leave the input');
+  // Reset for the checks that follow.
+  await evalIn(`(() => {
+    const f = document.getElementById('filter');
+    f.value = '';
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+});
+
+await check('switching images revokes the previous image canvas blob', async () => {
+  // Object URLs are a real leak if they are never revoked: each decoded canvas
+  // pins its PNG bytes for the lifetime of the document. Instrument
+  // createObjectURL/revokeObjectURL and switch images with a canvas selected.
+  await evalIn(`(() => {
+    window.__urls = { made: [], revoked: [] };
+    const make = URL.createObjectURL.bind(URL);
+    const drop = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (b) => { const u = make(b); window.__urls.made.push(u); return u; };
+    URL.revokeObjectURL = (u) => { window.__urls.revoked.push(u); return drop(u); };
+  })()`);
+  await evalIn(`(() => {
+    const r = Array.from(document.querySelectorAll('#tree [role=treeitem]'))
+      .find(x => x.dataset.path === 'Flat.img/icon');
+    r.click();
+  })()`);
+  await until("document.getElementById('canvas-img').getAttribute('src')?.startsWith('blob:')", 'canvas blob');
+  const before = await evalIn("({ made: window.__urls.made.length, revoked: window.__urls.revoked.length })");
+  await evalIn("document.querySelectorAll('#images button')[1].click()");
+  await until("document.querySelectorAll('#images button')[1].getAttribute('aria-current') === 'true'", 'image switch');
+  const after = await evalIn("({ made: window.__urls.made.length, revoked: window.__urls.revoked.length })");
+  assert.ok(before.made >= 1, 'the canvas must have produced an object URL');
+  assert.ok(
+    after.revoked > before.revoked,
+    `switching images must revoke the previous blob (revoked went ${before.revoked} -> ${after.revoked})`
+  );
+  assert.equal(
+    await evalIn("document.getElementById('canvas-img').getAttribute('src')"),
+    null,
+    'the previous image canvas must not stay on screen'
+  );
+  // Back to Flat.img/icon so later checks see the usual state.
+  await evalIn("document.querySelectorAll('#images button')[0].click()");
+  await until("document.querySelectorAll('#images button')[0].getAttribute('aria-current') === 'true'", 'image switch back');
+});
+
 await check('switching images clears the stale selection', async () => {
   await evalIn("document.querySelectorAll('#images button')[1].click()");
   await until("document.querySelectorAll('#images button')[1].getAttribute('aria-current') === 'true'", 'image switch');

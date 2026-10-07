@@ -5,7 +5,7 @@
 //! implementation this decoder was ported from). Comparing against it means a
 //! mistake in the port shows up as a mismatch rather than as plausible pixels.
 
-mod bc7_vectors;
+#[path = "data/bc7_vectors.rs"] mod bc7_vectors;
 
 use bc7_vectors::BC7_VECTORS;
 use wz_core::bc7::decode_block;
@@ -38,6 +38,34 @@ fn matches_reference_vectors() {
         BC7_VECTORS.len(),
         failures.join("\n")
     );
+}
+
+/// A block whose correct output is known by construction, independent of any
+/// table or generated vector.
+///
+/// Mode 6 layout: 7 mode bits, no rotation / index selector / partition field,
+/// one subset, 7.7.7.7 endpoints with a unique p-bit per endpoint, 4-bit indices.
+/// Endpoint 0 is R=0x7F G=0x00 B=0x00 A=0x7F with p-bit 1, endpoint 1 is all
+/// 0x7F with p-bit 1, and every index bit is zero, so all 16 texels resolve to
+/// endpoint 0.
+///
+/// After the p-bit shift and OR the components are (0xFF, 0x01, 0x01, 0xFF): the
+/// p-bit lands in bit 0 of *every* channel, which is why green and blue are 1
+/// rather than 0.
+///
+/// This is the test that catches a transposed endpoint plane order. Reading the
+/// first plane as blue instead of red yields (1, 1, 255, 255), which is also
+/// exactly what the buggy `texture2ddecoder` reference produces.
+#[test]
+fn endpoint_plane_order_is_red_first() {
+    let block = [
+        0xC0u8, 0xFF, 0x1F, 0x00, 0x00, 0x00, 0xFE, 0xFF, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00,
+    ];
+    let texels = decode_block(&block);
+    for (i, texel) in texels.iter().enumerate() {
+        assert_eq!(*texel, [0xFF, 0x01, 0x01, 0xFF], "texel {i} is {texel:?}");
+    }
 }
 
 /// The generated set should actually exercise every mode, otherwise a mode with

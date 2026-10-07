@@ -818,26 +818,36 @@ pub fn encode_png(img: &Decoded) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Scale HDR samples into `u16` by the image's peak value.
+/// Scale HDR samples into `u16`, tone-mapping colour and alpha separately.
 ///
-/// A divisor of zero would be undefined, so a fully black (or NaN-only) image is
-/// written as opaque black instead.
+/// PNG has no float sample type, so an HDR [`Decoded::Rgba32F`] must be converted
+/// to integers somehow, and clipping would blow out everything above 1.0. Scaling
+/// by the peak preserves relative brightness instead.
+///
+/// The two groups are scaled independently, and that separation matters: alpha is
+/// not luminance, so dividing it by the colour peak would turn an opaque HDR
+/// image with a bright highlight into a mostly transparent one. A group whose
+/// peak is zero (an all-black or fully transparent image) maps to zero, which is
+/// the honest answer rather than a division by zero.
 fn tone_map_to_16bit(data: &[f32]) -> Vec<u8> {
-    let peak = data
-        .iter()
-        .filter(|v| v.is_finite())
-        .fold(0f32, |m, v| m.max(*v));
+    let peak_of = |offset: usize| -> f32 {
+        data.iter()
+            .skip(offset)
+            .step_by(4)
+            .filter(|v| v.is_finite())
+            .fold(0f32, |m, v| m.max(*v))
+    };
+    let rgb_peak = peak_of(0).max(peak_of(1)).max(peak_of(2));
+    let alpha_peak = peak_of(3);
+
     let mut out = vec![0u8; data.len() * 2];
-    if peak > 0.0 {
-        for (i, &v) in data.iter().enumerate() {
-            // NaN compares false against everything, so it lands on 0 here.
-            let n = (v / peak).clamp(0.0, 1.0);
-            let q = (n * f32::from(u16::MAX)).round() as u16;
-            out[i * 2] = q as u8;
-            out[i * 2 + 1] = (q >> 8) as u8;
-        }
-    } else {
-        out[3..].iter_mut().step_by(2).for_each(|b| *b = 0xFF);
+    for (i, &v) in data.iter().enumerate() {
+        let peak = if i % 4 == 3 { alpha_peak } else { rgb_peak };
+        // NaN fails every comparison below, so it lands on 0.
+        let n = if peak > 0.0 { (v / peak).clamp(0.0, 1.0) } else { 0.0 };
+        let q = (n * f32::from(u16::MAX)).round() as u16;
+        out[i * 2] = q as u8;
+        out[i * 2 + 1] = (q >> 8) as u8;
     }
     out
 }
@@ -929,6 +939,94 @@ mod tests {
             }
             _ => panic!("expected rgba16"),
         }
+    }
+
+    #[test]
+    fn rgba32_float_reads_little_endian_and_keeps_hdr_range() {
+        let i = info(TextureFormat::Rgba32Float, 2, 1);
+        let mut px = Vec::new();
+        // First texel: 0.5, -2.0 (out of range, must survive), 1.0, 4.0 (HDR alpha).
+        for v in [0.5f32, -2.0, 1.0, 4.0] {
+            px.extend_from_slice(&v.to_le_bytes());
+        }
+        // Second texel: all zero.
+        px.extend_from_slice(&[0u8; 16]);
+
+        match decode_pixels(&i, &px).unwrap() {
+            Decoded::Rgba32F { width, height, data } => {
+                assert_eq!((width, height), (2, 1));
+                assert_eq!(&data[0..4], &[0.5, -2.0, 1.0, 4.0]);
+                assert_eq!(&data[4..8], &[0.0, 0.0, 0.0, 0.0]);
+            }
+            other => panic!("expected rgba32f, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rgba32_float_rejects_a_short_buffer() {
+        let i = info(TextureFormat::Rgba32Float, 2, 1);
+        let err = decode_pixels(&i, &[0u8; 16]).unwrap_err();
+        assert!(format!("{err}").contains("expected 32"), "{err}");
+    }
+
+    #[test]
+    fn rgba32_float_encodes_by_tone_mapping_not_clipping() {
+        // Peak is 4.0, so 4.0 becomes full scale and 1.0 becomes a quarter of it.
+        let data = vec![4.0, 1.0, 0.0, 1.0];
+        let img = Decoded::Rgba32F { width: 1, height: 1, data: data.clone() };
+        let png = encode_png(&img).expect("tone-mapped HDR should encode");
+        assert_eq!(&png[1..4], b"PNG");
+
+        // Check the 16-bit samples through the mapping helper directly, so the
+        // test needs no PNG parser of its own.
+        let mapped = tone_map_to_16bit(&data);
+        let peak = u16::from_le_bytes([mapped[0], mapped[1]]);
+        let quarter = u16::from_le_bytes([mapped[2], mapped[3]]);
+        assert_eq!(peak, u16::MAX, "the peak sample should map to full scale");
+        assert!((quarter as i32 - u16::MAX as i32 / 4).abs() <= 1, "got {quarter}");
+    }
+
+    #[test]
+    fn tone_mapping_scales_alpha_independently_of_colour() {
+        // Colour peak is 4.0 and alpha peak is 1.0. If alpha were divided by the
+        // colour peak it would become 0.25, turning an opaque image into a mostly
+        // transparent one.
+        let data = vec![4.0, 1.0, 0.0, 1.0];
+        let mapped = tone_map_to_16bit(&data);
+        let sample = |i: usize| u16::from_le_bytes([mapped[i * 2], mapped[i * 2 + 1]]);
+
+        assert_eq!(sample(0), u16::MAX, "colour peak maps to full scale");
+        assert!(
+            (sample(1) as i32 - u16::MAX as i32 / 4).abs() <= 1,
+            "a quarter of the peak should be about a quarter scale, got {}",
+            sample(1)
+        );
+        assert_eq!(sample(2), 0, "a zero sample stays zero");
+        assert_eq!(sample(3), u16::MAX, "opaque alpha must stay opaque");
+    }
+
+    #[test]
+    fn tone_mapping_handles_a_zero_peak_without_dividing_by_zero() {
+        // All black but fully opaque: colour peak is zero, alpha peak is one.
+        let mapped = tone_map_to_16bit(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        let sample = |i: usize| u16::from_le_bytes([mapped[i * 2], mapped[i * 2 + 1]]);
+        for i in 0..2 {
+            assert_eq!((sample(i * 4), sample(i * 4 + 1), sample(i * 4 + 2)), (0, 0, 0));
+            assert_eq!(sample(i * 4 + 3), u16::MAX, "black pixels stay opaque");
+        }
+
+        // Entirely zero, alpha included: transparent, and no NaN leaks through.
+        let zeroed = tone_map_to_16bit(&[0.0; 8]);
+        assert!(zeroed.iter().all(|b| *b == 0), "{zeroed:?}");
+    }
+
+    #[test]
+    fn tone_mapping_ignores_non_finite_samples_when_finding_the_peak() {
+        let data = vec![f32::NAN, f32::INFINITY, 2.0, 1.0];
+        let mapped = tone_map_to_16bit(&data);
+        let sample = |i: usize| u16::from_le_bytes([mapped[i * 2], mapped[i * 2 + 1]]);
+        // The infinite NaN/inf samples must not become the divisor.
+        assert_eq!(sample(2), u16::MAX, "the finite peak should map to full scale");
     }
 
     #[test]
