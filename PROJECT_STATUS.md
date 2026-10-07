@@ -78,77 +78,65 @@ node crates/wz-wasm/test/smoke.test.mjs
 | **Current MapleStory client data (PKG2)** | **not readable — the main open blocker** |
 | wasm32 under Node | working, tested |
 
-## The blocker: PKG2
+## The blocker: PKG1 version detection
 
-`wzd` cannot read a current MapleStory install. Measured against
-`C:\Nexon\M\Data` (787 `.wz` files): **none parse.**
+`wzd` cannot read a current MapleStory install, but **not** for the reason
+recorded here previously. An earlier version of this file claimed PKG2 was the
+blocker, based on a 15-file sample. That sample was drawn from
+`Data\*\*.wz`, which is mostly KMST1125-style `_NNN.wz` shards — the least
+representative files in the tree. A full census of the 787 files in
+`C:\Nexon\M\Data` gives:
 
-### Status of the reference implementation
-
-The reference fork is `C:\Users\jwseo\GitHub\WzComparerR2-seotbeo`. Its KMST 1206
-support is annotated **"KMST1206 POC"** in `Wz_File.cs:134` — proof of concept,
-not a verified implementation. Treat its 1206 constants as a starting point that
-must be validated, not as ground truth. The pre-1206 profiles (1196–1205) are
-longstanding and should be more trustworthy.
-
-### Measured against the real install
-
-Of the 787 files, using the offsets in `crates/wz-core/src/header.rs`:
-
-| Result | Count |
+| Signature | Count |
 | --- | --- |
-| Match the 353-byte KMST 1206 layout | 181 |
-| Match none of the five probed layouts | 488 |
-| Too small for any layout (descriptor stubs) | 118 |
+| `PKG1` (literal) | **595** |
+| randomised PKG2 | 181 |
+| other / descriptor stubs | 11 |
 
-The 181 matches are **not** evidence that the 1206 path works. Splitting them
-further:
+So the bulk of the install is PKG1, which this port already supports in
+principle. The real blocker is narrower:
 
-- The `data_size` field check (`data_size == file_size - 353`) passes for all
-  181, which means the **data offsets are correct** — a 32-bit check passing 181
-  times by chance is impossible.
-- But `ComputeHash2(hash1, hashVersion) == hash2` fails for **all 181**. So the
-  **hash1 / hash2 offsets are wrong**, even though they sit in the same
-  `KMST1206_HASH1` / `KMST1206_HASH2` tables as the correct data offsets.
+> **`wzfile::detect_pkg1_version` fails on real archives.**
+> `wzd info` on a 507 MB `_Canvas_042.wz` returns
+> `could not determine the client version`.
 
-`header.rs` therefore cannot currently identify these files correctly, even
-though it reports a plausible-looking `PKG2/random (353 byte header)` for some of
-them. **This is the first thing to fix, and fixing it is cheap: find the real
-offsets and re-run the check above.**
+`pkg1_candidate_versions` is exhaustive — it tries every version 1..=32767 and
+keeps those whose `calc_encrypted_version(hash_version)` matches the file's
+`encver` — so an empty candidate set means `encver` is being mis-parsed. If
+candidates *do* exist and the version is still rejected, the cause is
+`validate_offsets`, which demands every decoded entry tile the data section
+without overlap and start after `dir_end`. Modern files probably violate one of
+those two assumptions.
 
-### What is settled
+Diagnose in that order: print the parsed `encver` / `encver_missing` and the
+candidate count first, then relax `validate_offsets` and see whether the decoded
+offsets become sane.
 
-`hashVersion` for KMST 1206 needs no search. It is derived deterministically
-from a version string by `WzVersionHasher.ComputePkg2HashVersion1206`, and for
-the string in the fork (`"v410_260106_1_A1F3C9E2"`) it evaluates to:
+### The tiny files are a red herring
 
-```
-hash_version = 0xA350F4F9CB279DEF
-```
+The 63-byte files like `Data\Character\Accessory\_Canvas\_Canvas.wz` are
+KMST1125 folder *descriptors*, not archives: `PKG1`, `dataSize = 3`,
+`headerSize = 60`, then the copyright string. They have no images and are meant
+to be opened through their sibling `.ini` and `_NNN.wz` shards. Loading one
+standalone fails with `unknown directory node type 0x9C`, which is expected and
+not the bug to chase.
 
-That removes the backtracking search older profiles need. The full key schedule
-is in `Pkg2Kmst1205Hash.cs` and ports directly — `MathHelper.ROL`/`ROR` become
-`rotate_left`/`rotate_right`, `XorShiftRight` is `v ^ (v >> n)`, and
-`XorFold64To32` is `(v as u32) ^ ((v >> 32) as u32)`. Functions needed:
-`ComputeSharedHash`, `ComputeHash2`, `ComputeImageOffset`, `ComputeEntryFieldKey`,
-`ComputeDirectoryCountKey`, `ComputeDirEntryNameKey`.
+### PKG2 is real, but secondary
 
-### What is left after that
+181 files are randomised PKG2, and none of them can be read. The reference fork
+annotates its own KMST 1206 support as **"POC"** (`Wz_File.cs:134`), and it
+verifiably does not work on this install:
 
-1. Correct hash1/hash2 offsets, proven by the `ComputeHash2` round trip.
-2. The KMST 1206 directory-string reader
-   (`Pkg2MixedKeyDirStringReader64` with `Pkg2DirStringKeyV6`), which derives its
-   keys from `Pkg2Kmst1205Hash.ComputeDirEntryNameKey`. A wrong key still yields
-   plausible bytes, so verify against a real file's entry names.
-3. 64-bit entry-count decryption and `CalcLength` for the encrypted
-   length/checksum fields.
-4. Per-image block framing: images are split into `blockSize` chunks (0x10000 in
-   practice), each prefixed by a 4-byte word carrying a compressed length and a
-   deflate flag.
+- `ComputeHash2(hash1, hash_version) == hash2` fails for all 181 files.
+- `DecryptEntryCount` on the real directory yields counts in the trillions.
 
-All of it must be verified against real archives, not a synthetic fixture: the
-offset transform has an inverse, so a wrong-but-self-consistent implementation
-produces offsets that look fine and point at the wrong bytes.
+`hash_version` for 1206 is settled at `0xA350F4F9CB279DEF`, derived
+deterministically from a version string via HMAC-SHA256, so no candidate search
+is needed. `Pkg2Kmst1205Hash` ports directly onto Rust rotates. Treat the POC's
+offsets as unverified.
+
+Fix PKG1 first: it is 595 of 787 files, and the same install will then prove or
+disprove the PKG2 work far more cheaply than a synthetic fixture.
 
 ### How to verify it
 
