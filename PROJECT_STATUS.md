@@ -112,6 +112,37 @@ Diagnose in that order: print the parsed `encver` / `encver_missing` and the
 candidate count first, then relax `validate_offsets` and see whether the decoded
 offsets become sane.
 
+### What is known so far
+
+`_Canvas_042.wz` (507 MB) parses its header as:
+
+```
+PKG1, dataSize = 506987987, headerSize = 60
+copyright = "Package file v1.0 Copyright 2002 Wizet, ZMS"
+bytes at offset 60: 22 00 01 04 f0 ef ...
+```
+
+`0x22` = 34 is a plausible top-level entry count and `0x00` a directory node
+type, so those two bytes are most likely the start of the directory, not an
+`encver`. But read as a `u16` they give `0x0022` = 34, which is under `0xFF`, so
+the existing sniff concludes the field *is* present and sets
+`dir_start = header_size + 2`, skipping the directory's first two bytes.
+
+That ambiguity is real, not a misparse: KMST1132+ removed `encver`, and the
+"first `u16` should exceed 0xFF" test cannot distinguish a real small `encver`
+from a small entry count followed by a zero node type.
+`Header::without_encver` and the two-reading loop in `wz_from_slice` now try
+both, keeping whichever validates. **Neither reading validates on this file
+yet**, so the ambiguity is handled but not solved; the directory itself still
+fails to yield consistent offsets.
+
+Next step is to dump the directory entries under both readings — including the
+WZ string mask (`byte ^ (0xAA + i)`) and the string-reference node types, whose
+names are indices into a string table rather than inline — and see whether the
+entries parse into something sane. A naive inline-name parse reads 34 entries
+and then walks off the end, which suggests the string-reference path is being
+missed rather than the offset transform being wrong.
+
 ### The tiny files are a red herring
 
 The 63-byte files like `Data\Character\Accessory\_Canvas\_Canvas.wz` are

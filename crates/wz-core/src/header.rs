@@ -100,6 +100,31 @@ impl Header {
         matches!(self, Header::Pkg1(_))
     }
 
+    /// The alternative reading of a PKG1 header, for a file where the 2-byte
+    /// `encver` field was removed (KMST1132+), or `None` if already read that
+    /// way.
+    ///
+    /// The sniff that decides this — "the first `u16` of the data section should
+    /// exceed 0xFF" — cannot see every case. A directory beginning with an entry
+    /// count of 34 followed by a directory node type of 0 reads as `0x0022`,
+    /// which is a perfectly plausible version, so the field looks present when
+    /// it is not. Real archives do exactly this, and the two readings are then
+    /// indistinguishable from the header alone: one skips the directory's first
+    /// two bytes, the other does not. Only a later consistency check separates
+    /// them, so the caller tries both.
+    pub fn without_encver(&self) -> Option<Header> {
+        match self {
+            Header::Pkg1(h) if !h.encver_missing => Some(Header::Pkg1(Pkg1Header {
+                dir_start: h.header_size as u64,
+                encver_missing: true,
+                // The fixed version the client uses when the field is absent.
+                encver: 777,
+                ..h.clone()
+            })),
+            _ => None,
+        }
+    }
+
     /// Short label used by the CLI.
     pub fn label(&self) -> String {
         match self {

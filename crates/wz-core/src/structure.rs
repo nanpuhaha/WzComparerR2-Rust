@@ -217,14 +217,24 @@ impl Structure {
                 hdr.label()
             )));
         }
-        let pre = wzfile::preread(&mut file, &hdr)?;
-        let version =
-            wzfile::detect_pkg1_version(&hdr, &pre, file.file_len()).ok_or_else(|| {
-                Error::invalid(format!(
-                    "could not determine the client version of '{}'",
-                    path.display()
-                ))
-            })?;
+        // Whether the 2-byte `encver` field is present cannot always be told from
+        // the header, so try both readings and keep whichever one yields offsets
+        // that tile the data section. See `Header::without_encver`.
+        let mut hdr = hdr;
+        let mut resolved = None;
+        for candidate in [Some(hdr.clone()), hdr.without_encver()].into_iter().flatten() {
+            let Ok(pre) = wzfile::preread(&mut file, &candidate) else { continue };
+            if let Some(v) = wzfile::detect_pkg1_version(&candidate, &pre, file.file_len()) {
+                resolved = Some((candidate, pre, v));
+                break;
+            }
+        }
+        let (hdr, pre, version) = resolved.ok_or_else(|| {
+            Error::invalid(format!(
+                "could not determine the client version of '{}'",
+                path.display()
+            ))
+        })?;
         let key = wzfile::detect_key_type(&pre, wzfile::KeyTypeFallback(KeyType::Bms));
 
         let mut tree = Tree::new();
