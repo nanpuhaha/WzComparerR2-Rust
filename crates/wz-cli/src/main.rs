@@ -564,15 +564,16 @@ fn collect_tree_json(
             return;
         }
     }
+    let entry_data = wz.node_entry(node);
     let data = wz.tree.get(node);
     let mut m = serde_json::Map::new();
-    m.insert("name".into(), data.text.clone().into());
+    m.insert("name".into(), entry_data.name.into());
     m.insert("depth".into(), depth.into());
     if data.image.is_some() {
         m.insert("image".into(), true.into());
     }
-    if let Some(v) = &data.value {
-        m.insert("value_type".into(), v.xml_tag().into());
+    if !entry_data.is_property {
+        m.insert("value_type".into(), entry_data.value_type.into());
     }
     let mut entry = serde_json::Value::Object(m);
 

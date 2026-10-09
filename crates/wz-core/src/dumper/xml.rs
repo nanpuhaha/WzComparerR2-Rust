@@ -1,5 +1,5 @@
-use super::adapter::FormatAdapter;
-use crate::node::Value;
+use super::adapter::{FormatAdapter, ScalarValue};
+use crate::node::Vec2;
 
 /// An adapter serialising nodes as WZ XML elements.
 #[derive(Debug)]
@@ -20,87 +20,99 @@ impl<'a> FormatAdapter for XmlAdapter<'a> {
         self.out.push_str("\">");
     }
 
-    fn write_value(&mut self, name: &str, value: &Value) {
-        match value {
-            Value::Canvas(info) => {
-                self.out.push_str("<canvas name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\" width=\"");
-                self.out.push_str(&info.width.to_string());
-                self.out.push_str("\" height=\"");
-                self.out.push_str(&info.height.to_string());
-                self.out.push_str("\">");
+    fn end_property(&mut self, _name: &str) {
+        self.out.push_str("</imgdir>\n");
+    }
+
+    fn begin_canvas(&mut self, name: &str, width: i32, height: i32) {
+        self.out.push_str("<canvas name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\" width=\"");
+        self.out.push_str(&width.to_string());
+        self.out.push_str("\" height=\"");
+        self.out.push_str(&height.to_string());
+        self.out.push_str("\">");
+    }
+
+    fn end_canvas(&mut self, _name: &str) {
+        self.out.push_str("</canvas>\n");
+    }
+
+    fn write_scalar(&mut self, name: &str, tag: &'static str, val: &ScalarValue) {
+        self.out.push('<');
+        self.out.push_str(tag);
+        self.out.push_str(" name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\" value=\"");
+        match val {
+            ScalarValue::Short(v) => self.out.push_str(&v.to_string()),
+            ScalarValue::Int(v) => self.out.push_str(&v.to_string()),
+            ScalarValue::Long(v) => self.out.push_str(&v.to_string()),
+            ScalarValue::Float(_, formatted) | ScalarValue::Double(_, formatted) => {
+                xml_attr(self.out, formatted);
             }
-            Value::Uol(target) => {
-                self.out.push_str("<uol name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\" value=\"");
-                xml_attr(self.out, target);
-                self.out.push_str("\">");
+            ScalarValue::Bool(b) => {
+                self.out.push_str(if *b { "True" } else { "False" });
             }
-            Value::Vector(v) => {
-                self.out.push_str("<vector name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\" x=\"");
-                self.out.push_str(&v.x.to_string());
-                self.out.push_str("\" y=\"");
-                self.out.push_str(&v.y.to_string());
-                self.out.push_str("\">");
-            }
-            Value::Sound(_) => {
-                self.out.push_str("<sound name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\">");
-            }
-            Value::Convex(points) => {
-                self.out.push_str("<convex name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\">");
-                for p in points {
-                    self.out.push_str("<vector x=\"");
-                    self.out.push_str(&p.x.to_string());
-                    self.out.push_str("\" y=\"");
-                    self.out.push_str(&p.y.to_string());
-                    self.out.push_str("\" />");
-                }
-            }
-            Value::Raw(_) => {
-                self.out.push_str("<raw name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\">");
-            }
-            Value::Video(_) => {
-                self.out.push_str("<video name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\">");
-            }
-            other => {
-                let tag = other.xml_tag();
-                self.out.push('<');
-                self.out.push_str(tag);
-                self.out.push_str(" name=\"");
-                xml_attr(self.out, name);
-                self.out.push_str("\" value=\"");
-                xml_attr(self.out, &other.to_dump_string());
-                self.out.push_str("\">");
-            }
+            ScalarValue::Text(s) => xml_attr(self.out, s),
         }
+        self.out.push_str("\"></");
+        self.out.push_str(tag);
+        self.out.push_str(">\n");
+    }
+
+    fn write_uol(&mut self, name: &str, target: &str) {
+        self.out.push_str("<uol name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\" value=\"");
+        xml_attr(self.out, target);
+        self.out.push_str("\"></uol>\n");
+    }
+
+    fn write_vector(&mut self, name: &str, x: i32, y: i32) {
+        self.out.push_str("<vector name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\" x=\"");
+        self.out.push_str(&x.to_string());
+        self.out.push_str("\" y=\"");
+        self.out.push_str(&y.to_string());
+        self.out.push_str("\"></vector>\n");
+    }
+
+    fn write_convex(&mut self, name: &str, points: &[Vec2]) {
+        self.out.push_str("<convex name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\">");
+        for p in points {
+            self.out.push_str("<vector x=\"");
+            self.out.push_str(&p.x.to_string());
+            self.out.push_str("\" y=\"");
+            self.out.push_str(&p.y.to_string());
+            self.out.push_str("\" />");
+        }
+        self.out.push_str("</convex>\n");
+    }
+
+    fn write_sound(&mut self, name: &str) {
+        self.out.push_str("<sound name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\"></sound>\n");
+    }
+
+    fn write_blob(&mut self, name: &str, kind: &'static str) {
+        self.out.push('<');
+        self.out.push_str(kind);
+        self.out.push_str(" name=\"");
+        xml_attr(self.out, name);
+        self.out.push_str("\"></");
+        self.out.push_str(kind);
+        self.out.push_str(">\n");
     }
 
     fn write_null(&mut self, name: &str) {
         self.out.push_str("<null name=\"");
         xml_attr(self.out, name);
-        self.out.push_str("\">");
-    }
-
-    fn end_node(&mut self, is_property: bool, value: Option<&Value>) {
-        self.out.push_str("</");
-        self.out.push_str(if is_property {
-            "imgdir"
-        } else {
-            value.map(|v| v.xml_tag()).unwrap_or("null")
-        });
-        self.out.push_str(">\n");
+        self.out.push_str("\"></null>\n");
     }
 }
 

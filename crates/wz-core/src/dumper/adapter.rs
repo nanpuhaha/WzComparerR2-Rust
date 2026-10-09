@@ -1,21 +1,52 @@
-use crate::node::Value;
+use crate::node::Vec2;
+
+/// A scalar value emitted during tree walking.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScalarValue<'a> {
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32, String),
+    Double(f64, String),
+    Bool(bool),
+    Text(&'a str),
+}
 
 /// An adapter that serialises tree nodes into a text format (XML, JSON, etc.).
 ///
-/// Nodes are visited in document order. A node begins with either
-/// [`begin_property`](Self::begin_property) (for directory/property nodes) or
-/// [`write_value`](Self::write_value) (for leaf nodes with values). Children
-/// are visited in order, and then [`end_node`](Self::end_node) is called.
+/// The tree walk categorises node semantics once and emits specific events;
+/// format adapters are pure renderers that do not re-inspect [`crate::node::Value`].
 pub trait FormatAdapter {
     /// Called when starting a directory/property container node.
     fn begin_property(&mut self, name: &str);
 
-    /// Called to emit a typed leaf value.
-    fn write_value(&mut self, name: &str, value: &Value);
+    /// Called when ending a directory/property container node.
+    fn end_property(&mut self, name: &str);
+
+    /// Called when starting a canvas container node.
+    fn begin_canvas(&mut self, name: &str, width: i32, height: i32);
+
+    /// Called when ending a canvas container node.
+    fn end_canvas(&mut self, name: &str);
+
+    /// Called to emit a typed scalar value (numeric, boolean, string).
+    fn write_scalar(&mut self, name: &str, tag: &'static str, val: &ScalarValue);
+
+    /// Called to emit a UOL reference node.
+    fn write_uol(&mut self, name: &str, target: &str);
+
+    /// Called to emit a 2D integer vector node.
+    fn write_vector(&mut self, name: &str, x: i32, y: i32);
+
+    /// Called to emit a convex polygon node.
+    fn write_convex(&mut self, name: &str, points: &[Vec2]);
+
+    /// Called to emit a sound node.
+    fn write_sound(&mut self, name: &str);
+
+    /// Called to emit an opaque payload node (`raw` or `video`).
+    fn write_blob(&mut self, name: &str, kind: &'static str);
 
     /// Called for a node that has neither children nor a value (null node).
     fn write_null(&mut self, name: &str);
-
-    /// Called when finishing a node (whether property or value).
-    fn end_node(&mut self, is_property: bool, value: Option<&Value>);
 }

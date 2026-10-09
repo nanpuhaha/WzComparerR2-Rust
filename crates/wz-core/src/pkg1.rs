@@ -60,6 +60,12 @@ impl Pkg1Archive {
     }
 }
 
+/// Resolve the version, header reading and keystream of a PKG1 archive directly from a file.
+pub fn open_file(file: &mut Slice, fallback_key: KeyType) -> Result<Pkg1Archive> {
+    let header = crate::header::parse(file)?;
+    open(file, &header, fallback_key)
+}
+
 /// Resolve the version, header reading and keystream of a PKG1 archive.
 ///
 /// `fallback_key` is used when the first entry name cannot identify the
@@ -103,7 +109,7 @@ fn detect_key_type(tree: &DirTree, fallback: KeyType) -> KeyType {
 /// `WzVersionHasher.ComputePkg1HashVersion`.
 ///
 /// A rolling `sum = sum << 5; sum += (c + 1)` over the decimal version digits.
-pub fn compute_pkg1_hash_version(version: u32) -> u32 {
+pub(crate) fn compute_pkg1_hash_version(version: u32) -> u32 {
     let text = version.to_string();
     let mut sum: u32 = 0;
     for ch in text.chars() {
@@ -125,7 +131,7 @@ pub(crate) fn calc_encrypted_version(hash_version: u32) -> u32 {
 ///
 /// The stored value is not an offset; it is a keyed, rotated, complemented
 /// value that decodes to one.
-pub fn pkg1_calc_offset(header_len: u32, hash_version: u32, file_pos: u64, hashed: u32) -> u64 {
+pub(crate) fn pkg1_calc_offset(header_len: u32, hash_version: u32, file_pos: u64, hashed: u32) -> u64 {
     let mut o = (file_pos.wrapping_sub(header_len as u64)) as u32;
     o = !o;
     o = o.wrapping_mul(hash_version);

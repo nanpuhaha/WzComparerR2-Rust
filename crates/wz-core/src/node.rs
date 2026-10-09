@@ -208,6 +208,71 @@ impl NodeData {
     }
 }
 
+/// The semantic category of a WZ node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValueKind {
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+    Bool,
+    String,
+    Vector,
+    Convex,
+    Canvas,
+    Sound,
+    Uol,
+    Raw,
+    Video,
+    Property,
+}
+
+impl ValueKind {
+    /// Return the standard XML tag name for this kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Int => "int",
+            Self::Long => "long",
+            Self::Float => "float",
+            Self::Double => "double",
+            Self::Bool => "boolean",
+            Self::String => "string",
+            Self::Vector => "vector",
+            Self::Convex => "convex",
+            Self::Canvas => "canvas",
+            Self::Sound => "sound",
+            Self::Uol => "uol",
+            Self::Raw => "raw",
+            Self::Video => "video",
+            Self::Property => "property",
+        }
+    }
+}
+
+impl Value {
+    /// Classify this value into a [`ValueKind`].
+    pub fn kind(&self) -> ValueKind {
+        match self {
+            Value::Short(_) => ValueKind::Short,
+            Value::Int(_) => ValueKind::Int,
+            Value::Long(_) => ValueKind::Long,
+            Value::Float(_) => ValueKind::Float,
+            Value::Double(_) => ValueKind::Double,
+            Value::Bool(_) => ValueKind::Bool,
+            Value::Text(_) => ValueKind::String,
+            Value::Vector(_) => ValueKind::Vector,
+            Value::Convex(_) => ValueKind::Convex,
+            Value::Canvas(_) => ValueKind::Canvas,
+            Value::Sound(_) => ValueKind::Sound,
+            Value::Uol(_) => ValueKind::Uol,
+            Value::Raw(_) => ValueKind::Raw,
+            Value::Video(_) => ValueKind::Video,
+        }
+    }
+}
+
 /// A standard summary of a node, suitable for front-ends (CLI, Python, Wasm, etc.).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeEntry {
@@ -217,6 +282,8 @@ pub struct NodeEntry {
     pub image_path: String,
     /// Trimmed node name.
     pub name: String,
+    /// Semantic kind of node.
+    pub kind: ValueKind,
     /// XML tag name for values ("int", "canvas", etc.) or "property".
     pub value_type: &'static str,
     /// Whether this node has children and no value of its own.
@@ -228,9 +295,35 @@ pub struct NodeEntry {
 }
 
 impl NodeEntry {
+    /// Build a standard summary from raw node components.
+    pub fn new(
+        path: String,
+        image_path: String,
+        name: String,
+        value: Option<&Value>,
+        is_property: bool,
+        number_of_children: usize,
+    ) -> Self {
+        let kind = if is_property {
+            ValueKind::Property
+        } else {
+            value.map(|v| v.kind()).unwrap_or(ValueKind::Property)
+        };
+        Self {
+            path,
+            image_path,
+            name,
+            kind,
+            value_type: kind.as_str(),
+            is_property,
+            value: value.map(|v| v.to_dump_string()),
+            number_of_children,
+        }
+    }
+
     /// `true` if this node holds a Canvas image payload.
     pub fn is_canvas(&self) -> bool {
-        self.value_type == "canvas"
+        self.kind == ValueKind::Canvas
     }
 }
 

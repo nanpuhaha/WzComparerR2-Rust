@@ -1,5 +1,5 @@
-use super::adapter::FormatAdapter;
-use crate::node::Value;
+use super::adapter::{FormatAdapter, ScalarValue};
+use crate::node::Vec2;
 
 /// An adapter serialising nodes as JSON through [`JsonWriter`].
 #[derive(Debug)]
@@ -18,73 +18,78 @@ impl<'a> FormatAdapter for JsonAdapter<'a> {
         self.out.begin_object_key(name);
     }
 
-    fn write_value(&mut self, name: &str, value: &Value) {
-        match value {
-            Value::Canvas(info) => {
-                self.out.begin_object_key(name);
-                self.out.member("width");
-                self.out.int(info.width as i64);
-                self.out.member("height");
-                self.out.int(info.height as i64);
-                // Note: The object remains open for child canvas properties/nodes
-                // and is closed in end_node.
+    fn end_property(&mut self, _name: &str) {
+        self.out.end_object();
+    }
+
+    fn begin_canvas(&mut self, name: &str, width: i32, height: i32) {
+        self.out.begin_object_key(name);
+        self.out.member("width");
+        self.out.int(width as i64);
+        self.out.member("height");
+        self.out.int(height as i64);
+    }
+
+    fn end_canvas(&mut self, _name: &str) {
+        self.out.end_object();
+    }
+
+    fn write_scalar(&mut self, name: &str, _tag: &'static str, val: &ScalarValue) {
+        self.out.member(name);
+        match val {
+            ScalarValue::Short(v) => self.out.int(*v as i64),
+            ScalarValue::Int(v) => self.out.int(*v as i64),
+            ScalarValue::Long(v) => self.out.int(*v),
+            ScalarValue::Float(_, formatted) | ScalarValue::Double(_, formatted) => {
+                self.out.string(formatted);
             }
-            Value::Uol(target) => {
-                self.out.member(name);
-                self.out.string(target);
+            ScalarValue::Bool(b) => {
+                self.out.string(if *b { "True" } else { "False" });
             }
-            Value::Vector(v) => {
-                self.out.begin_object_key(name);
-                self.out.member("x");
-                self.out.int(v.x as i64);
-                self.out.member("y");
-                self.out.int(v.y as i64);
-                self.out.end_object();
-            }
-            Value::Sound(_) => {
-                self.out.begin_object_key(name);
-                self.out.end_object();
-            }
-            Value::Convex(points) => {
-                self.out.array_key(name);
-                for p in points {
-                    self.out.begin_item_object();
-                    self.out.member("x");
-                    self.out.int(p.x as i64);
-                    self.out.member("y");
-                    self.out.int(p.y as i64);
-                    self.out.end_object();
-                }
-                self.out.end_array();
-            }
-            Value::Raw(_) | Value::Video(_) => {
-                self.out.begin_object_key(name);
-                self.out.end_object();
-            }
-            other => {
-                self.out.member(name);
-                match other {
-                    Value::Float(f) => self.out.string(&crate::node::format_fixed(*f as f64, 8)),
-                    Value::Double(d) => self.out.string(&crate::node::format_fixed(*d, 16)),
-                    Value::Short(v) => self.out.int(*v as i64),
-                    Value::Int(v) => self.out.int(*v as i64),
-                    Value::Long(v) => self.out.int(*v),
-                    // Everything else keeps the CLR's `ToString()` form.
-                    other => self.out.string(&other.to_dump_string()),
-                }
-            }
+            ScalarValue::Text(s) => self.out.string(s),
         }
+    }
+
+    fn write_uol(&mut self, name: &str, target: &str) {
+        self.out.member(name);
+        self.out.string(target);
+    }
+
+    fn write_vector(&mut self, name: &str, x: i32, y: i32) {
+        self.out.begin_object_key(name);
+        self.out.member("x");
+        self.out.int(x as i64);
+        self.out.member("y");
+        self.out.int(y as i64);
+        self.out.end_object();
+    }
+
+    fn write_convex(&mut self, name: &str, points: &[Vec2]) {
+        self.out.array_key(name);
+        for p in points {
+            self.out.begin_item_object();
+            self.out.member("x");
+            self.out.int(p.x as i64);
+            self.out.member("y");
+            self.out.int(p.y as i64);
+            self.out.end_object();
+        }
+        self.out.end_array();
+    }
+
+    fn write_sound(&mut self, name: &str) {
+        self.out.begin_object_key(name);
+        self.out.end_object();
+    }
+
+    fn write_blob(&mut self, name: &str, _kind: &'static str) {
+        self.out.begin_object_key(name);
+        self.out.end_object();
     }
 
     fn write_null(&mut self, name: &str) {
         self.out.member(name);
         self.out.null();
-    }
-
-    fn end_node(&mut self, is_property: bool, value: Option<&Value>) {
-        if is_property || matches!(value, Some(Value::Canvas(_))) {
-            self.out.end_object();
-        }
     }
 }
 

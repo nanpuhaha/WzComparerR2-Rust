@@ -10,4 +10,6 @@ Domain terms for WzDumper-Rust. Architecture vocabulary (module, interface, seam
 
 **FormatAdapter**: The internal seam separating property tree walking and asset extraction from target serialization format (XML / JSON). Implemented by [`XmlAdapter`](crates/wz-core/src/dumper/xml.rs) and [`JsonAdapter`](crates/wz-core/src/dumper/json.rs).
 
-**NodeEntry**: The shared front-end node summary struct [`NodeEntry`](crates/wz-core/src/node.rs) and traversal method [`Structure::flatten_image_nodes`](crates/wz-core/src/structure.rs). Provides standard path, scalar dump rendering, property classification, and child counts consumed uniformly by Python and Wasm front ends.
+**NodeEntry**: The shared front-end node summary struct [`NodeEntry`](crates/wz-core/src/node.rs) and traversal method [`Structure::flatten_image_nodes`](crates/wz-core/src/structure.rs). Provides standard path, scalar dump rendering, property classification via [`ValueKind`](crates/wz-core/src/node.rs), and child counts consumed uniformly by CLI, Python, and Wasm front ends.
+
+**Session**: High-level archive facade alias [`Session`](crates/wz-core/src/structure.rs) over [`Structure`](crates/wz-core/src/structure.rs), providing unified archive opening, navigation, image flattening, asset extraction, and node summaries.

@@ -57,9 +57,9 @@ pub mod wzfile;
 
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};
 pub use error::{Error, Result};
-pub use node::{NodeEntry, NodeId, Value};
+pub use node::{NodeEntry, NodeId, Value, ValueKind};
 pub use reader::Slice;
-pub use structure::{FileKind, ImageMeta, Structure};
+pub use structure::{FileKind, ImageMeta, Session, Structure};
 
 /// Version of this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

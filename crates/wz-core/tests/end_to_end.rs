@@ -75,9 +75,29 @@ fn checksum(bytes: &[u8]) -> i32 {
 /// the hash instead. Solving for the *offset position* would not work: the
 /// rotation amount is derived from the value being rotated, which leaves the
 /// forward map with holes and makes inversion impossible.
+fn compute_pkg1_hash_version(version: u32) -> u32 {
+    let mut sum: u32 = 0;
+    for ch in version.to_string().chars() {
+        sum = sum.wrapping_shl(5).wrapping_add((ch as u32).wrapping_add(1));
+    }
+    sum
+}
+
+fn pkg1_calc_offset(header_len: u32, hash_version: u32, file_pos: u64, hashed: u32) -> u64 {
+    let mut o = (file_pos.wrapping_sub(header_len as u64)) as u32;
+    o = !o;
+    o = o.wrapping_mul(hash_version);
+    o = o.wrapping_sub(0x581C3F6D);
+    let distance = o & 0x1F;
+    o = o.rotate_left(distance);
+    o ^= hashed;
+    o = o.wrapping_add(header_len.wrapping_mul(2));
+    o as u64
+}
+
 fn solve_hashed(header_len: u32, hash_version: u32, offset_pos: u64, target: u64) -> u32 {
     // Decode once with hash 0 to recover the pre-XOR value.
-    let base = wz_core::pkg1::pkg1_calc_offset(header_len, hash_version, offset_pos, 0);
+    let base = pkg1_calc_offset(header_len, hash_version, offset_pos, 0);
     let pre = base.wrapping_sub(header_len as u64 * 2);
     (pre ^ target.wrapping_sub(header_len as u64 * 2)) as u32
 }
@@ -371,7 +391,7 @@ struct Slot {
 /// Assemble a `PKG1` archive from a directory tree.
 fn build_wz(nodes: &[Node]) -> Vec<u8> {
     let header_len = HEADER_LEN as usize;
-    let hv = wz_core::pkg1::compute_pkg1_hash_version(CLIENT_VERSION);
+    let hv = compute_pkg1_hash_version(CLIENT_VERSION);
     let encver = {
         let mut e = 0xFFu32;
         for shift in [24, 16, 8, 0] {

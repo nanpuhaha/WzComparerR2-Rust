@@ -69,6 +69,9 @@ pub struct ImageMeta {
     pub extracted: bool,
 }
 
+/// High-level session facade over a loaded archive.
+pub type Session = Structure;
+
 /// A loaded WZ structure.
 #[derive(Debug)]
 pub struct Structure {
@@ -205,21 +208,9 @@ impl Structure {
     /// Parse a `.wz` from an already-open window.
     fn wz_from_slice(mut file: Slice, path: &Path) -> Result<Structure> {
         let name = file_name_of(path);
-        let hdr = header::parse(&mut file)?;
-        // Only PKG1's offset transform is implemented. PKG2 uses a different,
-        // partly lossy algorithm, and running the PKG1 reader over a PKG2 file
-        // yields plausible-looking nonsense rather than a clean error, so refuse
-        // here. Doing it before `preread` matters: that runs over raw PKG2 bytes
-        // and would fail with a misleading "unknown directory node type" message.
-        if !hdr.is_pkg1() {
-            return Err(Error::unsupported(format!(
-                "{} is a {} archive; PKG2 is not supported yet",
-                path.display(),
-                hdr.label()
-            )));
-        }
-        let archive = pkg1::open(&mut file, &hdr, KeyType::Bms)
+        let archive = pkg1::open_file(&mut file, KeyType::Bms)
             .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+        let hdr = archive.header.clone();
         let key = archive.key;
 
         let mut tree = Tree::new();
@@ -880,9 +871,8 @@ impl Structure {
         self.tree.count(node)
     }
 
-    /// Summarise a single node into a [`NodeEntry`].
-    pub fn node_entry(&self, node: NodeId) -> NodeEntry {
-        let data = self.tree.get(node);
+    /// Return the image-relative slash path for a node.
+    pub fn image_slash_path(&self, node: NodeId) -> String {
         let mut cur = Some(node);
         let mut segments = Vec::new();
         while let Some(n) = cur {
@@ -894,21 +884,26 @@ impl Structure {
             cur = d.parent;
         }
         segments.reverse();
-        let image_path = segments.join("/");
+        segments.join("/")
+    }
 
-        NodeEntry {
-            path: self.full_path(node),
-            image_path,
-            name: data.text.trim().to_string(),
-            value_type: data
-                .value
-                .as_ref()
-                .map(|v| v.xml_tag())
-                .unwrap_or("property"),
-            is_property: data.is_property(),
-            value: data.value.as_ref().map(|v| v.to_dump_string()),
-            number_of_children: data.children.len(),
-        }
+    /// Construct a [`NodeEntry`] for a node with an optional precalculated image path.
+    fn make_node_entry(&self, node: NodeId, image_path: Option<String>) -> NodeEntry {
+        let data = self.tree.get(node);
+        let img_path = image_path.unwrap_or_else(|| self.image_slash_path(node));
+        NodeEntry::new(
+            self.full_path(node),
+            img_path,
+            data.text.trim().to_string(),
+            data.value.as_ref(),
+            data.is_property(),
+            data.children.len(),
+        )
+    }
+
+    /// Summarise a single node into a [`NodeEntry`].
+    pub fn node_entry(&self, node: NodeId) -> NodeEntry {
+        self.make_node_entry(node, None)
     }
 
     /// Extract an image if needed and flatten its subtree into pre-order [`NodeEntry`] records.
@@ -925,20 +920,8 @@ impl Structure {
         let root_name = self.tree.get(root).text.clone();
         let mut stack = vec![(root, root_name)];
         while let Some((node, img_path)) = stack.pop() {
+            out.push(self.make_node_entry(node, Some(img_path.clone())));
             let data = self.tree.get(node);
-            out.push(NodeEntry {
-                path: self.full_path(node),
-                image_path: img_path.clone(),
-                name: data.text.trim().to_string(),
-                value_type: data
-                    .value
-                    .as_ref()
-                    .map(|v| v.xml_tag())
-                    .unwrap_or("property"),
-                is_property: data.is_property(),
-                value: data.value.as_ref().map(|v| v.to_dump_string()),
-                number_of_children: data.children.len(),
-            });
             for c in data.children.iter().rev() {
                 let child_data = self.tree.get(*c);
                 let child_path = format!("{img_path}/{}", child_data.text);

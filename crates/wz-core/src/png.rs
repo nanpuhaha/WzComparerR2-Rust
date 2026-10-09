@@ -204,7 +204,7 @@ impl PngInfo {
 /// `Eq` is deliberately not derived: float samples make it meaningless, and
 /// NaN would make it false anyway.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Decoded {
+pub(crate) enum Decoded {
     /// 8 bits per channel, 4 channels, row-major, no padding.
     Rgba8 {
         width: i32,
@@ -241,14 +241,6 @@ impl Decoded {
             Decoded::Rgba8 { height, .. } | Decoded::Rgba16 { height, .. } => *height,
             Decoded::Rgba32F { height, .. } => *height,
         }
-    }
-
-    /// Width in the units the canvas was declared with (i.e. before `scale`).
-    ///
-    /// Decoding divides out the legacy `scale`, but callers reproducing
-    /// WZ-Dumper's output want the declared dimensions preserved.
-    pub fn declared_width(&self) -> i32 {
-        self.width()
     }
 }
 
@@ -409,7 +401,7 @@ fn compressed_payload(img: &mut Slice, info: &PngInfo, key: KeyType) -> Result<V
 ///
 /// Only the requested page is materialised; earlier pages are decompressed and
 /// discarded, which is much cheaper than decoding them one at a time.
-pub fn extract_page(img: &mut Slice, info: &PngInfo, key: KeyType, page: u32) -> Result<Decoded> {
+pub(crate) fn extract_page(img: &mut Slice, info: &PngInfo, key: KeyType, page: u32) -> Result<Decoded> {
     let per_page = info.raw_size_per_page()?;
     let pages = info.actual_pages();
     if page >= pages {
@@ -424,7 +416,7 @@ pub fn extract_page(img: &mut Slice, info: &PngInfo, key: KeyType, page: u32) ->
 }
 
 /// Decode raw pixel bytes into RGBA according to the canvas format.
-pub fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
+pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
     let (w, h) = info.storage_size()?;
     use TextureFormat::*;
 
@@ -792,7 +784,7 @@ fn expand6(v: u16) -> u8 {
 /// into 16-bit rather than clipped: the divisor is the image's own maximum, which
 /// preserves relative brightness. Use [`Decoded::Rgba32F`] directly when the
 /// float data matters more than being able to write a PNG.
-pub fn encode_png(img: &Decoded) -> Result<Vec<u8>> {
+pub(crate) fn encode_png(img: &Decoded) -> Result<Vec<u8>> {
     // `png` takes the sample buffer by slice, so a tone-mapped float image has to
     // be materialised first.
     let mapped;
