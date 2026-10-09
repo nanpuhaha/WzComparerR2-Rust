@@ -12,7 +12,8 @@ use crate::error::{Error, Result};
 use crate::header::{self, Header};
 use crate::image::{self, ImageContext};
 use crate::ms::{self, MsEntry, MsHeader};
-use crate::node::{NodeId, Value};
+use crate::node::{NodeEntry, NodeId, Value};
+use crate::pkg1;
 use crate::reader::Slice;
 use crate::tree::Tree;
 use crate::wzfile;
@@ -217,38 +218,14 @@ impl Structure {
                 hdr.label()
             )));
         }
-        // Whether the 2-byte `encver` field is present cannot always be told from
-        // the header, so try both readings and keep whichever one yields offsets
-        // that tile the data section. See `Header::without_encver`.
-        let hdr = header::parse(&mut file)?;
-        let mut resolved = None;
-        for candidate in [Some(hdr.clone()), hdr.without_encver()].into_iter().flatten() {
-            let Ok(pre) = wzfile::preread(&mut file, &candidate) else { continue };
-            if let Some(v) = wzfile::detect_pkg1_version(&candidate, &pre, file.file_len()) {
-                resolved = Some((candidate, pre, v));
-                break;
-            }
-        }
-        let (hdr, pre, version) = resolved.ok_or_else(|| {
-            Error::invalid(format!(
-                "could not determine the client version of '{}'",
-                path.display()
-            ))
-        })?;
-        let key = wzfile::detect_key_type(&pre, wzfile::KeyTypeFallback(KeyType::Bms));
+        let archive = pkg1::open(&mut file, &hdr, KeyType::Bms)
+            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+        let key = archive.key;
 
         let mut tree = Tree::new();
         let root = tree.alloc(name.clone());
         let mut bindings = Vec::new();
-        wzfile::read_dir_tree_into(
-            &mut tree,
-            root,
-            &mut file,
-            &hdr,
-            key,
-            version,
-            &mut bindings,
-        )?;
+        archive.read_tree(&mut tree, root, &mut file, &mut bindings)?;
 
         let file_index = 0;
         let mut images = Vec::with_capacity(bindings.len());
@@ -277,7 +254,7 @@ impl Structure {
             header: Some(hdr),
             slice: file,
             key,
-            version: Some(version.wz_version),
+            version: Some(archive.version.wz_version),
             is_sub_dir: false,
             root,
             ms: None,
@@ -294,7 +271,7 @@ impl Structure {
             tree,
             root,
             key,
-            version: Some(version.wz_version),
+            version: Some(archive.version.wz_version),
             encryption,
             use_list_wz: false,
             list: Vec::new(),
@@ -576,25 +553,16 @@ impl Structure {
     fn merge_wz_folder_file(&mut self, path: &Path) -> Result<()> {
         let mut file = Slice::open(path)?;
         let hdr = header::parse(&mut file)?;
-        let pre = wzfile::preread(&mut file, &hdr)?;
-        let version = wzfile::detect_pkg1_version(&hdr, &pre, file.file_len())
-            .ok_or_else(|| Error::invalid("could not determine shard client version"))?;
-        let key = wzfile::detect_key_type(&pre, wzfile::KeyTypeFallback(self.key));
+        let archive = pkg1::open(&mut file, &hdr, self.key)
+            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+        let key = archive.key;
 
         let file_index = self.files.len();
         let node = self.tree.alloc(file_name_of(path));
         self.tree.get_mut(node).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        wzfile::read_dir_tree_into(
-            &mut self.tree,
-            node,
-            &mut file,
-            &hdr,
-            key,
-            version,
-            &mut bindings,
-        )?;
+        archive.read_tree(&mut self.tree, node, &mut file, &mut bindings)?;
         for b in bindings {
             let img_index = self.images.len();
             self.images.push(ImageMeta {
@@ -616,7 +584,7 @@ impl Structure {
             header: Some(hdr),
             slice: file,
             key,
-            version: Some(version.wz_version),
+            version: Some(archive.version.wz_version),
             is_sub_dir: true,
             root: node,
             ms: None,
@@ -912,8 +880,82 @@ impl Structure {
         self.tree.count(node)
     }
 
+    /// Summarise a single node into a [`NodeEntry`].
+    pub fn node_entry(&self, node: NodeId) -> NodeEntry {
+        let data = self.tree.get(node);
+        let mut cur = Some(node);
+        let mut segments = Vec::new();
+        while let Some(n) = cur {
+            let d = self.tree.get(n);
+            segments.push(d.text.as_str());
+            if d.text.ends_with(".img") || d.parent.is_none() {
+                break;
+            }
+            cur = d.parent;
+        }
+        segments.reverse();
+        let image_path = segments.join("/");
+
+        NodeEntry {
+            path: self.full_path(node),
+            image_path,
+            name: data.text.trim().to_string(),
+            value_type: data
+                .value
+                .as_ref()
+                .map(|v| v.xml_tag())
+                .unwrap_or("property"),
+            is_property: data.is_property(),
+            value: data.value.as_ref().map(|v| v.to_dump_string()),
+            number_of_children: data.children.len(),
+        }
+    }
+
+    /// Extract an image if needed and flatten its subtree into pre-order [`NodeEntry`] records.
+    ///
+    /// The search uses an iterative stack to avoid exceeding recursion limits on deeply nested trees.
+    pub fn flatten_image_nodes(&mut self, img: usize) -> Result<Vec<NodeEntry>> {
+        self.extract_image(img)?;
+        let root = match self.images.get(img) {
+            Some(m) => m.root,
+            None => return Err(Error::invalid(format!("image index {img} out of bounds"))),
+        };
+
+        let mut out = Vec::new();
+        let root_name = self.tree.get(root).text.clone();
+        let mut stack = vec![(root, root_name)];
+        while let Some((node, img_path)) = stack.pop() {
+            let data = self.tree.get(node);
+            out.push(NodeEntry {
+                path: self.full_path(node),
+                image_path: img_path.clone(),
+                name: data.text.trim().to_string(),
+                value_type: data
+                    .value
+                    .as_ref()
+                    .map(|v| v.xml_tag())
+                    .unwrap_or("property"),
+                is_property: data.is_property(),
+                value: data.value.as_ref().map(|v| v.to_dump_string()),
+                number_of_children: data.children.len(),
+            });
+            for c in data.children.iter().rev() {
+                let child_data = self.tree.get(*c);
+                let child_path = format!("{img_path}/{}", child_data.text);
+                stack.push((*c, child_path));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Read a canvas payload and encode it directly as PNG bytes.
+    pub fn canvas_png(&self, img: usize, canvas_node: NodeId, page: u32) -> Result<Vec<u8>> {
+        let decoded = self.canvas_page(img, canvas_node, page)?;
+        crate::png::encode_png(&decoded)
+    }
+
     /// Read a canvas payload for an image, page `page`.
-    pub fn canvas_page(
+    pub(crate) fn canvas_page(
         &self,
         img: usize,
         canvas_node: NodeId,

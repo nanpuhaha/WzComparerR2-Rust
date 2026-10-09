@@ -17,7 +17,14 @@
 //!           icon.png
 //! ```
 
+pub mod adapter;
+pub mod json;
 pub mod links;
+pub mod xml;
+
+pub use adapter::FormatAdapter;
+pub use json::{json_string, JsonAdapter, JsonWriter};
+pub use xml::{xml_attr, XmlAdapter};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,7 +33,6 @@ use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::node::{NodeId, Value};
-use crate::png;
 use crate::sound;
 use crate::structure::{strip_wz_ext, Structure};
 use crate::tree::Tree;
@@ -467,133 +473,10 @@ impl<'a> Dumper<'a> {
         wz_path: &str,
         is_canvas: bool,
     ) -> Result<()> {
-        let data = self.wz.tree.get(node);
-        let node_name = data.text.trim().to_string();
-        let is_property = data.is_property();
-        let value = data.value.clone();
-        let children = data.children.clone();
-
-        if is_property {
-            out.push_str("<imgdir name=\"");
-            xml_attr(out, &node_name);
-            out.push_str("\">");
-        } else if let Some(value) = &value {
-            match value {
-                Value::Canvas(info) => {
-                    out.push_str("<canvas name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\" width=\"");
-                    out.push_str(&info.width.to_string());
-                    out.push_str("\" height=\"");
-                    out.push_str(&info.height.to_string());
-                    out.push_str("\">");
-                    if self.should_extract_asset(wz_path, is_canvas) {
-                        let mut path = wz_path.to_string();
-                        let parent = data_parent_name(&self.wz.tree, node);
-                        if let Some(p) = parent {
-                            path = rel_join(&path, &p);
-                        }
-                        self.dump_canvas_prop(&mut path, node, None, false)?;
-                    }
-                }
-                Value::Uol(target) => {
-                    out.push_str("<uol name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\" value=\"");
-                    xml_attr(out, target);
-                    out.push_str("\">");
-                    if self.opts.extract_assets {
-                        if let Some(resolved) = self.wz.resolve_uol(node) {
-                            self.dump_from_uol(node, resolved, wz_path, false)?;
-                        }
-                    }
-                }
-                Value::Vector(v) => {
-                    out.push_str("<vector name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\" x=\"");
-                    out.push_str(&v.x.to_string());
-                    out.push_str("\" y=\"");
-                    out.push_str(&v.y.to_string());
-                    out.push_str("\">");
-                }
-                Value::Sound(_) => {
-                    out.push_str("<sound name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\">");
-                    if self.opts.extract_assets {
-                        self.write_sound_prop(
-                            img_of(self.wz, node),
-                            node,
-                            wz_path,
-                            None,
-                            false,
-                            None,
-                        )?;
-                    }
-                }
-                Value::Convex(points) => {
-                    out.push_str("<convex name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\">");
-                    for p in points {
-                        out.push_str("<vector x=\"");
-                        out.push_str(&p.x.to_string());
-                        out.push_str("\" y=\"");
-                        out.push_str(&p.y.to_string());
-                        out.push_str("\" />");
-                    }
-                }
-                Value::Raw(_) => {
-                    out.push_str("<raw name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\">");
-                }
-                Value::Video(_) => {
-                    out.push_str("<video name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\">");
-                }
-                other => {
-                    let tag = other.xml_tag();
-                    out.push('<');
-                    out.push_str(tag);
-                    out.push_str(" name=\"");
-                    xml_attr(out, &node_name);
-                    out.push_str("\" value=\"");
-                    xml_attr(out, &other.to_dump_string());
-                    out.push_str("\">");
-                }
-            }
-        } else {
-            out.push_str("<null name=\"");
-            xml_attr(out, &node_name);
-            out.push_str("\">");
-        }
-
-        for child in children {
-            let mut path = wz_path.to_string();
-            if self.wz.tree.get(child).is_property() {
-                path = rel_join(&path, self.wz.tree.get(child).text.trim());
-            }
-            self.dump_xml(out, child, &path, is_canvas)?;
-        }
-
-        out.push_str("</");
-        out.push_str(if is_property {
-            "imgdir"
-        } else {
-            value.as_ref().map(|v| v.xml_tag()).unwrap_or("null")
-        });
-        out.push_str(">\n");
-        Ok(())
+        let mut adapter = XmlAdapter::new(out);
+        self.dump_node_walk(&mut adapter, node, wz_path, is_canvas)
     }
 
-    /// `WzJsonExtractor.DumpData`.
-    ///
-    /// Preserved quirk: floats and doubles become JSON *strings* (the original
-    /// writes them with a C# numeric format), and booleans / unsigned ints also
-    /// land as strings because the original falls through to `ToString()`.
     /// `WzJsonExtractor.DumpData`.
     ///
     /// Two quirks of the original are preserved: floats and doubles are written
@@ -609,6 +492,19 @@ impl<'a> Dumper<'a> {
         wz_path: &str,
         is_canvas: bool,
     ) -> Result<()> {
+        let mut adapter = JsonAdapter::new(out);
+        self.dump_node_walk(&mut adapter, node, wz_path, is_canvas)
+    }
+
+    /// Walk a property tree node, executing extraction side effects (assets, links)
+    /// and delegating text formatting to `adapter`.
+    fn dump_node_walk(
+        &mut self,
+        adapter: &mut dyn FormatAdapter,
+        node: NodeId,
+        wz_path: &str,
+        is_canvas: bool,
+    ) -> Result<()> {
         let data = self.wz.tree.get(node);
         let node_name = data.text.trim().to_string();
         let is_property = data.is_property();
@@ -616,15 +512,13 @@ impl<'a> Dumper<'a> {
         let children = data.children.clone();
 
         if is_property {
-            out.begin_object_key(&node_name);
-        } else if let Some(value) = &value {
-            match value {
-                Value::Canvas(info) => {
-                    out.begin_object_key(&node_name);
-                    out.member("width");
-                    out.int(info.width as i64);
-                    out.member("height");
-                    out.int(info.height as i64);
+            adapter.begin_property(&node_name);
+        } else if let Some(val) = &value {
+            adapter.write_value(&node_name, val);
+
+            // Execute extraction side-effects once, regardless of output format
+            match val {
+                Value::Canvas(_) => {
                     if self.should_extract_asset(wz_path, is_canvas) {
                         let mut path = wz_path.to_string();
                         if let Some(p) = data_parent_name(&self.wz.tree, node) {
@@ -632,71 +526,19 @@ impl<'a> Dumper<'a> {
                         }
                         self.dump_canvas_prop(&mut path, node, None, false)?;
                     }
-                    out.end_object();
                 }
-                Value::Uol(target) => {
-                    out.member(&node_name);
-                    out.string(target);
-                    if self.opts.extract_assets {
-                        if let Some(resolved) = self.wz.resolve_uol(node) {
-                            self.dump_from_uol(node, resolved, wz_path, false)?;
-                        }
+                Value::Uol(_) if self.opts.extract_assets => {
+                    if let Some(resolved) = self.wz.resolve_uol(node) {
+                        self.dump_from_uol(node, resolved, wz_path, false)?;
                     }
                 }
-                Value::Vector(v) => {
-                    out.begin_object_key(&node_name);
-                    out.member("x");
-                    out.int(v.x as i64);
-                    out.member("y");
-                    out.int(v.y as i64);
-                    out.end_object();
+                Value::Sound(_) if self.opts.extract_assets => {
+                    self.write_sound_prop(img_of(self.wz, node), node, wz_path, None, false, None)?;
                 }
-                Value::Sound(_) => {
-                    out.begin_object_key(&node_name);
-                    if self.opts.extract_assets {
-                        self.write_sound_prop(
-                            img_of(self.wz, node),
-                            node,
-                            wz_path,
-                            None,
-                            false,
-                            None,
-                        )?;
-                    }
-                    out.end_object();
-                }
-                Value::Convex(points) => {
-                    out.array_key(&node_name);
-                    for p in points {
-                        out.begin_item_object();
-                        out.member("x");
-                        out.int(p.x as i64);
-                        out.member("y");
-                        out.int(p.y as i64);
-                        out.end_object();
-                    }
-                    out.end_array();
-                }
-                Value::Raw(_) | Value::Video(_) => {
-                    out.begin_object_key(&node_name);
-                    out.end_object();
-                }
-                other => {
-                    out.member(&node_name);
-                    match other {
-                        Value::Float(f) => out.string(&crate::node::format_fixed(*f as f64, 8)),
-                        Value::Double(d) => out.string(&crate::node::format_fixed(*d, 16)),
-                        Value::Short(v) => out.int(*v as i64),
-                        Value::Int(v) => out.int(*v as i64),
-                        Value::Long(v) => out.int(*v),
-                        // Everything else keeps the CLR's `ToString()` form.
-                        other => out.string(&other.to_dump_string()),
-                    }
-                }
+                _ => {}
             }
         } else {
-            out.member(&node_name);
-            out.null();
+            adapter.write_null(&node_name);
         }
 
         for child in children {
@@ -704,12 +546,10 @@ impl<'a> Dumper<'a> {
             if self.wz.tree.get(child).is_property() {
                 path = rel_join(&path, self.wz.tree.get(child).text.trim());
             }
-            self.dump_json(out, child, &path, is_canvas)?;
+            self.dump_node_walk(adapter, child, &path, is_canvas)?;
         }
 
-        if is_property {
-            out.end_object();
-        }
+        adapter.end_node(is_property, value.as_ref());
         Ok(())
     }
 
@@ -825,9 +665,8 @@ impl<'a> Dumper<'a> {
             };
             std::fs::create_dir_all(&dir)?;
             for page in 0..pages {
-                match self.wz.canvas_page(img, canvas_node, page) {
-                    Ok(decoded) => {
-                        let bytes = png::encode_png(&decoded)?;
+                match self.wz.canvas_png(img, canvas_node, page) {
+                    Ok(bytes) => {
                         write_atomic(&dir.join(format!("{page}.png")), &bytes)?;
                         self.stats.assets_written += 1;
                     }
@@ -844,9 +683,8 @@ impl<'a> Dumper<'a> {
             return Ok(true);
         }
 
-        match self.wz.canvas_page(img, canvas_node, 0) {
-            Ok(decoded) => {
-                let bytes = png::encode_png(&decoded)?;
+        match self.wz.canvas_png(img, canvas_node, 0) {
+            Ok(bytes) => {
                 let path = match file_path {
                     Some(p) => p.to_path_buf(),
                     None => self
@@ -1105,117 +943,6 @@ impl DumpOptions {
     }
 }
 
-/// A minimal JSON writer that tracks whether each container already has a
-/// member, so commas land in the right places.
-///
-/// Hand-rolled rather than built on `serde_json` because the dumper has to emit
-/// an asset-writing side effect partway through a value — the assets are keyed
-/// by the node being serialised, so the walk and the output have to interleave.
-#[derive(Debug, Default)]
-pub struct JsonWriter {
-    out: String,
-    /// One flag per open container: has it emitted a member yet?
-    stack: Vec<bool>,
-}
-
-impl JsonWriter {
-    pub fn new() -> Self {
-        JsonWriter::default()
-    }
-
-    /// Finish the document and return it.
-    pub fn finish(self) -> String {
-        debug_assert!(
-            self.stack.is_empty(),
-            "unbalanced JSON containers: {} still open",
-            self.stack.len()
-        );
-        let mut out = self.out;
-        out.push('\n');
-        out
-    }
-
-    /// Open the outermost object.
-    pub fn begin_document(&mut self) {
-        self.begin_object();
-    }
-
-    /// Close the outermost object opened by [`JsonWriter::begin_document`].
-    pub fn end_document(&mut self) {
-        self.end_object();
-    }
-
-    /// Start a named member whose value is an object.
-    pub fn begin_object_key(&mut self, name: &str) {
-        self.member(name);
-        self.out.push('{');
-        self.stack.push(false);
-    }
-
-    /// Start a named member whose value is an array.
-    pub fn array_key(&mut self, name: &str) {
-        self.member(name);
-        self.out.push('[');
-        self.stack.push(false);
-    }
-
-    /// Start an anonymous element inside the current array.
-    pub fn begin_item_object(&mut self) {
-        self.item();
-        self.out.push('{');
-        self.stack.push(false);
-    }
-
-    pub fn begin_object(&mut self) {
-        self.out.push('{');
-        self.stack.push(false);
-    }
-
-    pub fn end_object(&mut self) {
-        self.out.push('}');
-        self.stack.pop();
-    }
-
-    pub fn end_array(&mut self) {
-        self.out.push(']');
-        self.stack.pop();
-    }
-
-    /// Start a named member; the caller supplies the value next.
-    pub fn member(&mut self, name: &str) {
-        self.separate();
-        self.out.push_str(&json_string(name));
-        self.out.push_str(": ");
-    }
-
-    /// An unnamed element inside the current array.
-    pub fn item(&mut self) {
-        self.separate();
-    }
-
-    fn separate(&mut self) {
-        let Some(flag) = self.stack.last_mut() else {
-            return;
-        };
-        if *flag {
-            self.out.push_str(", ");
-        }
-        *flag = true;
-    }
-
-    pub fn string(&mut self, s: &str) {
-        self.out.push_str(&json_string(s));
-    }
-
-    pub fn int(&mut self, v: i64) {
-        self.out.push_str(&v.to_string());
-    }
-
-    pub fn null(&mut self) {
-        self.out.push_str("null");
-    }
-}
-
 // ---- free helpers -------------------------------------------------------
 
 fn img_of(wz: &Structure, node: NodeId) -> Option<usize> {
@@ -1307,46 +1034,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
             Err(Error::io(format!("cannot write {}: {e}", path.display())))
         }
     }
-}
-
-/// Escape a string for an XML attribute value.
-fn xml_attr(out: &mut String, s: &str) {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            // XML 1.0 forbids most control characters outright.
-            c if (c as u32) < 0x20 => {}
-            c => out.push(c),
-        }
-    }
-}
-
-/// Quote a JSON string value.
-fn json_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]

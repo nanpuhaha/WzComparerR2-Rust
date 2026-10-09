@@ -27,7 +27,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
 use wz_core::dumper::{Context, DumpOptions, Dumper, Format, LinkType, Reporter, Stats};
-use wz_core::node::NodeId;
+use wz_core::node::{NodeEntry, NodeId};
 use wz_core::Structure;
 
 /// Convert a core error into a Python exception with the message preserved.
@@ -163,6 +163,19 @@ struct Node {
     number_of_children: usize,
 }
 
+impl From<NodeEntry> for Node {
+    fn from(entry: NodeEntry) -> Self {
+        Self {
+            path: entry.path,
+            name: entry.name,
+            value_type: entry.value_type.to_string(),
+            is_property: entry.is_property,
+            value: entry.value,
+            number_of_children: entry.number_of_children,
+        }
+    }
+}
+
 /// A loaded `.img`.
 ///
 /// Shares the archive's structure through an `Arc`, so a `WzImage` keeps the
@@ -216,9 +229,8 @@ impl WzImage {
         let index = self.index;
         py.allow_threads(move || {
             let mut wz = inner.lock().unwrap();
-            wz.extract_image(index).map_err(to_py_err)?;
-            let root = wz.images[index].root;
-            Ok(collect_nodes(&wz, root))
+            let entries = wz.flatten_image_nodes(index).map_err(to_py_err)?;
+            Ok(entries.into_iter().map(Node::from).collect())
         })
     }
 
@@ -231,7 +243,9 @@ impl WzImage {
             let mut wz = inner.lock().unwrap();
             wz.extract_image(index).map_err(to_py_err)?;
             let root = wz.images[index].root;
-            Ok(wz.find_path(root, &node_path).map(|n| collect_node(&wz, n)))
+            Ok(wz
+                .find_path(root, &node_path)
+                .map(|n| Node::from(wz.node_entry(n))))
         })
     }
 
@@ -248,8 +262,7 @@ impl WzImage {
         let bytes = py.allow_threads(move || -> PyResult<Vec<u8>> {
             let mut wz = inner.lock().unwrap();
             let node = locate(&mut wz, index, &node_path)?;
-            let decoded = wz.canvas_page(index, node, page).map_err(to_py_err)?;
-            wz_core::png::encode_png(&decoded).map_err(to_py_err)
+            wz.canvas_png(index, node, page).map_err(to_py_err)
         })?;
         Ok(PyBytes::new(py, &bytes).unbind())
     }
@@ -407,9 +420,8 @@ impl WzFile {
     /// is actually paid.
     fn walk(&self, index: usize) -> PyResult<Vec<Node>> {
         let mut wz = self.inner.lock().unwrap();
-        wz.extract_image(index).map_err(to_py_err)?;
-        let root = wz.images[index].root;
-        Ok(collect_nodes(&wz, root))
+        let entries = wz.flatten_image_nodes(index).map_err(to_py_err)?;
+        Ok(entries.into_iter().map(Node::from).collect())
     }
 
     /// Dump the whole archive.
@@ -464,41 +476,6 @@ impl WzFile {
     }
 }
 
-/// One node as a Python object.
-fn collect_node(wz: &Structure, id: NodeId) -> Node {
-    let data = wz.tree.get(id);
-    Node {
-        path: wz.full_path(id),
-        name: data.text.trim().to_string(),
-        value_type: data
-            .value
-            .as_ref()
-            .map(|v| v.xml_tag())
-            .unwrap_or("property")
-            .to_string(),
-        is_property: data.is_property(),
-        value: data.value.as_ref().map(|v| v.to_dump_string()),
-        number_of_children: data.children.len(),
-    }
-}
-
-/// Depth-first collect of a subtree as Python nodes.
-///
-/// Iterative: a deeply nested image would otherwise risk the interpreter's
-/// recursion limit.
-fn collect_nodes(wz: &Structure, root: NodeId) -> Vec<Node> {
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        out.push(collect_node(wz, id));
-        // Pushed in reverse, since the stack pops in reverse.
-        for c in wz.tree.get(id).children.iter().rev() {
-            stack.push(*c);
-        }
-    }
-    out
-}
-
 /// Decode a canvas and return it as encoded PNG bytes.
 ///
 /// This is the cheapest way to get an image out of Python without writing
@@ -521,8 +498,7 @@ fn canvas_png(
         let node = wz
             .find_path(root, node_path)
             .ok_or_else(|| PyValueError::new_err(format!("no node at {node_path:?}")))?;
-        let decoded = wz.canvas_page(image_index, node, page).map_err(to_py_err)?;
-        wz_core::png::encode_png(&decoded).map_err(to_py_err)
+        wz.canvas_png(image_index, node, page).map_err(to_py_err)
     })?;
     Ok(PyBytes::new(py, &bytes).unbind())
 }

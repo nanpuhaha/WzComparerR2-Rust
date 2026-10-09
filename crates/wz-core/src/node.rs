@@ -208,6 +208,32 @@ impl NodeData {
     }
 }
 
+/// A standard summary of a node, suitable for front-ends (CLI, Python, Wasm, etc.).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeEntry {
+    /// Full path from the archive root (`\`-separated).
+    pub path: String,
+    /// Slash-separated path relative to the image root, e.g. `"Flat.img/nested/deep"`.
+    pub image_path: String,
+    /// Trimmed node name.
+    pub name: String,
+    /// XML tag name for values ("int", "canvas", etc.) or "property".
+    pub value_type: &'static str,
+    /// Whether this node has children and no value of its own.
+    pub is_property: bool,
+    /// One-line dump representation of scalar value, if any.
+    pub value: Option<String>,
+    /// Number of direct child nodes.
+    pub number_of_children: usize,
+}
+
+impl NodeEntry {
+    /// `true` if this node holds a Canvas image payload.
+    pub fn is_canvas(&self) -> bool {
+        self.value_type == "canvas"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,7 +19,7 @@ use wz_core::{png, sound, Structure};
 /// Client version used by the fixtures.
 ///
 /// 776 is chosen because the key derived from it is *odd*, which makes the
-/// directory-offset transform invertible — see `wzfile::pkg1_calc_offset`.
+/// directory-offset transform invertible — see `pkg1::pkg1_calc_offset`.
 const CLIENT_VERSION: u32 = 776;
 const HEADER_LEN: u32 = 60;
 
@@ -77,7 +77,7 @@ fn checksum(bytes: &[u8]) -> i32 {
 /// forward map with holes and makes inversion impossible.
 fn solve_hashed(header_len: u32, hash_version: u32, offset_pos: u64, target: u64) -> u32 {
     // Decode once with hash 0 to recover the pre-XOR value.
-    let base = wz_core::wzfile::pkg1_calc_offset(header_len, hash_version, offset_pos, 0);
+    let base = wz_core::pkg1::pkg1_calc_offset(header_len, hash_version, offset_pos, 0);
     let pre = base.wrapping_sub(header_len as u64 * 2);
     (pre ^ target.wrapping_sub(header_len as u64 * 2)) as u32
 }
@@ -371,7 +371,7 @@ struct Slot {
 /// Assemble a `PKG1` archive from a directory tree.
 fn build_wz(nodes: &[Node]) -> Vec<u8> {
     let header_len = HEADER_LEN as usize;
-    let hv = wz_core::wzfile::compute_pkg1_hash_version(CLIENT_VERSION);
+    let hv = wz_core::pkg1::compute_pkg1_hash_version(CLIENT_VERSION);
     let encver = {
         let mut e = 0xFFu32;
         for shift in [24, 16, 8, 0] {
@@ -614,7 +614,7 @@ fn parses_properties_of_every_scalar_type() {
 }
 
 #[test]
-fn decodes_a_canvas_to_rgba() {
+fn decodes_a_canvas_to_png() {
     let dir = tmp_dir("canvas");
     let path = write_fixture(&dir, "Sample.wz");
     let mut wz = Structure::load(&path).unwrap();
@@ -634,20 +634,17 @@ fn decodes_a_canvas_to_rgba() {
         other => panic!("expected a canvas, got {other:?}"),
     }
 
-    match wz.canvas_page(img, canvas, 0).unwrap() {
-        png::Decoded::Rgba8 {
-            width,
-            height,
-            data,
-        } => {
-            assert_eq!((width, height), (2, 2));
-            assert_eq!(&data[0..4], &[255, 0, 0, 255], "red texel");
-            assert_eq!(&data[4..8], &[0, 255, 0, 255], "green texel");
-            assert_eq!(&data[8..12], &[0, 0, 255, 255], "blue texel");
-            assert_eq!(&data[12..16], &[255, 255, 255, 255], "white texel");
-        }
-        other => panic!("expected RGBA8, got {other:?}"),
-    }
+    let png_bytes = wz.canvas_png(img, canvas, 0).unwrap();
+    // Validate that it's a valid PNG with 2x2 dimensions and correct PNG header
+    assert_eq!(
+        &png_bytes[0..8],
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+    );
+    // Read PNG back with image/png decoder or check IHDR chunk
+    // IHDR: 4 bytes len + "IHDR" + 4 bytes width (2) + 4 bytes height (2)
+    assert_eq!(&png_bytes[12..16], b"IHDR");
+    assert_eq!(&png_bytes[16..20], &2u32.to_be_bytes());
+    assert_eq!(&png_bytes[20..24], &2u32.to_be_bytes());
 }
 
 #[test]
@@ -984,6 +981,47 @@ fn dump(wz: &mut Structure, out: &Path, format: Format, link: LinkType, assets: 
         errors: dumper.stats.errors,
         warnings: dumper.stats.warnings,
     }
+}
+
+#[test]
+fn flattens_image_nodes_into_front_end_entries() {
+    let dir = tmp_dir("flatten");
+    let path = write_fixture(&dir, "Sample.wz");
+    let mut wz = Structure::load(&path).unwrap();
+
+    let flat_idx = wz
+        .images()
+        .find(|(_, m)| m.name == "Flat.img")
+        .map(|(i, _)| i)
+        .unwrap();
+
+    let entries = wz.flatten_image_nodes(flat_idx).unwrap();
+    assert_eq!(entries.len(), 14);
+
+    let by_img_path: std::collections::HashMap<_, _> =
+        entries.iter().map(|e| (e.image_path.as_str(), e)).collect();
+
+    let name = by_img_path.get("Flat.img/name").unwrap();
+    assert_eq!(name.name, "name");
+    assert_eq!(name.value.as_deref(), Some("hello"));
+    assert_eq!(name.value_type, "string");
+    assert!(!name.is_property);
+
+    let deep = by_img_path.get("Flat.img/nested/deep").unwrap();
+    assert_eq!(deep.name, "deep");
+    assert_eq!(deep.value.as_deref(), Some("value"));
+    assert_eq!(deep.value_type, "string");
+
+    let canvas = by_img_path.get("Flat.img/icon").unwrap();
+    assert!(canvas.is_canvas());
+    assert_eq!(canvas.value_type, "canvas");
+
+    // Test node_entry on a single node
+    let root = wz.images[flat_idx].root;
+    let icon_node = wz.find_path(root, "icon").unwrap();
+    let entry = wz.node_entry(icon_node);
+    assert_eq!(entry.image_path, "Flat.img/icon");
+    assert!(entry.is_canvas());
 }
 
 /// Write the sample archive to a fixed path so the CLI can be smoke tested.

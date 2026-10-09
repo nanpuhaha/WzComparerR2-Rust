@@ -20,8 +20,7 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 use wz_core::dumper::{DumpOptions, Dumper, Format, LinkType};
-use wz_core::tree::Tree;
-use wz_core::{NodeId, Structure, Value};
+use wz_core::{NodeId, Structure};
 
 fn to_js_err(e: wz_core::Error) -> JsValue {
     JsValue::from(js_sys::Error::new(&e.to_string()))
@@ -127,18 +126,27 @@ impl WzArchive {
         Array::from_iter(wz.images().map(|(_, m)| JsValue::from_str(&m.name)))
     }
 
-    /// Flatten one image's node tree into `{path, type, value, children}` records.
+    /// Flatten one image's node tree into `{path, type, value, isCanvas}` records.
     ///
     /// Paths are `/`-separated and relative to the image root. Children are in
     /// declaration order, matching the XML output.
     #[wasm_bindgen(js_name = "flattenImage")]
     pub fn flatten_image(&self, image_index: usize) -> Result<Array, JsValue> {
         let mut wz = self.inner.lock().unwrap();
-        wz.extract_image(image_index).map_err(to_js_err)?;
-        let root = wz.images[image_index].root;
-        // The lock is held while walking: `Tree` is not `Clone`, and a snapshot
-        // would cost more than the walk itself.
-        Ok(flatten(&wz.tree, root, ""))
+        let entries = wz.flatten_image_nodes(image_index).map_err(to_js_err)?;
+        let out = Array::new();
+        for entry in entries {
+            let mut fields: Vec<(&str, JsValue)> = vec![
+                ("path", JsValue::from_str(&entry.image_path)),
+                ("type", JsValue::from_str(entry.value_type)),
+            ];
+            if let Some(ref v) = entry.value {
+                fields.push(("value", JsValue::from_str(v)));
+            }
+            fields.push(("isCanvas", JsValue::from_bool(entry.is_canvas())));
+            out.push(&obj(&fields));
+        }
+        Ok(out)
     }
 
     /// Serialise one image to XML, matching the native dumper exactly.
@@ -174,8 +182,7 @@ impl WzArchive {
     ) -> Result<Uint8Array, JsValue> {
         let mut wz = self.inner.lock().unwrap();
         let node = locate(&mut wz, image_index, node_path)?;
-        let decoded = wz.canvas_page(image_index, node, page).map_err(to_js_err)?;
-        let png = wz_core::png::encode_png(&decoded).map_err(to_js_err)?;
+        let png = wz.canvas_png(image_index, node, page).map_err(to_js_err)?;
         Ok(Uint8Array::from(png.as_slice()))
     }
 
@@ -217,58 +224,6 @@ fn locate(wz: &mut Structure, image_index: usize, node_path: &str) -> Result<Nod
     let root = wz.images[image_index].root;
     wz.find_path(root, node_path)
         .ok_or_else(|| JsValue::from(js_sys::Error::new(&format!("no node at '{node_path}'"))))
-}
-
-/// Walk a subtree into flat `{path, type, value}` records.
-///
-/// A stack keeps this iterative: a deeply nested WZ image can otherwise blow the
-/// JS stack during recursion.
-fn flatten(tree: &Tree, root: NodeId, base: &str) -> Array {
-    let out = Array::new();
-    let mut stack = vec![(root, base.to_string())];
-    while let Some((node, parent)) = stack.pop() {
-        let name = tree.get(node).text.clone();
-        let path = if parent.is_empty() {
-            name
-        } else {
-            format!("{parent}/{name}")
-        };
-        let value = tree.get(node).value.as_ref();
-        let mut fields: Vec<(&str, JsValue)> = vec![
-            ("path", JsValue::from_str(&path)),
-            ("type", JsValue::from_str(kind_of(value))),
-        ];
-        if let Some(v) = value {
-            fields.push(("value", JsValue::from_str(&describe(v))));
-        }
-        fields.push((
-            "isCanvas",
-            JsValue::from_bool(matches!(value, Some(Value::Canvas(_)))),
-        ));
-        out.push(&obj(&fields));
-
-        // Reversed, because the stack pops in reverse order.
-        let children: Vec<_> = tree.get(node).children.clone();
-        stack.extend(children.into_iter().rev().map(|c| (c, path.clone())));
-    }
-    out
-}
-
-/// XML element name for a value, used as the record's `type`.
-///
-/// Reusing [`Value::xml_tag`] keeps the listing consistent with the serialisers
-/// rather than duplicating the name table.
-fn kind_of(v: Option<&Value>) -> &'static str {
-    v.map_or("property", Value::xml_tag)
-}
-
-/// One-line rendering of a value, for display in a viewer.
-///
-/// Delegates to the core serialiser rather than reimplementing it: the dumper's
-/// float format (`0.0########`) and its `True`/`False` booleans are part of the
-/// output contract, and a second copy here had already drifted.
-fn describe(v: &Value) -> String {
-    v.to_dump_string()
 }
 
 /// Version of the underlying `wz-core`.

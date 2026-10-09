@@ -10,7 +10,7 @@
 //! | layer | module | role |
 //! |---|---|---|
 //! | wire format | [`crypto`], [`reader`], [`header`] | obfuscation, scalars, headers |
-//! | containers | [`wzfile`], [`image`], [`ms`], [`snow2`] | directory trees, property trees, MS bundles |
+//! | containers | [`pkg1`], [`wzfile`], [`image`], [`ms`], [`snow2`] | directory trees, property trees, MS bundles |
 //! | tree | [`node`], [`tree`], [`structure`] | the loaded, navigable model |
 //! | payloads | [`png`], [`sound`] | texture decoding, audio extraction |
 //! | output | [`dump`] | XML / JSON / asset writing |
@@ -46,6 +46,7 @@ pub mod header;
 pub mod image;
 pub mod ms;
 pub mod node;
+pub mod pkg1;
 pub mod png;
 pub mod reader;
 pub mod snow2;
@@ -56,8 +57,7 @@ pub mod wzfile;
 
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};
 pub use error::{Error, Result};
-pub use node::{NodeId, Value};
-pub use png::Decoded;
+pub use node::{NodeEntry, NodeId, Value};
 pub use reader::Slice;
 pub use structure::{FileKind, ImageMeta, Structure};
 

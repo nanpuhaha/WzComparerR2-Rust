@@ -1,19 +1,14 @@
-//! WZ directory tree: entry discovery, version/offset resolution, and the
-//! recursive read that produces the `.img` / sub-directory nodes.
+//! WZ directory tree: entry discovery and the recursive read that produces the
+//! `.img` / sub-directory nodes. Version and offset resolution live in
+//! [`crate::pkg1`].
 //!
-//! The hard part of modern PKG1 files is that image offsets are *hashed*: the
-//! value stored in the directory has to be run through a keyed transform whose
-//! key is derived from the client version, which in turn is only known from a
-//! 2-byte field that was removed in KMST1132. So we preread the tree with no
-//! decryption at all, derive candidate versions, and pick the one whose decoded
-//! offsets tile the data section without overlapping.
-//!
-//! Ported from `Wz_File.GetDirTree` / `Pkg1OffsetCalc` / `WzVersionHasher`.
+//! Ported from `Wz_File.GetDirTree`.
 
 use crate::crypto::{self, Keystream, StringEncoding};
 use crate::error::{Error, Result};
 use crate::header::Header;
 use crate::node::NodeId;
+use crate::pkg1::{pkg1_calc_offset, Pkg1Version};
 use crate::reader::Slice;
 use crate::tree::Tree;
 
@@ -58,6 +53,16 @@ pub struct DirTree {
     pub first_name: Option<(Vec<u8>, StringEncoding)>,
 }
 
+/// A window over the directory section, or an error if it starts past the end.
+fn dir_reader(file: &mut Slice, header: &Header) -> Result<Slice> {
+    let start = header.dir_start();
+    let len = file
+        .file_len()
+        .checked_sub(start)
+        .ok_or_else(|| Error::invalid("directory starts past the end of the file"))?;
+    file.sub(start, len)
+}
+
 fn dir_entry_string_addend(header: &Header) -> i32 {
     match header {
         // KMST1132+ removed the encver field, shifting every string reference.
@@ -76,7 +81,7 @@ pub fn preread(file: &mut Slice, header: &Header) -> Result<DirTree> {
         dir_start: header.dir_start(),
         ..Default::default()
     };
-    let mut reader = file.sub(header.dir_start(), file.file_len() - header.dir_start())?;
+    let mut reader = dir_reader(file, header)?;
     reader.seek(0);
     let addend = dir_entry_string_addend(header);
     preread_level(&mut reader, addend, &mut tree)?;
@@ -157,136 +162,6 @@ fn decode_without_keys(raw: &[u8], enc: StringEncoding) -> String {
     }
 }
 
-/// `WzVersionHasher.ComputePkg1HashVersion`.
-///
-/// A rolling `sum = sum << 5; sum += (c + 1)` over the decimal version digits.
-pub fn compute_pkg1_hash_version(version: u32) -> u32 {
-    let text = version.to_string();
-    let mut sum: u32 = 0;
-    for ch in text.chars() {
-        sum = sum.wrapping_shl(5);
-        sum = sum.wrapping_add((ch as u32).wrapping_add(1));
-    }
-    sum
-}
-
-/// `WzVersionVerifier.Pkg1VersionIterator.CalcEncryptedVersion`.
-fn calc_encrypted_version(hash_version: u32) -> u32 {
-    0xFF ^ ((hash_version >> 24) & 0xFF)
-        ^ ((hash_version >> 16) & 0xFF)
-        ^ ((hash_version >> 8) & 0xFF)
-        ^ (hash_version & 0xFF)
-}
-
-/// `Pkg1OffsetCalc.CalcOffset`.
-///
-/// The stored value is not an offset; it is a keyed, rotated, complemented
-/// value that decodes to one.
-pub fn pkg1_calc_offset(header_len: u32, hash_version: u32, file_pos: u64, hashed: u32) -> u64 {
-    let mut o = (file_pos.wrapping_sub(header_len as u64)) as u32;
-    o = !o;
-    o = o.wrapping_mul(hash_version);
-    o = o.wrapping_sub(0x581C3F6D);
-    let distance = o & 0x1F;
-    o = o.rotate_left(distance);
-    o ^= hashed;
-    o = o.wrapping_add(header_len.wrapping_mul(2));
-    o as u64
-}
-
-/// A client version plus the key derived from it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pkg1Version {
-    pub wz_version: u32,
-    pub hash_version: u32,
-}
-
-/// Candidate versions for a PKG1 header.
-///
-/// When the encver field is present it is only a checksum over the derived key,
-/// so several versions can match and each has to be validated.
-pub fn pkg1_candidate_versions(header: &Header) -> Vec<Pkg1Version> {
-    let h = match header {
-        Header::Pkg1(h) => h,
-        _ => return Vec::new(),
-    };
-    if h.encver_missing {
-        let v = 777;
-        return vec![Pkg1Version {
-            wz_version: v,
-            hash_version: compute_pkg1_hash_version(v),
-        }];
-    }
-    let mut out = Vec::new();
-    for v in 1..=i16::MAX as u32 {
-        let hv = compute_pkg1_hash_version(v);
-        if calc_encrypted_version(hv) == h.encver as u32 {
-            out.push(Pkg1Version {
-                wz_version: v,
-                hash_version: hv,
-            });
-        }
-    }
-    out
-}
-
-/// Check that decoded offsets tile the data section without overlapping.
-fn validate_offsets(tree: &DirTree, header_len: u32, hash_version: u32, file_len: u64) -> bool {
-    let mut ranges: Vec<(u64, u64)> = Vec::new();
-    for node in &tree.nodes {
-        let offs = pkg1_calc_offset(
-            header_len,
-            hash_version,
-            node.offset_pos,
-            node.hashed_offset,
-        );
-        if node.is_image() {
-            let len = node.data_len;
-            if (offs as i64) < tree.dir_end as i64 || len < 0 {
-                return false;
-            }
-            let end = offs + len as u64;
-            if end > file_len {
-                return false;
-            }
-            ranges.push((offs, end));
-        } else {
-            // A sub-directory entry points back into the directory itself.
-            if offs < tree.dir_start || offs + 1 > tree.dir_end {
-                return false;
-            }
-            ranges.push((offs, offs + 1));
-        }
-    }
-    ranges.sort_unstable();
-    for w in ranges.windows(2) {
-        if w[0].1 > w[1].0 {
-            return false;
-        }
-    }
-    true
-}
-
-/// Find the PKG1 version whose decoded offsets are self-consistent.
-pub fn detect_pkg1_version(header: &Header, tree: &DirTree, file_len: u64) -> Option<Pkg1Version> {
-    let header_len = header.header_size();
-    pkg1_candidate_versions(header)
-        .into_iter()
-        .find(|&candidate| validate_offsets(tree, header_len, candidate.hash_version, file_len))
-}
-
-/// Detect the keystream from the preread's first entry name.
-pub fn detect_key_type(tree: &DirTree, fallback: KeyTypeFallback) -> crypto::KeyType {
-    match &tree.first_name {
-        Some((raw, enc)) if !raw.is_empty() => crypto::detect_key_type(raw, *enc),
-        _ => fallback.0,
-    }
-}
-
-/// Wrapper so callers can pass "the key already known from the header".
-#[derive(Clone, Copy, Debug)]
-pub struct KeyTypeFallback(pub crypto::KeyType);
-
 /// Where an `.img` node ended up in the tree, and the entry that describes it.
 #[derive(Debug, Clone)]
 pub struct ImageBinding {
@@ -308,8 +183,7 @@ pub fn read_dir_tree_into(
     version: Pkg1Version,
     out: &mut Vec<ImageBinding>,
 ) -> Result<()> {
-    let dir_start = header.dir_start();
-    let mut reader = file.sub(dir_start, file.file_len() - dir_start)?;
+    let mut reader = dir_reader(file, header)?;
     reader.seek(0);
     let mut keys = Keystream::new(key);
     let addend = dir_entry_string_addend(header);
@@ -402,72 +276,7 @@ fn read_level_into(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hash_version_matches_reference_algorithm() {
-        // sum = (sum << 5) + (digit + 1) over the decimal version.
-        assert_eq!(compute_pkg1_hash_version(0), '0' as u32 + 1);
-        assert_eq!(compute_pkg1_hash_version(1), '1' as u32 + 1);
-        let expected = {
-            let mut s: u32 = 0;
-            for c in ['7', '7', '7'] {
-                s = (s << 5).wrapping_add(c as u32 + 1);
-            }
-            s
-        };
-        assert_eq!(compute_pkg1_hash_version(777), expected);
-    }
-
-    #[test]
-    fn encrypted_version_is_an_xor_checksum() {
-        // 0xFF xor every byte of the derived key.
-        let hv = compute_pkg1_hash_version(777);
-        let expected =
-            0xFFu32 ^ ((hv >> 24) & 0xFF) ^ ((hv >> 16) & 0xFF) ^ ((hv >> 8) & 0xFF) ^ (hv & 0xFF);
-        assert_eq!(calc_encrypted_version(hv), expected);
-    }
-
-    #[test]
-    fn candidate_versions_respect_encver() {
-        let v = 95u32;
-        let hv = compute_pkg1_hash_version(v);
-        let hdr = Header::Pkg1(crate::header::Pkg1Header {
-            copyright: String::new(),
-            header_size: 60,
-            data_size: 0,
-            file_size: 0,
-            dir_start: 60,
-            encver_missing: false,
-            encver: calc_encrypted_version(hv) as u16,
-        });
-        let cands = pkg1_candidate_versions(&hdr);
-        assert!(cands.iter().any(|c| c.wz_version == v), "{cands:?}");
-    }
-
-    #[test]
-    fn missing_encver_pins_version_777() {
-        let hdr = Header::Pkg1(crate::header::Pkg1Header {
-            copyright: String::new(),
-            header_size: 60,
-            data_size: 0,
-            file_size: 0,
-            dir_start: 60,
-            encver_missing: true,
-            encver: 0,
-        });
-        let cands = pkg1_candidate_versions(&hdr);
-        assert_eq!(cands.len(), 1);
-        assert_eq!(cands[0].wz_version, 777);
-    }
-
-    #[test]
-    fn offset_round_trips_through_the_hash_transform() {
-        // Sanity: the transform is not the identity and is deterministic.
-        let a = pkg1_calc_offset(60, 0x1234_5678, 200, 0xDEAD_BEEF);
-        let b = pkg1_calc_offset(60, 0x1234_5678, 200, 0xDEAD_BEEF);
-        assert_eq!(a, b);
-        assert_ne!(a, 200);
-    }
+    use crate::pkg1::{self, calc_encrypted_version, compute_pkg1_hash_version, pkg1_calc_offset};
 
     /// Invert [`pkg1_calc_offset`], so tests can plant a known payload offset.
     ///
@@ -563,23 +372,19 @@ mod tests {
         assert_eq!(pre.nodes.len(), 1);
         assert_eq!(pre.nodes[0].name, "T.img");
 
-        let version = detect_pkg1_version(&header, &pre, file.file_len()).unwrap();
-        assert_eq!(version.wz_version, 776, "offsets must validate for 776");
-        assert_eq!(version.hash_version, hash_version);
+        let archive = pkg1::open(&mut file, &header, crypto::KeyType::Bms).unwrap();
+        assert_eq!(
+            archive.version.wz_version, 776,
+            "offsets must validate for 776"
+        );
+        assert_eq!(archive.version.hash_version, hash_version);
 
         let mut tree = Tree::new();
         let root = tree.alloc("Test.wz");
         let mut imgs = Vec::new();
-        read_dir_tree_into(
-            &mut tree,
-            root,
-            &mut file,
-            &header,
-            crypto::KeyType::Bms,
-            version,
-            &mut imgs,
-        )
-        .unwrap();
+        archive
+            .read_tree(&mut tree, root, &mut file, &mut imgs)
+            .unwrap();
 
         assert_eq!(imgs.len(), 1);
         assert_eq!(imgs[0].entry.name, "T.img");
