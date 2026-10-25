@@ -123,7 +123,7 @@ fn parse_object(
         "Sound_DX8" => parse_sound(tree, parent, r, ctx)?,
         "UOL" => {
             r.skip(1);
-            let target = r.read_string(&mut ctx.keys)?;
+            let target = r.read_image_string(&mut ctx.keys, ctx.string_ref_addend)?;
             tree.get_mut(parent).value = Some(Value::Uol(target));
         }
         "RawData" => parse_raw(tree, parent, r, ctx)?,
@@ -166,7 +166,7 @@ fn parse_extended(
             tree.get_mut(node).value = Some(Value::Double(v));
         }
         0x08 => {
-            let v = r.read_string(&mut ctx.keys)?;
+            let v = r.read_image_string(&mut ctx.keys, ctx.string_ref_addend)?;
             tree.get_mut(node).value = Some(Value::Text(v));
         }
         0x09 => {
@@ -431,7 +431,13 @@ mod tests {
             (
                 "name",
                 0x08,
-                &[3u8.wrapping_neg(), b'a' ^ 0xAA, b'b' ^ 0xAB, b'c' ^ 0xAC],
+                &[
+                    0x00,
+                    3u8.wrapping_neg(),
+                    b'a' ^ 0xAA,
+                    b'b' ^ 0xAB,
+                    b'c' ^ 0xAC,
+                ],
             ),
             ("count", 0x03, &[7]),
             ("ratio", 0x04, &float_bytes),

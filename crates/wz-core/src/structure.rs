@@ -549,11 +549,11 @@ impl Structure {
         let key = archive.key;
 
         let file_index = self.files.len();
-        let node = self.tree.alloc(file_name_of(path));
-        self.tree.get_mut(node).file = Some(file_index);
+        let temp_root = self.tree.alloc(file_name_of(path));
+        self.tree.get_mut(temp_root).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        archive.read_tree(&mut self.tree, node, &mut file, &mut bindings)?;
+        archive.read_tree(&mut self.tree, temp_root, &mut file, &mut bindings)?;
         for b in bindings {
             let img_index = self.images.len();
             self.images.push(ImageMeta {
@@ -569,6 +569,13 @@ impl Structure {
             // Re-point the `.img` marker to the freshly allocated index.
             self.tree.get_mut(b.node).image = Some(img_index);
         }
+
+        // Move all children of temp_root directly under self.root (matching C# Wz_File.MergeWzFile)
+        let children = self.tree.get(temp_root).children.clone();
+        for child in children {
+            self.tree.attach(self.root, child);
+        }
+
         self.files.push(WzFileHandle {
             path: path.to_path_buf(),
             kind: FileKind::Wz,
@@ -577,7 +584,7 @@ impl Structure {
             key,
             version: Some(archive.version.wz_version),
             is_sub_dir: true,
-            root: node,
+            root: temp_root,
             ms: None,
         });
         self.image_count = self.images.len();

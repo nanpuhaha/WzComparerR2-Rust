@@ -78,7 +78,9 @@ fn checksum(bytes: &[u8]) -> i32 {
 fn compute_pkg1_hash_version(version: u32) -> u32 {
     let mut sum: u32 = 0;
     for ch in version.to_string().chars() {
-        sum = sum.wrapping_shl(5).wrapping_add((ch as u32).wrapping_add(1));
+        sum = sum
+            .wrapping_shl(5)
+            .wrapping_add((ch as u32).wrapping_add(1));
     }
     sum
 }
@@ -140,6 +142,7 @@ impl Prop {
 
     fn text(&mut self, name: &str, value: &str) -> &mut Self {
         let mut payload = Vec::new();
+        payload.push(0x00); // ReadImageString flag (0x00 = inline string)
         mask_ascii(value, &mut payload);
         self.scalar(name, 0x08, &payload)
     }
@@ -214,7 +217,8 @@ impl Prop {
         let target = target.to_string();
         self.object(name, move |o| {
             tag("UOL", o);
-            o.push(0x00);
+            o.push(0x00); // reserved byte (skip(1))
+            o.push(0x00); // ReadImageString flag (0x00 = inline string)
             mask_ascii(&target, o);
         })
     }
@@ -318,7 +322,7 @@ impl Node {
         let name_len = match self {
             Node::Img(n, _) | Node::Dir(n, _) => n.len(),
         };
-        1 + 1 + name_len + 5 + 5 + 4 + 4
+        1 + 1 + name_len + 5 + 5 + 4
     }
 
     /// Total bytes this subtree's listings occupy, including every level's
@@ -359,7 +363,7 @@ fn emit_level(
                 vint(0, bytes); // data length
                 vint(0, bytes); // checksum
                 let s = &dir_slots[*dir_idx];
-                bytes.extend_from_slice(&(s.offset_pos as u32).to_le_bytes());
+                assert_eq!(bytes.len() as u64, s.offset_pos);
                 bytes.extend_from_slice(&s.hashed.to_le_bytes());
                 *dir_idx += 1;
             }
@@ -369,7 +373,7 @@ fn emit_level(
                 vint(payload.len() as i32, bytes);
                 vint(checksum(payload), bytes);
                 let s = &image_slots[*img_idx];
-                bytes.extend_from_slice(&(s.offset_pos as u32).to_le_bytes());
+                assert_eq!(bytes.len() as u64, s.offset_pos);
                 bytes.extend_from_slice(&s.hashed.to_le_bytes());
                 *img_idx += 1;
             }
@@ -378,6 +382,47 @@ fn emit_level(
     for n in nodes {
         if let Node::Dir(_, kids) = n {
             emit_level(kids, dir_slots, image_slots, dir_idx, img_idx, bytes);
+        }
+    }
+}
+
+fn plan_positions(
+    nodes: &[Node],
+    cursor: &mut u64,
+    dir_positions: &mut Vec<u64>,
+    image_positions: &mut Vec<u64>,
+) {
+    let mut temp = Vec::new();
+    vint(nodes.len() as i32, &mut temp);
+    *cursor += temp.len() as u64;
+
+    for n in nodes {
+        match n {
+            Node::Dir(name, _) => {
+                let mut entry = Vec::new();
+                entry.push(wz_core::wzfile::TYPE_DIRECTORY);
+                mask_ascii(name, &mut entry);
+                vint(0, &mut entry);
+                vint(0, &mut entry);
+                *cursor += entry.len() as u64;
+                dir_positions.push(*cursor);
+                *cursor += 4; // hashed u32
+            }
+            Node::Img(name, payload) => {
+                let mut entry = Vec::new();
+                entry.push(wz_core::wzfile::TYPE_IMAGE);
+                mask_ascii(name, &mut entry);
+                vint(payload.len() as i32, &mut entry);
+                vint(checksum(payload), &mut entry);
+                *cursor += entry.len() as u64;
+                image_positions.push(*cursor);
+                *cursor += 4; // hashed u32
+            }
+        }
+    }
+    for n in nodes {
+        if let Node::Dir(_, kids) = n {
+            plan_positions(kids, cursor, dir_positions, image_positions);
         }
     }
 }
@@ -403,17 +448,26 @@ fn build_wz(nodes: &[Node]) -> Vec<u8> {
     let dir_start = header_len as u64 + 2; // header + encver
     let dir_end = dir_start + Node::listing_len_recursive(nodes) as u64;
 
+    let mut dir_positions = Vec::new();
+    let mut image_positions = Vec::new();
+    let mut cursor_plan = dir_start;
+    plan_positions(
+        nodes,
+        &mut cursor_plan,
+        &mut dir_positions,
+        &mut image_positions,
+    );
+    assert_eq!(cursor_plan, dir_end);
+
     // Sub-directory entries must decode to distinct offsets inside the listing.
-    let dirs = all_dirs(nodes);
-    let dir_slots: Vec<Slot> = dirs
+    let dir_slots: Vec<Slot> = dir_positions
         .iter()
         .enumerate()
-        .map(|(i, _)| {
-            let offset_pos = dir_start + i as u64;
+        .map(|(i, &pos)| {
             let target = dir_start + i as u64;
             Slot {
-                offset_pos,
-                hashed: solve_hashed(HEADER_LEN, hv, offset_pos, target),
+                offset_pos: pos,
+                hashed: solve_hashed(HEADER_LEN, hv, pos, target),
             }
         })
         .collect();
@@ -423,10 +477,10 @@ fn build_wz(nodes: &[Node]) -> Vec<u8> {
     let mut cursor = dir_end;
     let mut image_slots = Vec::with_capacity(images.len());
     for (i, (_, payload)) in images.iter().enumerate() {
-        let offset_pos = 1000 + i as u64; // any value works; the hash sets the target
+        let pos = image_positions[i];
         image_slots.push(Slot {
-            offset_pos,
-            hashed: solve_hashed(HEADER_LEN, hv, offset_pos, cursor),
+            offset_pos: pos,
+            hashed: solve_hashed(HEADER_LEN, hv, pos, cursor),
         });
         cursor += payload.len() as u64;
     }
@@ -469,6 +523,7 @@ fn build_wz(nodes: &[Node]) -> Vec<u8> {
 }
 
 /// Every sub-directory, in listing order.
+#[allow(dead_code)]
 fn all_dirs(nodes: &[Node]) -> Vec<&Node> {
     let mut out = Vec::new();
     fn walk<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {

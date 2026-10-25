@@ -13,3 +13,5 @@ Domain terms for WzDumper-Rust. Architecture vocabulary (module, interface, seam
 **NodeEntry**: The shared front-end node summary struct [`NodeEntry`](crates/wz-core/src/node.rs) and traversal method [`Structure::flatten_image_nodes`](crates/wz-core/src/structure.rs). Provides standard path, scalar dump rendering, property classification via [`ValueKind`](crates/wz-core/src/node.rs), and child counts consumed uniformly by CLI, Python, and Wasm front ends.
 
 **Session**: High-level archive facade alias [`Session`](crates/wz-core/src/structure.rs) over [`Structure`](crates/wz-core/src/structure.rs), providing unified archive opening, navigation, image flattening, asset extraction, and node summaries.
+
+**Shard**: An auxiliary numeric split container (e.g. `Morph_000.wz`, `Base_000.wz`) in KMST1125 folder layouts. Its directory entries and images are merged transparently into the base archive's tree (`Structure::root`) so that callers navigate canonical WZ relative paths without synthetic shard container folder names.

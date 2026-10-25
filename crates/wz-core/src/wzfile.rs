@@ -84,12 +84,12 @@ pub fn preread(file: &mut Slice, header: &Header) -> Result<DirTree> {
     let mut reader = dir_reader(file, header)?;
     reader.seek(0);
     let addend = dir_entry_string_addend(header);
-    preread_level(&mut reader, addend, &mut tree)?;
+    preread_level(&mut reader, header.dir_start(), addend, &mut tree)?;
     tree.dir_end = header.dir_start() + reader.pos();
     Ok(tree)
 }
 
-fn preread_level(r: &mut Slice, addend: i32, out: &mut DirTree) -> Result<()> {
+fn preread_level(r: &mut Slice, dir_start: u64, addend: i32, out: &mut DirTree) -> Result<()> {
     let count = r.read_compressed_i32()?;
     let mut subdirs = 0usize;
     for _ in 0..count {
@@ -115,7 +115,9 @@ fn preread_level(r: &mut Slice, addend: i32, out: &mut DirTree) -> Result<()> {
         }
         let data_len = r.read_compressed_i32()?;
         let checksum = r.read_compressed_i32()?;
-        let offset_pos = r.read_u32()? as u64;
+        // The directory stores only the hashed offset; the position it is
+        // mixed with is that field's own absolute file position.
+        let offset_pos = dir_start + r.pos();
         let hashed_offset = r.read_u32()?;
         if node_type == TYPE_DIRECTORY {
             subdirs += 1;
@@ -132,7 +134,7 @@ fn preread_level(r: &mut Slice, addend: i32, out: &mut DirTree) -> Result<()> {
         });
     }
     for _ in 0..subdirs {
-        preread_level(r, addend, out)?;
+        preread_level(r, dir_start, addend, out)?;
     }
     Ok(())
 }
@@ -199,6 +201,7 @@ pub fn read_dir_tree_into(
         tree,
         parent,
         &mut reader,
+        header.dir_start(),
         addend,
         header.header_size(),
         version.hash_version,
@@ -212,6 +215,7 @@ fn read_level_into(
     tree: &mut Tree,
     parent: NodeId,
     r: &mut Slice,
+    dir_start: u64,
     addend: i32,
     header_len: u32,
     hash_version: u32,
@@ -245,7 +249,9 @@ fn read_level_into(
         };
         let data_len = r.read_compressed_i32()?;
         let checksum = r.read_compressed_i32()?;
-        let offset_pos = r.read_u32()? as u64;
+        // The directory stores only the hashed offset; the position it is
+        // mixed with is that field's own absolute file position.
+        let offset_pos = dir_start + r.pos();
         let hashed_offset = r.read_u32()?;
         let offset = pkg1_calc_offset(header_len, hash_version, offset_pos, hashed_offset);
 
@@ -268,7 +274,17 @@ fn read_level_into(
 
     // Sub-directory payloads immediately follow this level's entries, in order.
     for node in subdir_nodes {
-        read_level_into(tree, node, r, addend, header_len, hash_version, keys, out)?;
+        read_level_into(
+            tree,
+            node,
+            r,
+            dir_start,
+            addend,
+            header_len,
+            hash_version,
+            keys,
+            out,
+        )?;
     }
     Ok(())
 }
@@ -287,6 +303,7 @@ mod tests {
     /// The transform multiplies by `hash_version`, so it is only invertible when
     /// that value is odd, which holds for any client version whose last decimal
     /// digit is even.
+    #[allow(dead_code)]
     fn invert_pkg1_offset(header_len: u32, hash_version: u32, offset: u64, hashed: u32) -> u64 {
         for k in 0..32u32 {
             let mut o = (offset as u32).wrapping_sub(header_len.wrapping_mul(2));
@@ -304,6 +321,7 @@ mod tests {
     }
 
     /// Solve `a * x == b (mod 2^32)` for an odd `a`, by Newton iteration.
+    #[allow(dead_code)]
     fn mul_inv32(a: u32, b: u32) -> u32 {
         assert_eq!(a & 1, 1, "modular inverse needs an odd multiplier");
         let mut inv = a;
@@ -328,12 +346,16 @@ mod tests {
         let dir_start = header_len as u64 + 2; // header + encver
 
         let payload = vec![0xAB; 64];
-        // count + nodeType + len + name + dataLen + checksum + offsetPos + hash
-        let dir_end = dir_start as usize + 1 + 1 + 1 + 5 + 1 + 1 + 4 + 4;
-        let hashed = 0xAABB_CCDDu32;
-        let offset_pos = invert_pkg1_offset(header_len, hash_version, dir_end as u64, hashed);
+        // count + nodeType + len + name + dataLen + checksum + hash
+        let dir_end = dir_start as usize + 1 + 1 + 1 + 5 + 1 + 1 + 4;
+        // The offset is mixed with the position of the hashed field itself,
+        // which is the last four bytes of the entry.
+        let hashed_pos = dir_end as u64 - 4;
+        let rotated = (pkg1_calc_offset(header_len, hash_version, hashed_pos, 0) as u32)
+            .wrapping_sub(header_len * 2);
+        let hashed = rotated ^ (dir_end as u32).wrapping_sub(header_len * 2);
         assert_eq!(
-            pkg1_calc_offset(header_len, hash_version, offset_pos, hashed),
+            pkg1_calc_offset(header_len, hash_version, hashed_pos, hashed),
             dir_end as u64,
             "the offset transform must round-trip"
         );
@@ -350,7 +372,6 @@ mod tests {
         }
         bytes.push(payload.len() as u8); // data_len
         bytes.push(7); // checksum
-        bytes.extend_from_slice(&(offset_pos as u32).to_le_bytes());
         bytes.extend_from_slice(&hashed.to_le_bytes());
         bytes.extend_from_slice(&payload);
 
