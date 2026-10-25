@@ -14,12 +14,9 @@
 //! Everything is synchronous and blocks the calling thread, so a large archive
 //! should be parsed inside a worker.
 
-use std::path::PathBuf;
-
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
-use wz_core::dumper::{DumpOptions, Dumper, Format, LinkType};
 use wz_core::{NodeId, Structure};
 
 fn to_js_err(e: wz_core::Error) -> JsValue {
@@ -35,7 +32,7 @@ fn obj(pairs: &[(&str, JsValue)]) -> Object {
     o
 }
 
-/// Options shared by the serialising and listing calls.
+/// Options for in-memory serialization and compatibility.
 #[wasm_bindgen]
 #[derive(Default, Clone)]
 pub struct Options {
@@ -43,27 +40,23 @@ pub struct Options {
     ///
     /// Catches corruption at the cost of a second pass over the image.
     pub verify_checksums: bool,
-    /// Prefix emitted asset paths with a `v###` folder, as the native dumper
-    /// does when the client version is known.
+    /// Unused in memory serialization; preserved for API backwards compatibility.
     pub version_in_folder: bool,
 }
 
-impl Options {
-    /// Asset extraction is always off: a browser caller asks for the bytes it
-    /// wants explicitly, so the serialiser must not try to write files.
-    fn to_core(&self, format: Format) -> DumpOptions {
-        DumpOptions {
-            output_root: PathBuf::new(),
-            format,
-            // Links are a filesystem concept; callers receive bytes, not links.
-            link_type: LinkType::Copy,
-            extract_assets: false,
-            version_in_folder: self.version_in_folder,
-            overwrite: false,
-            verify_checksums: self.verify_checksums,
-            ..Default::default()
+fn check_checksum(
+    wz: &Structure,
+    image_index: usize,
+    options: Option<&Options>,
+) -> Result<(), JsValue> {
+    if let Some(opts) = options {
+        if opts.verify_checksums && !wz.verify_checksum(image_index).map_err(to_js_err)? {
+            return Err(to_js_err(wz_core::Error::invalid(format!(
+                "checksum mismatch in image {image_index}"
+            ))));
         }
     }
+    Ok(())
 }
 
 /// A parsed WZ archive.
@@ -157,7 +150,7 @@ impl WzArchive {
         image_index: usize,
         options: Option<Options>,
     ) -> Result<String, JsValue> {
-        self.render(image_index, Format::Xml, options)
+        self.format_image(image_index, options, Structure::image_xml)
     }
 
     /// Serialise one image to JSON, matching the native dumper exactly.
@@ -167,7 +160,7 @@ impl WzArchive {
         image_index: usize,
         options: Option<Options>,
     ) -> Result<String, JsValue> {
-        self.render(image_index, Format::Json, options)
+        self.format_image(image_index, options, Structure::image_json)
     }
 
     /// Decode one canvas and return PNG bytes.
@@ -201,21 +194,16 @@ impl WzArchive {
         out.push(&JsValue::from_str(ext));
         Ok(out)
     }
-}
 
-impl WzArchive {
-    fn render(
+    fn format_image(
         &self,
         image_index: usize,
-        format: Format,
         options: Option<Options>,
+        format_fn: fn(&mut Structure, usize) -> wz_core::Result<String>,
     ) -> Result<String, JsValue> {
-        let opts = options.unwrap_or_default();
-        // No progress reporting: the caller is blocked for the duration, and a
-        // JS callback could not be delivered mid-call anyway.
         let mut wz = self.inner.lock().unwrap();
-        let mut d = Dumper::new(&mut wz, opts.to_core(format));
-        d.render_image(image_index, "Dump").map_err(to_js_err)
+        check_checksum(&wz, image_index, options.as_ref())?;
+        format_fn(&mut wz, image_index).map_err(to_js_err)
     }
 }
 

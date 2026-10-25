@@ -1,4 +1,5 @@
-use crate::node::Vec2;
+use crate::node::{NodeId, Value, Vec2};
+use crate::tree::Tree;
 
 /// A scalar value emitted during tree walking.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,4 +68,59 @@ impl FormatAdapter for NullAdapter {
     fn write_sound(&mut self, _name: &str) {}
     fn write_blob(&mut self, _name: &str, _kind: &'static str) {}
     fn write_null(&mut self, _name: &str) {}
+}
+
+/// Recursively walks a property tree node and formats it with the given adapter,
+/// with no filesystem side-effects.
+pub fn format_node_walk(tree: &Tree, node: NodeId, adapter: &mut dyn FormatAdapter) {
+    let data = tree.get(node);
+    let node_name = data.text.trim();
+    let is_property = data.is_property();
+
+    if is_property {
+        adapter.begin_property(node_name);
+    } else if let Some(val) = &data.value {
+        match val {
+            Value::Canvas(info) => {
+                adapter.begin_canvas(node_name, info.width, info.height);
+            }
+            Value::Uol(target) => {
+                adapter.write_uol(node_name, target);
+            }
+            Value::Sound(_) => {
+                adapter.write_sound(node_name);
+            }
+            Value::Vector(v) => adapter.write_vector(node_name, v.x, v.y),
+            Value::Convex(pts) => adapter.write_convex(node_name, pts),
+            Value::Raw(_) => adapter.write_blob(node_name, "raw"),
+            Value::Video(_) => adapter.write_blob(node_name, "video"),
+            Value::Short(v) => adapter.write_scalar(node_name, "short", &ScalarValue::Short(*v)),
+            Value::Int(v) => adapter.write_scalar(node_name, "int", &ScalarValue::Int(*v)),
+            Value::Long(v) => adapter.write_scalar(node_name, "long", &ScalarValue::Long(*v)),
+            Value::Float(f) => adapter.write_scalar(
+                node_name,
+                "float",
+                &ScalarValue::Float(*f, crate::node::format_fixed(*f as f64, 8)),
+            ),
+            Value::Double(d) => adapter.write_scalar(
+                node_name,
+                "double",
+                &ScalarValue::Double(*d, crate::node::format_fixed(*d, 16)),
+            ),
+            Value::Bool(b) => adapter.write_scalar(node_name, "boolean", &ScalarValue::Bool(*b)),
+            Value::Text(s) => adapter.write_scalar(node_name, "string", &ScalarValue::Text(s)),
+        }
+    } else {
+        adapter.write_null(node_name);
+    }
+
+    for &child in &data.children {
+        format_node_walk(tree, child, adapter);
+    }
+
+    if is_property {
+        adapter.end_property(node_name);
+    } else if matches!(data.value, Some(Value::Canvas(_))) {
+        adapter.end_canvas(node_name);
+    }
 }
