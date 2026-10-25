@@ -111,6 +111,51 @@ pub struct DumpOptions {
     pub overwrite: bool,
     /// Check image checksums before dumping.
     pub verify_checksums: bool,
+    /// Skip serialising property trees (XML/JSON), writing only extracted assets.
+    pub only_assets: bool,
+    /// Skip extracting canvas (PNG) image payloads.
+    pub skip_canvas: bool,
+    /// Skip extracting sound payloads.
+    pub skip_sound: bool,
+    /// Continue dumping remaining images when a single image fails to parse or extract.
+    pub ignore_errors: bool,
+    /// Optional pattern (substring or simple wildcard `*`) to filter which images are dumped.
+    pub filter: Option<String>,
+}
+
+/// Check if a path or image name matches a filter pattern.
+///
+/// Supports simple glob with `*` wildcards or case-insensitive substring matching.
+fn matches_filter(pattern: &str, target: &str) -> bool {
+    let p = pattern.to_ascii_lowercase();
+    let t = target.to_ascii_lowercase();
+    if p.contains('*') {
+        let parts: Vec<&str> = p.split('*').collect();
+        if parts.is_empty() {
+            return true;
+        }
+        let mut remainder = t.as_str();
+        for (i, &part) in parts.iter().enumerate() {
+            if part.is_empty() {
+                continue;
+            }
+            if i == 0 && !p.starts_with('*') {
+                if !remainder.starts_with(part) {
+                    return false;
+                }
+                remainder = &remainder[part.len()..];
+            } else if i == parts.len() - 1 && !p.ends_with('*') {
+                return remainder.ends_with(part);
+            } else if let Some(pos) = remainder.find(part) {
+                remainder = &remainder[pos + part.len()..];
+            } else {
+                return false;
+            }
+        }
+        true
+    } else {
+        t.contains(&p)
+    }
 }
 
 impl Default for DumpOptions {
@@ -123,6 +168,11 @@ impl Default for DumpOptions {
             version_in_folder: false,
             overwrite: false,
             verify_checksums: false,
+            only_assets: false,
+            skip_canvas: false,
+            skip_sound: false,
+            ignore_errors: false,
+            filter: None,
         }
     }
 }
@@ -325,7 +375,12 @@ impl<'a> Dumper<'a> {
             let is_image = data.image.is_some();
             let has_children = !data.children.is_empty();
 
-            if !is_image && !is_file_root && text.eq_ignore_ascii_case(&main_node_name) {
+            let stripped = strip_wz_ext(&text);
+            if !is_image
+                && !is_file_root
+                && (text.eq_ignore_ascii_case(&main_node_name)
+                    || stripped.eq_ignore_ascii_case(&main_node_name))
+            {
                 // The input file re-appears as its own child (MS bundles and the
                 // KMST1125 folder layout); recurse without adding a level.
                 self.dump_dir(child, wz_dir)?;
@@ -337,10 +392,24 @@ impl<'a> Dumper<'a> {
                 }
             } else if is_image {
                 let img = data.image.expect("checked above");
-                if self.wz.images[img].name.to_lowercase().ends_with("lua") {
-                    self.dump_lua(img, wz_dir)?;
+                if let Some(ref pat) = self.opts.filter {
+                    let full_img_path = rel_join(wz_dir, &text);
+                    if !matches_filter(pat, &text) && !matches_filter(pat, &full_img_path) {
+                        continue;
+                    }
+                }
+                let res = if self.wz.images[img].name.to_lowercase().ends_with("lua") {
+                    self.dump_lua(img, wz_dir)
                 } else {
-                    self.dump_image(img, wz_dir)?;
+                    self.dump_image(img, wz_dir)
+                };
+                if let Err(e) = res {
+                    if self.opts.ignore_errors {
+                        self.stats.errors += 1;
+                        self.ctx.error(format!("skipping image due to error: {e}"));
+                    } else {
+                        return Err(e);
+                    }
                 }
             }
         }
@@ -429,12 +498,14 @@ impl<'a> Dumper<'a> {
             }
         };
 
-        // Sanitise the *directory*, not the file path: routing the combined
-        // path through `ensure_dir` would create the file itself as a folder.
-        let mut dir = main_dir.to_string();
-        self.ensure_dir(&mut dir);
-        let rel = rel_join(&dir, &format!("{name}.{}", self.opts.format.extension()));
-        write_atomic(&self.extract_root.join(&rel), text.as_bytes())?;
+        if !self.opts.only_assets {
+            // Sanitise the *directory*, not the file path: routing the combined
+            // path through `ensure_dir` would create the file itself as a folder.
+            let mut dir = main_dir.to_string();
+            self.ensure_dir(&mut dir);
+            let rel = rel_join(&dir, &format!("{name}.{}", self.opts.format.extension()));
+            write_atomic(&self.extract_root.join(&rel), text.as_bytes())?;
+        }
         self.stats.images_dumped += 1;
 
         self.linked_images.clear();
@@ -535,15 +606,24 @@ impl<'a> Dumper<'a> {
                 }
                 Value::Sound(_) => {
                     adapter.write_sound(&node_name);
-                    if self.opts.extract_assets {
-                        self.write_sound_prop(img_of(self.wz, node), node, wz_path, None, false, None)?;
+                    if self.opts.extract_assets && !self.opts.skip_sound {
+                        self.write_sound_prop(
+                            img_of(self.wz, node),
+                            node,
+                            wz_path,
+                            None,
+                            false,
+                            None,
+                        )?;
                     }
                 }
                 Value::Vector(v) => adapter.write_vector(&node_name, v.x, v.y),
                 Value::Convex(pts) => adapter.write_convex(&node_name, pts),
                 Value::Raw(_) => adapter.write_blob(&node_name, "raw"),
                 Value::Video(_) => adapter.write_blob(&node_name, "video"),
-                Value::Short(v) => adapter.write_scalar(&node_name, "short", &ScalarValue::Short(*v)),
+                Value::Short(v) => {
+                    adapter.write_scalar(&node_name, "short", &ScalarValue::Short(*v))
+                }
                 Value::Int(v) => adapter.write_scalar(&node_name, "int", &ScalarValue::Int(*v)),
                 Value::Long(v) => adapter.write_scalar(&node_name, "long", &ScalarValue::Long(*v)),
                 Value::Float(f) => adapter.write_scalar(
@@ -556,7 +636,9 @@ impl<'a> Dumper<'a> {
                     "double",
                     &ScalarValue::Double(*d, crate::node::format_fixed(*d, 16)),
                 ),
-                Value::Bool(b) => adapter.write_scalar(&node_name, "boolean", &ScalarValue::Bool(*b)),
+                Value::Bool(b) => {
+                    adapter.write_scalar(&node_name, "boolean", &ScalarValue::Bool(*b))
+                }
                 Value::Text(s) => adapter.write_scalar(&node_name, "string", &ScalarValue::Text(s)),
             }
         } else {
@@ -584,10 +666,10 @@ impl<'a> Dumper<'a> {
     /// The original skips canvases inside a `_Canvas` folder in `Copy` mode,
     /// because those are already-linked duplicates.
     fn should_extract_asset(&self, wz_path: &str, is_canvas: bool) -> bool {
-        if !self.opts.extract_assets {
+        if !self.opts.extract_assets || self.opts.skip_canvas {
             return false;
         }
-        !(self.opts.link_type == LinkType::Copy && is_canvas) && !wz_path.is_empty()
+        !(wz_path.is_empty() || (self.opts.link_type == LinkType::Copy && is_canvas))
     }
 
     // ---- assets ---------------------------------------------------------
@@ -756,6 +838,9 @@ impl<'a> Dumper<'a> {
                 self.dump_canvas_prop(&mut path, resolved, Some(uol_node), copy_name)?;
             }
             Some(Value::Sound(_)) => {
+                if self.opts.skip_sound {
+                    return Ok(());
+                }
                 let mut path = wz_path.to_string();
                 if self.opts.link_type != LinkType::Copy {
                     self.ensure_dir(&mut path);

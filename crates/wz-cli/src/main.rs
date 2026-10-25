@@ -5,6 +5,7 @@
 //! readable output, non-zero exit codes on failure, and Ctrl-C that actually
 //! stops the dump.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,26 @@ enum Command {
         /// Write PNG and sound payloads alongside the property trees.
         #[arg(short = 'a', long)]
         assets: bool,
+
+        /// Fast-dump mode: extract raw assets only, skipping XML/JSON serialization.
+        #[arg(long)]
+        only_assets: bool,
+
+        /// Skip extracting canvas (PNG) images.
+        #[arg(long)]
+        skip_canvas: bool,
+
+        /// Skip extracting audio/sound assets.
+        #[arg(long)]
+        skip_sound: bool,
+
+        /// Continue dumping remaining images when a single image fails.
+        #[arg(long)]
+        ignore_errors: bool,
+
+        /// Only dump images matching a substring or wildcard pattern (e.g. `*effect*`, `0001.img`).
+        #[arg(long)]
+        filter: Option<String>,
 
         /// How to duplicate assets that appear in several places.
         #[arg(short, long, value_enum, default_value_t = LinkArg::Copy)]
@@ -128,28 +149,45 @@ impl From<LinkArg> for LinkType {
     }
 }
 
-/// Prints progress to stderr, keeping stdout clean for machine readable output.
+use indicatif::{ProgressBar, ProgressStyle};
+
+/// Reports progress either via an indicatif ProgressBar (when stderr is a TTY and not verbose)
+/// or plain eprintln lines.
 struct StderrReporter {
     verbose: bool,
+    bar: Option<ProgressBar>,
     errors: AtomicBool,
     warnings: AtomicBool,
 }
 
 impl Reporter for StderrReporter {
     fn status(&self, message: &str) {
-        if self.verbose {
+        if let Some(ref bar) = self.bar {
+            if message.starts_with("Dumping ") {
+                bar.inc(1);
+            }
+            bar.set_message(message.to_string());
+        } else if self.verbose {
             eprintln!("  {message}");
         }
     }
 
     fn error(&self, message: &str) {
         self.errors.store(true, Ordering::Relaxed);
-        eprintln!("error: {message}");
+        if let Some(ref bar) = self.bar {
+            bar.println(format!("error: {message}"));
+        } else {
+            eprintln!("error: {message}");
+        }
     }
 
     fn warn(&self, message: &str) {
         self.warnings.store(true, Ordering::Relaxed);
-        eprintln!("warning: {message}");
+        if let Some(ref bar) = self.bar {
+            bar.println(format!("warning: {message}"));
+        } else {
+            eprintln!("warning: {message}");
+        }
     }
 }
 
@@ -162,6 +200,11 @@ fn main() {
             output,
             format,
             assets,
+            only_assets,
+            skip_canvas,
+            skip_sound,
+            ignore_errors,
+            filter,
             link,
             version_in_folder,
             overwrite,
@@ -174,7 +217,12 @@ fn main() {
             input,
             output,
             format: format.into(),
-            assets,
+            assets: assets || only_assets,
+            only_assets,
+            skip_canvas,
+            skip_sound,
+            ignore_errors,
+            filter,
             link: link.into(),
             version_in_folder,
             overwrite,
@@ -200,6 +248,11 @@ struct DumpArgs {
     output: PathBuf,
     format: Format,
     assets: bool,
+    only_assets: bool,
+    skip_canvas: bool,
+    skip_sound: bool,
+    ignore_errors: bool,
+    filter: Option<String>,
     link: LinkType,
     version_in_folder: bool,
     overwrite: bool,
@@ -245,9 +298,23 @@ fn run_dump(args: DumpArgs) -> i32 {
         return 0;
     }
 
+    // TTY progress bar: when stderr is interactive and verbose is not requested.
+    let bar = if !args.verbose && std::io::stderr().is_terminal() {
+        let pb = ProgressBar::new_spinner();
+        let style = ProgressStyle::default_spinner()
+            .template("{spinner:.green} [{elapsed_precise}] [{per_sec:.cyan}] {pos} images ({msg:.yellow})")
+            .unwrap_or_else(|_| ProgressStyle::default_spinner());
+        pb.set_style(style);
+        pb.enable_steady_tick(std::time::Duration::from_millis(80));
+        Some(pb)
+    } else {
+        None
+    };
+
     // Ctrl-C: ask every worker to stop at the next image boundary.
     let reporter = Arc::new(StderrReporter {
         verbose: args.verbose,
+        bar: bar.clone(),
         errors: AtomicBool::new(false),
         warnings: AtomicBool::new(false),
     });
@@ -282,6 +349,11 @@ fn run_dump(args: DumpArgs) -> i32 {
             version_in_folder: args.version_in_folder,
             overwrite: args.overwrite,
             verify_checksums: args.verify_checksums,
+            only_assets: args.only_assets,
+            skip_canvas: args.skip_canvas,
+            skip_sound: args.skip_sound,
+            ignore_errors: args.ignore_errors,
+            filter: args.filter.clone(),
         };
         handles.push(std::thread::spawn(move || {
             let mut stats = wz_core::dumper::Stats::default();
@@ -329,6 +401,10 @@ fn run_dump(args: DumpArgs) -> i32 {
                 total.errors += 1;
             }
         }
+    }
+
+    if let Some(pb) = bar {
+        pb.finish_and_clear();
     }
 
     let cancelled = ctx.cancelled();
