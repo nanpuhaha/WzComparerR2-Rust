@@ -321,16 +321,6 @@ impl WzImage {
         })
     }
 
-    /// Alias for [`Self::xml`].
-    fn image_xml(&self, py: Python<'_>) -> PyResult<String> {
-        self.xml(py)
-    }
-
-    /// Alias for [`Self::json`].
-    fn image_json(&self, py: Python<'_>) -> PyResult<String> {
-        self.json(py)
-    }
-
     fn __len__(&self) -> usize {
         self.size
     }
@@ -589,26 +579,6 @@ fn sound_bytes(
     Ok((PyBytes::new(py, &bytes).unbind(), ext))
 }
 
-/// Serialise one image to XML without touching the filesystem.
-#[pyfunction]
-#[pyo3(signature = (archive, image_index))]
-fn image_xml(py: Python<'_>, archive: PathBuf, image_index: usize) -> PyResult<String> {
-    py.allow_threads(move || -> PyResult<String> {
-        let mut wz = Structure::load(&archive).map_err(to_py_err)?;
-        wz.image_xml(image_index).map_err(to_py_err)
-    })
-}
-
-/// Serialise one image to JSON without touching the filesystem.
-#[pyfunction]
-#[pyo3(signature = (archive, image_index))]
-fn image_json(py: Python<'_>, archive: PathBuf, image_index: usize) -> PyResult<String> {
-    py.allow_threads(move || -> PyResult<String> {
-        let mut wz = Structure::load(&archive).map_err(to_py_err)?;
-        wz.image_json(image_index).map_err(to_py_err)
-    })
-}
-
 /// Version of the underlying `wz-core`.
 #[pyfunction]
 fn version() -> &'static str {
@@ -629,8 +599,6 @@ fn init_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DumpStats>()?;
     m.add_function(wrap_pyfunction!(canvas_png, m)?)?;
     m.add_function(wrap_pyfunction!(sound_bytes, m)?)?;
-    m.add_function(wrap_pyfunction!(image_xml, m)?)?;
-    m.add_function(wrap_pyfunction!(image_json, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add("FORMAT_XML", "xml")?;
     m.add("FORMAT_JSON", "json")?;

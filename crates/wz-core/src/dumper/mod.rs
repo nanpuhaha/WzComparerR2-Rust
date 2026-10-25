@@ -551,22 +551,13 @@ impl<'a> Dumper<'a> {
         let root = self.wz.images[img].root;
 
         if self.opts.only_assets {
-            let mut adapter = NullAdapter;
-            self.dump_node_walk(&mut adapter, root, &start_dir, is_canvas_folder)?;
+            if self.opts.should_extract_assets() {
+                self.dump_assets_walk(root, &start_dir, is_canvas_folder)?;
+            }
         } else {
             let text = match self.opts.format {
-                Format::Xml => {
-                    let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-                    self.dump_xml(&mut out, root, &start_dir, is_canvas_folder)?;
-                    out
-                }
-                Format::Json => {
-                    let mut out = JsonWriter::new();
-                    out.begin_document();
-                    self.dump_json(&mut out, root, &start_dir, is_canvas_folder)?;
-                    out.end_document();
-                    out.finish()
-                }
+                Format::Xml => self.wz.image_xml(img)?,
+                Format::Json => self.wz.image_json(img)?,
             };
 
             // Sanitise the *directory*, not the file path: routing the combined
@@ -575,6 +566,10 @@ impl<'a> Dumper<'a> {
             self.ensure_dir(&mut dir);
             let rel = rel_join(&dir, &format!("{name}.{}", self.opts.format.extension()));
             write_atomic(&self.extract_root.join(&rel), text.as_bytes())?;
+
+            if self.opts.should_extract_assets() {
+                self.dump_assets_walk(root, &start_dir, is_canvas_folder)?;
+            }
         }
         self.stats.images_dumped += 1;
 
@@ -620,7 +615,11 @@ impl<'a> Dumper<'a> {
         is_canvas: bool,
     ) -> Result<()> {
         let mut adapter = XmlAdapter::new(out);
-        self.dump_node_walk(&mut adapter, node, wz_path, is_canvas)
+        format_node_walk(&self.wz.tree, node, &mut adapter);
+        if self.opts.should_extract_assets() {
+            self.dump_assets_walk(node, wz_path, is_canvas)?;
+        }
+        Ok(())
     }
 
     /// `WzJsonExtractor.DumpData`.
@@ -639,30 +638,27 @@ impl<'a> Dumper<'a> {
         is_canvas: bool,
     ) -> Result<()> {
         let mut adapter = JsonAdapter::new(out);
-        self.dump_node_walk(&mut adapter, node, wz_path, is_canvas)
+        format_node_walk(&self.wz.tree, node, &mut adapter);
+        if self.opts.should_extract_assets() {
+            self.dump_assets_walk(node, wz_path, is_canvas)?;
+        }
+        Ok(())
     }
 
-    /// Walk a property tree node, executing extraction side effects (assets, links)
-    /// and delegating text formatting to `adapter`.
-    fn dump_node_walk(
+    /// Walk a property tree node, executing extraction side effects (assets, links).
+    fn dump_assets_walk(
         &mut self,
-        adapter: &mut dyn FormatAdapter,
         node: NodeId,
         wz_path: &str,
         is_canvas: bool,
     ) -> Result<()> {
         let data = self.wz.tree.get(node);
-        let node_name = data.text.trim().to_string();
-        let is_property = data.is_property();
         let value = data.value.clone();
         let children = data.children.clone();
 
-        if is_property {
-            adapter.begin_property(&node_name);
-        } else if let Some(val) = &value {
+        if let Some(val) = &value {
             match val {
-                Value::Canvas(info) => {
-                    adapter.begin_canvas(&node_name, info.width, info.height);
+                Value::Canvas(_) => {
                     if self.should_extract_asset(wz_path, is_canvas) {
                         let mut path = wz_path.to_string();
                         if let Some(p) = data_parent_name(&self.wz.tree, node) {
@@ -671,53 +667,25 @@ impl<'a> Dumper<'a> {
                         self.dump_canvas_prop(&mut path, node, None, false)?;
                     }
                 }
-                Value::Uol(target) => {
-                    adapter.write_uol(&node_name, target);
+                Value::Uol(_) => {
                     if self.opts.should_extract_assets() {
                         if let Some(resolved) = self.wz.resolve_uol(node) {
                             self.dump_from_uol(node, resolved, wz_path, false)?;
                         }
                     }
                 }
-                Value::Sound(_) => {
-                    adapter.write_sound(&node_name);
-                    if self.opts.should_extract_assets() && !self.opts.skip_sound {
-                        self.write_sound_prop(
-                            img_of(self.wz, node),
-                            node,
-                            wz_path,
-                            None,
-                            false,
-                            None,
-                        )?;
-                    }
+                Value::Sound(_) if self.opts.should_extract_assets() && !self.opts.skip_sound => {
+                    self.write_sound_prop(
+                        img_of(self.wz, node),
+                        node,
+                        wz_path,
+                        None,
+                        false,
+                        None,
+                    )?;
                 }
-                Value::Vector(v) => adapter.write_vector(&node_name, v.x, v.y),
-                Value::Convex(pts) => adapter.write_convex(&node_name, pts),
-                Value::Raw(_) => adapter.write_blob(&node_name, "raw"),
-                Value::Video(_) => adapter.write_blob(&node_name, "video"),
-                Value::Short(v) => {
-                    adapter.write_scalar(&node_name, "short", &ScalarValue::Short(*v))
-                }
-                Value::Int(v) => adapter.write_scalar(&node_name, "int", &ScalarValue::Int(*v)),
-                Value::Long(v) => adapter.write_scalar(&node_name, "long", &ScalarValue::Long(*v)),
-                Value::Float(f) => adapter.write_scalar(
-                    &node_name,
-                    "float",
-                    &ScalarValue::Float(*f, crate::node::format_fixed(*f as f64, 8)),
-                ),
-                Value::Double(d) => adapter.write_scalar(
-                    &node_name,
-                    "double",
-                    &ScalarValue::Double(*d, crate::node::format_fixed(*d, 16)),
-                ),
-                Value::Bool(b) => {
-                    adapter.write_scalar(&node_name, "boolean", &ScalarValue::Bool(*b))
-                }
-                Value::Text(s) => adapter.write_scalar(&node_name, "string", &ScalarValue::Text(s)),
+                _ => {}
             }
-        } else {
-            adapter.write_null(&node_name);
         }
 
         for child in children {
@@ -725,14 +693,9 @@ impl<'a> Dumper<'a> {
             if self.wz.tree.get(child).is_property() {
                 path = rel_join(&path, self.wz.tree.get(child).text.trim());
             }
-            self.dump_node_walk(adapter, child, &path, is_canvas)?;
+            self.dump_assets_walk(child, &path, is_canvas)?;
         }
 
-        if is_property {
-            adapter.end_property(&node_name);
-        } else if matches!(value, Some(Value::Canvas(_))) {
-            adapter.end_canvas(&node_name);
-        }
         Ok(())
     }
 

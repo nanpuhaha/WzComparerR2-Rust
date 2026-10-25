@@ -32,7 +32,7 @@ fn obj(pairs: &[(&str, JsValue)]) -> Object {
     o
 }
 
-/// Options shared by the serialising and listing calls.
+/// Options for in-memory serialization.
 #[wasm_bindgen]
 #[derive(Default, Clone)]
 pub struct Options {
@@ -40,9 +40,21 @@ pub struct Options {
     ///
     /// Catches corruption at the cost of a second pass over the image.
     pub verify_checksums: bool,
-    /// Prefix emitted asset paths with a `v###` folder, as the native dumper
-    /// does when the client version is known.
-    pub version_in_folder: bool,
+}
+
+fn check_checksum(
+    wz: &Structure,
+    image_index: usize,
+    options: Option<&Options>,
+) -> Result<(), JsValue> {
+    if let Some(opts) = options {
+        if opts.verify_checksums && !wz.verify_checksum(image_index).map_err(to_js_err)? {
+            return Err(to_js_err(wz_core::Error::invalid(format!(
+                "checksum mismatch in image {image_index}"
+            ))));
+        }
+    }
+    Ok(())
 }
 
 /// A parsed WZ archive.
@@ -137,13 +149,7 @@ impl WzArchive {
         options: Option<Options>,
     ) -> Result<String, JsValue> {
         let mut wz = self.inner.lock().unwrap();
-        if let Some(opts) = options {
-            if opts.verify_checksums && !wz.verify_checksum(image_index).map_err(to_js_err)? {
-                return Err(to_js_err(wz_core::Error::invalid(format!(
-                    "checksum mismatch in image {image_index}"
-                ))));
-            }
-        }
+        check_checksum(&wz, image_index, options.as_ref())?;
         wz.image_xml(image_index).map_err(to_js_err)
     }
 
@@ -155,13 +161,7 @@ impl WzArchive {
         options: Option<Options>,
     ) -> Result<String, JsValue> {
         let mut wz = self.inner.lock().unwrap();
-        if let Some(opts) = options {
-            if opts.verify_checksums && !wz.verify_checksum(image_index).map_err(to_js_err)? {
-                return Err(to_js_err(wz_core::Error::invalid(format!(
-                    "checksum mismatch in image {image_index}"
-                ))));
-            }
-        }
+        check_checksum(&wz, image_index, options.as_ref())?;
         wz.image_json(image_index).map_err(to_js_err)
     }
 

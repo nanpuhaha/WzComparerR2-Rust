@@ -1052,49 +1052,32 @@ impl Structure {
         self.key == KeyType::Bms
     }
 
-    /// Format a property tree node and its descendants using a [`crate::dumper::FormatAdapter`].
-    pub fn format_node(&self, node: NodeId, adapter: &mut dyn crate::dumper::FormatAdapter) {
-        crate::dumper::format_node_walk(&self.tree, node, adapter);
-    }
-
-    /// Serialise a node subtree to XML without touching the filesystem.
-    pub fn node_xml(&self, node: NodeId) -> String {
-        let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-        let mut adapter = crate::dumper::XmlAdapter::new(&mut out);
-        self.format_node(node, &mut adapter);
-        out
-    }
-
-    /// Serialise a node subtree to JSON without touching the filesystem.
-    pub fn node_json(&self, node: NodeId) -> String {
-        let mut out = crate::dumper::JsonWriter::new();
-        out.begin_document();
-        let mut adapter = crate::dumper::JsonAdapter::new(&mut out);
-        self.format_node(node, &mut adapter);
-        out.end_document();
-        out.finish()
+    fn extract_image_root(&mut self, img: usize) -> Result<NodeId> {
+        self.extract_image(img)?;
+        self.images
+            .get(img)
+            .map(|meta| meta.root)
+            .ok_or_else(|| Error::NotFound(format!("image index {img} is out of range")))
     }
 
     /// Serialise one image to XML without touching the filesystem.
     pub fn image_xml(&mut self, img: usize) -> Result<String> {
-        self.extract_image(img)?;
-        let root = self
-            .images
-            .get(img)
-            .ok_or_else(|| Error::NotFound(format!("image index {img} is out of range")))?
-            .root;
-        Ok(self.node_xml(root))
+        let root = self.extract_image_root(img)?;
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+        let mut adapter = crate::dumper::XmlAdapter::new(&mut out);
+        crate::dumper::format_node_walk(&self.tree, root, &mut adapter);
+        Ok(out)
     }
 
     /// Serialise one image to JSON without touching the filesystem.
     pub fn image_json(&mut self, img: usize) -> Result<String> {
-        self.extract_image(img)?;
-        let root = self
-            .images
-            .get(img)
-            .ok_or_else(|| Error::NotFound(format!("image index {img} is out of range")))?
-            .root;
-        Ok(self.node_json(root))
+        let root = self.extract_image_root(img)?;
+        let mut out = crate::dumper::JsonWriter::new();
+        out.begin_document();
+        let mut adapter = crate::dumper::JsonAdapter::new(&mut out);
+        crate::dumper::format_node_walk(&self.tree, root, &mut adapter);
+        out.end_document();
+        Ok(out.finish())
     }
 }
 
