@@ -15,7 +15,7 @@ use crate::ms::{self, MsEntry, MsHeader};
 use crate::node::{NodeEntry, NodeId, Value};
 use crate::reader::Slice;
 use crate::tree::Tree;
-use crate::wzfile;
+use crate::archive;
 
 /// What kind of container a loaded file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +211,7 @@ impl Structure {
         let mut tree = Tree::new();
         let root = tree.alloc(name.clone());
         let mut bindings = Vec::new();
-        let (key, version_num) = wzfile::open_and_read_tree(
+        let (key, version_num) = archive::read_tree(
             &mut tree,
             root,
             &mut file,
@@ -555,7 +555,7 @@ impl Structure {
         self.tree.get_mut(temp_root).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        let (key, version) = wzfile::open_and_read_tree(
+        let (key, version) = archive::read_tree(
             &mut self.tree,
             temp_root,
             &mut file,
@@ -1202,6 +1202,34 @@ fn split_link_path(s: &str) -> Vec<&str> {
     pub fn is_unencrypted(&self) -> bool {
         self.key == KeyType::Bms
     }
+
+    fn extract_image_root(&mut self, img: usize) -> Result<NodeId> {
+        self.extract_image(img)?;
+        self.images
+            .get(img)
+            .map(|meta| meta.root)
+            .ok_or_else(|| Error::NotFound(format!("image index {img} is out of range")))
+    }
+
+    /// Serialise one image to XML without touching the filesystem.
+    pub fn image_xml(&mut self, img: usize) -> Result<String> {
+        let root = self.extract_image_root(img)?;
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+        let mut adapter = crate::dumper::XmlAdapter::new(&mut out);
+        crate::dumper::format_node_walk(&self.tree, root, &mut adapter);
+        Ok(out)
+    }
+
+    /// Serialise one image to JSON without touching the filesystem.
+    pub fn image_json(&mut self, img: usize) -> Result<String> {
+        let root = self.extract_image_root(img)?;
+        let mut out = crate::dumper::JsonWriter::new();
+        out.begin_document();
+        let mut adapter = crate::dumper::JsonAdapter::new(&mut out);
+        crate::dumper::format_node_walk(&self.tree, root, &mut adapter);
+        out.end_document();
+        Ok(out.finish())
+    }
 }
 
 /// Alias so `MsFile::open` reads naturally at the call site above.
@@ -1241,7 +1269,7 @@ pub fn is_kmst1125(path: &Path) -> bool {
         Ok(h) => h,
         Err(_) => return false,
     };
-    match wzfile::preread(&mut f, &hdr) {
+    match crate::pkg1::preread(&mut f, &hdr) {
         Ok(pre) => !pre.nodes.iter().any(|n| n.is_image()),
         Err(_) => false,
     }

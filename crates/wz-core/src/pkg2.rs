@@ -14,7 +14,7 @@ use crate::header::Header;
 use crate::node::NodeId;
 use crate::reader::Slice;
 use crate::tree::Tree;
-use crate::wzfile::{DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE};
+use crate::archive::{DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -487,7 +487,7 @@ struct Pkg2LevelCtx<'a> {
 }
 
 /// Read the entire PKG2 directory tree from `file` into `tree` under `parent`.
-pub fn read_dir_tree_pkg2(
+pub(crate) fn read_dir_tree_pkg2(
     tree: &mut Tree,
     parent: NodeId,
     file: &mut Slice,

@@ -10,7 +10,7 @@
 //! | layer | module | role |
 //! |---|---|---|
 //! | wire format | [`crypto`], [`reader`], [`header`] | obfuscation, scalars, headers |
-//! | containers | [`pkg1`], [`wzfile`], [`image`], [`ms`], [`snow2`] | directory trees, property trees, MS bundles |
+//! | containers | [`archive`], [`pkg1`], [`pkg2`], [`image`], [`ms`], [`snow2`] | directory trees, property trees, MS bundles |
 //! | tree | [`node`], [`tree`], [`structure`] | the loaded, navigable model |
 //! | payloads | [`png`], [`sound`] | texture decoding, audio extraction |
 //! | output | [`dump`] | XML / JSON / asset writing |
@@ -54,7 +54,7 @@ pub mod snow2;
 pub mod sound;
 pub mod structure;
 pub mod tree;
-pub mod wzfile;
+pub mod archive;
 
 pub use crypto::KeyType;
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};
