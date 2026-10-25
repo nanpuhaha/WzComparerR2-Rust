@@ -10,11 +10,16 @@ use crate::node::NodeId;
 use crate::reader::Slice;
 use crate::tree::Tree;
 
-pub use crate::pkg1::{TYPE_DIRECTORY, TYPE_IMAGE, TYPE_STRING_REF_IMAGE};
+/// Directory entry node type: `.img` stored with a string offset.
+pub const TYPE_STRING_REF_IMAGE: u8 = 0x02;
+/// Directory entry node type: sub-directory.
+pub const TYPE_DIRECTORY: u8 = 0x03;
+/// Directory entry node type: `.img` with an inline name.
+pub const TYPE_IMAGE: u8 = 0x04;
 
 /// One entry of a directory listing, read from an archive.
 #[derive(Debug, Clone)]
-pub struct DirEntry {
+pub(crate) struct DirEntry {
     pub node_type: u8,
     pub name: String,
     pub data_len: i32,
@@ -36,7 +41,7 @@ impl DirEntry {
 
 /// Where an `.img` node ended up in the tree, and the entry that describes it.
 #[derive(Debug, Clone)]
-pub struct ImageBinding {
+pub(crate) struct ImageBinding {
     pub node: NodeId,
     pub entry: DirEntry,
 }
@@ -45,7 +50,7 @@ pub struct ImageBinding {
 ///
 /// Hides format detection and dispatch details behind a unified interface,
 /// returning the resolved `KeyType` and detected client version number.
-pub fn read_tree(
+pub(crate) fn read_tree(
     tree: &mut Tree,
     parent: NodeId,
     file: &mut Slice,

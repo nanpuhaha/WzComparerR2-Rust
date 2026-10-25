@@ -13,7 +13,9 @@
 //! Once resolved, [`Pkg1Archive::read_tree`] decodes all directory entries and
 //! image offsets into the structure tree.
 
-use crate::archive::{DirEntry, ImageBinding};
+use crate::archive::{
+    DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE, TYPE_STRING_REF_IMAGE,
+};
 use crate::crypto::{self, Keystream, KeyType, StringEncoding};
 use crate::error::{Error, Result};
 use crate::header::Header;
@@ -21,16 +23,9 @@ use crate::node::NodeId;
 use crate::reader::Slice;
 use crate::tree::Tree;
 
-/// Directory entry node type: `.img` stored with a string offset.
-pub const TYPE_STRING_REF_IMAGE: u8 = 0x02;
-/// Directory entry node type: sub-directory.
-pub const TYPE_DIRECTORY: u8 = 0x03;
-/// Directory entry node type: `.img` with an inline name.
-pub const TYPE_IMAGE: u8 = 0x04;
-
 /// Flattened, pre-order view of the whole directory tree.
 #[derive(Debug, Default)]
-pub struct DirTree {
+pub(crate) struct DirTree {
     pub nodes: Vec<DirEntry>,
     /// Offset of the first directory entry.
     pub dir_start: u64,
@@ -42,11 +37,11 @@ pub struct DirTree {
 
 /// Parameters required while traversing and parsing directory listings.
 #[derive(Debug, Clone, Copy)]
-pub struct DirParseContext {
-    pub dir_start: u64,
-    pub addend: i32,
-    pub header_len: u32,
-    pub hash_version: u32,
+struct DirParseContext {
+    dir_start: u64,
+    addend: i32,
+    header_len: u32,
+    hash_version: u32,
 }
 
 /// A client version plus the key derived from it.
@@ -67,22 +62,24 @@ pub struct Pkg1Archive {
 
 impl Pkg1Archive {
     /// Read the directory tree into `tree`, attaching nodes under `parent`.
-    pub fn read_tree(
+    pub(crate) fn read_tree(
         &self,
         tree: &mut Tree,
         parent: NodeId,
         file: &mut Slice,
         out: &mut Vec<ImageBinding>,
     ) -> Result<()> {
-        read_dir_tree_into(
-            tree,
-            parent,
-            file,
-            &self.header,
-            self.key,
-            self.version,
-            out,
-        )
+        let mut reader = dir_reader(file, &self.header)?;
+        reader.seek(0);
+        let mut keys = Keystream::new(self.key);
+        let addend = dir_entry_string_addend(&self.header);
+        let ctx = DirParseContext {
+            dir_start: self.header.dir_start(),
+            addend,
+            header_len: self.header.header_size(),
+            hash_version: self.version.hash_version,
+        };
+        read_level_into(tree, parent, &mut reader, &ctx, &mut keys, out)
     }
 }
 
@@ -109,7 +106,7 @@ fn dir_entry_string_addend(header: &Header) -> i32 {
 ///
 /// Names are skipped rather than decoded so that key detection can run on the
 /// raw bytes afterwards.
-pub fn preread(file: &mut Slice, header: &Header) -> Result<DirTree> {
+pub(crate) fn preread(file: &mut Slice, header: &Header) -> Result<DirTree> {
     let mut tree = DirTree {
         dir_start: header.dir_start(),
         ..Default::default()
@@ -190,38 +187,6 @@ fn decode_without_keys(raw: &[u8], enc: StringEncoding) -> String {
         }
         StringEncoding::Empty => String::new(),
     }
-}
-
-/// Read the directory tree into `tree`, attaching nodes under `parent`.
-///
-/// This mirrors `Wz_File.GetDirTree`: images are attached as they are read,
-/// and a sub-directory's own entry block appears *after* every entry of its
-/// parent level, so the recursion has to defer to a second pass per level.
-pub fn read_dir_tree_into(
-    tree: &mut Tree,
-    parent: NodeId,
-    file: &mut Slice,
-    header: &Header,
-    key: crypto::KeyType,
-    version: Pkg1Version,
-    out: &mut Vec<ImageBinding>,
-) -> Result<()> {
-    if !header.is_pkg1() {
-        return Err(Error::invalid(
-            "read_dir_tree_into expects a PKG1 header; use archive::read_tree for container dispatch",
-        ));
-    }
-    let mut reader = dir_reader(file, header)?;
-    reader.seek(0);
-    let mut keys = Keystream::new(key);
-    let addend = dir_entry_string_addend(header);
-    let ctx = DirParseContext {
-        dir_start: header.dir_start(),
-        addend,
-        header_len: header.header_size(),
-        hash_version: version.hash_version,
-    };
-    read_level_into(tree, parent, &mut reader, &ctx, &mut keys, out)
 }
 
 fn read_level_into(
@@ -341,7 +306,7 @@ fn detect_key_type(tree: &DirTree, fallback: KeyType) -> KeyType {
 /// `WzVersionHasher.ComputePkg1HashVersion`.
 ///
 /// A rolling `sum = sum << 5; sum += (c + 1)` over the decimal version digits.
-pub fn compute_pkg1_hash_version(version: u32) -> u32 {
+pub(crate) fn compute_pkg1_hash_version(version: u32) -> u32 {
     let text = version.to_string();
     let mut sum: u32 = 0;
     for ch in text.chars() {
@@ -352,7 +317,7 @@ pub fn compute_pkg1_hash_version(version: u32) -> u32 {
 }
 
 /// `WzVersionVerifier.Pkg1VersionIterator.CalcEncryptedVersion`.
-pub fn calc_encrypted_version(hash_version: u32) -> u32 {
+pub(crate) fn calc_encrypted_version(hash_version: u32) -> u32 {
     0xFF ^ ((hash_version >> 24) & 0xFF)
         ^ ((hash_version >> 16) & 0xFF)
         ^ ((hash_version >> 8) & 0xFF)
@@ -363,7 +328,7 @@ pub fn calc_encrypted_version(hash_version: u32) -> u32 {
 ///
 /// The stored value is not an offset; it is a keyed, rotated, complemented
 /// value that decodes to one.
-pub fn pkg1_calc_offset(
+pub(crate) fn pkg1_calc_offset(
     header_len: u32,
     hash_version: u32,
     file_pos: u64,

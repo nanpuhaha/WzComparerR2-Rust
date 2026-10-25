@@ -487,7 +487,7 @@ struct Pkg2LevelCtx<'a> {
 }
 
 /// Read the entire PKG2 directory tree from `file` into `tree` under `parent`.
-pub fn read_dir_tree_pkg2(
+pub(crate) fn read_dir_tree_pkg2(
     tree: &mut Tree,
     parent: NodeId,
     file: &mut Slice,
