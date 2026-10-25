@@ -14,12 +14,9 @@
 //! Everything is synchronous and blocks the calling thread, so a large archive
 //! should be parsed inside a worker.
 
-use std::path::PathBuf;
-
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
-use wz_core::dumper::{DumpOptions, Dumper, Format, LinkType};
 use wz_core::{NodeId, Structure};
 
 fn to_js_err(e: wz_core::Error) -> JsValue {
@@ -46,24 +43,6 @@ pub struct Options {
     /// Prefix emitted asset paths with a `v###` folder, as the native dumper
     /// does when the client version is known.
     pub version_in_folder: bool,
-}
-
-impl Options {
-    /// Asset extraction is always off: a browser caller asks for the bytes it
-    /// wants explicitly, so the serialiser must not try to write files.
-    fn to_core(&self, format: Format) -> DumpOptions {
-        DumpOptions {
-            output_root: PathBuf::new(),
-            format,
-            // Links are a filesystem concept; callers receive bytes, not links.
-            link_type: LinkType::Copy,
-            extract_assets: false,
-            version_in_folder: self.version_in_folder,
-            overwrite: false,
-            verify_checksums: self.verify_checksums,
-            ..Default::default()
-        }
-    }
 }
 
 /// A parsed WZ archive.
@@ -157,7 +136,15 @@ impl WzArchive {
         image_index: usize,
         options: Option<Options>,
     ) -> Result<String, JsValue> {
-        self.render(image_index, Format::Xml, options)
+        let mut wz = self.inner.lock().unwrap();
+        if let Some(opts) = options {
+            if opts.verify_checksums && !wz.verify_checksum(image_index).map_err(to_js_err)? {
+                return Err(to_js_err(wz_core::Error::invalid(format!(
+                    "checksum mismatch in image {image_index}"
+                ))));
+            }
+        }
+        wz.image_xml(image_index).map_err(to_js_err)
     }
 
     /// Serialise one image to JSON, matching the native dumper exactly.
@@ -167,7 +154,15 @@ impl WzArchive {
         image_index: usize,
         options: Option<Options>,
     ) -> Result<String, JsValue> {
-        self.render(image_index, Format::Json, options)
+        let mut wz = self.inner.lock().unwrap();
+        if let Some(opts) = options {
+            if opts.verify_checksums && !wz.verify_checksum(image_index).map_err(to_js_err)? {
+                return Err(to_js_err(wz_core::Error::invalid(format!(
+                    "checksum mismatch in image {image_index}"
+                ))));
+            }
+        }
+        wz.image_json(image_index).map_err(to_js_err)
     }
 
     /// Decode one canvas and return PNG bytes.
@@ -200,22 +195,6 @@ impl WzArchive {
         out.push(&Uint8Array::from(bytes.as_slice()));
         out.push(&JsValue::from_str(ext));
         Ok(out)
-    }
-}
-
-impl WzArchive {
-    fn render(
-        &self,
-        image_index: usize,
-        format: Format,
-        options: Option<Options>,
-    ) -> Result<String, JsValue> {
-        let opts = options.unwrap_or_default();
-        // No progress reporting: the caller is blocked for the duration, and a
-        // JS callback could not be delivered mid-call anyway.
-        let mut wz = self.inner.lock().unwrap();
-        let mut d = Dumper::new(&mut wz, opts.to_core(format));
-        d.render_image(image_index, "Dump").map_err(to_js_err)
     }
 }
 

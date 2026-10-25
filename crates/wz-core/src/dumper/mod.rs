@@ -22,7 +22,7 @@ pub mod json;
 pub mod links;
 pub mod xml;
 
-pub use adapter::{FormatAdapter, NullAdapter, ScalarValue};
+pub use adapter::{format_node_walk, FormatAdapter, NullAdapter, ScalarValue};
 pub use json::{json_string, JsonAdapter, JsonWriter};
 pub use xml::{xml_attr, XmlAdapter};
 
@@ -512,38 +512,12 @@ impl<'a> Dumper<'a> {
 
     /// Serialise one image without touching the filesystem.
     ///
-    /// This is what the WASM and Python bindings use: the tree walk, UOL
-    /// resolution and canvas bookkeeping are identical to [`Self::dump_image`],
-    /// but nothing is written. Asset paths are still recorded in
-    /// `self.stats.assets_written` so a caller can see how many files a real
-    /// dump would have produced.
-    ///
-    /// `main_dir` affects the paths the serialiser emits; pass the image name for
-    /// parity with a top-level dump.
-    pub fn render_image(&mut self, img: usize, main_dir: &str) -> Result<String> {
-        let name = self.wz.images[img].name.clone();
-        self.wz.extract_image(img)?;
-
-        // See `dump_image` for why the directory is built this way.
-        self.current_image_dir = rel_join(main_dir, &name);
-        self.linked_images.clear();
-        let is_canvas_folder = main_dir.ends_with("_Canvas");
-        let start_dir = self.current_image_dir.clone();
-        let root = self.wz.images[img].root;
-
+    /// Delegates directly to [`Structure::image_xml`] or [`Structure::image_json`],
+    /// maintaining backwards compatibility for existing callers.
+    pub fn render_image(&mut self, img: usize, _main_dir: &str) -> Result<String> {
         let text = match self.opts.format {
-            Format::Xml => {
-                let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-                self.dump_xml(&mut out, root, &start_dir, is_canvas_folder)?;
-                out
-            }
-            Format::Json => {
-                let mut out = JsonWriter::new();
-                out.begin_document();
-                self.dump_json(&mut out, root, &start_dir, is_canvas_folder)?;
-                out.end_document();
-                out.finish()
-            }
+            Format::Xml => self.wz.image_xml(img)?,
+            Format::Json => self.wz.image_json(img)?,
         };
         self.stats.images_dumped += 1;
         self.linked_images.clear();

@@ -1439,6 +1439,57 @@ fn loads_synthetic_pkg2_and_dumps_assets_and_xml() {
     assert_eq!(dumper.stats.errors, 0);
 }
 
+#[test]
+fn in_memory_image_xml_and_json_match_dumper_render_image() {
+    let dir = tmp_dir("in_memory_serialization");
+    let path = write_fixture(&dir, "Sample.wz");
+    let mut wz = Structure::load(&path).expect("archive should load");
+
+    for img_idx in 0..wz.image_count {
+        let direct_xml = wz.image_xml(img_idx).expect("image_xml should succeed");
+        let mut dumper = Dumper::new(
+            &mut wz,
+            DumpOptions {
+                format: Format::Xml,
+                ..Default::default()
+            },
+        );
+        let dumper_xml = dumper
+            .render_image(img_idx, "Dump")
+            .expect("render_image should succeed");
+        assert_eq!(
+            direct_xml, dumper_xml,
+            "XML parity failed for image {img_idx}"
+        );
+
+        let direct_json = wz.image_json(img_idx).expect("image_json should succeed");
+        let mut dumper_json = Dumper::new(
+            &mut wz,
+            DumpOptions {
+                format: Format::Json,
+                ..Default::default()
+            },
+        );
+        let dumper_json_out = dumper_json
+            .render_image(img_idx, "Dump")
+            .expect("render_image should succeed");
+        assert_eq!(
+            direct_json, dumper_json_out,
+            "JSON parity failed for image {img_idx}"
+        );
+    }
+}
+
+#[test]
+fn in_memory_serialization_errors_on_invalid_image() {
+    let dir = tmp_dir("in_memory_err");
+    let path = write_fixture(&dir, "Sample.wz");
+    let mut wz = Structure::load(&path).expect("archive should load");
+
+    assert!(wz.image_xml(999).is_err());
+    assert!(wz.image_json(999).is_err());
+}
+
 /// Write the sample archive to a fixed path so the CLI can be smoke tested.
 ///
 /// Ignored by default; run with `--ignored` when changing the reader or dumper.
