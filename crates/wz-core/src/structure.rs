@@ -13,7 +13,6 @@ use crate::header::{self, Header};
 use crate::image::{self, ImageContext};
 use crate::ms::{self, MsEntry, MsHeader};
 use crate::node::{NodeEntry, NodeId, Value};
-use crate::pkg1;
 use crate::reader::Slice;
 use crate::tree::Tree;
 use crate::wzfile;
@@ -212,23 +211,15 @@ impl Structure {
         let mut tree = Tree::new();
         let root = tree.alloc(name.clone());
         let mut bindings = Vec::new();
-        let (key, version_num) = if hdr.is_pkg1() {
-            let archive = pkg1::open(&mut file, &hdr, KeyType::Bms)
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-            archive.read_tree(&mut tree, root, &mut file, &mut bindings)?;
-            (archive.key, Some(archive.version.wz_version))
-        } else {
-            crate::pkg2::read_dir_tree_pkg2(
-                &mut tree,
-                root,
-                &mut file,
-                &hdr,
-                KeyType::Bms,
-                &mut bindings,
-            )
-            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-            (KeyType::Bms, Some(1206))
-        };
+        let (key, version_num) = wzfile::open_and_read_tree(
+            &mut tree,
+            root,
+            &mut file,
+            &hdr,
+            KeyType::Bms,
+            &mut bindings,
+        )
+        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
 
         let file_index = 0;
         let mut images = Vec::with_capacity(bindings.len());
@@ -564,23 +555,15 @@ impl Structure {
         self.tree.get_mut(temp_root).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        let (key, version) = if hdr.is_pkg1() {
-            let archive = pkg1::open(&mut file, &hdr, self.key)
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-            archive.read_tree(&mut self.tree, temp_root, &mut file, &mut bindings)?;
-            (archive.key, Some(archive.version.wz_version))
-        } else {
-            crate::pkg2::read_dir_tree_pkg2(
-                &mut self.tree,
-                temp_root,
-                &mut file,
-                &hdr,
-                self.key,
-                &mut bindings,
-            )
-            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-            (KeyType::Bms, Some(1206))
-        };
+        let (key, version) = wzfile::open_and_read_tree(
+            &mut self.tree,
+            temp_root,
+            &mut file,
+            &hdr,
+            self.key,
+            &mut bindings,
+        )
+        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
 
         for b in bindings {
             let img_index = self.images.len();

@@ -91,7 +91,15 @@ impl Header {
         match self {
             Header::Pkg1(h) if h.encver_missing => Some(777),
             Header::Pkg1(h) => Some(h.encver as u32),
-            Header::Pkg2(_) | Header::Pkg2Random(_) => None,
+            Header::Pkg2(_) => None,
+            Header::Pkg2Random(h) => match h.header_size {
+                353 => Some(1206),
+                163 => Some(1205),
+                200 => Some(1204),
+                150 => Some(1202),
+                68 => Some(1201),
+                _ => None,
+            },
         }
     }
 

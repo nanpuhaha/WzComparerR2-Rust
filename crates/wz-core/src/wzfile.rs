@@ -180,6 +180,28 @@ pub struct ImageBinding {
     pub entry: DirEntry,
 }
 
+/// Open and read an archive (PKG1 or PKG2) into `tree` under `parent`.
+///
+/// Hides the format detection and dispatch details behind a unified interface,
+/// returning the detected or default `KeyType` and client version number.
+pub fn open_and_read_tree(
+    tree: &mut Tree,
+    parent: NodeId,
+    file: &mut Slice,
+    header: &Header,
+    fallback_key: crypto::KeyType,
+    out: &mut Vec<ImageBinding>,
+) -> Result<(crypto::KeyType, Option<u32>)> {
+    if header.is_pkg1() {
+        let archive = crate::pkg1::open(file, header, fallback_key)?;
+        archive.read_tree(tree, parent, file, out)?;
+        Ok((archive.key, Some(archive.version.wz_version)))
+    } else {
+        crate::pkg2::read_dir_tree_pkg2(tree, parent, file, header, fallback_key, out)?;
+        Ok((fallback_key, header.wz_version()))
+    }
+}
+
 /// Read the directory tree into `tree`, attaching nodes under `parent`.
 ///
 /// This mirrors `Wz_File.GetDirTree`: images are attached as they are read,
@@ -194,14 +216,13 @@ pub fn read_dir_tree_into(
     version: Pkg1Version,
     out: &mut Vec<ImageBinding>,
 ) -> Result<()> {
+    if !header.is_pkg1() {
+        return crate::pkg2::read_dir_tree_pkg2(tree, parent, file, header, key, out);
+    }
     let mut reader = dir_reader(file, header)?;
     reader.seek(0);
     let mut keys = Keystream::new(key);
     let addend = dir_entry_string_addend(header);
-    // If PKG2, dispatch to PKG2 directory parser.
-    if !header.is_pkg1() {
-        return crate::pkg2::read_dir_tree_pkg2(tree, parent, file, header, key, out);
-    }
     let ctx = DirParseContext {
         dir_start: header.dir_start(),
         addend,

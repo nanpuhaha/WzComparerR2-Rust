@@ -1291,6 +1291,154 @@ fn multi_shard_kmst1125_loading_and_attachment() {
     );
 }
 
+#[test]
+fn loads_synthetic_pkg2_and_dumps_assets_and_xml() {
+    let dir = tmp_dir("synthetic-pkg2");
+    let wz_path = dir.join("SyntheticPkg2.wz");
+    let out_dir = dir.join("out");
+
+    let hash1 = 0x7FF9_ED95_DEAA_47A7u64;
+    let hash_version = 0xB804_7BAB_2410_606Au64;
+
+    let mut file_bytes = vec![0u8; 353];
+    const KMST1206_HASH1: [usize; 8] = [0x4F, 0x4C, 0x15E, 0xE6, 0x155, 0x34, 0x51, 0x13F];
+    const KMST1206_HASH2: [usize; 8] = [0xFF, 0x111, 0x98, 0x23, 0x1C, 0x39, 0xB0, 0x13D];
+    const KMST1206_DATA: [usize; 4] = [0x27, 0x32, 0x1E, 0x12F];
+
+    fn mask(offsets: &[usize]) -> Vec<u8> {
+        offsets
+            .iter()
+            .map(|&o| (0x5Au8).wrapping_sub(0x65u8.wrapping_mul(o as u8)))
+            .collect()
+    }
+
+    let m_h1 = mask(&KMST1206_HASH1);
+    let m_h2 = mask(&KMST1206_HASH2);
+    let m_data = mask(&KMST1206_DATA);
+
+    let h1_bytes = hash1.to_le_bytes();
+    for (i, &off) in KMST1206_HASH1.iter().enumerate() {
+        file_bytes[off] = h1_bytes[i] ^ m_h1[i];
+    }
+    let h2_bytes = 0x1122_3344_5566_7788u64.to_le_bytes();
+    for (i, &off) in KMST1206_HASH2.iter().enumerate() {
+        file_bytes[off] = h2_bytes[i] ^ m_h2[i];
+    }
+
+    // Directory
+    let mut dir_section = Vec::new();
+    let count_key = wz_core::pkg2::compute_directory_count_key_1205(hash1, hash_version);
+    let enc_count = ((1i64 << 16) as u64) ^ count_key;
+    dir_section.push(0x80);
+    dir_section.extend_from_slice(&(enc_count as i64).to_le_bytes());
+
+    // Entry 1 (type 4):
+    dir_section.push(0x04);
+
+    // Payload: Property with Canvas using Prop builder
+    let pixels: [u8; 16] = [
+        0xFF, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF,
+    ];
+    let canvas_data = canvas_payload(&pixels);
+    let mut prop = Prop::new();
+    prop.canvas("icon", 2, 2, &canvas_data);
+    let payload = prop.finish();
+
+    let payload_len = payload.len() as i32;
+    let payload_cs = checksum(&payload);
+
+    let len_key =
+        wz_core::pkg2::compute_entry_field_key_1205(hash1, hash_version, dir_section.len() as u32);
+    let enc_len = payload_len ^ (len_key as i32);
+    dir_section.push(0x80);
+    dir_section.extend_from_slice(&enc_len.to_le_bytes());
+
+    let cs_key =
+        wz_core::pkg2::compute_entry_field_key_1205(hash1, hash_version, dir_section.len() as u32);
+    let enc_cs = payload_cs ^ (cs_key as i32);
+    dir_section.push(0x80);
+    dir_section.extend_from_slice(&enc_cs.to_le_bytes());
+
+    let name_str = "CanvasItem.img";
+    let rel_pos = dir_section.len() as u64;
+    let keys = wz_core::pkg2::pkg2_dir_string_keys_v6(hash1, hash_version, rel_pos);
+    let raw_len = -(name_str.len() as i16);
+    dir_section.extend_from_slice(&raw_len.to_le_bytes());
+    let mut encoded_name: Vec<u8> = name_str
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    for (i, b) in encoded_name.iter_mut().enumerate() {
+        *b ^= keys[i % 16];
+    }
+    dir_section.extend_from_slice(&encoded_name);
+
+    let target_payload_offset = 353 + dir_section.len() as u64 + 4;
+    let offset_file_pos = 353 + dir_section.len() as u32;
+
+    let mixed = wz_core::pkg2::compute_shared_hash_1205(hash1, hash_version) as u32;
+    let hash1_low = hash1 as u32;
+    let hash_version_low = hash_version as u32;
+    let mut key = (mixed ^ 0x2545_F491u32).wrapping_add(hash1_low ^ hash_version_low);
+    key = key
+        .wrapping_mul(!offset_file_pos.wrapping_sub(353))
+        .wrapping_add(0x2545_F491u32);
+    key ^= 0xC2B2_AE3Du32.wrapping_mul(mixed) ^ 0x85EB_CA77u32.wrapping_mul(hash1_low);
+    key = key.rotate_left((mixed ^ hash1_low ^ hash_version_low) & 0x1F);
+
+    let delta = (target_payload_offset - 353) as u32;
+    let hashed = !(delta ^ key);
+    dir_section.extend_from_slice(&hashed.to_le_bytes());
+
+    let total_data_len = (dir_section.len() + payload.len()) as u32;
+    let enc_data_len = total_data_len ^ (u32::from_le_bytes(m_data.try_into().unwrap()));
+    for (i, &off) in KMST1206_DATA.iter().enumerate() {
+        file_bytes[off] = enc_data_len.to_le_bytes()[i];
+    }
+
+    file_bytes.extend_from_slice(&dir_section);
+    file_bytes.extend_from_slice(&payload);
+
+    std::fs::write(&wz_path, &file_bytes).unwrap();
+
+    let mut wz = Structure::load(&wz_path).unwrap();
+    assert_eq!(wz.version, Some(1206));
+    assert_eq!(wz.images.len(), 1);
+    assert_eq!(wz.images[0].name, "CanvasItem.img");
+
+    let mut dumper = Dumper::new(
+        &mut wz,
+        DumpOptions {
+            output_root: out_dir.clone(),
+            extract_assets: true,
+            format: Format::Xml,
+            ..Default::default()
+        },
+    );
+    dumper.dump_all().unwrap();
+
+    let xml = out_dir
+        .join("SyntheticPkg2.wz")
+        .join("SyntheticPkg2.wz")
+        .join("CanvasItem.img.xml");
+    assert!(xml.is_file(), "XML must be written for PKG2 dump");
+
+    let png = out_dir
+        .join("SyntheticPkg2.wz")
+        .join("SyntheticPkg2.wz")
+        .join("CanvasItem.img")
+        .join("CanvasItem.img")
+        .join("icon.png");
+    assert!(
+        png.is_file(),
+        "Decoded canvas PNG must be written for PKG2 dump"
+    );
+    assert_eq!(dumper.stats.images_dumped, 1);
+    assert_eq!(dumper.stats.assets_written, 1);
+    assert_eq!(dumper.stats.errors, 0);
+}
+
 /// Write the sample archive to a fixed path so the CLI can be smoke tested.
 ///
 /// Ignored by default; run with `--ignored` when changing the reader or dumper.
