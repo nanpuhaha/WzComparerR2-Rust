@@ -198,13 +198,9 @@ pub fn read_dir_tree_into(
     reader.seek(0);
     let mut keys = Keystream::new(key);
     let addend = dir_entry_string_addend(header);
-    // Only PKG1's offset transform is implemented. PKG2's is a different,
-    // partly lossy algorithm, so guessing here would produce plausible-looking
-    // but wrong offsets — worse than refusing.
+    // If PKG2, dispatch to PKG2 directory parser.
     if !header.is_pkg1() {
-        return Err(Error::unsupported(
-            "PKG2 archives use a different offset transform and are not supported yet",
-        ));
+        return crate::pkg2::read_dir_tree_pkg2(tree, parent, file, header, key, out);
     }
     let ctx = DirParseContext {
         dir_start: header.dir_start(),

@@ -47,6 +47,7 @@ pub mod image;
 pub mod ms;
 pub mod node;
 pub mod pkg1;
+pub mod pkg2;
 pub mod png;
 pub mod reader;
 pub mod snow2;

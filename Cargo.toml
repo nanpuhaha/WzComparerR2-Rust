@@ -38,6 +38,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"
 thiserror = "2"
+sha2 = "0.10"
+hmac = "0.12"
 eframe = { version = "0.31", default-features = true }
 crossbeam-channel = "0.5"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }

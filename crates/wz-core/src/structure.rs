@@ -208,15 +208,27 @@ impl Structure {
     /// Parse a `.wz` from an already-open window.
     fn wz_from_slice(mut file: Slice, path: &Path) -> Result<Structure> {
         let name = file_name_of(path);
-        let archive = pkg1::open_file(&mut file, KeyType::Bms)
-            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-        let hdr = archive.header.clone();
-        let key = archive.key;
-
+        let hdr = crate::header::parse(&mut file)?;
         let mut tree = Tree::new();
         let root = tree.alloc(name.clone());
         let mut bindings = Vec::new();
-        archive.read_tree(&mut tree, root, &mut file, &mut bindings)?;
+        let (key, version_num) = if hdr.is_pkg1() {
+            let archive = pkg1::open(&mut file, &hdr, KeyType::Bms)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            archive.read_tree(&mut tree, root, &mut file, &mut bindings)?;
+            (archive.key, Some(archive.version.wz_version))
+        } else {
+            crate::pkg2::read_dir_tree_pkg2(
+                &mut tree,
+                root,
+                &mut file,
+                &hdr,
+                KeyType::Bms,
+                &mut bindings,
+            )
+            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            (KeyType::Bms, Some(1206))
+        };
 
         let file_index = 0;
         let mut images = Vec::with_capacity(bindings.len());
@@ -245,7 +257,7 @@ impl Structure {
             header: Some(hdr),
             slice: file,
             key,
-            version: Some(archive.version.wz_version),
+            version: version_num,
             is_sub_dir: false,
             root,
             ms: None,
@@ -262,7 +274,7 @@ impl Structure {
             tree,
             root,
             key,
-            version: Some(archive.version.wz_version),
+            version: version_num,
             encryption,
             use_list_wz: false,
             list: Vec::new(),
@@ -546,16 +558,30 @@ impl Structure {
     fn merge_wz_folder_file(&mut self, path: &Path) -> Result<()> {
         let mut file = Slice::open(path)?;
         let hdr = header::parse(&mut file)?;
-        let archive = pkg1::open(&mut file, &hdr, self.key)
-            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-        let key = archive.key;
 
         let file_index = self.files.len();
         let temp_root = self.tree.alloc(file_name_of(path));
         self.tree.get_mut(temp_root).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        archive.read_tree(&mut self.tree, temp_root, &mut file, &mut bindings)?;
+        let (key, version) = if hdr.is_pkg1() {
+            let archive = pkg1::open(&mut file, &hdr, self.key)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            archive.read_tree(&mut self.tree, temp_root, &mut file, &mut bindings)?;
+            (archive.key, Some(archive.version.wz_version))
+        } else {
+            crate::pkg2::read_dir_tree_pkg2(
+                &mut self.tree,
+                temp_root,
+                &mut file,
+                &hdr,
+                self.key,
+                &mut bindings,
+            )
+            .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+            (KeyType::Bms, Some(1206))
+        };
+
         for b in bindings {
             let img_index = self.images.len();
             self.images.push(ImageMeta {
@@ -584,7 +610,7 @@ impl Structure {
             header: Some(hdr),
             slice: file,
             key,
-            version: Some(archive.version.wz_version),
+            version,
             is_sub_dir: true,
             root: temp_root,
             ms: None,
