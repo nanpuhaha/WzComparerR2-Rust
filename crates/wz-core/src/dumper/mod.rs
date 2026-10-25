@@ -73,6 +73,8 @@ impl Format {
 pub trait Reporter: Send + Sync {
     /// A short "what is happening now" line.
     fn status(&self, _message: &str) {}
+    /// Progress notification when an image starts dumping.
+    fn progress_image(&self, _name: &str) {}
     /// A recoverable problem; the dump continues.
     fn error(&self, _message: &str) {}
     /// A failure that should abort this input.
@@ -135,14 +137,10 @@ impl DumpOptions {
 #[derive(Debug, Clone)]
 enum FilterMatcher {
     Substring(String),
-    Wildcard {
-        prefix_exact: bool,
-        suffix_exact: bool,
-        tokens: Vec<String>,
-    },
+    Glob(Vec<char>),
 }
 
-/// Compiled filter for matching image paths or names against wildcard or substring patterns.
+/// Compiled filter for matching image paths or names against wildcard (`*`, `?`) or substring patterns.
 #[derive(Debug, Clone)]
 pub struct Filter {
     raw: String,
@@ -150,25 +148,14 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// Compile a pattern. Supports wildcard `*` or case-insensitive substring matching.
+    /// Compile a pattern. Supports wildcard `*`, `?` or case-insensitive substring matching.
     pub fn new(pattern: &str) -> Self {
         let raw = pattern.to_string();
         let p = pattern.to_ascii_lowercase();
-        if p.contains('*') {
-            let prefix_exact = !p.starts_with('*');
-            let suffix_exact = !p.ends_with('*');
-            let tokens: Vec<String> = p
-                .split('*')
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .collect();
+        if p.contains('*') || p.contains('?') {
             Self {
                 raw,
-                matcher: FilterMatcher::Wildcard {
-                    prefix_exact,
-                    suffix_exact,
-                    tokens,
-                },
+                matcher: FilterMatcher::Glob(p.chars().collect()),
             }
         } else {
             Self {
@@ -183,31 +170,9 @@ impl Filter {
         let t = target.to_ascii_lowercase();
         match &self.matcher {
             FilterMatcher::Substring(sub) => t.contains(sub),
-            FilterMatcher::Wildcard {
-                prefix_exact,
-                suffix_exact,
-                tokens,
-            } => {
-                if tokens.is_empty() {
-                    return true;
-                }
-                let mut remainder = t.as_str();
-                let last_idx = tokens.len() - 1;
-                for (i, token) in tokens.iter().enumerate() {
-                    if i == 0 && *prefix_exact {
-                        if !remainder.starts_with(token) {
-                            return false;
-                        }
-                        remainder = &remainder[token.len()..];
-                    } else if i == last_idx && *suffix_exact {
-                        return remainder.ends_with(token);
-                    } else if let Some(pos) = remainder.find(token) {
-                        remainder = &remainder[pos + token.len()..];
-                    } else {
-                        return false;
-                    }
-                }
-                true
+            FilterMatcher::Glob(pat) => {
+                let target_chars: Vec<char> = t.chars().collect();
+                glob_match(pat, &target_chars)
             }
         }
     }
@@ -216,6 +181,46 @@ impl Filter {
     pub fn as_str(&self) -> &str {
         &self.raw
     }
+}
+
+/// Standard linear/backtracking wildcard matcher supporting `*` and `?`.
+fn glob_match(pattern: &[char], text: &[char]) -> bool {
+    let mut px = 0;
+    let mut tx = 0;
+    let mut next_px = 0;
+    let mut next_tx = 0;
+    let plen = pattern.len();
+    let tlen = text.len();
+
+    while px < plen || tx < tlen {
+        if px < plen {
+            let p = pattern[px];
+            if p == '?' {
+                if tx < tlen {
+                    px += 1;
+                    tx += 1;
+                    continue;
+                }
+            } else if p == '*' {
+                next_px = px + 1;
+                next_tx = tx + 1;
+                px += 1;
+                continue;
+            } else if tx < tlen && p == text[tx] {
+                px += 1;
+                tx += 1;
+                continue;
+            }
+        }
+        if 0 < next_tx && next_tx <= tlen {
+            px = next_px;
+            tx = next_tx;
+            next_tx += 1;
+            continue;
+        }
+        return false;
+    }
+    true
 }
 
 impl Default for DumpOptions {
@@ -272,6 +277,10 @@ impl Context {
 
     pub fn status(&self, msg: impl AsRef<str>) {
         self.reporter.status(msg.as_ref());
+    }
+
+    pub fn progress_image(&self, name: impl AsRef<str>) {
+        self.reporter.progress_image(name.as_ref());
     }
 
     pub fn error(&self, msg: impl AsRef<str>) {
@@ -486,18 +495,13 @@ impl<'a> Dumper<'a> {
             Some(f) => f,
             None => return true,
         };
-        self.subtree_has_match(node, current_dir, filter)
-    }
-
-    fn subtree_has_match(&self, node: NodeId, current_dir: &str, filter: &Filter) -> bool {
         let data = self.wz.tree.get(node);
         if data.image.is_some() {
             return filter.matches(&data.text) || filter.matches(current_dir);
         }
         for &child in &data.children {
-            let child_data = self.wz.tree.get(child);
-            let child_dir = rel_join(current_dir, &child_data.text);
-            if self.subtree_has_match(child, &child_dir, filter) {
+            let child_dir = rel_join(current_dir, &self.wz.tree.get(child).text);
+            if self.subtree_matches_filter(child, &child_dir) {
                 return true;
             }
         }
@@ -549,6 +553,7 @@ impl<'a> Dumper<'a> {
     /// Dump one image as `<name>.xml` / `<name>.json`.
     pub fn dump_image(&mut self, img: usize, main_dir: &str) -> Result<()> {
         let name = self.wz.images[img].name.clone();
+        self.ctx.progress_image(&name);
         self.ctx
             .status(format!("Dumping {name}.{}", self.opts.format.name()));
 
@@ -610,6 +615,7 @@ impl<'a> Dumper<'a> {
             self.stats.images_dumped += 1;
             return Ok(());
         }
+        self.ctx.progress_image(&name);
         self.ctx.status(format!("Dumping {name} to {main_dir}"));
         self.wz.extract_image(img)?;
         let root = self.wz.images[img].root;
@@ -1413,5 +1419,16 @@ mod tests {
         let f_wild_all = Filter::new("*");
         assert!(f_wild_all.matches("anything"));
         assert!(f_wild_all.matches(""));
+
+        let f_single_wild = Filter::new("000?.img");
+        assert!(f_single_wild.matches("0001.img"));
+        assert!(f_single_wild.matches("000a.img"));
+        assert!(!f_single_wild.matches("00012.img"));
+        assert!(!f_single_wild.matches("000.img"));
+
+        let f_mixed = Filter::new("*_???.wz");
+        assert!(f_mixed.matches("Morph_000.wz"));
+        assert!(f_mixed.matches("Base_123.wz"));
+        assert!(!f_mixed.matches("Base_12.wz"));
     }
 }

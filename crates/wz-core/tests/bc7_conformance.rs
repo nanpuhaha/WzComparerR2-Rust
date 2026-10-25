@@ -5,7 +5,8 @@
 //! implementation this decoder was ported from). Comparing against it means a
 //! mistake in the port shows up as a mismatch rather than as plausible pixels.
 
-#[path = "data/bc7_vectors.rs"] mod bc7_vectors;
+#[path = "data/bc7_vectors.rs"]
+mod bc7_vectors;
 
 use bc7_vectors::BC7_VECTORS;
 use wz_core::bc7::decode_block;

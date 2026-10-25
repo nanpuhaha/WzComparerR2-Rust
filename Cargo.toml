@@ -3,12 +3,14 @@ resolver = "2"
 members = [
     "crates/wz-core",
     "crates/wz-cli",
+    "crates/wz-gui",
     "crates/wz-python",
     "crates/wz-wasm",
 ]
 default-members = [
     "crates/wz-core",
     "crates/wz-cli",
+    "crates/wz-gui",
 ]
 
 [workspace.package]
@@ -36,6 +38,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"
 thiserror = "2"
+eframe = { version = "0.31", default-features = true }
+crossbeam-channel = "0.5"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
 
 [profile.release]
 opt-level = 3

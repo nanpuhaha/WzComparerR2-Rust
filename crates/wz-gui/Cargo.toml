@@ -1,0 +1,23 @@
+[package]
+name = "wz-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lightweight cross-platform GUI WZ explorer and dumper"
+default-run = "wz-gui"
+
+[lib]
+name = "wz_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wz-gui"
+path = "src/main.rs"
+
+[dependencies]
+wz-core.workspace = true
+eframe.workspace = true
+crossbeam-channel.workspace = true
+rfd.workspace = true

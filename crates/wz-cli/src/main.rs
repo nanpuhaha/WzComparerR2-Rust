@@ -172,13 +172,17 @@ impl StderrReporter {
 
 impl Reporter for StderrReporter {
     fn status(&self, message: &str) {
-        if let Some(ref bar) = self.bar {
-            if message.starts_with("Dumping ") {
-                bar.inc(1);
-            }
-            bar.set_message(message.to_string());
-        } else if self.verbose {
+        if self.bar.is_none() && self.verbose {
             eprintln!("  {message}");
+        }
+    }
+
+    fn progress_image(&self, name: &str) {
+        if let Some(ref bar) = self.bar {
+            bar.inc(1);
+            bar.set_message(format!("Dumping {name}"));
+        } else if self.verbose {
+            eprintln!("  Dumping {name}");
         }
     }
 
@@ -219,7 +223,7 @@ fn main() {
             input,
             output,
             format: format.into(),
-            assets: assets || only_assets,
+            assets,
             only_assets,
             skip_canvas,
             skip_sound,

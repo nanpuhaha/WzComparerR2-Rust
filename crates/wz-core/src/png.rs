@@ -242,6 +242,30 @@ impl Decoded {
             Decoded::Rgba32F { height, .. } => *height,
         }
     }
+
+    /// Convert any decoded canvas representation into a standard 8-bit RGBA byte buffer.
+    pub fn to_rgba8(&self) -> (u32, u32, Vec<u8>) {
+        let w = self.width().max(0) as u32;
+        let h = self.height().max(0) as u32;
+        match self {
+            Decoded::Rgba8 { data, .. } => (w, h, data.clone()),
+            Decoded::Rgba16 { data, .. } => {
+                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                for chunk in data.chunks_exact(2) {
+                    out.push(chunk[0]);
+                }
+                (w, h, out)
+            }
+            Decoded::Rgba32F { data, .. } => {
+                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                for &val in data {
+                    let clamped = (val.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    out.push(clamped);
+                }
+                (w, h, out)
+            }
+        }
+    }
 }
 
 /// Peel the chunked obfuscation layer off a canvas payload.
@@ -401,7 +425,12 @@ fn compressed_payload(img: &mut Slice, info: &PngInfo, key: KeyType) -> Result<V
 ///
 /// Only the requested page is materialised; earlier pages are decompressed and
 /// discarded, which is much cheaper than decoding them one at a time.
-pub(crate) fn extract_page(img: &mut Slice, info: &PngInfo, key: KeyType, page: u32) -> Result<Decoded> {
+pub(crate) fn extract_page(
+    img: &mut Slice,
+    info: &PngInfo,
+    key: KeyType,
+    page: u32,
+) -> Result<Decoded> {
     let per_page = info.raw_size_per_page()?;
     let pages = info.actual_pages();
     if page >= pages {
@@ -836,7 +865,11 @@ fn tone_map_to_16bit(data: &[f32]) -> Vec<u8> {
     for (i, &v) in data.iter().enumerate() {
         let peak = if i % 4 == 3 { alpha_peak } else { rgb_peak };
         // NaN fails every comparison below, so it lands on 0.
-        let n = if peak > 0.0 { (v / peak).clamp(0.0, 1.0) } else { 0.0 };
+        let n = if peak > 0.0 {
+            (v / peak).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let q = (n * f32::from(u16::MAX)).round() as u16;
         out[i * 2] = q as u8;
         out[i * 2 + 1] = (q >> 8) as u8;
@@ -945,7 +978,11 @@ mod tests {
         px.extend_from_slice(&[0u8; 16]);
 
         match decode_pixels(&i, &px).unwrap() {
-            Decoded::Rgba32F { width, height, data } => {
+            Decoded::Rgba32F {
+                width,
+                height,
+                data,
+            } => {
                 assert_eq!((width, height), (2, 1));
                 assert_eq!(&data[0..4], &[0.5, -2.0, 1.0, 4.0]);
                 assert_eq!(&data[4..8], &[0.0, 0.0, 0.0, 0.0]);
@@ -965,7 +1002,11 @@ mod tests {
     fn rgba32_float_encodes_by_tone_mapping_not_clipping() {
         // Peak is 4.0, so 4.0 becomes full scale and 1.0 becomes a quarter of it.
         let data = vec![4.0, 1.0, 0.0, 1.0];
-        let img = Decoded::Rgba32F { width: 1, height: 1, data: data.clone() };
+        let img = Decoded::Rgba32F {
+            width: 1,
+            height: 1,
+            data: data.clone(),
+        };
         let png = encode_png(&img).expect("tone-mapped HDR should encode");
         assert_eq!(&png[1..4], b"PNG");
 
@@ -975,7 +1016,10 @@ mod tests {
         let peak = u16::from_le_bytes([mapped[0], mapped[1]]);
         let quarter = u16::from_le_bytes([mapped[2], mapped[3]]);
         assert_eq!(peak, u16::MAX, "the peak sample should map to full scale");
-        assert!((quarter as i32 - u16::MAX as i32 / 4).abs() <= 1, "got {quarter}");
+        assert!(
+            (quarter as i32 - u16::MAX as i32 / 4).abs() <= 1,
+            "got {quarter}"
+        );
     }
 
     #[test]
@@ -1003,7 +1047,10 @@ mod tests {
         let mapped = tone_map_to_16bit(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         let sample = |i: usize| u16::from_le_bytes([mapped[i * 2], mapped[i * 2 + 1]]);
         for i in 0..2 {
-            assert_eq!((sample(i * 4), sample(i * 4 + 1), sample(i * 4 + 2)), (0, 0, 0));
+            assert_eq!(
+                (sample(i * 4), sample(i * 4 + 1), sample(i * 4 + 2)),
+                (0, 0, 0)
+            );
             assert_eq!(sample(i * 4 + 3), u16::MAX, "black pixels stay opaque");
         }
 
@@ -1018,7 +1065,11 @@ mod tests {
         let mapped = tone_map_to_16bit(&data);
         let sample = |i: usize| u16::from_le_bytes([mapped[i * 2], mapped[i * 2 + 1]]);
         // The infinite NaN/inf samples must not become the divisor.
-        assert_eq!(sample(2), u16::MAX, "the finite peak should map to full scale");
+        assert_eq!(
+            sample(2),
+            u16::MAX,
+            "the finite peak should map to full scale"
+        );
     }
 
     #[test]
@@ -1164,6 +1215,32 @@ mod tests {
     fn rgba32float_rejects_a_short_payload() {
         let i = info(TextureFormat::Rgba32Float, 2, 2);
         assert!(decode_pixels(&i, &[0u8; 15]).is_err());
+    }
+
+    #[test]
+    fn decoded_to_rgba8_converts_all_variants() {
+        let d8 = Decoded::Rgba8 {
+            width: 1,
+            height: 1,
+            data: vec![10, 20, 30, 40],
+        };
+        assert_eq!(d8.to_rgba8(), (1, 1, vec![10, 20, 30, 40]));
+
+        let d16 = Decoded::Rgba16 {
+            width: 1,
+            height: 1,
+            // 4 channels * 2 bytes each (big-endian 16-bit)
+            data: vec![0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0],
+        };
+        assert_eq!(d16.to_rgba8(), (1, 1, vec![0x12, 0x56, 0x9A, 0xDE]));
+
+        let df = Decoded::Rgba32F {
+            width: 1,
+            height: 1,
+            data: vec![0.0, 1.0, 0.5, 2.0],
+        };
+        // 0.0 -> 0, 1.0 -> 255, 0.5 -> 128, 2.0 (clamped) -> 255
+        assert_eq!(df.to_rgba8(), (1, 1, vec![0, 255, 128, 255]));
     }
 
     #[test]

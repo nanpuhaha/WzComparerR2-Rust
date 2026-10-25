@@ -131,7 +131,12 @@ pub(crate) fn calc_encrypted_version(hash_version: u32) -> u32 {
 ///
 /// The stored value is not an offset; it is a keyed, rotated, complemented
 /// value that decodes to one.
-pub(crate) fn pkg1_calc_offset(header_len: u32, hash_version: u32, file_pos: u64, hashed: u32) -> u64 {
+pub(crate) fn pkg1_calc_offset(
+    header_len: u32,
+    hash_version: u32,
+    file_pos: u64,
+    hashed: u32,
+) -> u64 {
     let mut o = (file_pos.wrapping_sub(header_len as u64)) as u32;
     o = !o;
     o = o.wrapping_mul(hash_version);

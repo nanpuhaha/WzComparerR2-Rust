@@ -572,10 +572,10 @@ impl Structure {
             self.tree.get_mut(b.node).image = Some(img_index);
         }
 
-        // Move all children of temp_root directly under self.root (matching C# Wz_File.MergeWzFile)
+        // Move all children of temp_root directly under self.root, recursively merging directory subtrees.
         let children = self.tree.get(temp_root).children.clone();
         for child in children {
-            self.tree.attach(self.root, child);
+            self.merge_tree_nodes(self.root, child);
         }
 
         self.files.push(WzFileHandle {
@@ -591,6 +591,36 @@ impl Structure {
         });
         self.image_count = self.images.len();
         Ok(())
+    }
+
+    /// Recursively merge nodes from a shard or companion file into an existing directory tree.
+    fn merge_tree_nodes(&mut self, target_parent: NodeId, source_node: NodeId) {
+        let source_data = self.tree.get(source_node);
+        let source_text = source_data.text.clone();
+        let is_source_image = source_data.image.is_some();
+
+        if is_source_image {
+            self.tree.attach(target_parent, source_node);
+            return;
+        }
+
+        // It is a directory. Check if target_parent already has a directory child with this name.
+        let target_children = self.tree.get(target_parent).children.clone();
+        let existing_dir = target_children.into_iter().find(|&c| {
+            let d = self.tree.get(c);
+            d.image.is_none() && d.text.eq_ignore_ascii_case(&source_text)
+        });
+
+        if let Some(existing) = existing_dir {
+            // Recursively merge children of source_node into existing directory
+            let source_children = self.tree.get(source_node).children.clone();
+            for sc in source_children {
+                self.merge_tree_nodes(existing, sc);
+            }
+        } else {
+            // No existing directory with this name; attach the whole subtree
+            self.tree.attach(target_parent, source_node);
+        }
     }
 
     // ---- image access ---------------------------------------------------
@@ -944,6 +974,17 @@ impl Structure {
     pub fn canvas_png(&self, img: usize, canvas_node: NodeId, page: u32) -> Result<Vec<u8>> {
         let decoded = self.canvas_page(img, canvas_node, page)?;
         crate::png::encode_png(&decoded)
+    }
+
+    /// Read a canvas payload and return width, height, and raw 8-bit RGBA pixels.
+    pub fn canvas_rgba8(
+        &self,
+        img: usize,
+        canvas_node: NodeId,
+        page: u32,
+    ) -> Result<(u32, u32, Vec<u8>)> {
+        let decoded = self.canvas_page(img, canvas_node, page)?;
+        Ok(decoded.to_rgba8())
     }
 
     /// Read a canvas payload for an image, page `page`.

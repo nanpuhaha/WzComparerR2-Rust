@@ -40,8 +40,7 @@ const PBIT_MODES: u8 = 0b1100_1011;
 /// Interpolation weights for 2, 3 and 4 index bits, scaled to 64.
 const WEIGHTS_2: [u32; 4] = [0, 21, 43, 64];
 const WEIGHTS_3: [u32; 8] = [0, 9, 18, 27, 37, 46, 55, 64];
-const WEIGHTS_4: [u32; 16] =
-    [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
+const WEIGHTS_4: [u32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
 
 /// LSB-first reader over the 128-bit block.
 struct Bits {
@@ -55,7 +54,10 @@ impl Bits {
         let mut high = [0u8; 8];
         low.copy_from_slice(&block[0..8]);
         high.copy_from_slice(&block[8..16]);
-        Bits { low: u64::from_le_bytes(low), high: u64::from_le_bytes(high) }
+        Bits {
+            low: u64::from_le_bytes(low),
+            high: u64::from_le_bytes(high),
+        }
     }
 
     fn bit(&mut self) -> u32 {
@@ -120,7 +122,11 @@ pub fn decode_block(block: &[u8; 16]) -> [[u8; 4]; 16] {
     // first, then all greens, and so on. The inner loop is endpoints, not
     // channels, or every endpoint after the first picks up the wrong plane.
     for channel in 0..4usize {
-        let bits = if channel == 3 { ALPHA_BITS[mode] } else { RGB_BITS[mode] };
+        let bits = if channel == 3 {
+            ALPHA_BITS[mode]
+        } else {
+            RGB_BITS[mode]
+        };
         if bits == 0 {
             continue;
         }
@@ -213,7 +219,11 @@ pub fn decode_block(block: &[u8; 16]) -> [[u8; 4]; 16] {
     let mut color_index = [[0u32; 4]; 4];
     for row in 0..4 {
         for col in 0..4 {
-            let bits = if cell[row][col] & 0x80 != 0 { index_bits - 1 } else { index_bits };
+            let bits = if cell[row][col] & 0x80 != 0 {
+                index_bits - 1
+            } else {
+                index_bits
+            };
             color_index[row][col] = bs.bits(bits);
         }
     }
@@ -232,7 +242,11 @@ pub fn decode_block(block: &[u8; 16]) -> [[u8; 4]; 16] {
                 b = interpolate(a0[2], a1[2], color_weights, ci);
                 a = interpolate(a0[3], a1[3], color_weights, ci);
             } else {
-                let bits = if row | col != 0 { alpha_index_bits } else { alpha_index_bits - 1 };
+                let bits = if row | col != 0 {
+                    alpha_index_bits
+                } else {
+                    alpha_index_bits - 1
+                };
                 let ai = bs.bits(bits) as usize;
                 // The index selection bit swaps which plane drives colour and
                 // which drives alpha.

@@ -55,6 +55,7 @@ pub mod structure;
 pub mod tree;
 pub mod wzfile;
 
+pub use crypto::KeyType;
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};
 pub use error::{Error, Result};
 pub use node::{NodeEntry, NodeId, Value, ValueKind};

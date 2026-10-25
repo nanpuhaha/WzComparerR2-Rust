@@ -1224,33 +1224,70 @@ fn multi_shard_kmst1125_loading_and_attachment() {
     let shard_dir = dir.join("Shard");
     std::fs::create_dir_all(&shard_dir).unwrap();
 
-    // Shard.wz has only directory entries (no images directly in root), with Shard.ini
+    // Shard.wz has directory "Sub" (no images directly in root), with Shard.ini
     let shard_wz_bytes = build_wz(&[Node::Dir("Sub".into(), vec![])]);
     std::fs::write(shard_dir.join("Shard.wz"), &shard_wz_bytes).unwrap();
     std::fs::write(
         shard_dir.join("Shard.ini"),
-        b"[Directories]\r\nLastWzIndex=0\r\n",
+        b"[Directories]\r\nLastWzIndex=1\r\n",
     )
     .unwrap();
 
-    // Shard_000.wz has an image
-    let mut p = Prop::new();
-    p.text("msg", "hello shard");
-    let img_bytes = p.finish();
-    let shard_000_bytes = build_wz(&[Node::Img("ShardImg.img".into(), img_bytes)]);
+    // Shard_000.wz has directory "Sub" with "Shard0.img"
+    let mut p0 = Prop::new();
+    p0.text("msg", "hello shard 0");
+    let img0_bytes = p0.finish();
+    let shard_000_bytes = build_wz(&[Node::Dir(
+        "Sub".into(),
+        vec![Node::Img("Shard0.img".into(), img0_bytes)],
+    )]);
     std::fs::write(shard_dir.join("Shard_000.wz"), &shard_000_bytes).unwrap();
 
-    let mut wz = Structure::load(shard_dir.join("Shard.wz")).unwrap();
-    assert_eq!(wz.files.len(), 2, "must load base and Shard_000 shard");
-    assert_eq!(wz.images.len(), 1, "must discover image in shard");
-    assert_eq!(wz.images[0].name, "ShardImg.img");
+    // Shard_001.wz also has directory "Sub" with "Shard1.img"
+    let mut p1 = Prop::new();
+    p1.text("msg", "hello shard 1");
+    let img1_bytes = p1.finish();
+    let shard_001_bytes = build_wz(&[Node::Dir(
+        "Sub".into(),
+        vec![Node::Img("Shard1.img".into(), img1_bytes)],
+    )]);
+    std::fs::write(shard_dir.join("Shard_001.wz"), &shard_001_bytes).unwrap();
 
-    wz.extract_image(0).unwrap();
-    let node = wz.images[0].root;
+    let mut wz = Structure::load(shard_dir.join("Shard.wz")).unwrap();
+    assert_eq!(
+        wz.files.len(),
+        3,
+        "must load base, Shard_000, and Shard_001"
+    );
+    assert_eq!(
+        wz.images.len(),
+        2,
+        "must discover images across both shards"
+    );
+
+    // Must not create duplicate "Sub" directories under root
+    let root_children = &wz.tree.get(wz.root).children;
+    let sub_dirs: Vec<_> = root_children
+        .iter()
+        .filter(|&&c| wz.tree.get(c).text == "Sub")
+        .collect();
+    assert_eq!(
+        sub_dirs.len(),
+        1,
+        "identical directories across shards must be merged into one, not duplicated"
+    );
+
+    // Path resolution must find both images under the single merged Sub
+    let sub_node = *sub_dirs[0];
+    assert!(wz.tree.child(sub_node, "Shard0.img").is_some());
+    assert!(wz.tree.child(sub_node, "Shard1.img").is_some());
+
+    wz.extract_image(1).unwrap();
+    let node = wz.images[1].root;
     let msg_node = wz.tree.child(node, "msg").expect("msg prop");
     assert_eq!(
         wz.tree.get(msg_node).value,
-        Some(wz_core::Value::Text("hello shard".into()))
+        Some(wz_core::Value::Text("hello shard 1".into()))
     );
 }
 
