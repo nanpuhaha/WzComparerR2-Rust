@@ -15,7 +15,7 @@ use crate::ms::{self, MsEntry, MsHeader};
 use crate::node::{NodeEntry, NodeId, Value};
 use crate::reader::Slice;
 use crate::tree::Tree;
-use crate::wzfile;
+use crate::archive;
 
 /// What kind of container a loaded file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +211,7 @@ impl Structure {
         let mut tree = Tree::new();
         let root = tree.alloc(name.clone());
         let mut bindings = Vec::new();
-        let (key, version_num) = wzfile::open_and_read_tree(
+        let (key, version_num) = archive::read_tree(
             &mut tree,
             root,
             &mut file,
@@ -555,7 +555,7 @@ impl Structure {
         self.tree.get_mut(temp_root).file = Some(file_index);
 
         let mut bindings = Vec::new();
-        let (key, version) = wzfile::open_and_read_tree(
+        let (key, version) = archive::read_tree(
             &mut self.tree,
             temp_root,
             &mut file,
@@ -1118,7 +1118,7 @@ pub fn is_kmst1125(path: &Path) -> bool {
         Ok(h) => h,
         Err(_) => return false,
     };
-    match wzfile::preread(&mut f, &hdr) {
+    match crate::pkg1::preread(&mut f, &hdr) {
         Ok(pre) => !pre.nodes.iter().any(|n| n.is_image()),
         Err(_) => false,
     }
