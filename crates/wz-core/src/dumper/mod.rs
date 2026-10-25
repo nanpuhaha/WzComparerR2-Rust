@@ -805,8 +805,9 @@ impl<'a> Dumper<'a> {
             } else if let Some(v) = &outlink {
                 let last = v.rfind('/').unwrap_or(0);
                 let first = v.find('/').map(|i| i + 1).unwrap_or(0);
+                let mid = if first <= last { &v[first..last] } else { "" };
                 (
-                    rel_join(&self.wz_dir_name, &v[first..last]),
+                    rel_join(&self.wz_dir_name, mid),
                     format!("{}.png", v[last + 1..].trim()),
                 )
             } else {

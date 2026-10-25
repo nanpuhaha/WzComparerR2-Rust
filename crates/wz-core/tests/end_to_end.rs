@@ -223,6 +223,33 @@ impl Prop {
         })
     }
 
+    /// A `Canvas` with an embedded link property (like `_inlink` or `_outlink`).
+    fn canvas_with_link(&mut self, name: &str, link_type: &str, target: &str) -> &mut Self {
+        let (link_type, target) = (link_type.to_string(), target.to_string());
+        self.object(name, move |o| {
+            tag("Canvas", o);
+            o.push(0x00); // reserved
+            o.push(0x01); // has sub-property
+            o.extend_from_slice(&[0, 0]); // two reserved bytes
+            vint(1, o); // 1 property
+            key(&link_type, o);
+            o.push(0x08); // string property
+            o.push(0x00); // inline string
+            mask_ascii(&target, o);
+
+            // Canvas header with dummy payload (1 byte)
+            vint(1, o); // width
+            vint(1, o); // height
+            vint(png::TextureFormat::Argb8888 as i32, o);
+            o.push(0x00); // scale
+            vint(0, o); // pages
+            vint(0, o); // unknown1
+            o.extend_from_slice(&[0, 0]); // reserved
+            o.extend_from_slice(&1u32.to_le_bytes()); // data_len = 1
+            o.push(0x00); // dummy byte
+        })
+    }
+
     /// A `RawData` blob.
     fn raw(&mut self, name: &str, blob: &[u8]) -> &mut Self {
         let blob = blob.to_vec();
@@ -578,6 +605,26 @@ fn sample_archive() -> Vec<u8> {
     ])
 }
 
+/// An archive with linked canvases (`_inlink`, `_outlink`, `UOL`) for transparent resolution tests.
+fn linked_archive() -> Vec<u8> {
+    let mut flat = Prop::new();
+    flat.canvas("icon", 2, 2, &canvas_payload(&canvas_pixels()))
+        .canvas_with_link("inlink_icon", "_inlink", "icon")
+        .uol("alias", "icon");
+    let flat = flat.finish();
+
+    let mut sub = Prop::new();
+    sub.text("title", "one hundred")
+        .int("price", 100)
+        .canvas_with_link("outlink_icon", "_outlink", "Flat.img/icon");
+    let sub = sub.finish();
+
+    build_wz(&[
+        Node::Img("Flat.img".into(), flat),
+        Node::Dir("Item".into(), vec![Node::Img("100.img".into(), sub)]),
+    ])
+}
+
 /// Red, green, blue, white as a 2x2 RGBA image.
 fn canvas_pixels() -> [u8; 16] {
     [
@@ -589,6 +636,12 @@ fn canvas_pixels() -> [u8; 16] {
 fn write_fixture(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
     std::fs::write(&p, sample_archive()).unwrap();
+    p
+}
+
+fn write_linked_fixture(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, linked_archive()).unwrap();
     p
 }
 
@@ -704,6 +757,54 @@ fn decodes_a_canvas_to_png() {
     assert_eq!(&png_bytes[12..16], b"IHDR");
     assert_eq!(&png_bytes[16..20], &2u32.to_be_bytes());
     assert_eq!(&png_bytes[20..24], &2u32.to_be_bytes());
+}
+
+#[test]
+fn transparent_canvas_link_resolution_inlink_outlink_uol() {
+    let dir = tmp_dir("canvas-links");
+    let path = write_linked_fixture(&dir, "Linked.wz");
+    let mut wz = Structure::load(&path).unwrap();
+
+    let root = wz.root;
+    let flat = wz.tree.child(root, "Flat.img").unwrap();
+    let flat_img = wz.tree.get(flat).image.unwrap();
+    wz.extract_image(flat_img).unwrap();
+
+    let source_canvas = wz.tree.child(flat, "icon").unwrap();
+    let inlink_canvas = wz.tree.child(flat, "inlink_icon").unwrap();
+    let uol_canvas = wz.tree.child(flat, "alias").unwrap();
+
+    // Direct extraction of source canvas
+    let source_png = wz.canvas_png(flat_img, source_canvas, 0).unwrap();
+    let (sw, sh, source_rgba) = wz.canvas_rgba8(flat_img, source_canvas, 0).unwrap();
+    assert_eq!((sw, sh), (2, 2));
+
+    // Transparent resolution via _inlink (same image)
+    let inlink_png = wz.canvas_png(flat_img, inlink_canvas, 0).unwrap();
+    assert_eq!(inlink_png, source_png, "inlink PNG bytes must match source canvas");
+    let (iw, ih, inlink_rgba) = wz.canvas_rgba8(flat_img, inlink_canvas, 0).unwrap();
+    assert_eq!((iw, ih), (sw, sh));
+    assert_eq!(inlink_rgba, source_rgba, "inlink RGBA pixels must match source canvas");
+
+    // Transparent resolution via UOL (same image)
+    let uol_png = wz.canvas_png(flat_img, uol_canvas, 0).unwrap();
+    assert_eq!(uol_png, source_png, "uol PNG bytes must match source canvas");
+    let (uw, uh, uol_rgba) = wz.canvas_rgba8(flat_img, uol_canvas, 0).unwrap();
+    assert_eq!((uw, uh), (sw, sh));
+    assert_eq!(uol_rgba, source_rgba, "uol RGBA pixels must match source canvas");
+
+    // Transparent resolution via _outlink (cross image)
+    let item_dir = wz.tree.child(root, "Item").unwrap();
+    let sub = wz.tree.child(item_dir, "100.img").unwrap();
+    let sub_img = wz.tree.get(sub).image.unwrap();
+    wz.extract_image(sub_img).unwrap();
+    let outlink_canvas = wz.tree.child(sub, "outlink_icon").unwrap();
+
+    let outlink_png = wz.canvas_png(sub_img, outlink_canvas, 0).unwrap();
+    assert_eq!(outlink_png, source_png, "outlink PNG bytes must match source canvas");
+    let (ow, oh, outlink_rgba) = wz.canvas_rgba8(sub_img, outlink_canvas, 0).unwrap();
+    assert_eq!((ow, oh), (sw, sh));
+    assert_eq!(outlink_rgba, source_rgba, "outlink RGBA pixels must match source canvas");
 }
 
 #[test]

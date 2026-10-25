@@ -139,17 +139,25 @@ impl ExplorerState {
                 let img_id = st.tree.image_of(node_id);
                 self.selected_image_id = img_id;
 
-                // If node is a Canvas property, inspect canvas info
-                if let Some(Value::Canvas(ref info)) = data.value {
+                // If node is a Canvas property or UOL link, inspect canvas info
+                let is_canvas = matches!(data.value, Some(Value::Canvas(_)));
+                let is_uol = matches!(data.value, Some(Value::Uol(_)));
+                if is_canvas || is_uol {
                     if let Some(iid) = img_id {
                         let origin = self.find_canvas_origin(&st, node_id);
+                        let (w, h, fmt) = match data.value {
+                            Some(Value::Canvas(ref info)) => {
+                                (info.width as u32, info.height as u32, format!("{:?}", info.format))
+                            }
+                            _ => (0, 0, "UOL (Link)".to_string()),
+                        };
                         self.active_canvas = Some(CanvasPreviewInfo {
                             img_id: iid,
                             canvas_node: node_id,
                             page: 0,
-                            width: info.width as u32,
-                            height: info.height as u32,
-                            format: format!("{:?}", info.format),
+                            width: w,
+                            height: h,
+                            format: fmt,
                             origin,
                             rgba: None,
                         });

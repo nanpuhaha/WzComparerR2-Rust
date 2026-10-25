@@ -244,7 +244,7 @@ fn worker_loop(
             } => {
                 if let Some(ref st_lock) = current_structure {
                     let res = {
-                        let st = st_lock.read().unwrap();
+                        let mut st = st_lock.write().unwrap();
                         st.canvas_rgba8(img_id, canvas_node, page)
                     };
                     match res {

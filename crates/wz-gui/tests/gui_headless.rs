@@ -32,6 +32,158 @@ fn make_simple_img_file(path: &std::path::Path) {
     std::fs::write(path, out).unwrap();
 }
 
+fn make_linked_canvas_img_file(path: &std::path::Path) {
+    let mut out = Vec::new();
+    out.push(0x73);
+    let s = "Property";
+    out.push((s.len() as i8).wrapping_neg() as u8);
+    for (i, b) in s.bytes().enumerate() {
+        out.push(b ^ (0xAAu8).wrapping_add(i as u8));
+    }
+    out.extend_from_slice(&[0, 0]);
+    out.push(0x80);
+    out.extend_from_slice(&2i32.to_le_bytes()); // 2 properties: icon, inlink_icon
+
+    let write_str = |buf: &mut Vec<u8>, text: &str| {
+        buf.push((text.len() as i8).wrapping_neg() as u8);
+        for (i, b) in text.bytes().enumerate() {
+            buf.push(b ^ (0xAAu8).wrapping_add(i as u8));
+        }
+    };
+
+    // 1. icon: Canvas (2x2)
+    out.push(0x00);
+    write_str(&mut out, "icon");
+    out.push(0x09);
+    let icon_len_pos = out.len();
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    let icon_start = out.len();
+    out.push(0x73);
+    write_str(&mut out, "Canvas");
+    out.push(0x00); // no sub-properties
+    out.push(0x00);
+    out.push(2); // width = 2
+    out.push(2); // height = 2
+    out.push(2); // format = Argb8888
+    out.push(0); // scale
+    out.push(0); // pages
+    out.push(0); // unknown1
+    out.extend_from_slice(&[0, 0]); // reserved
+    let payload = [
+        0x00u8, 120, 156, 251, 207, 192, 240, 31, 12, 25, 254, 131, 1, 0, 69, 202, 9, 247,
+    ];
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&payload);
+    let icon_len = (out.len() - icon_start) as i32;
+    out[icon_len_pos..icon_len_pos + 4].copy_from_slice(&icon_len.to_le_bytes());
+
+    // 2. inlink_icon: Canvas with _inlink = "icon"
+    out.push(0x00);
+    write_str(&mut out, "inlink_icon");
+    out.push(0x09);
+    let inlink_len_pos = out.len();
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    let inlink_start = out.len();
+    out.push(0x73);
+    write_str(&mut out, "Canvas");
+    out.push(0x00); // reserved
+    out.push(0x01); // has sub-property
+    out.extend_from_slice(&[0, 0]); // reserved
+    out.push(1); // 1 property
+    out.push(0x00);
+    write_str(&mut out, "_inlink");
+    out.push(0x08); // String
+    out.push(0x00);
+    write_str(&mut out, "icon");
+    // Canvas header with dummy payload (1 byte)
+    out.push(1); // width
+    out.push(1); // height
+    out.push(1); // format
+    out.push(0); // scale
+    out.push(0); // pages
+    out.push(0); // unknown1
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.push(0x00);
+    let inlink_len = (out.len() - inlink_start) as i32;
+    out[inlink_len_pos..inlink_len_pos + 4].copy_from_slice(&inlink_len.to_le_bytes());
+
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn headless_gui_previews_linked_canvas() {
+    let tmp = tmp_dir("gui-linked-canvas");
+    let img_path = tmp.join("Linked.img");
+    make_linked_canvas_img_file(&img_path);
+
+    let mut state = ExplorerState::default();
+    state.open_archive(img_path, None);
+
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        state.process_events();
+        if state.structure.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert!(state.structure.is_some());
+
+    // Request image 0 property extraction
+    state.request_image_load(0);
+    let load_start = Instant::now();
+    while load_start.elapsed() < Duration::from_secs(2) {
+        state.process_events();
+        if state.pending_image_loads.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let st_arc = state.structure.as_ref().unwrap().clone();
+
+    // Find the inlink_icon node
+    let inlink_node = {
+        let st = st_arc.read().unwrap();
+        let root = st.images[0].root;
+        st.tree
+            .child(root, "inlink_icon")
+            .expect("inlink_icon must exist")
+    };
+
+    // Select the inlink_icon node
+    state.select_node(inlink_node);
+    assert!(state.active_canvas.is_some(), "inlink canvas must be active");
+
+    // Wait for worker to decode RGBA via link resolution
+    let decode_start = Instant::now();
+    while decode_start.elapsed() < Duration::from_secs(3) {
+        state.process_events();
+        if let Some(ref active) = state.active_canvas {
+            if active.rgba.is_some() {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let active = state.active_canvas.expect("active canvas must exist");
+    assert!(
+        active.rgba.is_some(),
+        "linked canvas RGBA decoding must succeed"
+    );
+    assert_eq!(
+        (active.width, active.height),
+        (2, 2),
+        "linked canvas dimensions must match source"
+    );
+    let rgba = active.rgba.unwrap();
+    assert_eq!(rgba.len(), 2 * 2 * 4, "RGBA buffer length must be 16 bytes");
+    assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+}
+
 #[test]
 fn headless_gui_loads_img_and_selects_nodes() {
     let tmp = tmp_dir("img-nav");
