@@ -38,7 +38,7 @@ corrupt BC7 block degrades to transparent black rather than being guessed at.
 **Never decode a container with another container's rules.** PKG1 and PKG2 have
 different offset transforms and directory formats. Running the wrong reader produces
 plausible-looking wrong data, which is worse than an error. Container dispatch is
-unified behind `wzfile::open_and_read_tree`, while internal decoders enforce strict
+unified behind `archive::read_tree`, while internal decoders enforce strict
 container validation.
 
 **Verify decoders against an independent reference.** Two decoders in this
@@ -156,7 +156,7 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 
 | Thing | Path |
 | --- | --- |
-| PKG1 offset math (the model for PKG2) | `crates/wz-core/src/wzfile.rs` |
+| PKG1 wire parsing and offset math | `crates/wz-core/src/pkg1.rs` |
 | PKG2 archives and offsets (KMST 1205/1206) | `crates/wz-core/src/pkg2.rs` |
 | Header variants, including PKG2 probes | `crates/wz-core/src/header.rs` |
 | Load dispatch, KMST1125 | `crates/wz-core/src/structure.rs` |

@@ -358,7 +358,7 @@ fn emit_level(
     for n in nodes {
         match n {
             Node::Dir(name, _) => {
-                bytes.push(wz_core::wzfile::TYPE_DIRECTORY);
+                bytes.push(wz_core::archive::TYPE_DIRECTORY);
                 mask_ascii(name, bytes);
                 vint(0, bytes); // data length
                 vint(0, bytes); // checksum
@@ -368,7 +368,7 @@ fn emit_level(
                 *dir_idx += 1;
             }
             Node::Img(name, payload) => {
-                bytes.push(wz_core::wzfile::TYPE_IMAGE);
+                bytes.push(wz_core::archive::TYPE_IMAGE);
                 mask_ascii(name, bytes);
                 vint(payload.len() as i32, bytes);
                 vint(checksum(payload), bytes);
@@ -400,7 +400,7 @@ fn plan_positions(
         match n {
             Node::Dir(name, _) => {
                 let mut entry = Vec::new();
-                entry.push(wz_core::wzfile::TYPE_DIRECTORY);
+                entry.push(wz_core::archive::TYPE_DIRECTORY);
                 mask_ascii(name, &mut entry);
                 vint(0, &mut entry);
                 vint(0, &mut entry);
@@ -410,7 +410,7 @@ fn plan_positions(
             }
             Node::Img(name, payload) => {
                 let mut entry = Vec::new();
-                entry.push(wz_core::wzfile::TYPE_IMAGE);
+                entry.push(wz_core::archive::TYPE_IMAGE);
                 mask_ascii(name, &mut entry);
                 vint(payload.len() as i32, &mut entry);
                 vint(checksum(payload), &mut entry);
