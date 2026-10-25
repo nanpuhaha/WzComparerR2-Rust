@@ -16,6 +16,7 @@ Python and JavaScript/WebAssembly.
 ```
 crates/wz-core     the reader: containers, crypto, canvas decoding, serialisers
 crates/wz-cli      the `wzd` binary: dump, info, tree
+crates/wz-gui      cross-platform desktop WZ explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`
 crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
 ```
@@ -35,9 +36,10 @@ well-formed document rather than the original's comma-separated stream, and a
 corrupt BC7 block degrades to transparent black rather than being guessed at.
 
 **Never decode a container with another container's rules.** PKG1 and PKG2 have
-different offset transforms and the PKG1 one is partly lossy. Running the wrong
-reader produces plausible-looking wrong data, which is worse than an error. This
-is why PKG2 files are refused at the header (see below).
+different offset transforms and directory formats. Running the wrong reader produces
+plausible-looking wrong data, which is worse than an error. Container dispatch is
+unified behind `wzfile::open_and_read_tree`, while internal decoders enforce strict
+container validation.
 
 **Verify decoders against an independent reference.** Two decoders in this
 project's history agreed with each other and were both wrong; the disagreement
@@ -69,114 +71,35 @@ node crates/wz-wasm/test/smoke.test.mjs
 
 | Area | State |
 | --- | --- |
-| PKG1 archives, XML/JSON output, assets | working, byte-compatible with the original |
-| Randomised PKG2 headers | detected, and **refused with a clear error** |
+| PKG1 archives, XML/JSON output, assets | working, byte-compatible with the original (resolved in M1) |
+| Randomised PKG2 archives | working (KMST 1205/1206 headers, 64-bit V2 offsets, V6 string keystream) |
 | Canvas decoding: Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5, BC7 | working |
 | RGBA32Float (HDR) canvases | working; tone-mapped when written to PNG |
 | SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
-| `List.wz`, KMST1125 split archives | working |
-| **Current MapleStory client data (PKG2)** | **not readable — the main open blocker** |
-| wasm32 under Node | working, tested |
+| `List.wz`, KMST1125 split archives | working (shard merging resolved in M1) |
+| Desktop GUI explorer (`wz-gui`) | working, headless-testable egui/eframe UI (M3) |
+| wasm32 under Node and Web | working, tested |
 
-## The blocker: PKG1 version detection
+## Format Milestones and Resolutions
 
-`wzd` cannot read a current MapleStory install, but **not** for the reason
-recorded here previously. An earlier version of this file claimed PKG2 was the
-blocker, based on a 15-file sample. That sample was drawn from
-`Data\*\*.wz`, which is mostly KMST1125-style `_NNN.wz` shards — the least
-representative files in the tree. A full census of the 787 files in
-`C:\Nexon\M\Data` gives:
+### PKG1 Version Detection & Offset Parsing (M1)
 
-| Signature | Count |
-| --- | --- |
-| `PKG1` (literal) | **595** |
-| randomised PKG2 | 181 |
-| other / descriptor stubs | 11 |
+The initial version detection issue on client archives (such as 507 MB `_Canvas_042.wz`)
+was traced to directory entry reading: reading only the 4-byte `hashed_offset` and
+treating `offset_pos` as absolute stream position resolved the offset validation
+across real client archives. Shard children under KMST1125 are merged directly into
+`Structure::root`.
 
-So the bulk of the install is PKG1, which this port already supports in
-principle. The real blocker is narrower:
+### PKG2 Modern Archives (#16, #17, #18, #19, #20)
 
-> **`wzfile::detect_pkg1_version` fails on real archives.**
-> `wzd info` on a 507 MB `_Canvas_042.wz` returns
-> `could not determine the client version`.
-
-`pkg1_candidate_versions` is exhaustive — it tries every version 1..=32767 and
-keeps those whose `calc_encrypted_version(hash_version)` matches the file's
-`encver` — so an empty candidate set means `encver` is being mis-parsed. If
-candidates *do* exist and the version is still rejected, the cause is
-`validate_offsets`, which demands every decoded entry tile the data section
-without overlap and start after `dir_end`. Modern files probably violate one of
-those two assumptions.
-
-Diagnose in that order: print the parsed `encver` / `encver_missing` and the
-candidate count first, then relax `validate_offsets` and see whether the decoded
-offsets become sane.
-
-### What is known so far
-
-`_Canvas_042.wz` (507 MB) parses its header as:
-
-```
-PKG1, dataSize = 506987987, headerSize = 60
-copyright = "Package file v1.0 Copyright 2002 Wizet, ZMS"
-bytes at offset 60: 22 00 01 04 f0 ef ...
-```
-
-`0x22` = 34 is a plausible top-level entry count and `0x00` a directory node
-type, so those two bytes are most likely the start of the directory, not an
-`encver`. But read as a `u16` they give `0x0022` = 34, which is under `0xFF`, so
-the existing sniff concludes the field *is* present and sets
-`dir_start = header_size + 2`, skipping the directory's first two bytes.
-
-That ambiguity is real, not a misparse: KMST1132+ removed `encver`, and the
-"first `u16` should exceed 0xFF" test cannot distinguish a real small `encver`
-from a small entry count followed by a zero node type.
-`Header::without_encver` and the two-reading loop in `wz_from_slice` now try
-both, keeping whichever validates. **Neither reading validates on this file
-yet**, so the ambiguity is handled but not solved; the directory itself still
-fails to yield consistent offsets.
-
-Next step is to dump the directory entries under both readings — including the
-WZ string mask (`byte ^ (0xAA + i)`) and the string-reference node types, whose
-names are indices into a string table rather than inline — and see whether the
-entries parse into something sane. A naive inline-name parse reads 34 entries
-and then walks off the end, which suggests the string-reference path is being
-missed rather than the offset transform being wrong.
-
-### The tiny files are a red herring
-
-The 63-byte files like `Data\Character\Accessory\_Canvas\_Canvas.wz` are
-KMST1125 folder *descriptors*, not archives: `PKG1`, `dataSize = 3`,
-`headerSize = 60`, then the copyright string. They have no images and are meant
-to be opened through their sibling `.ini` and `_NNN.wz` shards. Loading one
-standalone fails with `unknown directory node type 0x9C`, which is expected and
-not the bug to chase.
-
-### PKG2 is real, but secondary
-
-181 files are randomised PKG2, and none of them can be read. The reference fork
-annotates its own KMST 1206 support as **"POC"** (`Wz_File.cs:134`), and it
-verifiably does not work on this install:
-
-- `ComputeHash2(hash1, hash_version) == hash2` fails for all 181 files.
-- `DecryptEntryCount` on the real directory yields counts in the trillions.
-
-`hash_version` for 1206 is settled at `0xA350F4F9CB279DEF`, derived
-deterministically from a version string via HMAC-SHA256, so no candidate search
-is needed. `Pkg2Kmst1205Hash` ports directly onto Rust rotates. Treat the POC's
-offsets as unverified.
-
-Fix PKG1 first: it is 595 of 787 files, and the same install will then prove or
-disprove the PKG2 work far more cheaply than a synthetic fixture.
-
-### How to verify it
-
-Real archives, not synthetic ones — a synthetic PKG2 fixture would only prove the
-fixture matches itself. `wzd info` on a few files from `C:\Nexon\M\Data` is the
-smoke test; then `wzd dump` one small archive and check the PNGs are not garbage.
-Worth watching for: canvas colour channel order (see the BC7 section), and image
-offsets that are self-consistent but wrong, which is the failure mode PKG2's
-lossy transform makes likely.
+PKG2 archives from modern client installs (KMST 1205/1206) use randomized 163-byte
+and 353-byte headers, 64-bit V2 offset decoding (`Pkg2OffsetCalc64V2`), and V6
+keystream string decryption.
+- `header.rs`: Detects and parses both 163-byte and 353-byte PKG2 randomized headers.
+- `pkg2.rs`: Implements 64-bit V2 offset calculation with `KMST1205_1206_VERSION_STRING`
+  and V6 directory string decryption.
+- End-to-end integration and unit tests verify complete directory walking, Canvas decoding,
+  and PNG/XML dumping for PKG2.
 
 ## BC7, and a lesson worth keeping
 
@@ -234,8 +157,10 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Thing | Path |
 | --- | --- |
 | PKG1 offset math (the model for PKG2) | `crates/wz-core/src/wzfile.rs` |
+| PKG2 archives and offsets (KMST 1205/1206) | `crates/wz-core/src/pkg2.rs` |
 | Header variants, including PKG2 probes | `crates/wz-core/src/header.rs` |
 | Load dispatch, KMST1125 | `crates/wz-core/src/structure.rs` |
+| Desktop GUI explorer | `crates/wz-gui/` |
 | Canvas decode and PNG encode | `crates/wz-core/src/png.rs` |
 | BC7 decoder | `crates/wz-core/src/bc7.rs`, tables in `bc7_tables.rs` |
 | Synthetic-archive round trip | `crates/wz-core/tests/end_to_end.rs` |

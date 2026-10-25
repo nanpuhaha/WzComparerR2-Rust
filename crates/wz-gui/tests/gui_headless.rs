@@ -104,16 +104,20 @@ fn headless_gui_dump_workflow_completes() {
 
 #[test]
 fn real_canvas_wz_preview_smoke_test() {
-    let real_canvas = PathBuf::from(
-        "/Users/jwseo/Library/Application Support/MapleStory/Bottles/maplestory/drive_c/Nexon/Maple/Data/_Canvas/_Canvas_042.wz",
-    );
-    if !real_canvas.exists() {
-        eprintln!("Skipping real canvas test: file not found at {real_canvas:?}");
+    let test_archive = std::env::var("WZ_TEST_ARCHIVE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(
+                "/Users/jwseo/Library/Application Support/MapleStory/Bottles/maplestory/drive_c/Nexon/Maple/Data/_Canvas/_Canvas_042.wz",
+            )
+        });
+    if !test_archive.exists() {
+        eprintln!("Skipping real canvas test: file not found at {test_archive:?}");
         return;
     }
 
     let mut state = ExplorerState::default();
-    state.open_archive(real_canvas, None);
+    state.open_archive(test_archive, None);
 
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {

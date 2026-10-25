@@ -7,11 +7,11 @@ and macOS.
 
 The C# original was a GUI tool. This port keeps the parsing and serialisation
 behaviour and replaces the window with a CLI, plus library bindings for Python
-and JavaScript/WebAssembly.
+and JavaScript/WebAssembly. An optional desktop GUI viewer powered by egui/eframe
+is provided in `crates/wz-gui`.
 
 **Start here:** [PROJECT_STATUS.md](PROJECT_STATUS.md) records what works, what
-does not, and what to know before changing anything — including the PKG2 blocker
-that currently stops `wzd` from reading a live MapleStory install.
+to know before changing anything, and the current project state.
 
 Licensed under the MIT licence of the original, with its copyright notice
 preserved in [LICENSE](LICENSE).
@@ -21,19 +21,21 @@ preserved in [LICENSE](LICENSE).
 | Area | State |
 | --- | --- |
 | PKG1 archives, XML/JSON output, assets | working, byte-compatible with the original |
-| Randomised PKG2 headers | parsed, but dumping refuses (see [Known gaps](#known-gaps)) |
+| Randomised PKG2 archives | working (KMST 1205/1206 headers, 64-bit V2 offsets, V6 string keystream) |
 | Canvas decoding (Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5, BC7) | working |
 | SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
 | `List.wz`, KMST1125 split archives | working |
 | RGBA32Float canvases | decoded to HDR floats, tone-mapped for PNG output |
 | wasm32 build (Node) | builds and tested under Node |
 | wasm32 build (web) + browser viewer | working, driven by a browser test suite |
+| Desktop GUI explorer (`wz-gui`) | working, lightweight cross-platform desktop UI |
 
 ## Layout
 
 ```
 crates/wz-core     the reader: containers, crypto, PNG, sound, serialisers
 crates/wz-cli      the `wzd` binary
+crates/wz-gui      desktop GUI explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`
 crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
   viewer/         browser UI over the web target, driven by a Web Worker
@@ -240,9 +242,6 @@ Behaviours that were clearly accidents are *not* reproduced, and are listed abov
 
 ## Known gaps
 
-- PKG2's offset transform is not implemented. A PKG2 header is parsed and
-  reported, but `dump` returns an error rather than guessing — the PKG1 formula
-  applied to a PKG2 file yields plausible-looking but wrong offsets.
 - The offset transform used to check PKG1 entries has no exact inverse, so the
   end-to-end fixtures compute the `hashed` field directly rather than deriving it.
 

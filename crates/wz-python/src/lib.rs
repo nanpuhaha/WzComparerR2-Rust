@@ -97,7 +97,9 @@ struct PyReporter {
 }
 
 impl Reporter for PyReporter {
-    fn status(&self, _message: &str) {}
+    fn status(&self, message: &str) {
+        self.emit("info", message);
+    }
 
     fn error(&self, message: &str) {
         self.errors.lock().unwrap().push(message.to_string());
@@ -116,7 +118,12 @@ impl PyReporter {
         // A logging failure must not abort the dump, and progress must not
         // require the caller to hold a reference to the interpreter.
         Python::with_gil(|py| {
-            let _ = log.bind(py).call_method1("log", (level, message));
+            let bound = log.bind(py);
+            if bound.is_callable() {
+                let _ = bound.call1((level, message));
+            } else {
+                let _ = bound.call_method1("log", (level, message));
+            }
         });
     }
 }
@@ -173,6 +180,15 @@ impl From<NodeEntry> for Node {
             value: entry.value,
             number_of_children: entry.number_of_children,
         }
+    }
+}
+
+#[pymethods]
+impl Node {
+    /// Alias for `value_type`, matching the snippet in README.md.
+    #[getter]
+    fn r#type(&self) -> &str {
+        &self.value_type
     }
 }
 

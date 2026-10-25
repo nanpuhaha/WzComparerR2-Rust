@@ -217,7 +217,9 @@ pub fn read_dir_tree_into(
     out: &mut Vec<ImageBinding>,
 ) -> Result<()> {
     if !header.is_pkg1() {
-        return crate::pkg2::read_dir_tree_pkg2(tree, parent, file, header, key, out);
+        return Err(Error::invalid(
+            "read_dir_tree_into expects a PKG1 header; use open_and_read_tree for container dispatch",
+        ));
     }
     let mut reader = dir_reader(file, header)?;
     reader.seek(0);

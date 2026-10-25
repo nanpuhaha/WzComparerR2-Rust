@@ -448,18 +448,10 @@ fn create_calculator(header: &Header) -> Result<Arc<dyn Pkg2OffsetCalculator>> {
             Ok(Arc::new(calc))
         }
         Header::Pkg2Random(h) => match h.header_size {
-            353 => {
+            163 | 353 => {
                 let hv = compute_pkg2_hash_version_1206(KMST1205_1206_VERSION_STRING);
                 Ok(Arc::new(Pkg2OffsetCalc64V2 {
-                    header_len: 353,
-                    hash1: h.hash1,
-                    hash_version: hv,
-                }))
-            }
-            163 => {
-                let hv = compute_pkg2_hash_version_1206(KMST1205_1206_VERSION_STRING);
-                Ok(Arc::new(Pkg2OffsetCalc64V2 {
-                    header_len: 163,
+                    header_len: h.header_size as u32,
                     hash1: h.hash1,
                     hash_version: hv,
                 }))

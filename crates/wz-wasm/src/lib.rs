@@ -61,6 +61,7 @@ impl Options {
             version_in_folder: self.version_in_folder,
             overwrite: false,
             verify_checksums: self.verify_checksums,
+            ..Default::default()
         }
     }
 }
