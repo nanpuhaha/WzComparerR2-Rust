@@ -139,17 +139,25 @@ impl ExplorerState {
                 let img_id = st.tree.image_of(node_id);
                 self.selected_image_id = img_id;
 
-                // If node is a Canvas property, inspect canvas info
-                if let Some(Value::Canvas(ref info)) = data.value {
+                // If node is a Canvas property or UOL link, inspect canvas info
+                let is_canvas = matches!(data.value, Some(Value::Canvas(_)));
+                let is_uol = matches!(data.value, Some(Value::Uol(_)));
+                if is_canvas || is_uol {
                     if let Some(iid) = img_id {
-                        let origin = self.find_canvas_origin(&st, node_id);
+                        let origin = find_canvas_origin(&st, node_id);
+                        let (w, h, fmt) = match data.value {
+                            Some(Value::Canvas(ref info)) => {
+                                (info.width as u32, info.height as u32, format!("{:?}", info.format))
+                            }
+                            _ => (0, 0, "Resolving...".to_string()),
+                        };
                         self.active_canvas = Some(CanvasPreviewInfo {
                             img_id: iid,
                             canvas_node: node_id,
                             page: 0,
-                            width: info.width as u32,
-                            height: info.height as u32,
-                            format: format!("{:?}", info.format),
+                            width: w,
+                            height: h,
+                            format: fmt,
                             origin,
                             rgba: None,
                         });
@@ -162,19 +170,6 @@ impl ExplorerState {
                 }
             }
         }
-    }
-
-    /// Find the origin (x, y) vector child of a canvas node if present.
-    fn find_canvas_origin(&self, st: &Structure, canvas_node: NodeId) -> Option<(i32, i32)> {
-        for &child in &st.tree.get(canvas_node).children {
-            let cdata = st.tree.get(child);
-            if cdata.text == "origin" {
-                if let Some(Value::Vector(v)) = cdata.value {
-                    return Some((v.x, v.y));
-                }
-            }
-        }
-        None
     }
 
     /// Start a background dump of the current archive or selection.
@@ -274,6 +269,8 @@ impl ExplorerState {
                 page,
                 width,
                 height,
+                format,
+                origin,
                 rgba,
             } => {
                 if let Some(ref mut active) = self.active_canvas {
@@ -283,16 +280,28 @@ impl ExplorerState {
                     {
                         active.width = width;
                         active.height = height;
+                        active.format = format;
+                        if origin.is_some() {
+                            active.origin = origin;
+                        }
                         active.rgba = Some(rgba);
                     }
                 }
             }
             WorkerEvent::CanvasLoadFailed {
-                img_id: _,
-                canvas_node: _,
-                page: _,
+                img_id,
+                canvas_node,
+                page,
                 error,
             } => {
+                if let Some(ref active) = self.active_canvas {
+                    if active.img_id == img_id
+                        && active.canvas_node == canvas_node
+                        && active.page == page
+                    {
+                        self.active_canvas = None;
+                    }
+                }
                 self.status_message = format!("Failed to decode canvas: {error}");
             }
             WorkerEvent::DumpProgress {
@@ -333,6 +342,19 @@ impl ExplorerState {
             }
         }
     }
+}
+
+/// Find the origin (x, y) vector child of a canvas node if present.
+pub(crate) fn find_canvas_origin(st: &Structure, canvas_node: NodeId) -> Option<(i32, i32)> {
+    for &child in &st.tree.get(canvas_node).children {
+        let cdata = st.tree.get(child);
+        if cdata.text == "origin" {
+            if let Some(Value::Vector(v)) = cdata.value {
+                return Some((v.x, v.y));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

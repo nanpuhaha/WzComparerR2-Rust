@@ -746,8 +746,9 @@ impl<'a> Dumper<'a> {
             } else if let Some(v) = &outlink {
                 let last = v.rfind('/').unwrap_or(0);
                 let first = v.find('/').map(|i| i + 1).unwrap_or(0);
+                let mid = if first <= last { &v[first..last] } else { "" };
                 (
-                    rel_join(&self.wz_dir_name, &v[first..last]),
+                    rel_join(&self.wz_dir_name, mid),
                     format!("{}.png", v[last + 1..].trim()),
                 )
             } else {
@@ -797,11 +798,12 @@ impl<'a> Dumper<'a> {
         canvas_node: NodeId,
         _copy_mode: bool,
     ) -> Result<bool> {
-        let img = match img_of(self.wz, canvas_node) {
+        let target_node = self.wz.resolve_linked_node(canvas_node).unwrap_or(canvas_node);
+        let img = match img_of(self.wz, target_node).or_else(|| img_of(self.wz, canvas_node)) {
             Some(i) => i,
             None => return Ok(false),
         };
-        let info = match self.wz.tree.get(canvas_node).value {
+        let info = match self.wz.tree.get(target_node).value {
             Some(Value::Canvas(i)) => i,
             _ => return Ok(false),
         };

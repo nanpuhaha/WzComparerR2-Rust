@@ -735,7 +735,30 @@ impl Structure {
         Some(cur)
     }
 
-    /// Follow a `/`-separated path inside an image, extracting as needed.
+    /// Find a direct child, falling back to case-insensitive and `.img` suffix matching.
+    fn find_child_flexible(&self, parent: NodeId, name: &str) -> Option<NodeId> {
+        if let Some(c) = self.tree.child(parent, name) {
+            return Some(c);
+        }
+        if let Some(c) = self.tree.child_ignore_case(parent, name) {
+            return Some(c);
+        }
+        if !name.ends_with(".img") {
+            let with_img = format!("{name}.img");
+            if let Some(c) = self.tree.child(parent, &with_img) {
+                return Some(c);
+            }
+            return self.tree.child_ignore_case(parent, &with_img);
+        } else if let Some(without_img) = name.strip_suffix(".img") {
+            if let Some(c) = self.tree.child(parent, without_img) {
+                return Some(c);
+            }
+            return self.tree.child_ignore_case(parent, without_img);
+        }
+        None
+    }
+
+    /// Follow a `/`-separated path inside an image or across containers, extracting as needed.
     pub fn find_path_extract(&mut self, from: NodeId, segments: &[&str]) -> Option<NodeId> {
         let mut cur = from;
         if let Some(i) = self.tree.get(cur).image {
@@ -745,7 +768,7 @@ impl Structure {
             if part.is_empty() {
                 continue;
             }
-            cur = self.tree.child(cur, part)?;
+            cur = self.find_child_flexible(cur, part)?;
             if let Some(i) = self.tree.get(cur).image {
                 let _ = self.extract_image(i);
             }
@@ -821,24 +844,139 @@ impl Structure {
         Some(cur)
     }
 
-    /// Resolve `_inlink` / `_outlink` chains to the canvas that holds the pixels.
+    /// Resolve an outlink path across the archive root or companion packages.
+    fn resolve_outlink(&mut self, segments: &[&str]) -> Option<NodeId> {
+        if segments.is_empty() {
+            return None;
+        }
+        // 1. Try finding from self.root directly
+        if let Some(n) = self.find_path_extract(self.root, segments) {
+            return Some(n);
+        }
+        // 2. If first segment matches root name (e.g. "Base.wz" or "Character"), skip it
+        if segments.len() > 1 {
+            let root_text = self.tree.get(self.root).text.clone();
+            let root_stem = strip_wz_ext(&root_text);
+            if segments[0].eq_ignore_ascii_case(&root_text)
+                || segments[0].eq_ignore_ascii_case(&root_stem)
+            {
+                if let Some(n) = self.find_path_extract(self.root, &segments[1..]) {
+                    return Some(n);
+                }
+            }
+            // 3. If root has no child matching segments[0], but does match segments[1]
+            if self.find_child_flexible(self.root, segments[0]).is_none() {
+                if let Some(n) = self.find_path_extract(self.root, &segments[1..]) {
+                    return Some(n);
+                }
+            }
+        }
+        None
+    }
+
+/// Split a link path by forward or backward slashes into non-empty segments.
+#[inline]
+fn split_link_path(s: &str) -> Vec<&str> {
+    s.split(['/', '\\']).filter(|part| !part.is_empty()).collect()
+}
+
+    /// Resolve `_inlink`, `_outlink`, `source`, and `UOL` chains to the canvas that holds the pixels.
     ///
     /// Mirrors `WzExtractor.GetLinkedSourceNode`, looping until no link remains.
     pub fn resolve_linked_node(&mut self, node: NodeId) -> Option<NodeId> {
         let mut cur = node;
         for _ in 0..16 {
             let _ = self.ensure_extracted(cur);
-            if let Some(v) = self.child_string(cur, "source") {
-                cur = self.find_path_in_file(cur, &v)?;
-            } else if let Some(v) = self.child_string(cur, "_inlink") {
+
+            // 1. If cur itself is a UOL node, resolve it.
+            if matches!(self.tree.get(cur).value, Some(Value::Uol(_))) {
+                cur = self.resolve_uol(cur)?;
+                continue;
+            }
+
+            // 2. If cur has a child named "UOL" / "uol" (either Value::Uol or a string path), resolve it.
+            if let Some(uol_child) = self.tree.child_ignore_case(cur, "uol") {
+                let _ = self.ensure_extracted(uol_child);
+                if matches!(self.tree.get(uol_child).value, Some(Value::Uol(_))) {
+                    cur = self.resolve_uol(uol_child)?;
+                    continue;
+                }
+            }
+            if let Some(v) = self.child_string_ignore_case(cur, "uol") {
+                let segments = Self::split_link_path(&v);
+                if v.starts_with('/') || v.starts_with('\\') {
+                    if let Some(target) = self.resolve_outlink(&segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+                if let Some(parent) = self.tree.get(cur).parent {
+                    if let Some(target) = self.find_path_extract(parent, &segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+                if let Some(img) = self.tree.image_of(cur) {
+                    let img_node = self.images[img].root;
+                    if let Some(target) = self.find_path_extract(img_node, &segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+            }
+
+            // 3. If cur has an `_inlink` child, resolve relative to current image.
+            if let Some(v) = self.child_string(cur, "_inlink") {
                 let img = self.tree.image_of(cur)?;
                 let img_node = self.images[img].root;
-                cur = self.find_path_extract(img_node, &v.split('/').collect::<Vec<_>>())?;
-            } else if let Some(v) = self.child_string(cur, "_outlink") {
-                cur = self.find_path_in_file(cur, &v)?;
-            } else {
-                return Some(cur);
+                let segments = Self::split_link_path(&v);
+                let img_name = self.images[img].name.clone();
+                let img_stem = Structure::image_dir_name(&img_name);
+                let eff_segments = if !segments.is_empty()
+                    && (segments[0].eq_ignore_ascii_case(&img_name)
+                        || segments[0].eq_ignore_ascii_case(&img_stem))
+                {
+                    &segments[1..]
+                } else {
+                    &segments[..]
+                };
+                cur = self.find_path_extract(img_node, eff_segments)?;
+                continue;
             }
+
+            // 4. If cur has an `_outlink` child, resolve across the archive.
+            if let Some(v) = self.child_string(cur, "_outlink") {
+                let segments = Self::split_link_path(&v);
+                cur = self.resolve_outlink(&segments)?;
+                continue;
+            }
+
+            // 5. If cur has a `source` child, resolve relative or across archive.
+            if let Some(v) = self.child_string(cur, "source") {
+                let segments = Self::split_link_path(&v);
+                if v.contains("..") {
+                    if let Some(parent) = self.tree.get(cur).parent {
+                        if let Some(target) = self.find_path_extract(parent, &segments) {
+                            cur = target;
+                            continue;
+                        }
+                    }
+                }
+                if let Some(target) = self.resolve_outlink(&segments) {
+                    cur = target;
+                    continue;
+                }
+                if let Some(img) = self.tree.image_of(cur) {
+                    let img_node = self.images[img].root;
+                    if let Some(target) = self.find_path_extract(img_node, &segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+            }
+
+            // No further links to follow
+            return Some(cur);
         }
         None
     }
@@ -853,12 +991,17 @@ impl Structure {
         }
     }
 
-    /// Resolve a path that starts with a `.img` file name, e.g.
-    /// `"Base.img/Item/100.img/icon"`.
-    fn find_path_in_file(&mut self, from: NodeId, path: &str) -> Option<NodeId> {
-        let _ = self.ensure_extracted(from);
-        self.find_path(from, path)
+    /// Read a string child of `node`, ignoring case.
+    pub fn child_string_ignore_case(&mut self, node: NodeId, name: &str) -> Option<String> {
+        let child = self.tree.child_ignore_case(node, name)?;
+        let _ = self.ensure_extracted(child);
+        match &self.tree.get(child).value {
+            Some(Value::Text(s)) => Some(s.clone()),
+            _ => None,
+        }
     }
+
+
 
     /// The node that stands for `img`.
     pub fn image_node(&self, img: usize) -> Option<NodeId> {
@@ -980,14 +1123,18 @@ impl Structure {
     }
 
     /// Read a canvas payload and encode it directly as PNG bytes.
-    pub fn canvas_png(&self, img: usize, canvas_node: NodeId, page: u32) -> Result<Vec<u8>> {
+    ///
+    /// Transparently resolves `_inlink`, `_outlink`, and `UOL` references before decoding.
+    pub fn canvas_png(&mut self, img: usize, canvas_node: NodeId, page: u32) -> Result<Vec<u8>> {
         let decoded = self.canvas_page(img, canvas_node, page)?;
         crate::png::encode_png(&decoded)
     }
 
     /// Read a canvas payload and return width, height, and raw 8-bit RGBA pixels.
+    ///
+    /// Transparently resolves `_inlink`, `_outlink`, and `UOL` references before decoding.
     pub fn canvas_rgba8(
-        &self,
+        &mut self,
         img: usize,
         canvas_node: NodeId,
         page: u32,
@@ -998,17 +1145,21 @@ impl Structure {
 
     /// Read a canvas payload for an image, page `page`.
     pub(crate) fn canvas_page(
-        &self,
+        &mut self,
         img: usize,
         canvas_node: NodeId,
         page: u32,
     ) -> Result<crate::png::Decoded> {
-        let meta = &self.images[img];
-        let info = match self.tree.get(canvas_node).value.as_ref() {
+        let target_node = self
+            .resolve_linked_node(canvas_node)
+            .ok_or_else(|| Error::invalid("could not resolve canvas node link"))?;
+        let target_img = self.tree.image_of(target_node).unwrap_or(img);
+        let meta = &self.images[target_img];
+        let info = match self.tree.get(target_node).value.as_ref() {
             Some(Value::Canvas(i)) => *i,
             _ => return Err(Error::invalid("node does not hold a canvas")),
         };
-        let mut slice = self.image_slice(img)?;
+        let mut slice = self.image_slice(target_img)?;
         crate::png::extract_page(&mut slice, &info, meta.key, page)
     }
 
