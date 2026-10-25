@@ -1440,6 +1440,7 @@ fn loads_synthetic_pkg2_and_dumps_assets_and_xml() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn in_memory_image_xml_and_json_match_batch_dumper_output() {
     let dir = tmp_dir("in_memory_parity");
     let path = write_fixture(&dir, "Sample.wz");

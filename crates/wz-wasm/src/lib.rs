@@ -32,7 +32,7 @@ fn obj(pairs: &[(&str, JsValue)]) -> Object {
     o
 }
 
-/// Options for in-memory serialization.
+/// Options for in-memory serialization and compatibility.
 #[wasm_bindgen]
 #[derive(Default, Clone)]
 pub struct Options {
@@ -40,6 +40,8 @@ pub struct Options {
     ///
     /// Catches corruption at the cost of a second pass over the image.
     pub verify_checksums: bool,
+    /// Unused in memory serialization; preserved for API backwards compatibility.
+    pub version_in_folder: bool,
 }
 
 fn check_checksum(
@@ -148,9 +150,7 @@ impl WzArchive {
         image_index: usize,
         options: Option<Options>,
     ) -> Result<String, JsValue> {
-        let mut wz = self.inner.lock().unwrap();
-        check_checksum(&wz, image_index, options.as_ref())?;
-        wz.image_xml(image_index).map_err(to_js_err)
+        self.format_image(image_index, options, Structure::image_xml)
     }
 
     /// Serialise one image to JSON, matching the native dumper exactly.
@@ -160,9 +160,7 @@ impl WzArchive {
         image_index: usize,
         options: Option<Options>,
     ) -> Result<String, JsValue> {
-        let mut wz = self.inner.lock().unwrap();
-        check_checksum(&wz, image_index, options.as_ref())?;
-        wz.image_json(image_index).map_err(to_js_err)
+        self.format_image(image_index, options, Structure::image_json)
     }
 
     /// Decode one canvas and return PNG bytes.
@@ -195,6 +193,17 @@ impl WzArchive {
         out.push(&Uint8Array::from(bytes.as_slice()));
         out.push(&JsValue::from_str(ext));
         Ok(out)
+    }
+
+    fn format_image(
+        &self,
+        image_index: usize,
+        options: Option<Options>,
+        format_fn: fn(&mut Structure, usize) -> wz_core::Result<String>,
+    ) -> Result<String, JsValue> {
+        let mut wz = self.inner.lock().unwrap();
+        check_checksum(&wz, image_index, options.as_ref())?;
+        format_fn(&mut wz, image_index).map_err(to_js_err)
     }
 }
 

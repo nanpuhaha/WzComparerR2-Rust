@@ -514,6 +514,10 @@ impl<'a> Dumper<'a> {
     ///
     /// Delegates directly to [`Structure::image_xml`] or [`Structure::image_json`],
     /// maintaining backwards compatibility for existing callers.
+    #[deprecated(
+        since = "0.1.0",
+        note = "call Structure::image_xml or Structure::image_json directly on the session"
+    )]
     pub fn render_image(&mut self, img: usize, _main_dir: &str) -> Result<String> {
         let text = match self.opts.format {
             Format::Xml => self.wz.image_xml(img)?,

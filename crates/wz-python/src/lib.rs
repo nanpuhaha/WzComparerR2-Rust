@@ -30,6 +30,20 @@ use wz_core::dumper::{Context, DumpOptions, Dumper, Format, LinkType, Reporter, 
 use wz_core::node::{NodeEntry, NodeId};
 use wz_core::Structure;
 
+/// Helper to execute an in-memory image formatting function with the GIL released.
+fn format_image_py(
+    py: Python<'_>,
+    inner: &Arc<Mutex<Structure>>,
+    index: usize,
+    format_fn: fn(&mut Structure, usize) -> wz_core::Result<String>,
+) -> PyResult<String> {
+    let inner = inner.clone();
+    py.allow_threads(move || {
+        let mut wz = inner.lock().unwrap();
+        format_fn(&mut wz, index).map_err(to_py_err)
+    })
+}
+
 /// Convert a core error into a Python exception with the message preserved.
 fn to_py_err(e: wz_core::Error) -> PyErr {
     match e {
@@ -303,22 +317,12 @@ impl WzImage {
 
     /// Serialise this image to XML without touching the filesystem.
     fn xml(&self, py: Python<'_>) -> PyResult<String> {
-        let inner = self.inner.clone();
-        let index = self.index;
-        py.allow_threads(move || {
-            let mut wz = inner.lock().unwrap();
-            wz.image_xml(index).map_err(to_py_err)
-        })
+        format_image_py(py, &self.inner, self.index, Structure::image_xml)
     }
 
     /// Serialise this image to JSON without touching the filesystem.
     fn json(&self, py: Python<'_>) -> PyResult<String> {
-        let inner = self.inner.clone();
-        let index = self.index;
-        py.allow_threads(move || {
-            let mut wz = inner.lock().unwrap();
-            wz.image_json(index).map_err(to_py_err)
-        })
+        format_image_py(py, &self.inner, self.index, Structure::image_json)
     }
 
     fn __len__(&self) -> usize {
@@ -462,20 +466,12 @@ impl WzFile {
 
     /// Serialise one image to XML by index without touching the filesystem.
     fn image_xml(&self, py: Python<'_>, index: usize) -> PyResult<String> {
-        let inner = self.inner.clone();
-        py.allow_threads(move || {
-            let mut wz = inner.lock().unwrap();
-            wz.image_xml(index).map_err(to_py_err)
-        })
+        format_image_py(py, &self.inner, index, Structure::image_xml)
     }
 
     /// Serialise one image to JSON by index without touching the filesystem.
     fn image_json(&self, py: Python<'_>, index: usize) -> PyResult<String> {
-        let inner = self.inner.clone();
-        py.allow_threads(move || {
-            let mut wz = inner.lock().unwrap();
-            wz.image_json(index).map_err(to_py_err)
-        })
+        format_image_py(py, &self.inner, index, Structure::image_json)
     }
 
     /// Dump the whole archive.
