@@ -425,6 +425,8 @@ impl Structure {
         self.image_count = self.images.len();
         if self.root.0 == 0 {
             self.root = root;
+        } else {
+            self.tree.attach(self.root, root);
         }
         Ok(())
     }

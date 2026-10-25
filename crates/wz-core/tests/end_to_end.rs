@@ -522,22 +522,6 @@ fn build_wz(nodes: &[Node]) -> Vec<u8> {
     bytes
 }
 
-/// Every sub-directory, in listing order.
-#[allow(dead_code)]
-fn all_dirs(nodes: &[Node]) -> Vec<&Node> {
-    let mut out = Vec::new();
-    fn walk<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
-        for n in nodes {
-            if let Node::Dir(_, kids) = n {
-                out.push(n);
-                walk(kids, out);
-            }
-        }
-    }
-    walk(nodes, &mut out);
-    out
-}
-
 /// Every image, in listing order, as `(name, payload)`.
 fn all_images(nodes: &[Node]) -> Vec<(String, &Vec<u8>)> {
     let mut out = Vec::new();
@@ -1097,6 +1081,177 @@ fn flattens_image_nodes_into_front_end_entries() {
     let entry = wz.node_entry(icon_node);
     assert_eq!(entry.image_path, "Flat.img/icon");
     assert!(entry.is_canvas());
+}
+
+#[test]
+fn dumps_only_assets_mode() {
+    let dir = tmp_dir("only-assets");
+    let path = write_fixture(&dir, "Sample.wz");
+    let out = dir.join("out");
+
+    let mut wz = Structure::load(&path).unwrap();
+    let mut dumper = Dumper::new(
+        &mut wz,
+        DumpOptions {
+            output_root: out.clone(),
+            only_assets: true,
+            ..Default::default()
+        },
+    );
+    dumper.dump_all().unwrap();
+
+    let xml = out.join("Sample.wz").join("Sample.wz").join("Flat.img.xml");
+    assert!(
+        !xml.exists(),
+        "XML should not be written in only-assets mode"
+    );
+
+    let png = out
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("icon.png");
+    assert!(
+        png.is_file(),
+        "PNG asset should be written in only-assets mode"
+    );
+    assert_eq!(dumper.stats.images_dumped, 2);
+    assert!(dumper.stats.assets_written >= 1);
+}
+
+#[test]
+fn skip_canvas_and_skip_sound_options() {
+    let dir = tmp_dir("skip-assets");
+    let path = write_fixture(&dir, "Sample.wz");
+    let out = dir.join("out");
+
+    let mut wz = Structure::load(&path).unwrap();
+    let mut dumper = Dumper::new(
+        &mut wz,
+        DumpOptions {
+            output_root: out.clone(),
+            skip_canvas: true,
+            skip_sound: true,
+            extract_assets: true,
+            ..Default::default()
+        },
+    );
+    dumper.dump_all().unwrap();
+
+    let xml = out.join("Sample.wz").join("Sample.wz").join("Flat.img.xml");
+    assert!(xml.is_file(), "XML should be written");
+
+    let png = out
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("icon.png");
+    assert!(
+        !png.exists(),
+        "PNG should not be written when skip_canvas is set"
+    );
+
+    let wav = out
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("beep.wav");
+    assert!(
+        !wav.exists(),
+        "WAV should not be written when skip_sound is set"
+    );
+}
+
+#[test]
+fn dumps_with_filter_and_avoids_empty_dirs() {
+    let dir = tmp_dir("filter-test");
+    let path = write_fixture(&dir, "Sample.wz");
+
+    // 1. Filter matching only Item/100.img
+    let out1 = dir.join("out1");
+    let mut wz = Structure::load(&path).unwrap();
+    let mut dumper1 = Dumper::new(
+        &mut wz,
+        DumpOptions {
+            output_root: out1.clone(),
+            filter: Some("100*".to_string()),
+            ..Default::default()
+        },
+    );
+    dumper1.dump_all().unwrap();
+
+    let flat_xml = out1
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img.xml");
+    assert!(!flat_xml.exists(), "Flat.img should be filtered out");
+
+    let item_xml = out1
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Item")
+        .join("100.img.xml");
+    assert!(item_xml.is_file(), "100.img should match filter");
+    assert_eq!(dumper1.stats.images_dumped, 1);
+
+    // 2. Filter matching nothing: no empty Item folder should be created
+    let out2 = dir.join("out2");
+    let mut wz2 = Structure::load(&path).unwrap();
+    let mut dumper2 = Dumper::new(
+        &mut wz2,
+        DumpOptions {
+            output_root: out2.clone(),
+            filter: Some("NoSuchFile*".to_string()),
+            ..Default::default()
+        },
+    );
+    dumper2.dump_all().unwrap();
+
+    let item_dir = out2.join("Sample.wz").join("Sample.wz").join("Item");
+    assert!(
+        !item_dir.exists(),
+        "Item dir should not be created when all images are filtered out"
+    );
+    assert_eq!(dumper2.stats.images_dumped, 0);
+}
+
+#[test]
+fn multi_shard_kmst1125_loading_and_attachment() {
+    let dir = tmp_dir("multi-shard");
+    let shard_dir = dir.join("Shard");
+    std::fs::create_dir_all(&shard_dir).unwrap();
+
+    // Shard.wz has only directory entries (no images directly in root), with Shard.ini
+    let shard_wz_bytes = build_wz(&[Node::Dir("Sub".into(), vec![])]);
+    std::fs::write(shard_dir.join("Shard.wz"), &shard_wz_bytes).unwrap();
+    std::fs::write(
+        shard_dir.join("Shard.ini"),
+        b"[Directories]\r\nLastWzIndex=0\r\n",
+    )
+    .unwrap();
+
+    // Shard_000.wz has an image
+    let mut p = Prop::new();
+    p.text("msg", "hello shard");
+    let img_bytes = p.finish();
+    let shard_000_bytes = build_wz(&[Node::Img("ShardImg.img".into(), img_bytes)]);
+    std::fs::write(shard_dir.join("Shard_000.wz"), &shard_000_bytes).unwrap();
+
+    let mut wz = Structure::load(shard_dir.join("Shard.wz")).unwrap();
+    assert_eq!(wz.files.len(), 2, "must load base and Shard_000 shard");
+    assert_eq!(wz.images.len(), 1, "must discover image in shard");
+    assert_eq!(wz.images[0].name, "ShardImg.img");
+
+    wz.extract_image(0).unwrap();
+    let node = wz.images[0].root;
+    let msg_node = wz.tree.child(node, "msg").expect("msg prop");
+    assert_eq!(
+        wz.tree.get(msg_node).value,
+        Some(wz_core::Value::Text("hello shard".into()))
+    );
 }
 
 /// Write the sample archive to a fixed path so the CLI can be smoke tested.

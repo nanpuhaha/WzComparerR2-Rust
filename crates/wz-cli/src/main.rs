@@ -160,6 +160,16 @@ struct StderrReporter {
     warnings: AtomicBool,
 }
 
+impl StderrReporter {
+    fn log(&self, msg: impl std::fmt::Display) {
+        if let Some(ref bar) = self.bar {
+            bar.println(msg.to_string());
+        } else {
+            eprintln!("{msg}");
+        }
+    }
+}
+
 impl Reporter for StderrReporter {
     fn status(&self, message: &str) {
         if let Some(ref bar) = self.bar {
@@ -174,20 +184,12 @@ impl Reporter for StderrReporter {
 
     fn error(&self, message: &str) {
         self.errors.store(true, Ordering::Relaxed);
-        if let Some(ref bar) = self.bar {
-            bar.println(format!("error: {message}"));
-        } else {
-            eprintln!("error: {message}");
-        }
+        self.log(format_args!("error: {message}"));
     }
 
     fn warn(&self, message: &str) {
         self.warnings.store(true, Ordering::Relaxed);
-        if let Some(ref bar) = self.bar {
-            bar.println(format!("warning: {message}"));
-        } else {
-            eprintln!("warning: {message}");
-        }
+        self.log(format_args!("warning: {message}"));
     }
 }
 
@@ -298,8 +300,10 @@ fn run_dump(args: DumpArgs) -> i32 {
         return 0;
     }
 
-    // TTY progress bar: when stderr is interactive and verbose is not requested.
-    let bar = if !args.verbose && std::io::stderr().is_terminal() {
+    // TTY progress bar: when stdout or stderr is interactive and verbose is not requested.
+    let bar = if !args.verbose
+        && (std::io::stderr().is_terminal() || std::io::stdout().is_terminal())
+    {
         let pb = ProgressBar::new_spinner();
         let style = ProgressStyle::default_spinner()
             .template("{spinner:.green} [{elapsed_precise}] [{per_sec:.cyan}] {pos} images ({msg:.yellow})")
@@ -357,6 +361,7 @@ fn run_dump(args: DumpArgs) -> i32 {
         };
         handles.push(std::thread::spawn(move || {
             let mut stats = wz_core::dumper::Stats::default();
+            let mut fatal_errors = 0usize;
             loop {
                 if ctx.cancelled() {
                     break;
@@ -378,27 +383,31 @@ fn run_dump(args: DumpArgs) -> i32 {
                     Err(e) => {
                         ctx.error(format!("{}: {e}", path.display()));
                         stats.errors += 1;
+                        fatal_errors += 1;
                     }
                 }
             }
-            stats
+            (stats, fatal_errors)
         }));
     }
 
     let mut total = wz_core::dumper::Stats::default();
+    let mut fatal_errors = 0usize;
     for h in handles {
         match h.join() {
-            Ok(s) => {
+            Ok((s, fe)) => {
                 total.images_dumped += s.images_dumped;
                 total.assets_written += s.assets_written;
                 total.links_created += s.links_created;
                 total.links_fallback += s.links_fallback;
                 total.errors += s.errors;
                 total.warnings += s.warnings;
+                fatal_errors += fe;
             }
             Err(_) => {
                 eprintln!("error: a dump worker panicked");
                 total.errors += 1;
+                fatal_errors += 1;
             }
         }
     }
@@ -423,10 +432,12 @@ fn run_dump(args: DumpArgs) -> i32 {
         if cancelled { " [cancelled]" } else { "" }
     );
 
-    // Cancelling and erroring are both failures, so they share an exit code.
-    // A caller that needs to tell them apart should read stderr, where the
-    // `[cancelled]` marker above is printed.
-    let failed = cancelled || total.errors > 0 || reporter.errors.load(Ordering::Relaxed);
+    // Cancelling and fatal errors are failures. When ignore_errors is set,
+    // per-image extraction errors are reported in stats and stderr but do not
+    // cause run_dump to return a non-zero exit code.
+    let failed = cancelled
+        || fatal_errors > 0
+        || (!args.ignore_errors && (total.errors > 0 || reporter.errors.load(Ordering::Relaxed)));
     i32::from(failed)
 }
 

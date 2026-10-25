@@ -22,7 +22,7 @@ pub mod json;
 pub mod links;
 pub mod xml;
 
-pub use adapter::{FormatAdapter, ScalarValue};
+pub use adapter::{FormatAdapter, NullAdapter, ScalarValue};
 pub use json::{json_string, JsonAdapter, JsonWriter};
 pub use xml::{xml_attr, XmlAdapter};
 
@@ -123,38 +123,98 @@ pub struct DumpOptions {
     pub filter: Option<String>,
 }
 
-/// Check if a path or image name matches a filter pattern.
-///
-/// Supports simple glob with `*` wildcards or case-insensitive substring matching.
-fn matches_filter(pattern: &str, target: &str) -> bool {
-    let p = pattern.to_ascii_lowercase();
-    let t = target.to_ascii_lowercase();
-    if p.contains('*') {
-        let parts: Vec<&str> = p.split('*').collect();
-        if parts.is_empty() {
-            return true;
-        }
-        let mut remainder = t.as_str();
-        for (i, &part) in parts.iter().enumerate() {
-            if part.is_empty() {
-                continue;
+impl DumpOptions {
+    /// Returns true if assets (canvas/sound) should be extracted.
+    /// Setting `only_assets: true` automatically implies extracting assets.
+    #[inline]
+    pub fn should_extract_assets(&self) -> bool {
+        self.extract_assets || self.only_assets
+    }
+}
+
+#[derive(Debug, Clone)]
+enum FilterMatcher {
+    Substring(String),
+    Wildcard {
+        prefix_exact: bool,
+        suffix_exact: bool,
+        tokens: Vec<String>,
+    },
+}
+
+/// Compiled filter for matching image paths or names against wildcard or substring patterns.
+#[derive(Debug, Clone)]
+pub struct Filter {
+    raw: String,
+    matcher: FilterMatcher,
+}
+
+impl Filter {
+    /// Compile a pattern. Supports wildcard `*` or case-insensitive substring matching.
+    pub fn new(pattern: &str) -> Self {
+        let raw = pattern.to_string();
+        let p = pattern.to_ascii_lowercase();
+        if p.contains('*') {
+            let prefix_exact = !p.starts_with('*');
+            let suffix_exact = !p.ends_with('*');
+            let tokens: Vec<String> = p
+                .split('*')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect();
+            Self {
+                raw,
+                matcher: FilterMatcher::Wildcard {
+                    prefix_exact,
+                    suffix_exact,
+                    tokens,
+                },
             }
-            if i == 0 && !p.starts_with('*') {
-                if !remainder.starts_with(part) {
-                    return false;
+        } else {
+            Self {
+                raw,
+                matcher: FilterMatcher::Substring(p),
+            }
+        }
+    }
+
+    /// Check if target matches the compiled filter.
+    pub fn matches(&self, target: &str) -> bool {
+        let t = target.to_ascii_lowercase();
+        match &self.matcher {
+            FilterMatcher::Substring(sub) => t.contains(sub),
+            FilterMatcher::Wildcard {
+                prefix_exact,
+                suffix_exact,
+                tokens,
+            } => {
+                if tokens.is_empty() {
+                    return true;
                 }
-                remainder = &remainder[part.len()..];
-            } else if i == parts.len() - 1 && !p.ends_with('*') {
-                return remainder.ends_with(part);
-            } else if let Some(pos) = remainder.find(part) {
-                remainder = &remainder[pos + part.len()..];
-            } else {
-                return false;
+                let mut remainder = t.as_str();
+                let last_idx = tokens.len() - 1;
+                for (i, token) in tokens.iter().enumerate() {
+                    if i == 0 && *prefix_exact {
+                        if !remainder.starts_with(token) {
+                            return false;
+                        }
+                        remainder = &remainder[token.len()..];
+                    } else if i == last_idx && *suffix_exact {
+                        return remainder.ends_with(token);
+                    } else if let Some(pos) = remainder.find(token) {
+                        remainder = &remainder[pos + token.len()..];
+                    } else {
+                        return false;
+                    }
+                }
+                true
             }
         }
-        true
-    } else {
-        t.contains(&p)
+    }
+
+    /// Access the unparsed pattern string.
+    pub fn as_str(&self) -> &str {
+        &self.raw
     }
 }
 
@@ -249,6 +309,7 @@ pub struct Dumper<'a> {
     current_image_dir: String,
     /// Images referenced by the current one via `_inlink`, needing cleanup.
     linked_images: Vec<usize>,
+    compiled_filter: Option<Filter>,
     pub stats: Stats,
 }
 
@@ -262,6 +323,7 @@ impl<'a> Dumper<'a> {
     pub fn with_context(wz: &'a mut Structure, opts: DumpOptions, ctx: Context) -> Dumper<'a> {
         let wz_dir_name = Dumper::input_dir_name(wz, &opts);
         let extract_root = opts.output_root.join(&wz_dir_name);
+        let compiled_filter = opts.filter.as_deref().map(Filter::new);
         Dumper {
             wz,
             opts,
@@ -272,6 +334,7 @@ impl<'a> Dumper<'a> {
             processed_paths: HashMap::new(),
             current_image_dir: String::new(),
             linked_images: Vec::new(),
+            compiled_filter,
             stats: Stats::default(),
         }
     }
@@ -387,14 +450,16 @@ impl<'a> Dumper<'a> {
             } else if is_file_root || !is_image {
                 if has_children {
                     let mut dir_name = rel_join(wz_dir, &text);
-                    self.ensure_dir(&mut dir_name);
-                    self.dump_dir(child, &dir_name)?;
+                    if self.subtree_matches_filter(child, &dir_name) {
+                        self.ensure_dir(&mut dir_name);
+                        self.dump_dir(child, &dir_name)?;
+                    }
                 }
             } else if is_image {
                 let img = data.image.expect("checked above");
-                if let Some(ref pat) = self.opts.filter {
+                if let Some(ref filter) = self.compiled_filter {
                     let full_img_path = rel_join(wz_dir, &text);
-                    if !matches_filter(pat, &text) && !matches_filter(pat, &full_img_path) {
+                    if !filter.matches(&text) && !filter.matches(&full_img_path) {
                         continue;
                     }
                 }
@@ -414,6 +479,29 @@ impl<'a> Dumper<'a> {
             }
         }
         Ok(())
+    }
+
+    fn subtree_matches_filter(&self, node: NodeId, current_dir: &str) -> bool {
+        let filter = match &self.compiled_filter {
+            Some(f) => f,
+            None => return true,
+        };
+        self.subtree_has_match(node, current_dir, filter)
+    }
+
+    fn subtree_has_match(&self, node: NodeId, current_dir: &str, filter: &Filter) -> bool {
+        let data = self.wz.tree.get(node);
+        if data.image.is_some() {
+            return filter.matches(&data.text) || filter.matches(current_dir);
+        }
+        for &child in &data.children {
+            let child_data = self.wz.tree.get(child);
+            let child_dir = rel_join(current_dir, &child_data.text);
+            if self.subtree_has_match(child, &child_dir, filter) {
+                return true;
+            }
+        }
+        false
     }
 
     // ---- per-image ------------------------------------------------------
@@ -483,22 +571,25 @@ impl<'a> Dumper<'a> {
         let start_dir = self.current_image_dir.clone();
         let root = self.wz.images[img].root;
 
-        let text = match self.opts.format {
-            Format::Xml => {
-                let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-                self.dump_xml(&mut out, root, &start_dir, is_canvas_folder)?;
-                out
-            }
-            Format::Json => {
-                let mut out = JsonWriter::new();
-                out.begin_document();
-                self.dump_json(&mut out, root, &start_dir, is_canvas_folder)?;
-                out.end_document();
-                out.finish()
-            }
-        };
+        if self.opts.only_assets {
+            let mut adapter = NullAdapter;
+            self.dump_node_walk(&mut adapter, root, &start_dir, is_canvas_folder)?;
+        } else {
+            let text = match self.opts.format {
+                Format::Xml => {
+                    let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+                    self.dump_xml(&mut out, root, &start_dir, is_canvas_folder)?;
+                    out
+                }
+                Format::Json => {
+                    let mut out = JsonWriter::new();
+                    out.begin_document();
+                    self.dump_json(&mut out, root, &start_dir, is_canvas_folder)?;
+                    out.end_document();
+                    out.finish()
+                }
+            };
 
-        if !self.opts.only_assets {
             // Sanitise the *directory*, not the file path: routing the combined
             // path through `ensure_dir` would create the file itself as a folder.
             let mut dir = main_dir.to_string();
@@ -515,6 +606,10 @@ impl<'a> Dumper<'a> {
     /// Dump a Lua image verbatim.
     fn dump_lua(&mut self, img: usize, main_dir: &str) -> Result<()> {
         let name = self.wz.images[img].name.clone();
+        if self.opts.only_assets {
+            self.stats.images_dumped += 1;
+            return Ok(());
+        }
         self.ctx.status(format!("Dumping {name} to {main_dir}"));
         self.wz.extract_image(img)?;
         let root = self.wz.images[img].root;
@@ -598,7 +693,7 @@ impl<'a> Dumper<'a> {
                 }
                 Value::Uol(target) => {
                     adapter.write_uol(&node_name, target);
-                    if self.opts.extract_assets {
+                    if self.opts.should_extract_assets() {
                         if let Some(resolved) = self.wz.resolve_uol(node) {
                             self.dump_from_uol(node, resolved, wz_path, false)?;
                         }
@@ -606,7 +701,7 @@ impl<'a> Dumper<'a> {
                 }
                 Value::Sound(_) => {
                     adapter.write_sound(&node_name);
-                    if self.opts.extract_assets && !self.opts.skip_sound {
+                    if self.opts.should_extract_assets() && !self.opts.skip_sound {
                         self.write_sound_prop(
                             img_of(self.wz, node),
                             node,
@@ -666,7 +761,7 @@ impl<'a> Dumper<'a> {
     /// The original skips canvases inside a `_Canvas` folder in `Copy` mode,
     /// because those are already-linked duplicates.
     fn should_extract_asset(&self, wz_path: &str, is_canvas: bool) -> bool {
-        if !self.opts.extract_assets || self.opts.skip_canvas {
+        if !self.opts.should_extract_assets() || self.opts.skip_canvas {
             return false;
         }
         !(wz_path.is_empty() || (self.opts.link_type == LinkType::Copy && is_canvas))
@@ -834,6 +929,9 @@ impl<'a> Dumper<'a> {
 
         match self.wz.tree.get(resolved).value.clone() {
             Some(Value::Canvas(_)) => {
+                if self.opts.skip_canvas {
+                    return Ok(());
+                }
                 let mut path = wz_path.to_string();
                 self.dump_canvas_prop(&mut path, resolved, Some(uol_node), copy_name)?;
             }
@@ -1290,5 +1388,30 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&w.finish()).unwrap();
         assert_eq!(parsed["n"]["s"], "hi\n\"there\"");
         assert_eq!(parsed["n"]["i"], -5);
+    }
+
+    #[test]
+    fn filter_matching_works() {
+        let f_sub = Filter::new("effect");
+        assert!(f_sub.matches("SomeEffect.img"));
+        assert!(f_sub.matches("path/to/EFFECT.img"));
+        assert!(!f_sub.matches("Other.img"));
+
+        let f_wild_suffix = Filter::new("mob*");
+        assert!(f_wild_suffix.matches("Mob123.img"));
+        assert!(!f_wild_suffix.matches("OldMob123.img"));
+
+        let f_wild_prefix = Filter::new("*.img");
+        assert!(f_wild_prefix.matches("Test.img"));
+        assert!(!f_wild_prefix.matches("Test.xml"));
+
+        let f_wild_mid = Filter::new("01*00.img");
+        assert!(f_wild_mid.matches("0100100.img"));
+        assert!(!f_wild_mid.matches("0100101.img"));
+        assert!(!f_wild_mid.matches("0200100.img"));
+
+        let f_wild_all = Filter::new("*");
+        assert!(f_wild_all.matches("anything"));
+        assert!(f_wild_all.matches(""));
     }
 }

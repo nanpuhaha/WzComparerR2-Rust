@@ -50,3 +50,21 @@ pub trait FormatAdapter {
     /// Called for a node that has neither children nor a value (null node).
     fn write_null(&mut self, name: &str);
 }
+
+/// A no-op format adapter used when serialization is skipped (e.g. `--only-assets`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NullAdapter;
+
+impl FormatAdapter for NullAdapter {
+    fn begin_property(&mut self, _name: &str) {}
+    fn end_property(&mut self, _name: &str) {}
+    fn begin_canvas(&mut self, _name: &str, _width: i32, _height: i32) {}
+    fn end_canvas(&mut self, _name: &str) {}
+    fn write_scalar(&mut self, _name: &str, _tag: &'static str, _val: &ScalarValue) {}
+    fn write_uol(&mut self, _name: &str, _target: &str) {}
+    fn write_vector(&mut self, _name: &str, _x: i32, _y: i32) {}
+    fn write_convex(&mut self, _name: &str, _points: &[Vec2]) {}
+    fn write_sound(&mut self, _name: &str) {}
+    fn write_blob(&mut self, _name: &str, _kind: &'static str) {}
+    fn write_null(&mut self, _name: &str) {}
+}

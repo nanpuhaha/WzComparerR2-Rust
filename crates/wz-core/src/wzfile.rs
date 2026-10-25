@@ -72,6 +72,15 @@ fn dir_entry_string_addend(header: &Header) -> i32 {
     }
 }
 
+/// Parameters required while traversing and parsing directory listings.
+#[derive(Debug, Clone, Copy)]
+pub struct DirParseContext {
+    pub dir_start: u64,
+    pub addend: i32,
+    pub header_len: u32,
+    pub hash_version: u32,
+}
+
 /// Read the directory tree without decrypting names.
 ///
 /// Names are skipped rather than decoded so that key detection can run on the
@@ -197,28 +206,20 @@ pub fn read_dir_tree_into(
             "PKG2 archives use a different offset transform and are not supported yet",
         ));
     }
-    read_level_into(
-        tree,
-        parent,
-        &mut reader,
-        header.dir_start(),
+    let ctx = DirParseContext {
+        dir_start: header.dir_start(),
         addend,
-        header.header_size(),
-        version.hash_version,
-        &mut keys,
-        out,
-    )
+        header_len: header.header_size(),
+        hash_version: version.hash_version,
+    };
+    read_level_into(tree, parent, &mut reader, &ctx, &mut keys, out)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_level_into(
     tree: &mut Tree,
     parent: NodeId,
     r: &mut Slice,
-    dir_start: u64,
-    addend: i32,
-    header_len: u32,
-    hash_version: u32,
+    ctx: &DirParseContext,
     keys: &mut Keystream,
     out: &mut Vec<ImageBinding>,
 ) -> Result<()> {
@@ -235,9 +236,12 @@ fn read_level_into(
         let name = match node_type {
             TYPE_STRING_REF_IMAGE => {
                 let raw = r.read_i32()?;
-                let target = raw.checked_add(addend).filter(|v| *v >= 0).ok_or_else(|| {
-                    Error::invalid("negative string reference in directory entry")
-                })?;
+                let target = raw
+                    .checked_add(ctx.addend)
+                    .filter(|v| *v >= 0)
+                    .ok_or_else(|| {
+                        Error::invalid("negative string reference in directory entry")
+                    })?;
                 r.read_string_at(target as u64, keys)?
             }
             TYPE_DIRECTORY | TYPE_IMAGE => r.read_string(keys)?,
@@ -251,9 +255,9 @@ fn read_level_into(
         let checksum = r.read_compressed_i32()?;
         // The directory stores only the hashed offset; the position it is
         // mixed with is that field's own absolute file position.
-        let offset_pos = dir_start + r.pos();
+        let offset_pos = ctx.dir_start + r.pos();
         let hashed_offset = r.read_u32()?;
-        let offset = pkg1_calc_offset(header_len, hash_version, offset_pos, hashed_offset);
+        let offset = pkg1_calc_offset(ctx.header_len, ctx.hash_version, offset_pos, hashed_offset);
 
         let entry = DirEntry {
             node_type,
@@ -274,17 +278,7 @@ fn read_level_into(
 
     // Sub-directory payloads immediately follow this level's entries, in order.
     for node in subdir_nodes {
-        read_level_into(
-            tree,
-            node,
-            r,
-            dir_start,
-            addend,
-            header_len,
-            hash_version,
-            keys,
-            out,
-        )?;
+        read_level_into(tree, node, r, ctx, keys, out)?;
     }
     Ok(())
 }
@@ -293,44 +287,6 @@ fn read_level_into(
 mod tests {
     use super::*;
     use crate::pkg1::{self, calc_encrypted_version, compute_pkg1_hash_version, pkg1_calc_offset};
-
-    /// Invert [`pkg1_calc_offset`], so tests can plant a known payload offset.
-    ///
-    /// The forward transform rotates by an amount derived from the value being
-    /// rotated, so the amount is not directly recoverable. Instead we try all 32
-    /// possible rotations and keep the one that round-trips.
-    ///
-    /// The transform multiplies by `hash_version`, so it is only invertible when
-    /// that value is odd, which holds for any client version whose last decimal
-    /// digit is even.
-    #[allow(dead_code)]
-    fn invert_pkg1_offset(header_len: u32, hash_version: u32, offset: u64, hashed: u32) -> u64 {
-        for k in 0..32u32 {
-            let mut o = (offset as u32).wrapping_sub(header_len.wrapping_mul(2));
-            o ^= hashed;
-            o = o.rotate_right(k);
-            o = o.wrapping_add(0x581C3F6D);
-            o = mul_inv32(hash_version, o);
-            o = !o;
-            let pos = o.wrapping_add(header_len) as u64;
-            if pkg1_calc_offset(header_len, hash_version, pos, hashed) == offset {
-                return pos;
-            }
-        }
-        panic!("no rotation inverts the offset transform")
-    }
-
-    /// Solve `a * x == b (mod 2^32)` for an odd `a`, by Newton iteration.
-    #[allow(dead_code)]
-    fn mul_inv32(a: u32, b: u32) -> u32 {
-        assert_eq!(a & 1, 1, "modular inverse needs an odd multiplier");
-        let mut inv = a;
-        for _ in 0..5 {
-            // Each pass doubles the number of correct bits.
-            inv = inv.wrapping_mul(2u32.wrapping_sub(a.wrapping_mul(inv)));
-        }
-        inv.wrapping_mul(b)
-    }
 
     /// Build a one-level PKG1 directory listing by hand and read it back.
     ///
