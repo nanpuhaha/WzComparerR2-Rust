@@ -748,16 +748,12 @@ impl Structure {
             if let Some(c) = self.tree.child(parent, &with_img) {
                 return Some(c);
             }
-            if let Some(c) = self.tree.child_ignore_case(parent, &with_img) {
-                return Some(c);
-            }
+            return self.tree.child_ignore_case(parent, &with_img);
         } else if let Some(without_img) = name.strip_suffix(".img") {
             if let Some(c) = self.tree.child(parent, without_img) {
                 return Some(c);
             }
-            if let Some(c) = self.tree.child_ignore_case(parent, without_img) {
-                return Some(c);
-            }
+            return self.tree.child_ignore_case(parent, without_img);
         }
         None
     }
@@ -878,6 +874,12 @@ impl Structure {
         None
     }
 
+/// Split a link path by forward or backward slashes into non-empty segments.
+#[inline]
+fn split_link_path(s: &str) -> Vec<&str> {
+    s.split(['/', '\\']).filter(|part| !part.is_empty()).collect()
+}
+
     /// Resolve `_inlink`, `_outlink`, `source`, and `UOL` chains to the canvas that holds the pixels.
     ///
     /// Mirrors `WzExtractor.GetLinkedSourceNode`, looping until no link remains.
@@ -892,11 +894,42 @@ impl Structure {
                 continue;
             }
 
-            // 2. If cur has an `_inlink` child, resolve relative to current image.
+            // 2. If cur has a child named "UOL" / "uol" (either Value::Uol or a string path), resolve it.
+            if let Some(uol_child) = self.tree.child_ignore_case(cur, "uol") {
+                let _ = self.ensure_extracted(uol_child);
+                if matches!(self.tree.get(uol_child).value, Some(Value::Uol(_))) {
+                    cur = self.resolve_uol(uol_child)?;
+                    continue;
+                }
+            }
+            if let Some(v) = self.child_string_ignore_case(cur, "uol") {
+                let segments = Self::split_link_path(&v);
+                if v.starts_with('/') || v.starts_with('\\') {
+                    if let Some(target) = self.resolve_outlink(&segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+                if let Some(parent) = self.tree.get(cur).parent {
+                    if let Some(target) = self.find_path_extract(parent, &segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+                if let Some(img) = self.tree.image_of(cur) {
+                    let img_node = self.images[img].root;
+                    if let Some(target) = self.find_path_extract(img_node, &segments) {
+                        cur = target;
+                        continue;
+                    }
+                }
+            }
+
+            // 3. If cur has an `_inlink` child, resolve relative to current image.
             if let Some(v) = self.child_string(cur, "_inlink") {
                 let img = self.tree.image_of(cur)?;
                 let img_node = self.images[img].root;
-                let segments: Vec<&str> = v.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+                let segments = Self::split_link_path(&v);
                 let img_name = self.images[img].name.clone();
                 let img_stem = Structure::image_dir_name(&img_name);
                 let eff_segments = if !segments.is_empty()
@@ -911,25 +944,24 @@ impl Structure {
                 continue;
             }
 
-            // 3. If cur has an `_outlink` child, resolve across the archive.
+            // 4. If cur has an `_outlink` child, resolve across the archive.
             if let Some(v) = self.child_string(cur, "_outlink") {
-                let segments: Vec<&str> = v.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+                let segments = Self::split_link_path(&v);
                 cur = self.resolve_outlink(&segments)?;
                 continue;
             }
 
-            // 4. If cur has a `source` child, resolve relative or across archive.
+            // 5. If cur has a `source` child, resolve relative or across archive.
             if let Some(v) = self.child_string(cur, "source") {
+                let segments = Self::split_link_path(&v);
                 if v.contains("..") {
                     if let Some(parent) = self.tree.get(cur).parent {
-                        let segments: Vec<&str> = v.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
                         if let Some(target) = self.find_path_extract(parent, &segments) {
                             cur = target;
                             continue;
                         }
                     }
                 }
-                let segments: Vec<&str> = v.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
                 if let Some(target) = self.resolve_outlink(&segments) {
                     cur = target;
                     continue;
@@ -952,6 +984,16 @@ impl Structure {
     /// Read a string child of `node`.
     pub fn child_string(&mut self, node: NodeId, name: &str) -> Option<String> {
         let child = self.tree.child(node, name)?;
+        let _ = self.ensure_extracted(child);
+        match &self.tree.get(child).value {
+            Some(Value::Text(s)) => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    /// Read a string child of `node`, ignoring case.
+    pub fn child_string_ignore_case(&mut self, node: NodeId, name: &str) -> Option<String> {
+        let child = self.tree.child_ignore_case(node, name)?;
         let _ = self.ensure_extracted(child);
         match &self.tree.get(child).value {
             Some(Value::Text(s)) => Some(s.clone()),

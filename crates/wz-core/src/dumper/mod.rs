@@ -857,11 +857,12 @@ impl<'a> Dumper<'a> {
         canvas_node: NodeId,
         _copy_mode: bool,
     ) -> Result<bool> {
-        let img = match img_of(self.wz, canvas_node) {
+        let target_node = self.wz.resolve_linked_node(canvas_node).unwrap_or(canvas_node);
+        let img = match img_of(self.wz, target_node).or_else(|| img_of(self.wz, canvas_node)) {
             Some(i) => i,
             None => return Ok(false),
         };
-        let info = match self.wz.tree.get(canvas_node).value {
+        let info = match self.wz.tree.get(target_node).value {
             Some(Value::Canvas(i)) => i,
             _ => return Ok(false),
         };

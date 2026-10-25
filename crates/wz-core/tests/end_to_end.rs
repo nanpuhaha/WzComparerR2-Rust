@@ -610,6 +610,7 @@ fn linked_archive() -> Vec<u8> {
     let mut flat = Prop::new();
     flat.canvas("icon", 2, 2, &canvas_payload(&canvas_pixels()))
         .canvas_with_link("inlink_icon", "_inlink", "icon")
+        .canvas_with_link("uol_child_icon", "UOL", "icon")
         .uol("alias", "icon");
     let flat = flat.finish();
 
@@ -792,6 +793,14 @@ fn transparent_canvas_link_resolution_inlink_outlink_uol() {
     let (uw, uh, uol_rgba) = wz.canvas_rgba8(flat_img, uol_canvas, 0).unwrap();
     assert_eq!((uw, uh), (sw, sh));
     assert_eq!(uol_rgba, source_rgba, "uol RGBA pixels must match source canvas");
+
+    // Transparent resolution via UOL child string tag
+    let uol_child_canvas = wz.tree.child(flat, "uol_child_icon").unwrap();
+    let uol_child_png = wz.canvas_png(flat_img, uol_child_canvas, 0).unwrap();
+    assert_eq!(uol_child_png, source_png, "uol child property PNG bytes must match source canvas");
+    let (cw, ch, uol_child_rgba) = wz.canvas_rgba8(flat_img, uol_child_canvas, 0).unwrap();
+    assert_eq!((cw, ch), (sw, sh));
+    assert_eq!(uol_child_rgba, source_rgba, "uol child property RGBA pixels must match source canvas");
 
     // Transparent resolution via _outlink (cross image)
     let item_dir = wz.tree.child(root, "Item").unwrap();

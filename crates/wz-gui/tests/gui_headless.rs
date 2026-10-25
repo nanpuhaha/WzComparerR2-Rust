@@ -179,6 +179,10 @@ fn headless_gui_previews_linked_canvas() {
         (2, 2),
         "linked canvas dimensions must match source"
     );
+    assert_eq!(
+        active.format, "Argb8888",
+        "linked canvas format must be resolved to source canvas format"
+    );
     let rgba = active.rgba.unwrap();
     assert_eq!(rgba.len(), 2 * 2 * 4, "RGBA buffer length must be 16 bytes");
     assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
