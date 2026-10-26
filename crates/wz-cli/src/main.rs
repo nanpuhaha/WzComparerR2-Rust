@@ -365,7 +365,7 @@ fn run_dump(args: DumpArgs) -> i32 {
         };
         handles.push(std::thread::spawn(move || {
             let mut stats = wz_core::dumper::Stats::default();
-            let mut fatal_errors = 0usize;
+            let mut archive_errors = 0usize;
             loop {
                 if ctx.cancelled() {
                     break;
@@ -387,31 +387,32 @@ fn run_dump(args: DumpArgs) -> i32 {
                     Err(e) => {
                         ctx.error(format!("{}: {e}", path.display()));
                         stats.errors += 1;
-                        fatal_errors += 1;
+                        archive_errors += 1;
                     }
                 }
             }
-            (stats, fatal_errors)
+            (stats, archive_errors)
         }));
     }
 
     let mut total = wz_core::dumper::Stats::default();
-    let mut fatal_errors = 0usize;
+    let mut total_archive_errors = 0usize;
+    let mut worker_panics = 0usize;
     for h in handles {
         match h.join() {
-            Ok((s, fe)) => {
+            Ok((s, ae)) => {
                 total.images_dumped += s.images_dumped;
                 total.assets_written += s.assets_written;
                 total.links_created += s.links_created;
                 total.links_fallback += s.links_fallback;
                 total.errors += s.errors;
                 total.warnings += s.warnings;
-                fatal_errors += fe;
+                total_archive_errors += ae;
             }
             Err(_) => {
                 eprintln!("error: a dump worker panicked");
                 total.errors += 1;
-                fatal_errors += 1;
+                worker_panics += 1;
             }
         }
     }
@@ -436,12 +437,15 @@ fn run_dump(args: DumpArgs) -> i32 {
         if cancelled { " [cancelled]" } else { "" }
     );
 
-    // Cancelling and fatal errors are failures. When ignore_errors is set,
-    // per-image extraction errors are reported in stats and stderr but do not
+    // Cancelling and thread panics are always fatal failures. When ignore_errors is set,
+    // archive and per-image extraction errors are reported in stats and stderr but do not
     // cause run_dump to return a non-zero exit code.
     let failed = cancelled
-        || fatal_errors > 0
-        || (!args.ignore_errors && (total.errors > 0 || reporter.errors.load(Ordering::Relaxed)));
+        || worker_panics > 0
+        || (!args.ignore_errors
+            && (total_archive_errors > 0
+                || total.errors > 0
+                || reporter.errors.load(Ordering::Relaxed)));
     i32::from(failed)
 }
 

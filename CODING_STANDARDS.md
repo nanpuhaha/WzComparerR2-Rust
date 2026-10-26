@@ -24,6 +24,13 @@ Development must proceed in **Vertical Slices**, completely avoiding horizontal 
 *   **Agent Directive (Implementation):** When assigned a feature, build the *thinnest possible* end-to-end slice first (a "tracer bullet") to prove the integration works, then expand the functionality.
 *   **Agent Directive (Review):** Reject PRs or implementations that only introduce horizontal layers without a connected, testable user-facing or API-facing feature.
 
+### 1.3 Consolidated Deep Ingestion & Seam Boundaries
+To prevent architectural friction, circular coupling, and leaky abstractions across front ends:
+
+*   **Unified Container Dispatch:** All archive opening and layout resolution must route through [`container::load_path`](crates/wz-core/src/container.rs) or [`container::load_bytes`](crates/wz-core/src/container.rs). Containers must inspect headers and directory trees once in memory, rather than repeatedly reopening and re-reading files on disk.
+*   **Transparent Canvas Link Resolution:** Canvas extraction pipelines (`canvas_png`, `canvas_rgba8`) must encapsulate resolution of `_inlink`, `_outlink`, and `UOL` references internally. Front ends (desktop GUI, WebAssembly, Python) must receive valid decoded pixels without manual link bookkeeping or multi-stage choreography.
+*   **Decoupled Memory Serialization:** Pure in-memory formatting (XML, JSON) must remain decoupled from filesystem batch dumping (`Dumper`). In-memory consumers must invoke `Structure::image_xml` or `Structure::image_json` directly. The batch dumper is reserved for disk layout, asset writing, error isolation, and deduplication hard/symlink creation.
+
 ---
 
 ## 2. Development & Testing Workflow

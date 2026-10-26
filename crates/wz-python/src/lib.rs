@@ -204,6 +204,12 @@ impl Node {
     fn r#type(&self) -> &str {
         &self.value_type
     }
+
+    /// True when this node is a Canvas image property.
+    #[getter]
+    fn is_canvas(&self) -> bool {
+        self.value_type == "canvas"
+    }
 }
 
 /// A loaded `.img`.

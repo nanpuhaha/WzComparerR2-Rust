@@ -101,6 +101,14 @@ keystream string decryption.
 - End-to-end integration and unit tests verify complete directory walking, Canvas decoding,
   and PNG/XML dumping for PKG2.
 
+### Architectural Deepening & Front-End Parity (#21, #22, #23, #24, #25, #26)
+
+Deepened core architecture and unified front-end integration across CLI, desktop GUI, WebAssembly, and Python:
+- `container.rs`: Consolidated container format detection, single-inspection header and directory loading, KMST1125 shard discovery via `.ini`, and companion package (`Packs/*.ms`, `*.mn`) attachment.
+- Transparent Canvas Link Resolution: Integrated `_inlink`, `_outlink`, and `UOL` cycle-safe resolution directly into `Structure::canvas_page` / `canvas_rgba8` / `canvas_png`, providing valid pixel decoding to all front ends.
+- Decoupled Memory Serialization: Decoupled property tree XML/JSON formatting (`image_xml`, `image_json`) from the filesystem batch dumper, eliminating dummy filesystem options in WebAssembly and Python bindings.
+- Test Suite Hardening: Automated headless GUI suite (`wz-gui`), CLI selective dump filter parity, skip options, and error isolation suite (`wz-cli`), and Python smoke & parity suite (`wz-python`) with 100% byte-for-byte fidelity against native exports.
+
 ## BC7, and a lesson worth keeping
 
 BC7 was parsed but rejected on decode. It is now implemented as a port of

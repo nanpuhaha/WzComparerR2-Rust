@@ -15,3 +15,9 @@ Domain terms for WzDumper-Rust. Architecture vocabulary (module, interface, seam
 **Session**: High-level archive facade alias [`Session`](crates/wz-core/src/structure.rs) over [`Structure`](crates/wz-core/src/structure.rs), providing unified archive opening, navigation, image flattening, asset extraction, and node summaries.
 
 **Shard**: An auxiliary numeric split container (e.g. `Morph_000.wz`, `Base_000.wz`) in KMST1125 folder layouts. Its directory entries and images are merged transparently into the base archive's tree (`Structure::root`) so that callers navigate canonical WZ relative paths without synthetic shard container folder names.
+
+**ContainerLoader**: The centralized deep module [`container`](crates/wz-core/src/container.rs) responsible for container format sniffing (`detect_kind`, `ContainerKind`), single-inspection header and directory parsing, KMST1125 shard discovery via `.ini` configuration, and companion pack (`Packs/*.ms`, `*.mn`) attachment under a unified tree.
+
+**Transparent Link Resolution**: The core canvas extraction capability in [`Structure`](crates/wz-core/src/structure.rs) (`resolve_linked_node`, `resolve_outlink`, `find_child_flexible`). Automatically follows `_inlink`, `_outlink`, and `UOL` alias chains across property nodes and companion images up to 16 hops with cycle protection, returning valid decoded pixel buffers to all front-end consumers without caller choreography.
+
+**In-Memory Serialization**: Pure format tree walk decoupled from filesystem batch dumping, exposed directly via [`Structure::image_xml`](crates/wz-core/src/structure.rs) and [`Structure::image_json`](crates/wz-core/src/structure.rs). Allows front ends (WebAssembly, Python, headless tools) to format property trees with 100% byte-exact parity without instantiating disk options or dummy filesystem paths.

@@ -102,24 +102,30 @@ test('serialises one image to XML', () => {
   assert.ok(xml.includes('<uol name="alias" value="icon"></uol>'));
 });
 
-test('XML from wasm matches the native dumper byte for byte', async () => {
+test('XML and canvas PNG from wasm match the native dumper byte for byte', async () => {
   // The whole point of the port is output parity, so compare against `wzd dump`
   // rather than only against hard-coded expectations.
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
 
-  const wzd = join(repo, 'target', 'debug', 'wzd.exe');
+  const exeName = process.platform === 'win32' ? 'wzd.exe' : 'wzd';
+  const wzd = join(repo, 'target', 'debug', exeName);
   if (!existsSync(wzd)) {
     console.log('      (skipped: run `cargo build -p wz-cli` to enable)');
     return;
   }
   const out = mkdtempSync(join(tmpdir(), 'wz-parity-'));
-  execFileSync(wzd, ['dump', join(repo, 'samples', 'Sample.wz'), '-o', out], { encoding: 'utf8' });
+  execFileSync(wzd, ['dump', join(repo, 'samples', 'Sample.wz'), '-o', out, '-a'], { encoding: 'utf8' });
 
   // Mirrors the native layout quirk: the image directory repeats the image name.
   const nativeXml = readFileSync(join(out, 'Sample.wz', 'Sample.wz', 'Flat.img.xml'), 'utf8');
   assert.equal(archive.imageXml(0), nativeXml, 'wasm XML differs from wzd dump');
+
+  // Assert byte-for-byte asset parity for decoded canvas PNG
+  const nativePng = readFileSync(join(out, 'Sample.wz', 'Sample.wz', 'Flat.img', 'Flat.img', 'icon.png'));
+  const wasmPng = Buffer.from(archive.canvasPng(0, 'icon', 0));
+  assert.ok(wasmPng.equals(nativePng), 'wasm canvas PNG differs from wzd dump');
 });
 
 test('serialises one image to a single JSON document', () => {
