@@ -107,21 +107,6 @@ impl Structure {
         crate::container::load_bytes(bytes, name)
     }
 
-    /// Load a `.wz` archive.
-    pub fn load_wz(path: impl AsRef<Path>) -> Result<Structure> {
-        crate::container::load_wz(path)
-    }
-
-    /// Load a standalone `.img`.
-    pub fn load_img(path: impl AsRef<Path>) -> Result<Structure> {
-        crate::container::load_img(path)
-    }
-
-    /// Load an `.ms` / `.mn` bundle as a standalone structure.
-    pub fn load_ms(path: impl AsRef<Path>) -> Result<Structure> {
-        crate::container::load_ms(path)
-    }
-
     /// Merge an `.ms` / `.mn` bundle into an already-loaded structure.
     pub fn merge_ms_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
         crate::container::merge_ms_file(self, path.as_ref())
@@ -130,11 +115,6 @@ impl Structure {
     /// Merge an MS bundle whose bytes are already in memory.
     pub fn merge_ms_bytes(&mut self, bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<()> {
         crate::container::merge_ms_bytes(self, bytes, name)
-    }
-
-    /// Load a KMST1125 layout: `Foo/Foo.wz` plus `Foo_000.wz`, `Foo_001.wz`, ...
-    pub fn load_wz_folder(path: impl AsRef<Path>) -> Result<Structure> {
-        crate::container::load_wz_folder(path)
     }
 
     pub(crate) fn empty() -> Structure {
@@ -403,7 +383,7 @@ impl Structure {
             .collect()
     }
 
-    /// Resolve `_inlink`, `_outlink`, `source`, and `UOL` chains to the canvas that holds the pixels.
+    /// Resolve `_inlink`, `_outlink`, and `UOL` chains to the canvas that holds the pixels.
     ///
     /// Mirrors `WzExtractor.GetLinkedSourceNode`, looping until no link remains.
     pub fn resolve_linked_node(&mut self, node: NodeId) -> Option<NodeId> {

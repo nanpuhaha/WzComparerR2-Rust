@@ -371,6 +371,17 @@ impl WzFile {
         })
     }
 
+    /// Open an archive from bytes in memory.
+    #[staticmethod]
+    #[pyo3(signature = (data, name = None))]
+    fn open_bytes(data: &[u8], name: Option<String>) -> PyResult<Self> {
+        let name_path = PathBuf::from(name.unwrap_or_else(|| "archive.wz".to_string()));
+        let wz = Structure::from_bytes(data.to_vec(), name_path).map_err(to_py_err)?;
+        Ok(WzFile {
+            inner: Arc::new(Mutex::new(wz)),
+        })
+    }
+
     /// Archive header label, e.g. `PKG1 (v95)`.
     #[getter]
     fn header(&self) -> Option<String> {
