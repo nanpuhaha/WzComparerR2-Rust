@@ -5,6 +5,16 @@ fn wzd_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_wzd"))
 }
 
+fn sample_wz() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("samples")
+        .join("Sample.wz")
+}
+
 fn tmp_dir(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("wzd-cli-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
@@ -232,6 +242,24 @@ fn dump_ignore_errors_flag() {
     std::fs::write(multi_dir.join("Good.img"), make_simple_img()).unwrap();
     std::fs::write(multi_dir.join("Corrupt.img"), b"corrupted payload").unwrap();
 
+    // Reference dump of the valid file alone for byte-exact parity verification
+    let out_ref = dir.join("out-ref");
+    let status_ref = wzd_bin()
+        .args([
+            "dump",
+            multi_dir.join("Good.img").to_str().unwrap(),
+            "-o",
+            out_ref.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status_ref.success());
+    let ref_dumped = out_ref
+        .join("Good.img")
+        .join("Good.img")
+        .join("Good.img.xml");
+    assert!(ref_dumped.is_file());
+
     let out_strict = dir.join("out-multi-strict");
     let status = wzd_bin()
         .args([
@@ -271,17 +299,19 @@ fn dump_ignore_errors_flag() {
         good_dumped.is_file(),
         "valid file must be dumped despite sibling error"
     );
+
+    // Parity assertion: error-isolated dump produces byte-exact identical output to reference dump
+    let ref_xml = std::fs::read(&ref_dumped).unwrap();
+    let isolated_xml = std::fs::read(&good_dumped).unwrap();
+    assert_eq!(
+        ref_xml, isolated_xml,
+        "error-isolated dump must produce byte-exact identical output to reference dump"
+    );
 }
 
 #[test]
 fn dump_full_vs_selective_filter_parity() {
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let sample_wz = repo_root.join("samples").join("Sample.wz");
+    let sample_wz = sample_wz();
     assert!(sample_wz.is_file(), "samples/Sample.wz must exist");
 
     let dir = tmp_dir("filter-parity");
@@ -352,13 +382,7 @@ fn dump_full_vs_selective_filter_parity() {
 
 #[test]
 fn dump_skip_canvas_and_skip_sound_options() {
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let sample_wz = repo_root.join("samples").join("Sample.wz");
+    let sample_wz = sample_wz();
     assert!(sample_wz.is_file(), "samples/Sample.wz must exist");
 
     let dir = tmp_dir("skips");

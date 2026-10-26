@@ -10,6 +10,23 @@ fn tmp_dir(tag: &str) -> PathBuf {
     p
 }
 
+/// Repeatedly processes background worker events until a condition is met or timeout expires.
+fn wait_until<F: FnMut(&ExplorerState) -> bool>(
+    state: &mut ExplorerState,
+    timeout: Duration,
+    mut condition: F,
+) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        state.process_events();
+        if condition(state) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
 fn make_simple_img_file(path: &std::path::Path) {
     let mut out = Vec::new();
     out.push(0x73);
@@ -119,28 +136,21 @@ fn headless_gui_previews_linked_canvas() {
 
     let mut state = ExplorerState::default();
     state.open_archive(img_path, None);
-
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.structure.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    assert!(state.structure.is_some());
+    assert!(
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .structure
+            .is_some()),
+        "archive must open"
+    );
 
     // Request image 0 property extraction
     state.request_image_load(0);
-    let load_start = Instant::now();
-    while load_start.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.pending_image_loads.is_empty() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .pending_image_loads
+            .is_empty()),
+        "image property load must complete"
+    );
 
     let st_arc = state.structure.as_ref().unwrap().clone();
 
@@ -161,16 +171,12 @@ fn headless_gui_previews_linked_canvas() {
     );
 
     // Wait for worker to decode RGBA via link resolution
-    let decode_start = Instant::now();
-    while decode_start.elapsed() < Duration::from_secs(3) {
-        state.process_events();
-        if let Some(ref active) = state.active_canvas {
-            if active.rgba.is_some() {
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        wait_until(&mut state, Duration::from_secs(3), |s| {
+            s.active_canvas.as_ref().is_some_and(|c| c.rgba.is_some())
+        }),
+        "linked canvas RGBA decoding must complete"
+    );
 
     let active = state.active_canvas.expect("active canvas must exist");
     assert!(
@@ -199,27 +205,20 @@ fn headless_gui_previews_direct_canvas() {
 
     let mut state = ExplorerState::default();
     state.open_archive(img_path, None);
-
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.structure.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    assert!(state.structure.is_some());
+    assert!(
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .structure
+            .is_some()),
+        "archive must open"
+    );
 
     state.request_image_load(0);
-    let load_start = Instant::now();
-    while load_start.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.pending_image_loads.is_empty() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .pending_image_loads
+            .is_empty()),
+        "image property load must complete"
+    );
 
     let st_arc = state.structure.as_ref().unwrap().clone();
     let direct_icon_node = {
@@ -234,16 +233,12 @@ fn headless_gui_previews_direct_canvas() {
         "direct canvas must be active"
     );
 
-    let decode_start = Instant::now();
-    while decode_start.elapsed() < Duration::from_secs(3) {
-        state.process_events();
-        if let Some(ref active) = state.active_canvas {
-            if active.rgba.is_some() {
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        wait_until(&mut state, Duration::from_secs(3), |s| {
+            s.active_canvas.as_ref().is_some_and(|c| c.rgba.is_some())
+        }),
+        "direct canvas RGBA decoding must complete"
+    );
 
     let active = state.active_canvas.expect("active canvas must exist");
     assert!(
@@ -265,18 +260,10 @@ fn headless_gui_loads_img_and_selects_nodes() {
 
     let mut state = ExplorerState::default();
     state.open_archive(img_path.clone(), None);
-
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.structure.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
     assert!(
-        state.structure.is_some(),
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .structure
+            .is_some()),
         "archive structure must be loaded"
     );
     assert_eq!(state.total_images, 1);
@@ -289,15 +276,12 @@ fn headless_gui_loads_img_and_selects_nodes() {
 
     // Request image load and inspect child properties
     state.request_image_load(0);
-    let start_load = Instant::now();
-    while start_load.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.pending_image_loads.is_empty() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(state.pending_image_loads.is_empty());
+    assert!(
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .pending_image_loads
+            .is_empty()),
+        "pending image load must complete"
+    );
 
     // Select the "hello" property node
     let hello_node = {
@@ -327,17 +311,12 @@ fn headless_gui_dump_workflow_completes() {
 
     let mut state = ExplorerState::default();
     state.open_archive(img_path, None);
-
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(2) {
-        state.process_events();
-        if state.structure.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    assert!(state.structure.is_some());
+    assert!(
+        wait_until(&mut state, Duration::from_secs(2), |s| s
+            .structure
+            .is_some()),
+        "archive must open"
+    );
 
     // Trigger dump with JSON format and assets
     state.dump.format = wz_core::Format::Json;
@@ -345,16 +324,11 @@ fn headless_gui_dump_workflow_completes() {
     state.start_dump(out_dir.clone());
     assert!(state.dump.is_dumping);
 
-    let start_dump = Instant::now();
-    while start_dump.elapsed() < Duration::from_secs(3) {
-        state.process_events();
-        if !state.dump.is_dumping {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        wait_until(&mut state, Duration::from_secs(3), |s| !s.dump.is_dumping),
+        "dump must complete"
+    );
 
-    assert!(!state.dump.is_dumping, "dump must complete");
     assert!(out_dir.exists(), "output directory must be written on disk");
     let dumped_json = out_dir
         .join("TestDump.img")
