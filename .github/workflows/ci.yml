@@ -43,7 +43,7 @@ jobs:
   # ------------------------------------------------------------------ lint
   lint:
     name: lint (fmt + clippy)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     steps:
       - uses: actions/checkout@v4
 
@@ -71,7 +71,7 @@ jobs:
   # ------------------------------------------------------------------ test
   test:
     name: test (workspace)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -131,7 +131,7 @@ jobs:
   # ------------------------------------------------------------------ msrv
   msrv:
     name: msrv (declared floor)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     steps:
       - uses: actions/checkout@v4
 
@@ -168,7 +168,7 @@ jobs:
   # ------------------------------------------------------------- cross
   cross:
     name: cross (linux + macos)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     strategy:
       # Never cancel a sibling that already succeeded: a matrix run that reports
       # 2/3 green because one arm was cancelled reads as a regression.
@@ -197,7 +197,7 @@ jobs:
   # ------------------------------------------------------------------ wasm
   wasm:
     name: wasm (build + node smoke)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -262,7 +262,7 @@ jobs:
   # `file://`.
   viewer:
     name: viewer (browser, web target)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -344,7 +344,7 @@ jobs:
   # hour of wall clock is a target this job cannot afford to run.
   fuzz:
     name: fuzz (seeded, bounded)
-    runs-on: ubuntu-latest
+    runs-on: 'self-hosted'
     steps:
       - uses: actions/checkout@v4
 
