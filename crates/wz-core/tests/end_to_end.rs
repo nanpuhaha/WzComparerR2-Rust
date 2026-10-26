@@ -1879,14 +1879,20 @@ fn directory_loading_merges_multiple_archives_and_subdirectories() {
     let item_bytes = build_wz(&[Node::Img("item1.img".into(), item_prop.finish())]);
     std::fs::write(item_dir.join("Item.wz"), item_bytes).unwrap();
 
+    // 5. Unnested intermediate sub-archive: Coat.wz directly inside Character/
+    let mut coat_prop = Prop::new();
+    coat_prop.int("defense", 25);
+    let coat_bytes = build_wz(&[Node::Img("coat1.img".into(), coat_prop.finish())]);
+    std::fs::write(char_dir.join("Coat.wz"), coat_bytes).unwrap();
+
     // Load data_dir directly via Structure::load
     let mut wz = Structure::load(&data_dir).expect("directory loading should succeed");
 
     assert_eq!(
-        wz.image_count, 4,
-        "all 4 images across 4 archives must be registered"
+        wz.image_count, 5,
+        "all 5 images across 5 archives must be registered"
     );
-    assert_eq!(wz.files.len(), 4, "all 4 container files must be opened");
+    assert_eq!(wz.files.len(), 5, "all 5 container files must be opened");
 
     // Verify directory hierarchy
     let root = wz.root;
@@ -1919,6 +1925,16 @@ fn directory_loading_merges_multiple_archives_and_subdirectories() {
         .child_ignore_case(cap_node, "cap1.img")
         .expect("cap1.img must be under Cap");
     assert!(wz.tree.get(cap_img).image.is_some());
+
+    let coat_node = wz
+        .tree
+        .child_ignore_case(char_node, "Coat")
+        .expect("Coat dir must be under Character for unnested Coat.wz");
+    let coat_img = wz
+        .tree
+        .child_ignore_case(coat_node, "coat1.img")
+        .expect("coat1.img must be under Coat");
+    assert!(wz.tree.get(coat_img).image.is_some());
 
     let item_img = wz
         .tree

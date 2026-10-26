@@ -447,7 +447,7 @@ fn collect_directory_archives_recursive(
 }
 
 /// Discover candidate container archives in a directory hierarchy.
-pub fn discover_directory_archives(dir: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn discover_directory_archives(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     collect_directory_archives_recursive(dir, 0, 5, &mut files);
     if files.is_empty() {
@@ -616,10 +616,7 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
     root_struct.root = root_struct.tree.alloc(root_name);
 
     for file_path in &files {
-        let sub_struct = match load_wz(file_path) {
-            Ok(s) => s,
-            Err(_) => load_path(file_path)?,
-        };
+        let sub_struct = load_path(file_path)?;
 
         let stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let target_parent = if stem.eq_ignore_ascii_case("base") {
@@ -642,7 +639,8 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
                 };
             }
 
-            if cur_node == root_struct.root && !stem.eq_ignore_ascii_case("base") {
+            let last_comp = rel_dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if !stem.eq_ignore_ascii_case(last_comp) {
                 cur_node = match root_struct.tree.child_ignore_case(cur_node, stem) {
                     Some(n) => n,
                     None => root_struct.tree.add_child(cur_node, stem),
@@ -711,12 +709,8 @@ pub(crate) fn attach_shards_and_packs(
     }
     let packs = discover_companion_packs(ctx);
     for pack in packs {
-        if let Err(e) = merge_ms_file(s, &pack) {
-            eprintln!(
-                "warning: failed to attach companion pack {}: {e}",
-                pack.display()
-            );
-        }
+        // Silently skip companion packs that cannot be decrypted or have incompatible headers
+        let _ = merge_ms_file(s, &pack);
     }
     Ok(())
 }

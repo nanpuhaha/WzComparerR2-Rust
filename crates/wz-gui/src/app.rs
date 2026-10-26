@@ -41,12 +41,19 @@ impl Default for WzGuiApp {
     }
 }
 
+/// Returns an `rfd::FileDialog` pre-configured to the default MapleStory Data path if it exists.
+fn default_file_dialog() -> rfd::FileDialog {
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(dir) = wz_core::existing_default_maple_path() {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog
+}
+
 impl WzGuiApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::default();
-        if let Some(default_dir) = wz_core::existing_default_maple_path() {
-            app.state.open_archive(default_dir, None);
-        }
+        app.state.open_default_maple_path();
         app
     }
 
@@ -54,34 +61,24 @@ impl WzGuiApp {
     fn render_top_bar(&mut self, _ctx: &egui::Context, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui.button("📂 Open .wz Archive").clicked() {
-                let mut dialog =
-                    rfd::FileDialog::new().add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"]);
-                if let Some(ref dir) = wz_core::default_maple_path() {
-                    if dir.exists() {
-                        dialog = dialog.set_directory(dir);
-                    }
-                }
-                if let Some(path) = dialog.pick_file() {
+                if let Some(path) = default_file_dialog()
+                    .add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"])
+                    .pick_file()
+                {
                     self.state.open_archive(path, None);
                 }
             }
 
             if ui.button("📁 Open Data Folder").clicked() {
-                let mut dialog = rfd::FileDialog::new();
-                if let Some(ref dir) = wz_core::default_maple_path() {
-                    if dir.exists() {
-                        dialog = dialog.set_directory(dir);
-                    }
-                }
-                if let Some(dir) = dialog.pick_folder() {
+                if let Some(dir) = default_file_dialog().pick_folder() {
                     self.state.open_archive(dir, None);
                 }
             }
 
-            if let Some(ref default_dir) = wz_core::existing_default_maple_path() {
-                if ui.button("🍁 Load Maple Data").clicked() {
-                    self.state.open_archive(default_dir.clone(), None);
-                }
+            if wz_core::existing_default_maple_path().is_some()
+                && ui.button("🍁 Load Maple Data").clicked()
+            {
+                self.state.open_default_maple_path();
             }
 
             ui.separator();
@@ -350,13 +347,7 @@ impl WzGuiApp {
                 }
 
                 if ui.button("Browse...").clicked() {
-                    let mut dialog = rfd::FileDialog::new();
-                    if let Some(ref dir) = wz_core::default_maple_path() {
-                        if dir.exists() {
-                            dialog = dialog.set_directory(dir);
-                        }
-                    }
-                    if let Some(dir) = dialog.pick_folder() {
+                    if let Some(dir) = default_file_dialog().pick_folder() {
                         self.state.dump.output_dir = Some(dir);
                     }
                 }

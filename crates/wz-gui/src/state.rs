@@ -110,6 +110,9 @@ impl ExplorerState {
             self.open_archive(path, None);
             true
         } else {
+            self.status_message =
+                "Ready. Default MapleStory Data path not found. Open a .wz archive or folder to begin."
+                    .to_string();
             false
         }
     }
@@ -367,6 +370,16 @@ mod tests {
         assert!(!state.is_loading_archive);
         assert!(state.selected_node.is_none());
         assert!(!state.dump.is_dumping);
+    }
+
+    #[test]
+    fn state_open_default_maple_path_handles_missing_path() {
+        let mut state = ExplorerState::default();
+        std::env::set_var("MAPLE_DATA_PATH", "/does/not/exist/maple/data");
+        let opened = state.open_default_maple_path();
+        assert!(!opened);
+        assert!(state.status_message.contains("not found"));
+        std::env::remove_var("MAPLE_DATA_PATH");
     }
 
     #[test]
