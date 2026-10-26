@@ -8,13 +8,13 @@ use std::sync::Arc;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use crate::archive::{DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE};
 use crate::crypto::{self, Keystream};
 use crate::error::{Error, Result};
 use crate::header::Header;
 use crate::node::NodeId;
 use crate::reader::Slice;
 use crate::tree::Tree;
-use crate::archive::{DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE};
 
 type HmacSha256 = Hmac<Sha256>;
 

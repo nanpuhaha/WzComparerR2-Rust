@@ -155,7 +155,10 @@ fn headless_gui_previews_linked_canvas() {
 
     // Select the inlink_icon node
     state.select_node(inlink_node);
-    assert!(state.active_canvas.is_some(), "inlink canvas must be active");
+    assert!(
+        state.active_canvas.is_some(),
+        "inlink canvas must be active"
+    );
 
     // Wait for worker to decode RGBA via link resolution
     let decode_start = Instant::now();

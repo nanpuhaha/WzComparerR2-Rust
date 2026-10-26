@@ -9,13 +9,12 @@ use std::path::{Path, PathBuf};
 
 use crate::crypto::{KeyType, Keystream, StringEncoding};
 use crate::error::{Error, Result};
-use crate::header::{self, Header};
+use crate::header::Header;
 use crate::image::{self, ImageContext};
-use crate::ms::{self, MsEntry, MsHeader};
+use crate::ms::{MsEntry, MsHeader};
 use crate::node::{NodeEntry, NodeId, Value};
 use crate::reader::Slice;
 use crate::tree::Tree;
-use crate::archive;
 
 /// What kind of container a loaded file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,260 +94,50 @@ pub struct Structure {
     pub skip_checksums: bool,
 }
 
-/// What kind of container a byte blob holds, when there is no file name to go
-/// on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ContainerKind {
-    Wz,
-    ListWz,
-    Img,
-    Ms,
-}
-
-/// Sniff the container type from its first bytes.
-///
-/// A WZ archive either starts with `PKG1`/`PKG2` or uses a randomised header
-/// whose length identifies the client. An `.img` starts with a length-prefixed
-/// type tag, whose first byte is a masked string length or a `0x73` tag flag.
-/// An `.ms` container starts with a computed run of random bytes, so it is only
-/// recognisable by elimination.
-fn detect_kind(bytes: &[u8]) -> ContainerKind {
-    if bytes.len() < 4 {
-        return ContainerKind::Img;
-    }
-    if &bytes[0..4] == header::PKG1 || &bytes[0..4] == header::PKG2 {
-        return ContainerKind::Wz;
-    }
-    // A randomised PKG2 header must declare exactly its own length in the size
-    // field; if that holds, it is a WZ archive.
-    let mut probe = Slice::from_bytes(bytes.to_vec(), "sniff");
-    if let Ok(hdr) = header::parse(&mut probe) {
-        return if hdr.is_pkg1() {
-            ContainerKind::ListWz
-        } else {
-            ContainerKind::Wz
-        };
-    }
-    // A standalone image begins with either a `0x73` tag flag or a negative
-    // length prefix; both are impossible at the start of a WZ directory.
-    match bytes[0] {
-        0x73 => return ContainerKind::Img,
-        b if b >= 0x80 => return ContainerKind::Img,
-        _ => {}
-    }
-    ContainerKind::Ms
-}
+pub use crate::container::ContainerKind;
 
 impl Structure {
     /// Load whatever `path` points at, dispatching on extension.
     pub fn load(path: impl AsRef<Path>) -> Result<Structure> {
-        let path = path.as_ref();
-        if !path.exists() {
-            return Err(Error::not_found(format!(
-                "{} does not exist",
-                path.display()
-            )));
-        }
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        match ext.as_str() {
-            "img" => Self::load_img(path),
-            "ms" | "mn" => Self::load_ms(path),
-            _ => Self::load_wz(path),
-        }
+        crate::container::load_path(path)
     }
 
     /// Load an archive from bytes already in memory.
-    ///
-    /// The container type is sniffed rather than taken from a file extension, so
-    /// this works for browser uploads and embedded resources. `name` only
-    /// affects diagnostics and the root node's label.
-    ///
-    /// Companion files (`.ini`, `_000.wz` shards, `Packs/`) cannot be resolved
-    /// without a filesystem, so KMST1125 folders and MS bundles loaded this way
-    /// contain only what the bytes themselves carry.
     pub fn from_bytes(bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<Structure> {
-        let name = name.into();
-        let kind = detect_kind(&bytes);
-        let slice = Slice::from_bytes(bytes, name.clone());
-        match kind {
-            ContainerKind::Img => Self::img_from_slice(slice),
-            ContainerKind::Ms => {
-                let mut s = Structure::empty();
-                s.merge_ms_bytes(&name)?;
-                Ok(s)
-            }
-            ContainerKind::Wz | ContainerKind::ListWz => Self::wz_from_slice(slice, &name),
-        }
+        crate::container::load_bytes(bytes, name)
     }
 
     /// Load a `.wz` archive.
     pub fn load_wz(path: impl AsRef<Path>) -> Result<Structure> {
-        let path = path.as_ref().to_path_buf();
-        let name = file_name_of(&path);
-
-        if name.eq_ignore_ascii_case("list.wz") {
-            return Self::load_list_wz(&path);
-        }
-
-        // KMST1125 split WZ archives live in their own folder and are described
-        // by a sibling `.ini`; they also index real images into `Packs/`.
-        if is_kmst1125(&path) {
-            return Self::load_wz_folder(&path);
-        }
-
-        let slice = Slice::open(&path)?;
-        Self::wz_from_slice(slice, &path)
-    }
-
-    /// Parse a `.wz` from an already-open window.
-    fn wz_from_slice(mut file: Slice, path: &Path) -> Result<Structure> {
-        let name = file_name_of(path);
-        let hdr = crate::header::parse(&mut file)?;
-        let mut tree = Tree::new();
-        let root = tree.alloc(name.clone());
-        let mut bindings = Vec::new();
-        let (key, version_num) = archive::read_tree(
-            &mut tree,
-            root,
-            &mut file,
-            &hdr,
-            KeyType::Bms,
-            &mut bindings,
-        )
-        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-
-        let file_index = 0;
-        let mut images = Vec::with_capacity(bindings.len());
-        for b in bindings {
-            let img_index = images.len();
-            let size = b.entry.data_len.max(0) as u32;
-            // Mark the node so `Tree::image_of` can walk up to the payload.
-            tree.get_mut(b.node).image = Some(img_index);
-            images.push(ImageMeta {
-                name: b.entry.name.clone(),
-                file: file_index,
-                offset: b.entry.offset,
-                size,
-                checksum: b.entry.checksum.max(0) as u32,
-                key,
-                root: b.node,
-                extracted: false,
-            });
-        }
-
-        let image_count = images.len();
-        tree.get_mut(root).file = Some(file_index);
-        let handle = WzFileHandle {
-            path: path.to_path_buf(),
-            kind: FileKind::Wz,
-            header: Some(hdr),
-            slice: file,
-            key,
-            version: version_num,
-            is_sub_dir: false,
-            root,
-            ms: None,
-        };
-
-        let encryption = if key == KeyType::Bms {
-            "None".to_string()
-        } else {
-            key.name().to_string()
-        };
-        Ok(Structure {
-            files: vec![handle],
-            images,
-            tree,
-            root,
-            key,
-            version: version_num,
-            encryption,
-            use_list_wz: false,
-            list: Vec::new(),
-            image_count,
-            skip_checksums: false,
-        })
+        crate::container::load_wz(path)
     }
 
     /// Load a standalone `.img`.
     pub fn load_img(path: impl AsRef<Path>) -> Result<Structure> {
-        let path = path.as_ref().to_path_buf();
-        Self::img_from_slice(Slice::open(&path)?)
-    }
-
-    /// Parse a standalone `.img` from an already-open window.
-    fn img_from_slice(file: Slice) -> Result<Structure> {
-        let name = file
-            .path()
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("image.img")
-            .to_string();
-        let len = file.file_len();
-        let path = file.path().to_path_buf();
-
-        let mut tree = Tree::new();
-        let root = tree.alloc(name.clone());
-        let img_node = tree.add_child(root, name.clone());
-        tree.get_mut(img_node).image = Some(0);
-        tree.get_mut(root).file = Some(0);
-
-        let handle = WzFileHandle {
-            path,
-            kind: FileKind::Img,
-            header: None,
-            slice: file,
-            key: KeyType::Bms,
-            version: None,
-            is_sub_dir: false,
-            root,
-            ms: None,
-        };
-        Ok(Structure {
-            files: vec![handle],
-            images: vec![ImageMeta {
-                name,
-                file: 0,
-                offset: 0,
-                size: len as u32,
-                checksum: 0,
-                key: KeyType::Bms,
-                root: img_node,
-                extracted: false,
-            }],
-            tree,
-            root,
-            key: KeyType::Bms,
-            version: None,
-            encryption: "None".to_string(),
-            use_list_wz: false,
-            list: Vec::new(),
-            image_count: 1,
-            skip_checksums: true,
-        })
+        crate::container::load_img(path)
     }
 
     /// Load an `.ms` / `.mn` bundle as a standalone structure.
     pub fn load_ms(path: impl AsRef<Path>) -> Result<Structure> {
-        let path = path.as_ref().to_path_buf();
-        let ms = MsFile2::open(&path)?;
-        let mut s = Structure::empty();
-        s.merge_ms(&path, ms)?;
-        Ok(s)
+        crate::container::load_ms(path)
     }
 
     /// Merge an `.ms` / `.mn` bundle into an already-loaded structure.
     pub fn merge_ms_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref().to_path_buf();
-        let ms = MsFile2::open(&path)?;
-        self.merge_ms(&path, ms)
+        crate::container::merge_ms_file(self, path.as_ref())
     }
 
-    fn empty() -> Structure {
+    /// Merge an MS bundle whose bytes are already in memory.
+    pub fn merge_ms_bytes(&mut self, bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<()> {
+        crate::container::merge_ms_bytes(self, bytes, name)
+    }
+
+    /// Load a KMST1125 layout: `Foo/Foo.wz` plus `Foo_000.wz`, `Foo_001.wz`, ...
+    pub fn load_wz_folder(path: impl AsRef<Path>) -> Result<Structure> {
+        crate::container::load_wz_folder(path)
+    }
+
+    pub(crate) fn empty() -> Structure {
         Structure {
             files: Vec::new(),
             images: Vec::new(),
@@ -356,279 +145,11 @@ impl Structure {
             root: NodeId(0),
             key: KeyType::Bms,
             version: None,
-            encryption: String::new(),
+            encryption: "None".to_string(),
             use_list_wz: false,
             list: Vec::new(),
             image_count: 0,
             skip_checksums: false,
-        }
-    }
-
-    /// Merge an MS bundle's images into this structure.
-    fn merge_ms(&mut self, path: &Path, ms: MsFile2) -> Result<()> {
-        let file = Slice::open(path)?;
-        self.merge_ms_into(file, path, ms)
-    }
-
-    /// Merge an MS bundle whose bytes are already in memory.
-    ///
-    /// The bundle's keys are derived from its lowercased *file name*, so a
-    /// caller who did not supply one cannot decode it; the name is therefore
-    /// mandatory here rather than cosmetic.
-    fn merge_ms_bytes(&mut self, path: &Path) -> Result<()> {
-        let file_name = file_name_of(path).to_lowercase();
-        let bytes = std::fs::read(path).map_err(|e| Error::Io {
-            path: Some(path.to_path_buf()),
-            source: e,
-        })?;
-        let mut file = Slice::from_bytes(bytes, path);
-        let ms = MsFile2::open_bytes(&mut file, &file_name)?;
-        self.merge_ms_into(file, path, ms)
-    }
-
-    /// Attach an already-parsed MS bundle.
-    fn merge_ms_into(&mut self, file: Slice, path: &Path, ms: MsFile2) -> Result<()> {
-        let file_index = self.files.len();
-        let root = self.tree.alloc(file_name_of(path));
-        self.tree.get_mut(root).file = Some(file_index);
-
-        for e in &ms.entries {
-            let mut node = root;
-            for segment in e.name.split('/').filter(|s| !s.is_empty()) {
-                node = match self.tree.child(node, segment) {
-                    Some(n) => n,
-                    None => self.tree.add_child(node, segment),
-                };
-            }
-            let img_index = self.images.len();
-            self.tree.get_mut(node).image = Some(img_index);
-            self.images.push(ImageMeta {
-                name: e.name.clone(),
-                file: file_index,
-                offset: e.start_pos,
-                size: e.size,
-                checksum: e.calculated_checksum as u32,
-                key: KeyType::Bms,
-                root: node,
-                extracted: false,
-            });
-        }
-
-        self.files.push(WzFileHandle {
-            path: path.to_path_buf(),
-            kind: FileKind::Ms,
-            header: None,
-            slice: file,
-            key: KeyType::Bms,
-            version: None,
-            is_sub_dir: false,
-            root,
-            ms: Some(ms.header),
-        });
-        self.image_count = self.images.len();
-        if self.root.0 == 0 {
-            self.root = root;
-        } else {
-            self.tree.attach(self.root, root);
-        }
-        Ok(())
-    }
-
-    /// Load `List.wz`, whose only content is a list of sibling file names.
-    fn load_list_wz(path: &Path) -> Result<Structure> {
-        let mut s = Structure::empty();
-        let name = file_name_of(path);
-        s.root = s.tree.alloc(name.clone());
-        s.tree.get_mut(s.root).file = Some(0);
-
-        let list = read_list_wz(path)?;
-        s.list = list.clone();
-        s.use_list_wz = true;
-
-        let node = s.tree.alloc(name.clone());
-        for entry in list {
-            s.tree.add_child(node, entry);
-        }
-        s.files.push(WzFileHandle {
-            path: path.to_path_buf(),
-            kind: FileKind::Wz,
-            header: None,
-            slice: Slice::open(path)?,
-            key: KeyType::Bms,
-            version: None,
-            is_sub_dir: false,
-            root: node,
-            ms: None,
-        });
-        Ok(s)
-    }
-
-    /// Load a KMST1125 layout: `Foo/Foo.wz` plus `Foo_000.wz`, `Foo_001.wz`, ...
-    pub fn load_wz_folder(path: impl AsRef<Path>) -> Result<Structure> {
-        let path = path.as_ref();
-        let dir = path.parent().unwrap_or(Path::new("."));
-        let base_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("Foo");
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(base_name);
-
-        // `LastWzIndex` from the `.ini` is authoritative; otherwise probe.
-        let ini = dir.join(format!("{base_name}.ini"));
-        let mut last_index: Option<u32> = None;
-        if let Ok(text) = std::fs::read_to_string(&ini) {
-            for row in text.lines() {
-                let mut cols = row.split('|');
-                let k = cols.next().unwrap_or("").trim();
-                let v = cols.next().unwrap_or("").trim();
-                if k == "LastWzIndex" {
-                    last_index = v.parse::<u32>().ok();
-                }
-            }
-        }
-        let max_index = if let Some(i) = last_index {
-            Some(i)
-        } else {
-            let mut m = None;
-            for i in 0u32.. {
-                if !dir.join(format!("{stem}_{i:03}.wz")).exists() {
-                    break;
-                }
-                m = Some(i);
-            }
-            m
-        };
-
-        // Parse the base file directly rather than through `load_wz`: this
-        // function is only reached *because* `load_wz` decided the path is a
-        // KMST1125 folder, so re-entering `load_wz` would recurse until the
-        // stack ran out.
-        let mut s = Self::wz_from_slice(Slice::open(path)?, path)?;
-        if let Some(last) = max_index {
-            for i in 0..=last {
-                let extra = dir.join(format!("{stem}_{i:03}.wz"));
-                if !extra.exists() {
-                    continue;
-                }
-                s.merge_wz_folder_file(&extra)?;
-            }
-        }
-
-        // Companion `Packs/*.ms` and `*.mn` bundles.
-        let packs = dir.parent().unwrap_or(dir).join("Packs");
-        if packs.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&packs) {
-                let mut names: Vec<PathBuf> = rd
-                    .filter_map(|e| e.ok().map(|e| e.path()))
-                    .filter(|p| {
-                        let e = p
-                            .extension()
-                            .and_then(|x| x.to_str())
-                            .unwrap_or("")
-                            .to_lowercase();
-                        e == "ms" || e == "mn"
-                    })
-                    .filter(|p| {
-                        p.file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("")
-                            .starts_with(stem)
-                    })
-                    .collect();
-                names.sort();
-                for p in names {
-                    let ms = MsFile2::open(&p)?;
-                    s.merge_ms(&p, ms)?;
-                }
-            }
-        }
-        Ok(s)
-    }
-
-    /// Merge one `_NNN.wz` shard into the structure, as `MergeWzFile` does.
-    fn merge_wz_folder_file(&mut self, path: &Path) -> Result<()> {
-        let mut file = Slice::open(path)?;
-        let hdr = header::parse(&mut file)?;
-
-        let file_index = self.files.len();
-        let temp_root = self.tree.alloc(file_name_of(path));
-        self.tree.get_mut(temp_root).file = Some(file_index);
-
-        let mut bindings = Vec::new();
-        let (key, version) = archive::read_tree(
-            &mut self.tree,
-            temp_root,
-            &mut file,
-            &hdr,
-            self.key,
-            &mut bindings,
-        )
-        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
-
-        for b in bindings {
-            let img_index = self.images.len();
-            self.images.push(ImageMeta {
-                name: b.entry.name.clone(),
-                file: file_index,
-                offset: b.entry.offset,
-                size: b.entry.data_len.max(0) as u32,
-                checksum: b.entry.checksum.max(0) as u32,
-                key,
-                root: b.node,
-                extracted: false,
-            });
-            // Re-point the `.img` marker to the freshly allocated index.
-            self.tree.get_mut(b.node).image = Some(img_index);
-        }
-
-        // Move all children of temp_root directly under self.root, recursively merging directory subtrees.
-        let children = self.tree.get(temp_root).children.clone();
-        for child in children {
-            self.merge_tree_nodes(self.root, child);
-        }
-
-        self.files.push(WzFileHandle {
-            path: path.to_path_buf(),
-            kind: FileKind::Wz,
-            header: Some(hdr),
-            slice: file,
-            key,
-            version,
-            is_sub_dir: true,
-            root: temp_root,
-            ms: None,
-        });
-        self.image_count = self.images.len();
-        Ok(())
-    }
-
-    /// Recursively merge nodes from a shard or companion file into an existing directory tree.
-    fn merge_tree_nodes(&mut self, target_parent: NodeId, source_node: NodeId) {
-        let source_data = self.tree.get(source_node);
-        let source_text = source_data.text.clone();
-        let is_source_image = source_data.image.is_some();
-
-        if is_source_image {
-            self.tree.attach(target_parent, source_node);
-            return;
-        }
-
-        // It is a directory. Check if target_parent already has a directory child with this name.
-        let target_children = self.tree.get(target_parent).children.clone();
-        let existing_dir = target_children.into_iter().find(|&c| {
-            let d = self.tree.get(c);
-            d.image.is_none() && d.text.eq_ignore_ascii_case(&source_text)
-        });
-
-        if let Some(existing) = existing_dir {
-            // Recursively merge children of source_node into existing directory
-            let source_children = self.tree.get(source_node).children.clone();
-            for sc in source_children {
-                self.merge_tree_nodes(existing, sc);
-            }
-        } else {
-            // No existing directory with this name; attach the whole subtree
-            self.tree.attach(target_parent, source_node);
         }
     }
 
@@ -874,11 +395,13 @@ impl Structure {
         None
     }
 
-/// Split a link path by forward or backward slashes into non-empty segments.
-#[inline]
-fn split_link_path(s: &str) -> Vec<&str> {
-    s.split(['/', '\\']).filter(|part| !part.is_empty()).collect()
-}
+    /// Split a link path by forward or backward slashes into non-empty segments.
+    #[inline]
+    fn split_link_path(s: &str) -> Vec<&str> {
+        s.split(['/', '\\'])
+            .filter(|part| !part.is_empty())
+            .collect()
+    }
 
     /// Resolve `_inlink`, `_outlink`, `source`, and `UOL` chains to the canvas that holds the pixels.
     ///
@@ -1000,8 +523,6 @@ fn split_link_path(s: &str) -> Vec<&str> {
             _ => None,
         }
     }
-
-
 
     /// The node that stands for `img`.
     pub fn image_node(&self, img: usize) -> Option<NodeId> {
@@ -1232,10 +753,7 @@ fn split_link_path(s: &str) -> Vec<&str> {
     }
 }
 
-/// Alias so `MsFile::open` reads naturally at the call site above.
-type MsFile2 = ms::MsFile;
-
-fn file_name_of(p: &Path) -> String {
+pub(crate) fn file_name_of(p: &Path) -> String {
     p.file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("unknown.wz")
@@ -1254,25 +772,7 @@ pub fn strip_wz_ext(name: &str) -> String {
 /// `Wz_Structure.IsKMST1125WzFormat`: a `.wz` with a sibling `.ini` and no
 /// images of its own is really a folder index.
 pub fn is_kmst1125(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if !ext.eq_ignore_ascii_case("wz") {
-        return false;
-    }
-    if !path.with_extension("ini").exists() {
-        return false;
-    }
-    let mut f = match Slice::open(path) {
-        Ok(f) => f,
-        Err(_) => return false,
-    };
-    let hdr = match header::parse(&mut f) {
-        Ok(h) => h,
-        Err(_) => return false,
-    };
-    match crate::pkg1::preread(&mut f, &hdr) {
-        Ok(pre) => !pre.nodes.iter().any(|n| n.is_image()),
-        Err(_) => false,
-    }
+    crate::container::is_kmst1125(path)
 }
 
 /// Read the file-name list out of a `List.wz`.
