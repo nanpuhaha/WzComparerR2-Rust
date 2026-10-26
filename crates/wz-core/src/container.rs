@@ -402,9 +402,7 @@ pub(crate) fn attach_shards_and_packs(
     }
     let packs = discover_companion_packs(ctx);
     for pack in packs {
-        let ms = MsFile::open(&pack)?;
-        let file = Slice::open(&pack)?;
-        merge_ms_bundle(s, file, &pack, ms)?;
+        merge_ms_file(s, &pack)?;
     }
     Ok(())
 }
@@ -522,8 +520,9 @@ pub fn load_ms(path: impl AsRef<Path>) -> Result<Structure> {
 
 /// Attach an `.ms` file on disk to an existing structure.
 pub fn merge_ms_file(s: &mut Structure, path: &Path) -> Result<()> {
-    let ms = MsFile::open(path)?;
-    let file = Slice::open(path)?;
+    let mut file = Slice::open(path)?;
+    let file_name = file_name_of(path).to_lowercase();
+    let ms = MsFile::open_bytes(&mut file, &file_name)?;
     merge_ms_bundle(s, file, path, ms)
 }
 

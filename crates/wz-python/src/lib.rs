@@ -35,12 +35,12 @@ fn format_image_py(
     py: Python<'_>,
     inner: &Arc<Mutex<Structure>>,
     index: usize,
-    format_fn: fn(&mut Structure, usize) -> wz_core::Result<String>,
+    format_fn: fn(&mut Structure, usize, Option<&str>) -> wz_core::Result<String>,
 ) -> PyResult<String> {
     let inner = inner.clone();
     py.allow_threads(move || {
         let mut wz = inner.lock().unwrap();
-        format_fn(&mut wz, index).map_err(to_py_err)
+        format_fn(&mut wz, index, None).map_err(to_py_err)
     })
 }
 

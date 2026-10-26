@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use wz_core::dumper::{Context as DumpContext, Reporter, Stats};
-use wz_core::{DumpOptions, KeyType, NodeId, Structure, Value};
+use wz_core::{DumpOptions, KeyType, NodeId, Structure};
 
 /// Commands sent from the UI to the background worker.
 #[derive(Debug)]
@@ -247,13 +247,8 @@ fn worker_loop(
                 if let Some(ref st_lock) = current_structure {
                     let res = {
                         let mut st = st_lock.write().unwrap();
-                        let target = st.resolve_linked_node(canvas_node).unwrap_or(canvas_node);
-                        let fmt = match st.tree.get(target).value {
-                            Some(Value::Canvas(ref info)) => format!("{:?}", info.format),
-                            _ => "Unknown".to_string(),
-                        };
-                        let origin = crate::state::find_canvas_origin(&st, canvas_node)
-                            .or_else(|| crate::state::find_canvas_origin(&st, target));
+                        let fmt = st.canvas_format_name(canvas_node);
+                        let origin = st.canvas_origin(canvas_node);
                         st.canvas_rgba8(img_id, canvas_node, page)
                             .map(|(w, h, rgba)| (w, h, fmt, origin, rgba))
                     };

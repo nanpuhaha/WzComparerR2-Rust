@@ -369,6 +369,9 @@ impl Node {
     }
 }
 
+const TYPE_DIRECTORY: u8 = 0x03;
+const TYPE_IMAGE: u8 = 0x04;
+
 /// Emit one directory level, then recurse into each sub-directory.
 ///
 /// `slots` walks the pre-assigned `(offset_pos, hashed, target)` triples in the
@@ -385,7 +388,7 @@ fn emit_level(
     for n in nodes {
         match n {
             Node::Dir(name, _) => {
-                bytes.push(wz_core::archive::TYPE_DIRECTORY);
+                bytes.push(TYPE_DIRECTORY);
                 mask_ascii(name, bytes);
                 vint(0, bytes); // data length
                 vint(0, bytes); // checksum
@@ -395,7 +398,7 @@ fn emit_level(
                 *dir_idx += 1;
             }
             Node::Img(name, payload) => {
-                bytes.push(wz_core::archive::TYPE_IMAGE);
+                bytes.push(TYPE_IMAGE);
                 mask_ascii(name, bytes);
                 vint(payload.len() as i32, bytes);
                 vint(checksum(payload), bytes);
@@ -427,7 +430,7 @@ fn plan_positions(
         match n {
             Node::Dir(name, _) => {
                 let mut entry = Vec::new();
-                entry.push(wz_core::archive::TYPE_DIRECTORY);
+                entry.push(TYPE_DIRECTORY);
                 mask_ascii(name, &mut entry);
                 vint(0, &mut entry);
                 vint(0, &mut entry);
@@ -437,7 +440,7 @@ fn plan_positions(
             }
             Node::Img(name, payload) => {
                 let mut entry = Vec::new();
-                entry.push(wz_core::archive::TYPE_IMAGE);
+                entry.push(TYPE_IMAGE);
                 mask_ascii(name, &mut entry);
                 vint(payload.len() as i32, &mut entry);
                 vint(checksum(payload), &mut entry);
@@ -1771,7 +1774,9 @@ fn in_memory_image_xml_and_json_match_batch_dumper_output() {
         let meta_name = wz.images[img_idx].name.clone();
 
         // 1. In-memory XML vs batch dumper on-disk XML
-        let direct_xml = wz.image_xml(img_idx).expect("image_xml should succeed");
+        let direct_xml = wz
+            .image_xml(img_idx, None)
+            .expect("image_xml should succeed");
         let disk_xml_path = out_xml
             .join("Sample.wz")
             .join("Sample.wz")
@@ -1784,7 +1789,9 @@ fn in_memory_image_xml_and_json_match_batch_dumper_output() {
         );
 
         // 2. In-memory JSON vs batch dumper on-disk JSON
-        let direct_json = wz.image_json(img_idx).expect("image_json should succeed");
+        let direct_json = wz
+            .image_json(img_idx, None)
+            .expect("image_json should succeed");
         let disk_json_path = out_json
             .join("Sample.wz")
             .join("Sample.wz")
@@ -1796,16 +1803,26 @@ fn in_memory_image_xml_and_json_match_batch_dumper_output() {
             "In-memory JSON differs from batch dumper disk output for {meta_name}"
         );
 
-        // 3. Backwards-compatibility: Dumper::render_image also matches
-        let mut dumper = Dumper::new(
+        // 3. Backwards-compatibility: Dumper::render_image also matches for both formats
+        let mut dumper_xml = Dumper::new(
             &mut wz,
             DumpOptions {
                 format: Format::Xml,
                 ..Default::default()
             },
         );
-        let render_xml = dumper.render_image(img_idx, "Dump").unwrap();
+        let render_xml = dumper_xml.render_image(img_idx, "Dump").unwrap();
         assert_eq!(direct_xml, render_xml);
+
+        let mut dumper_json = Dumper::new(
+            &mut wz,
+            DumpOptions {
+                format: Format::Json,
+                ..Default::default()
+            },
+        );
+        let render_json = dumper_json.render_image(img_idx, "Dump").unwrap();
+        assert_eq!(direct_json, render_json);
     }
 }
 
@@ -1815,8 +1832,8 @@ fn in_memory_serialization_errors_on_invalid_image() {
     let path = write_fixture(&dir, "Sample.wz");
     let mut wz = Structure::load(&path).expect("archive should load");
 
-    assert!(wz.image_xml(999).is_err());
-    assert!(wz.image_json(999).is_err());
+    assert!(wz.image_xml(999, None).is_err());
+    assert!(wz.image_json(999, None).is_err());
 }
 
 /// Write the sample archive to a fixed path so the CLI can be smoke tested.

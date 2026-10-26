@@ -474,30 +474,6 @@ impl Structure {
                 continue;
             }
 
-            // 5. If cur has a `source` child, resolve relative or across archive.
-            if let Some(v) = self.child_string(cur, "source") {
-                let segments = Self::split_link_path(&v);
-                if v.contains("..") {
-                    if let Some(parent) = self.tree.get(cur).parent {
-                        if let Some(target) = self.find_path_extract(parent, &segments) {
-                            cur = target;
-                            continue;
-                        }
-                    }
-                }
-                if let Some(target) = self.resolve_outlink(&segments) {
-                    cur = target;
-                    continue;
-                }
-                if let Some(img) = self.tree.image_of(cur) {
-                    let img_node = self.images[img].root;
-                    if let Some(target) = self.find_path_extract(img_node, &segments) {
-                        cur = target;
-                        continue;
-                    }
-                }
-            }
-
             // No further links to follow
             return Some(cur);
         }
@@ -724,6 +700,32 @@ impl Structure {
         self.key == KeyType::Bms
     }
 
+    /// Format description of the canvas (e.g. "Argb8888", "Dxt3", "Bc7"), resolving links if necessary.
+    pub fn canvas_format_name(&mut self, canvas_node: NodeId) -> String {
+        let target = self.resolve_linked_node(canvas_node).unwrap_or(canvas_node);
+        match self.tree.get(target).value {
+            Some(Value::Canvas(ref info)) => format!("{:?}", info.format),
+            _ => "Unknown".to_string(),
+        }
+    }
+
+    /// Origin `(x, y)` coordinate vector of the canvas, resolving links if necessary.
+    pub fn canvas_origin(&mut self, canvas_node: NodeId) -> Option<(i32, i32)> {
+        let target = self.resolve_linked_node(canvas_node).unwrap_or(canvas_node);
+        let find_origin = |tree: &crate::tree::Tree, node: NodeId| -> Option<(i32, i32)> {
+            for &child in &tree.get(node).children {
+                let cdata = tree.get(child);
+                if cdata.text == "origin" {
+                    if let Some(Value::Vector(v)) = cdata.value {
+                        return Some((v.x, v.y));
+                    }
+                }
+            }
+            None
+        };
+        find_origin(&self.tree, canvas_node).or_else(|| find_origin(&self.tree, target))
+    }
+
     fn extract_image_root(&mut self, img: usize) -> Result<NodeId> {
         self.extract_image(img)?;
         self.images
@@ -733,7 +735,7 @@ impl Structure {
     }
 
     /// Serialise one image to XML without touching the filesystem.
-    pub fn image_xml(&mut self, img: usize) -> Result<String> {
+    pub fn image_xml(&mut self, img: usize, _main_dir: Option<&str>) -> Result<String> {
         let root = self.extract_image_root(img)?;
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
         let mut adapter = crate::dumper::XmlAdapter::new(&mut out);
@@ -742,7 +744,7 @@ impl Structure {
     }
 
     /// Serialise one image to JSON without touching the filesystem.
-    pub fn image_json(&mut self, img: usize) -> Result<String> {
+    pub fn image_json(&mut self, img: usize, _main_dir: Option<&str>) -> Result<String> {
         let root = self.extract_image_root(img)?;
         let mut out = crate::dumper::JsonWriter::new();
         out.begin_document();

@@ -199,11 +199,11 @@ impl WzArchive {
         &self,
         image_index: usize,
         options: Option<Options>,
-        format_fn: fn(&mut Structure, usize) -> wz_core::Result<String>,
+        format_fn: fn(&mut Structure, usize, Option<&str>) -> wz_core::Result<String>,
     ) -> Result<String, JsValue> {
         let mut wz = self.inner.lock().unwrap();
         check_checksum(&wz, image_index, options.as_ref())?;
-        format_fn(&mut wz, image_index).map_err(to_js_err)
+        format_fn(&mut wz, image_index, None).map_err(to_js_err)
     }
 }
 

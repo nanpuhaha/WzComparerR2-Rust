@@ -11,11 +11,11 @@ use crate::reader::Slice;
 use crate::tree::Tree;
 
 /// Directory entry node type: `.img` stored with a string offset.
-pub const TYPE_STRING_REF_IMAGE: u8 = 0x02;
+pub(crate) const TYPE_STRING_REF_IMAGE: u8 = 0x02;
 /// Directory entry node type: sub-directory.
-pub const TYPE_DIRECTORY: u8 = 0x03;
+pub(crate) const TYPE_DIRECTORY: u8 = 0x03;
 /// Directory entry node type: `.img` with an inline name.
-pub const TYPE_IMAGE: u8 = 0x04;
+pub(crate) const TYPE_IMAGE: u8 = 0x04;
 
 /// One entry of a directory listing, read from an archive.
 #[derive(Debug, Clone)]
@@ -34,7 +34,7 @@ pub(crate) struct DirEntry {
 
 impl DirEntry {
     /// `true` when this entry is an `.img` rather than a sub-directory.
-    pub fn is_image(&self) -> bool {
+    pub(crate) fn is_image(&self) -> bool {
         self.node_type == TYPE_IMAGE || self.node_type == TYPE_STRING_REF_IMAGE
     }
 }

@@ -144,7 +144,6 @@ impl ExplorerState {
                 let is_uol = matches!(data.value, Some(Value::Uol(_)));
                 if is_canvas || is_uol {
                     if let Some(iid) = img_id {
-                        let origin = find_canvas_origin(&st, node_id);
                         let (w, h, fmt) = match data.value {
                             Some(Value::Canvas(ref info)) => (
                                 info.width as u32,
@@ -160,7 +159,7 @@ impl ExplorerState {
                             width: w,
                             height: h,
                             format: fmt,
-                            origin,
+                            origin: None,
                             rgba: None,
                         });
                         self.worker.send(WorkerCommand::LoadCanvasRgba {
@@ -344,19 +343,6 @@ impl ExplorerState {
             }
         }
     }
-}
-
-/// Find the origin (x, y) vector child of a canvas node if present.
-pub(crate) fn find_canvas_origin(st: &Structure, canvas_node: NodeId) -> Option<(i32, i32)> {
-    for &child in &st.tree.get(canvas_node).children {
-        let cdata = st.tree.get(child);
-        if cdata.text == "origin" {
-            if let Some(Value::Vector(v)) = cdata.value {
-                return Some((v.x, v.y));
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]
