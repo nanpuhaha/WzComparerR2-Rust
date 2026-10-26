@@ -1572,6 +1572,16 @@ fn container_ingestion_and_kmst1125_discovery_with_ini_and_companion_packs() {
 }
 
 #[test]
+fn loads_ms_bundle_from_memory_bytes() {
+    let ms_bytes = build_test_ms("virtual_bundle.ms", "salt", &["Item/test.img"]);
+    let wz = Structure::from_bytes(ms_bytes, "virtual_bundle.ms")
+        .expect("should load MS bundle purely from in-memory bytes");
+    assert_eq!(wz.files.len(), 1);
+    assert_eq!(wz.images.len(), 1);
+    assert_eq!(wz.images[0].name, "Item/test.img");
+}
+
+#[test]
 fn loads_synthetic_pkg2_and_dumps_assets_and_xml() {
     let dir = tmp_dir("synthetic-pkg2");
     let wz_path = dir.join("SyntheticPkg2.wz");

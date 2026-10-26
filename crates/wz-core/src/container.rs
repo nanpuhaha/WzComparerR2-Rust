@@ -121,13 +121,37 @@ pub(crate) fn parse_last_wz_index(ini_text: &str) -> Option<u32> {
     None
 }
 
+/// Context describing a folder-based archive layout (e.g., KMST1125).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FolderLayoutContext<'a> {
+    pub dir: &'a Path,
+    pub stem: &'a str,
+    pub base_name: &'a str,
+}
+
+impl<'a> FolderLayoutContext<'a> {
+    pub fn from_path(path: &'a Path) -> Self {
+        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let base_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(base_name);
+        Self {
+            dir,
+            stem,
+            base_name,
+        }
+    }
+}
+
 /// Discover numeric shards (`{stem}_{i:03}.wz`) in `dir`.
 ///
 /// If a sibling `.ini` defines `LastWzIndex`, it is authoritative. Otherwise, probes sequentially.
-pub(crate) fn discover_shards(dir: &Path, stem: &str, base_name: &str) -> Vec<PathBuf> {
+pub(crate) fn discover_shards(ctx: &FolderLayoutContext<'_>) -> Vec<PathBuf> {
     let ini_candidates = [
-        dir.join(format!("{stem}.ini")),
-        dir.join(format!("{base_name}.ini")),
+        ctx.dir.join(format!("{}.ini", ctx.stem)),
+        ctx.dir.join(format!("{}.ini", ctx.base_name)),
     ];
     let mut last_index: Option<u32> = None;
     for ini in &ini_candidates {
@@ -144,7 +168,7 @@ pub(crate) fn discover_shards(dir: &Path, stem: &str, base_name: &str) -> Vec<Pa
     } else {
         let mut m = None;
         for i in 0u32.. {
-            if !dir.join(format!("{stem}_{i:03}.wz")).is_file() {
+            if !ctx.dir.join(format!("{}_{i:03}.wz", ctx.stem)).is_file() {
                 break;
             }
             m = Some(i);
@@ -155,7 +179,7 @@ pub(crate) fn discover_shards(dir: &Path, stem: &str, base_name: &str) -> Vec<Pa
     let mut shards = Vec::new();
     if let Some(last) = max_index {
         for i in 0..=last {
-            let shard_path = dir.join(format!("{stem}_{i:03}.wz"));
+            let shard_path = ctx.dir.join(format!("{}_{i:03}.wz", ctx.stem));
             if shard_path.is_file() {
                 shards.push(shard_path);
             }
@@ -165,8 +189,8 @@ pub(crate) fn discover_shards(dir: &Path, stem: &str, base_name: &str) -> Vec<Pa
 }
 
 /// Discover companion `.ms` and `.mn` bundles in a sibling or parent `Packs/` folder.
-pub(crate) fn discover_companion_packs(dir: &Path, stem: &str) -> Vec<PathBuf> {
-    let packs = dir.parent().unwrap_or(dir).join("Packs");
+pub(crate) fn discover_companion_packs(ctx: &FolderLayoutContext<'_>) -> Vec<PathBuf> {
+    let packs = ctx.dir.parent().unwrap_or(ctx.dir).join("Packs");
     if !packs.is_dir() {
         return Vec::new();
     }
@@ -188,7 +212,7 @@ pub(crate) fn discover_companion_packs(dir: &Path, stem: &str) -> Vec<PathBuf> {
             p.file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
-                .starts_with(stem)
+                .starts_with(ctx.stem)
         })
         .collect();
     names.sort();
@@ -357,7 +381,10 @@ pub fn load_bytes(bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<Structure>
         ContainerKind::Img => load_img_from_slice(slice),
         ContainerKind::Ms => {
             let mut s = Structure::empty();
-            merge_ms_bytes(&mut s, &name)?;
+            let mut file = slice;
+            let file_name = file_name_of(&name).to_lowercase();
+            let ms = MsFile::open_bytes(&mut file, &file_name)?;
+            merge_ms_bundle(&mut s, file, &name, ms)?;
             Ok(s)
         }
         ContainerKind::Wz | ContainerKind::ListWz => wz_from_slice(slice, &name),
@@ -367,15 +394,13 @@ pub fn load_bytes(bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<Structure>
 /// Discover and attach KMST1125 numeric shards and companion packages.
 pub(crate) fn attach_shards_and_packs(
     s: &mut Structure,
-    dir: &Path,
-    stem: &str,
-    base_name: &str,
+    ctx: &FolderLayoutContext<'_>,
 ) -> Result<()> {
-    let shards = discover_shards(dir, stem, base_name);
+    let shards = discover_shards(ctx);
     for shard in shards {
         merge_wz_shard(s, &shard)?;
     }
-    let packs = discover_companion_packs(dir, stem);
+    let packs = discover_companion_packs(ctx);
     for pack in packs {
         let ms = MsFile::open(&pack)?;
         let file = Slice::open(&pack)?;
@@ -396,23 +421,17 @@ pub fn load_wz(path: impl AsRef<Path>) -> Result<Structure> {
     let file = Slice::open(path)?;
     let mut s = wz_from_slice(file, path)?;
 
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let base_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(base_name);
-
+    let ctx = FolderLayoutContext::from_path(path);
     let ini_candidates = [
-        path.with_extension("ini"),
-        dir.join(format!("{base_name}.ini")),
+        ctx.dir.join(format!("{}.ini", ctx.stem)),
+        ctx.dir.join(format!("{}.ini", ctx.base_name)),
     ];
     let has_ini = ini_candidates.iter().any(|p| p.is_file());
 
     // In KMST1125 folder layout, the base archive has an .ini sibling and
     // no images directly under its root (only subdirectories).
     if has_ini && s.images.is_empty() {
-        attach_shards_and_packs(&mut s, dir, stem, base_name)?;
+        attach_shards_and_packs(&mut s, &ctx)?;
     }
 
     Ok(s)
@@ -423,13 +442,8 @@ pub fn load_wz_folder(path: impl AsRef<Path>) -> Result<Structure> {
     let path = path.as_ref();
     let mut s = load_wz(path)?;
     if s.files.len() == 1 {
-        let dir = path.parent().unwrap_or_else(|| Path::new("."));
-        let base_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(base_name);
-        attach_shards_and_packs(&mut s, dir, stem, base_name)?;
+        let ctx = FolderLayoutContext::from_path(path);
+        attach_shards_and_packs(&mut s, &ctx)?;
     }
     Ok(s)
 }
@@ -514,15 +528,12 @@ pub fn merge_ms_file(s: &mut Structure, path: &Path) -> Result<()> {
 }
 
 /// Attach an `.ms` file from bytes to an existing structure.
-pub fn merge_ms_bytes(s: &mut Structure, path: &Path) -> Result<()> {
-    let file_name = file_name_of(path);
-    let bytes = std::fs::read(path).map_err(|e| Error::Io {
-        path: Some(path.to_path_buf()),
-        source: e,
-    })?;
-    let mut file = Slice::from_bytes(bytes, path);
+pub fn merge_ms_bytes(s: &mut Structure, bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<()> {
+    let path = name.into();
+    let file_name = file_name_of(&path).to_lowercase();
+    let mut file = Slice::from_bytes(bytes, &path);
     let ms = MsFile::open_bytes(&mut file, &file_name)?;
-    merge_ms_bundle(s, file, path, ms)
+    merge_ms_bundle(s, file, &path, ms)
 }
 
 /// Parse a `.wz` from an already-open window.

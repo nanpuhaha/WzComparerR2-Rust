@@ -127,6 +127,11 @@ fn read_header(f: &mut Slice, file_name: &str) -> Result<MsHeader> {
     // The salt length is obfuscated with the first random byte.
     let hashed_salt_len = f.read_u32()? as i32;
     let salt_len = (hashed_salt_len as u8) ^ rand_bytes[0];
+    if (salt_len as usize) > rand_bytes.len() {
+        return Err(Error::invalid(
+            "salt length exceeds random byte prefix in MS header",
+        ));
+    }
     let salt_bytes = f.read_vec(salt_len as usize * 2)?;
     let salt_chars: Vec<char> = (0..salt_len)
         .map(|i| {

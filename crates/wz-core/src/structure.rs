@@ -128,8 +128,8 @@ impl Structure {
     }
 
     /// Merge an MS bundle whose bytes are already in memory.
-    pub fn merge_ms_bytes(&mut self, path: &Path) -> Result<()> {
-        crate::container::merge_ms_bytes(self, path)
+    pub fn merge_ms_bytes(&mut self, bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<()> {
+        crate::container::merge_ms_bytes(self, bytes, name)
     }
 
     /// Load a KMST1125 layout: `Foo/Foo.wz` plus `Foo_000.wz`, `Foo_001.wz`, ...
