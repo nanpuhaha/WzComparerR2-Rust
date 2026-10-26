@@ -23,8 +23,26 @@ name: CI
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release type to publish'
+        required: true
+        default: 'nightly'
+        type: choice
+        options:
+          - nightly
+          - release
+      tag_name:
+        description: 'Tag name (optional for release, e.g. v0.1.0; defaults to version in Cargo.toml)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
 
 # A new push supersedes an in-flight run for the same ref. Cancelling matters here:
 # the wasm job compiles the whole workspace for a second target, and letting stale
@@ -402,12 +420,13 @@ jobs:
           if-no-files-found: ignore
 
   # ------------------------------------------------------------- release
-  # A `wzd` binary per platform, built from a tag. Not part of PR gating: it
-  # exists so that "one binary runs on Windows, Linux and macOS" is a thing you
-  # download rather than a claim in a README.
+  # A `wzd` binary per platform, built from a tag, push to main, or manual dispatch.
   release:
     name: release binaries
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: |
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
     needs: [lint, test, msrv, cross, wasm, viewer, fuzz]
     strategy:
       fail-fast: false
@@ -464,3 +483,92 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
           if-no-files-found: error
+
+  # ------------------------------------------------------------- publish-release
+  # Publishes the binaries built across all 3 platforms to GitHub Releases.
+  # Handles formal tag releases, nightly builds on main push, and manual workflow dispatch.
+  publish-release:
+    name: publish release
+    needs: [release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wzd-*
+          path: dist
+          merge-multiple: true
+
+      - name: Determine release properties
+        id: release_info
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la dist/
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.release_type }}" = "release" ]; then
+              tag="${{ inputs.tag_name }}"
+              if [ -z "$tag" ]; then
+                version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)"
+                tag="v${version}"
+              fi
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "name=Release $tag" >> "$GITHUB_OUTPUT"
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              echo "is_nightly=false" >> "$GITHUB_OUTPUT"
+              echo "body=" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=nightly" >> "$GITHUB_OUTPUT"
+              echo "name=Nightly Build" >> "$GITHUB_OUTPUT"
+              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+              echo "is_nightly=true" >> "$GITHUB_OUTPUT"
+              echo "body=Automated nightly build from commit ${{ github.sha }}." >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag="${{ github.ref_name }}"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "name=Release $tag" >> "$GITHUB_OUTPUT"
+            if [[ "$tag" == *"-alpha"* || "$tag" == *"-beta"* || "$tag" == *"-rc"* ]]; then
+              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            fi
+            echo "is_nightly=false" >> "$GITHUB_OUTPUT"
+            echo "body=" >> "$GITHUB_OUTPUT"
+          else
+            # Push to main
+            echo "tag=nightly" >> "$GITHUB_OUTPUT"
+            echo "name=Nightly Build" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "is_nightly=true" >> "$GITHUB_OUTPUT"
+            echo "body=Automated nightly build from commit ${{ github.sha }}." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update nightly git tag
+        if: steps.release_info.outputs.is_nightly == 'true'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly "${{ github.sha }}"
+          git push -f origin refs/tags/nightly || true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_info.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.release_info.outputs.name }}
+          files: |
+            dist/wzd-*
+          prerelease: ${{ steps.release_info.outputs.prerelease == 'true' }}
+          generate_release_notes: ${{ steps.release_info.outputs.is_nightly != 'true' }}
+          body: ${{ steps.release_info.outputs.body }}
+          make_latest: ${{ steps.release_info.outputs.is_nightly != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
