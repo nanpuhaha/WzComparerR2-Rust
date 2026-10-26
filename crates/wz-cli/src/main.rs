@@ -436,12 +436,12 @@ fn run_dump(args: DumpArgs) -> i32 {
         if cancelled { " [cancelled]" } else { "" }
     );
 
-    // Cancelling and fatal errors are failures. When ignore_errors is set,
-    // per-image extraction errors are reported in stats and stderr but do not
+    // Cancelling is a failure. When ignore_errors is set,
+    // errors are reported in stats and stderr but do not
     // cause run_dump to return a non-zero exit code.
     let failed = cancelled
-        || fatal_errors > 0
-        || (!args.ignore_errors && (total.errors > 0 || reporter.errors.load(Ordering::Relaxed)));
+        || (!args.ignore_errors
+            && (fatal_errors > 0 || total.errors > 0 || reporter.errors.load(Ordering::Relaxed)));
     i32::from(failed)
 }
 

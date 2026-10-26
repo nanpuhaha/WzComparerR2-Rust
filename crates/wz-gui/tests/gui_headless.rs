@@ -192,6 +192,72 @@ fn headless_gui_previews_linked_canvas() {
 }
 
 #[test]
+fn headless_gui_previews_direct_canvas() {
+    let tmp = tmp_dir("gui-direct-canvas");
+    let img_path = tmp.join("Direct.img");
+    make_linked_canvas_img_file(&img_path);
+
+    let mut state = ExplorerState::default();
+    state.open_archive(img_path, None);
+
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        state.process_events();
+        if state.structure.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert!(state.structure.is_some());
+
+    state.request_image_load(0);
+    let load_start = Instant::now();
+    while load_start.elapsed() < Duration::from_secs(2) {
+        state.process_events();
+        if state.pending_image_loads.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let st_arc = state.structure.as_ref().unwrap().clone();
+    let direct_icon_node = {
+        let st = st_arc.read().unwrap();
+        let root = st.images[0].root;
+        st.tree.child(root, "icon").expect("icon must exist")
+    };
+
+    state.select_node(direct_icon_node);
+    assert!(
+        state.active_canvas.is_some(),
+        "direct canvas must be active"
+    );
+
+    let decode_start = Instant::now();
+    while decode_start.elapsed() < Duration::from_secs(3) {
+        state.process_events();
+        if let Some(ref active) = state.active_canvas {
+            if active.rgba.is_some() {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let active = state.active_canvas.expect("active canvas must exist");
+    assert!(
+        active.rgba.is_some(),
+        "direct canvas RGBA decoding must succeed"
+    );
+    assert_eq!((active.width, active.height), (2, 2));
+    assert_eq!(active.format, "Argb8888");
+    let rgba = active.rgba.unwrap();
+    assert_eq!(rgba.len(), 2 * 2 * 4);
+    assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+}
+
+#[test]
 fn headless_gui_loads_img_and_selects_nodes() {
     let tmp = tmp_dir("img-nav");
     let img_path = tmp.join("Sample.img");
@@ -220,13 +286,42 @@ fn headless_gui_loads_img_and_selects_nodes() {
 
     state.select_node(root);
     assert_eq!(state.selected_node, Some(root));
+
+    // Request image load and inspect child properties
+    state.request_image_load(0);
+    let start_load = Instant::now();
+    while start_load.elapsed() < Duration::from_secs(2) {
+        state.process_events();
+        if state.pending_image_loads.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(state.pending_image_loads.is_empty());
+
+    // Select the "hello" property node
+    let hello_node = {
+        let st = state.structure.as_ref().unwrap().read().unwrap();
+        let img_root = st.images[0].root;
+        st.tree
+            .child(img_root, "hello")
+            .expect("hello node must exist")
+    };
+
+    state.select_node(hello_node);
+    assert_eq!(state.selected_node, Some(hello_node));
+    assert!(state.selected_path.contains("hello"));
+    assert!(
+        state.active_canvas.is_none(),
+        "scalar property is not a canvas"
+    );
 }
 
 #[test]
 fn headless_gui_dump_workflow_completes() {
     let tmp = tmp_dir("dump-flow");
     let img_path = tmp.join("TestDump.img");
-    make_simple_img_file(&img_path);
+    make_linked_canvas_img_file(&img_path);
 
     let out_dir = tmp.join("output");
 
@@ -244,7 +339,9 @@ fn headless_gui_dump_workflow_completes() {
 
     assert!(state.structure.is_some());
 
-    // Trigger dump
+    // Trigger dump with JSON format and assets
+    state.dump.format = wz_core::Format::Json;
+    state.dump.only_assets = false;
     state.start_dump(out_dir.clone());
     assert!(state.dump.is_dumping);
 
@@ -259,6 +356,20 @@ fn headless_gui_dump_workflow_completes() {
 
     assert!(!state.dump.is_dumping, "dump must complete");
     assert!(out_dir.exists(), "output directory must be written on disk");
+    let dumped_json = out_dir
+        .join("TestDump.img")
+        .join("TestDump.img")
+        .join("TestDump.img.json");
+    assert!(
+        dumped_json.is_file(),
+        "expected dumped JSON file at {}",
+        dumped_json.display()
+    );
+    let content = std::fs::read_to_string(&dumped_json).unwrap();
+    assert!(
+        content.contains("\"icon\""),
+        "dumped JSON must contain icon canvas"
+    );
 }
 
 #[test]

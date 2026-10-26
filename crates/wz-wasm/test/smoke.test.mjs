@@ -109,7 +109,8 @@ test('XML from wasm matches the native dumper byte for byte', async () => {
   const { mkdtempSync, readFileSync, existsSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
 
-  const wzd = join(repo, 'target', 'debug', 'wzd.exe');
+  const exeName = process.platform === 'win32' ? 'wzd.exe' : 'wzd';
+  const wzd = join(repo, 'target', 'debug', exeName);
   if (!existsSync(wzd)) {
     console.log('      (skipped: run `cargo build -p wz-cli` to enable)');
     return;

@@ -225,4 +225,239 @@ fn dump_ignore_errors_flag() {
         Some(1),
         "corrupted file must exit with code 1"
     );
+
+    // Multi-file directory containing both valid and corrupt files
+    let multi_dir = dir.join("inputs");
+    std::fs::create_dir_all(&multi_dir).unwrap();
+    std::fs::write(multi_dir.join("Good.img"), make_simple_img()).unwrap();
+    std::fs::write(multi_dir.join("Corrupt.img"), b"corrupted payload").unwrap();
+
+    let out_strict = dir.join("out-multi-strict");
+    let status = wzd_bin()
+        .args([
+            "dump",
+            multi_dir.to_str().unwrap(),
+            "-o",
+            out_strict.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "strict mode must fail if any input fails"
+    );
+
+    let out_isolated = dir.join("out-multi-isolated");
+    let status = wzd_bin()
+        .args([
+            "dump",
+            multi_dir.to_str().unwrap(),
+            "-o",
+            out_isolated.to_str().unwrap(),
+            "--ignore-errors",
+        ])
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "--ignore-errors must isolate failure and exit zero"
+    );
+    let good_dumped = out_isolated
+        .join("Good.img")
+        .join("Good.img")
+        .join("Good.img.xml");
+    assert!(
+        good_dumped.is_file(),
+        "valid file must be dumped despite sibling error"
+    );
+}
+
+#[test]
+fn dump_full_vs_selective_filter_parity() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let sample_wz = repo_root.join("samples").join("Sample.wz");
+    assert!(sample_wz.is_file(), "samples/Sample.wz must exist");
+
+    let dir = tmp_dir("filter-parity");
+    let out_full = dir.join("out-full");
+    let out_sel = dir.join("out-sel");
+
+    // Full dump
+    let status_full = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_full.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status_full.success());
+
+    let full_flat_xml = out_full
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img.xml");
+    let full_100_xml = out_full
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Item")
+        .join("100.img.xml");
+    assert!(full_flat_xml.is_file());
+    assert!(full_100_xml.is_file());
+
+    // Selective dump with filter "Flat*"
+    let status_sel = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_sel.to_str().unwrap(),
+            "--filter",
+            "Flat*",
+        ])
+        .status()
+        .unwrap();
+    assert!(status_sel.success());
+
+    let sel_flat_xml = out_sel
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img.xml");
+    let sel_100_xml = out_sel
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Item")
+        .join("100.img.xml");
+    assert!(sel_flat_xml.is_file());
+    assert!(
+        !sel_100_xml.exists(),
+        "filtered-out image must not be dumped"
+    );
+
+    // Parity assertion: the XML produced by selective dump is byte-for-byte identical to full dump
+    let full_content = std::fs::read(&full_flat_xml).unwrap();
+    let sel_content = std::fs::read(&sel_flat_xml).unwrap();
+    assert_eq!(
+        full_content, sel_content,
+        "selective dump must produce byte-exact identical output to full dump"
+    );
+}
+
+#[test]
+fn dump_skip_canvas_and_skip_sound_options() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let sample_wz = repo_root.join("samples").join("Sample.wz");
+    assert!(sample_wz.is_file(), "samples/Sample.wz must exist");
+
+    let dir = tmp_dir("skips");
+    let out_assets = dir.join("out-assets");
+    let out_skip_canvas = dir.join("out-skip-canvas");
+    let out_skip_sound = dir.join("out-skip-sound");
+
+    // Full asset dump (-a)
+    let status = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_assets.to_str().unwrap(),
+            "-a",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let icon_png = out_assets
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("icon.png");
+    let beep_wav = out_assets
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("beep.wav");
+    assert!(
+        icon_png.is_file(),
+        "full asset dump must extract canvas PNG"
+    );
+    assert!(beep_wav.is_file(), "full asset dump must extract sound WAV");
+
+    // Dump with --skip-canvas
+    let status = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_skip_canvas.to_str().unwrap(),
+            "-a",
+            "--skip-canvas",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let icon_png_skipped = out_skip_canvas
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("icon.png");
+    let beep_wav_kept = out_skip_canvas
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("beep.wav");
+    assert!(
+        !icon_png_skipped.exists(),
+        "--skip-canvas must skip canvas PNGs"
+    );
+    assert!(
+        beep_wav_kept.is_file(),
+        "--skip-canvas must still extract sound WAVs"
+    );
+
+    // Dump with --skip-sound
+    let status = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_skip_sound.to_str().unwrap(),
+            "-a",
+            "--skip-sound",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let icon_png_kept = out_skip_sound
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("icon.png");
+    let beep_wav_skipped = out_skip_sound
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("beep.wav");
+    assert!(
+        icon_png_kept.is_file(),
+        "--skip-sound must still extract canvas PNGs"
+    );
+    assert!(
+        !beep_wav_skipped.exists(),
+        "--skip-sound must skip sound WAVs"
+    );
 }
