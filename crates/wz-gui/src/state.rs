@@ -104,6 +104,16 @@ impl ExplorerState {
         self.worker.send(WorkerCommand::OpenArchive { path, key });
     }
 
+    /// Attempt to automatically open the platform default MapleStory `Data` path if it exists.
+    pub fn open_default_maple_path(&mut self) -> bool {
+        if let Some(path) = wz_core::existing_default_maple_path() {
+            self.open_archive(path, None);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Request extraction of an image's properties if not already loaded.
     pub fn request_image_load(&mut self, img_id: usize) {
         if self.pending_image_loads.contains(&img_id) {

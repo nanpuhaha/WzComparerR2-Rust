@@ -351,6 +351,312 @@ pub(crate) fn merge_ms_bundle(
     Ok(())
 }
 
+/// Check if a `.wz` file is a numeric shard (e.g. `_000.wz`, `_042.wz`).
+pub fn is_shard(p: &Path) -> bool {
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let Some(prefix) = stem.rsplit_once('_').map(|(a, _)| a) else {
+        return false;
+    };
+    !prefix.is_empty()
+        && stem
+            .rsplit('_')
+            .next()
+            .map(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or(false)
+}
+
+/// Returns the platform default MapleStory `Data` directory if configured.
+///
+/// - macOS: `~/Library/Application Support/MapleStory/Bottles/maplestory/drive_c/Nexon/Maple/Data`
+/// - Windows: `C:\Nexon\Maple\Data` (or `C:/Nexon/Maple/Data`)
+///
+/// Can be overridden via the `MAPLE_DATA_PATH` environment variable.
+pub fn default_maple_path() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("MAPLE_DATA_PATH") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return Some(PathBuf::from(home).join(
+                "Library/Application Support/MapleStory/Bottles/maplestory/drive_c/Nexon/Maple/Data",
+            ));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return Some(PathBuf::from(r"C:\Nexon\Maple\Data"));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            let p = PathBuf::from(home).join(".wine/drive_c/Nexon/Maple/Data");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Returns the platform default MapleStory `Data` directory if it exists on disk.
+pub fn existing_default_maple_path() -> Option<PathBuf> {
+    default_maple_path().filter(|p| p.exists())
+}
+
+fn is_supported_archive_ext(ext: &str) -> bool {
+    matches!(ext, "wz" | "ms" | "mn" | "img")
+}
+
+fn collect_directory_archives_recursive(
+    dir: &Path,
+    current_depth: usize,
+    max_depth: usize,
+    out: &mut Vec<PathBuf>,
+) {
+    if current_depth > max_depth {
+        return;
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let p = entry.path();
+        if p.is_dir() {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            // Skip "Packs" folder because companion packs are automatically discovered & attached
+            if name.eq_ignore_ascii_case("packs") {
+                continue;
+            }
+            collect_directory_archives_recursive(&p, current_depth + 1, max_depth, out);
+        } else if p.is_file() {
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if is_supported_archive_ext(&ext) && !is_shard(&p) {
+                out.push(p);
+            }
+        }
+    }
+}
+
+/// Discover candidate container archives in a directory hierarchy.
+pub fn discover_directory_archives(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    collect_directory_archives_recursive(dir, 0, 5, &mut files);
+    if files.is_empty() {
+        return Ok(files);
+    }
+    // Sort files so that:
+    // 1. Base.wz is first (to establish the top-level directory skeleton)
+    // 2. All others alphabetically by path
+    files.sort_by(|a, b| {
+        let a_is_base = a
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("base"))
+            .unwrap_or(false);
+        let b_is_base = b
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("base"))
+            .unwrap_or(false);
+        match (a_is_base, b_is_base) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.cmp(b),
+        }
+    });
+    Ok(files)
+}
+
+/// Recursively import a subtree from `source_tree` into `target_tree`, updating node file and image indices.
+fn import_subtree(
+    target_tree: &mut Tree,
+    target_images: &mut [ImageMeta],
+    source_tree: &Tree,
+    target_parent: NodeId,
+    source_node: NodeId,
+    file_offset: usize,
+    image_offset: usize,
+) {
+    let source_data = source_tree.get(source_node);
+    let source_text = source_data.text.clone();
+    let is_source_image = source_data.image.is_some();
+
+    if is_source_image {
+        let new_node = target_tree.add_child(target_parent, &source_text);
+        let target_node_data = target_tree.get_mut(new_node);
+        target_node_data.file = source_data.file.map(|f| f + file_offset);
+        if let Some(img_idx) = source_data.image {
+            let remapped_img = img_idx + image_offset;
+            target_node_data.image = Some(remapped_img);
+            target_images[remapped_img].root = new_node;
+        }
+        target_node_data.value = source_data.value.clone();
+
+        for &child in &source_data.children {
+            import_subtree(
+                target_tree,
+                target_images,
+                source_tree,
+                new_node,
+                child,
+                file_offset,
+                image_offset,
+            );
+        }
+        return;
+    }
+
+    let existing_dir = target_tree
+        .get(target_parent)
+        .children
+        .iter()
+        .copied()
+        .find(|&c| {
+            let d = target_tree.get(c);
+            d.image.is_none() && d.text.eq_ignore_ascii_case(&source_text)
+        });
+
+    let target_dir_node = match existing_dir {
+        Some(existing) => existing,
+        None => {
+            let new_node = target_tree.add_child(target_parent, &source_text);
+            let target_node_data = target_tree.get_mut(new_node);
+            target_node_data.file = source_data.file.map(|f| f + file_offset);
+            target_node_data.value = source_data.value.clone();
+            new_node
+        }
+    };
+
+    for &child in &source_data.children {
+        import_subtree(
+            target_tree,
+            target_images,
+            source_tree,
+            target_dir_node,
+            child,
+            file_offset,
+            image_offset,
+        );
+    }
+}
+
+/// Recursively merge an already-loaded `source` structure into `target` under `target_parent`.
+pub(crate) fn merge_structure_into(
+    target: &mut Structure,
+    mut source: Structure,
+    target_parent: NodeId,
+) {
+    if target.version.is_none() && source.version.is_some() {
+        target.version = source.version;
+        target.encryption = source.encryption;
+        target.key = source.key;
+    }
+
+    let file_offset = target.files.len();
+    let image_offset = target.images.len();
+
+    for handle in source.files.drain(..) {
+        target.files.push(handle);
+    }
+
+    for mut meta in source.images.drain(..) {
+        meta.file += file_offset;
+        target.images.push(meta);
+    }
+
+    let source_children = source.tree.get(source.root).children.clone();
+    for child in source_children {
+        import_subtree(
+            &mut target.tree,
+            &mut target.images,
+            &source.tree,
+            target_parent,
+            child,
+            file_offset,
+            image_offset,
+        );
+    }
+
+    target.image_count = target.images.len();
+}
+
+/// Load an entire directory of WZ archives (such as MapleStory's `Data` directory).
+///
+/// Recursively discovers all container archives (`.wz`, `.img`, `.ms`, `.mn`),
+/// automatically merges KMST1125 numeric shards and companion packages, and
+/// consolidates all package families under a unified hierarchical tree.
+pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
+    let dir = dir.as_ref();
+    if !dir.is_dir() {
+        return Err(Error::not_found(format!(
+            "{} is not a directory",
+            dir.display()
+        )));
+    }
+
+    let files = discover_directory_archives(dir)?;
+    if files.is_empty() {
+        return Err(Error::not_found(format!(
+            "no WZ archives found in {}",
+            dir.display()
+        )));
+    }
+
+    let mut root_struct = Structure::empty();
+    let root_name = file_name_of(dir);
+    root_struct.root = root_struct.tree.alloc(root_name);
+
+    for file_path in &files {
+        let sub_struct = match load_wz(file_path) {
+            Ok(s) => s,
+            Err(_) => load_path(file_path)?,
+        };
+
+        let stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let target_parent = if stem.eq_ignore_ascii_case("base") {
+            root_struct.root
+        } else {
+            let rel_dir = file_path
+                .parent()
+                .and_then(|p| p.strip_prefix(dir).ok())
+                .unwrap_or_else(|| Path::new(""));
+
+            let mut cur_node = root_struct.root;
+            for component in rel_dir.components() {
+                let comp_str = component.as_os_str().to_str().unwrap_or("");
+                if comp_str.is_empty() || comp_str == "." {
+                    continue;
+                }
+                cur_node = match root_struct.tree.child_ignore_case(cur_node, comp_str) {
+                    Some(n) => n,
+                    None => root_struct.tree.add_child(cur_node, comp_str),
+                };
+            }
+
+            if cur_node == root_struct.root && !stem.eq_ignore_ascii_case("base") {
+                cur_node = match root_struct.tree.child_ignore_case(cur_node, stem) {
+                    Some(n) => n,
+                    None => root_struct.tree.add_child(cur_node, stem),
+                };
+            }
+            cur_node
+        };
+
+        merge_structure_into(&mut root_struct, sub_struct, target_parent);
+    }
+
+    Ok(root_struct)
+}
+
 /// Load an archive or container from `path`.
 pub fn load_path(path: impl AsRef<Path>) -> Result<Structure> {
     let path = path.as_ref();
@@ -359,6 +665,9 @@ pub fn load_path(path: impl AsRef<Path>) -> Result<Structure> {
             "{} does not exist",
             path.display()
         )));
+    }
+    if path.is_dir() {
+        return load_directory(path);
     }
     let ext = path
         .extension()
@@ -402,7 +711,12 @@ pub(crate) fn attach_shards_and_packs(
     }
     let packs = discover_companion_packs(ctx);
     for pack in packs {
-        merge_ms_file(s, &pack)?;
+        if let Err(e) = merge_ms_file(s, &pack) {
+            eprintln!(
+                "warning: failed to attach companion pack {}: {e}",
+                pack.display()
+            );
+        }
     }
     Ok(())
 }

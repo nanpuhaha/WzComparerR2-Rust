@@ -43,18 +43,44 @@ impl Default for WzGuiApp {
 
 impl WzGuiApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        Self::default()
+        let mut app = Self::default();
+        if let Some(default_dir) = wz_core::existing_default_maple_path() {
+            app.state.open_archive(default_dir, None);
+        }
+        app
     }
 
     /// Render top menu and action bar.
     fn render_top_bar(&mut self, _ctx: &egui::Context, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui.button("📂 Open .wz Archive").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"])
-                    .pick_file()
-                {
+                let mut dialog =
+                    rfd::FileDialog::new().add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"]);
+                if let Some(ref dir) = wz_core::default_maple_path() {
+                    if dir.exists() {
+                        dialog = dialog.set_directory(dir);
+                    }
+                }
+                if let Some(path) = dialog.pick_file() {
                     self.state.open_archive(path, None);
+                }
+            }
+
+            if ui.button("📁 Open Data Folder").clicked() {
+                let mut dialog = rfd::FileDialog::new();
+                if let Some(ref dir) = wz_core::default_maple_path() {
+                    if dir.exists() {
+                        dialog = dialog.set_directory(dir);
+                    }
+                }
+                if let Some(dir) = dialog.pick_folder() {
+                    self.state.open_archive(dir, None);
+                }
+            }
+
+            if let Some(ref default_dir) = wz_core::existing_default_maple_path() {
+                if ui.button("🍁 Load Maple Data").clicked() {
+                    self.state.open_archive(default_dir.clone(), None);
                 }
             }
 
@@ -324,7 +350,13 @@ impl WzGuiApp {
                 }
 
                 if ui.button("Browse...").clicked() {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    let mut dialog = rfd::FileDialog::new();
+                    if let Some(ref dir) = wz_core::default_maple_path() {
+                        if dir.exists() {
+                            dialog = dialog.set_directory(dir);
+                        }
+                    }
+                    if let Some(dir) = dialog.pick_folder() {
                         self.state.dump.output_dir = Some(dir);
                     }
                 }

@@ -1836,6 +1836,133 @@ fn in_memory_serialization_errors_on_invalid_image() {
     assert!(wz.image_json(999, None).is_err());
 }
 
+#[test]
+fn directory_loading_merges_multiple_archives_and_subdirectories() {
+    let data_dir = tmp_dir("multi_archive_data");
+    let base_dir = data_dir.join("Base");
+    let char_dir = data_dir.join("Character");
+    let cap_dir = char_dir.join("Cap");
+    let item_dir = data_dir.join("Item");
+
+    std::fs::create_dir_all(&base_dir).unwrap();
+    std::fs::create_dir_all(&cap_dir).unwrap();
+    std::fs::create_dir_all(&item_dir).unwrap();
+
+    // 1. Base.wz: skeleton with Character, Item dirs and smap.img
+    let mut smap = Prop::new();
+    smap.text("name", "smap_val");
+    let base_bytes = build_wz(&[
+        Node::Dir("Character".into(), vec![]),
+        Node::Dir("Item".into(), vec![]),
+        Node::Img("smap.img".into(), smap.finish()),
+    ]);
+    std::fs::write(base_dir.join("Base.wz"), base_bytes).unwrap();
+
+    // 2. Character.wz: Cap dir and char.img
+    let mut char_prop = Prop::new();
+    char_prop.int("body", 2000);
+    let char_bytes = build_wz(&[
+        Node::Dir("Cap".into(), vec![]),
+        Node::Img("char.img".into(), char_prop.finish()),
+    ]);
+    std::fs::write(char_dir.join("Character.wz"), char_bytes).unwrap();
+
+    // 3. Cap.wz: cap1.img
+    let mut cap_prop = Prop::new();
+    cap_prop.int("defense", 15);
+    let cap_bytes = build_wz(&[Node::Img("cap1.img".into(), cap_prop.finish())]);
+    std::fs::write(cap_dir.join("Cap.wz"), cap_bytes).unwrap();
+
+    // 4. Item.wz: item1.img
+    let mut item_prop = Prop::new();
+    item_prop.text("desc", "red potion");
+    let item_bytes = build_wz(&[Node::Img("item1.img".into(), item_prop.finish())]);
+    std::fs::write(item_dir.join("Item.wz"), item_bytes).unwrap();
+
+    // Load data_dir directly via Structure::load
+    let mut wz = Structure::load(&data_dir).expect("directory loading should succeed");
+
+    assert_eq!(
+        wz.image_count, 4,
+        "all 4 images across 4 archives must be registered"
+    );
+    assert_eq!(wz.files.len(), 4, "all 4 container files must be opened");
+
+    // Verify directory hierarchy
+    let root = wz.root;
+    let char_node = wz
+        .tree
+        .child_ignore_case(root, "Character")
+        .expect("Character dir must exist");
+    let item_node = wz
+        .tree
+        .child_ignore_case(root, "Item")
+        .expect("Item dir must exist");
+    let smap_node = wz
+        .tree
+        .child_ignore_case(root, "smap.img")
+        .expect("smap.img must be under root");
+    assert!(wz.tree.get(smap_node).image.is_some());
+
+    let char_img = wz
+        .tree
+        .child_ignore_case(char_node, "char.img")
+        .expect("char.img must be under Character");
+    assert!(wz.tree.get(char_img).image.is_some());
+
+    let cap_node = wz
+        .tree
+        .child_ignore_case(char_node, "Cap")
+        .expect("Cap dir must be under Character");
+    let cap_img = wz
+        .tree
+        .child_ignore_case(cap_node, "cap1.img")
+        .expect("cap1.img must be under Cap");
+    assert!(wz.tree.get(cap_img).image.is_some());
+
+    let item_img = wz
+        .tree
+        .child_ignore_case(item_node, "item1.img")
+        .expect("item1.img must be under Item");
+    assert!(wz.tree.get(item_img).image.is_some());
+
+    // Verify payload extraction from sub-archives
+    let cap_img_id = wz.tree.get(cap_img).image.unwrap();
+    wz.extract_image(cap_img_id)
+        .expect("extracting cap1.img should succeed");
+    let def_node = wz
+        .tree
+        .child(cap_img, "defense")
+        .expect("defense property must be extracted");
+    assert_eq!(wz.tree.get(def_node).value, Some(wz_core::Value::Int(15)));
+}
+
+#[test]
+fn default_maple_path_platform_and_override() {
+    let p = wz_core::container::default_maple_path();
+    #[cfg(target_os = "macos")]
+    {
+        let expected_suffix =
+            "Library/Application Support/MapleStory/Bottles/maplestory/drive_c/Nexon/Maple/Data";
+        assert!(p.is_some());
+        assert!(p.unwrap().to_str().unwrap().ends_with(expected_suffix));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        assert!(p.is_some());
+        assert_eq!(p.unwrap(), std::path::PathBuf::from(r"C:\Nexon\Maple\Data"));
+    }
+
+    // Verify MAPLE_DATA_PATH override
+    std::env::set_var("MAPLE_DATA_PATH", "/custom/maple/data");
+    let custom_p = wz_core::container::default_maple_path();
+    assert_eq!(
+        custom_p,
+        Some(std::path::PathBuf::from("/custom/maple/data"))
+    );
+    std::env::remove_var("MAPLE_DATA_PATH");
+}
+
 /// Write the sample archive to a fixed path so the CLI can be smoke tested.
 ///
 /// Ignored by default; run with `--ignored` when changing the reader or dumper.

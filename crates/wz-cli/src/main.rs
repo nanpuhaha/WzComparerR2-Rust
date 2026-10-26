@@ -511,15 +511,7 @@ fn ext_of(p: &Path) -> String {
 
 /// `123.wz` style shards belong to the base file and must not be dumped alone.
 fn is_shard(p: &Path) -> bool {
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let Some(prefix) = stem.rsplit_once('_').map(|(a, _)| a) else {
-        return false;
-    };
-    !prefix.is_empty()
-        && stem
-            .rsplit('_')
-            .next()
-            .is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
+    wz_core::is_shard(p)
 }
 
 /// Print archive metadata: format, client version, encryption, counts.

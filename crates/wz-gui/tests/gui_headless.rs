@@ -347,6 +347,28 @@ fn headless_gui_dump_workflow_completes() {
 }
 
 #[test]
+fn headless_gui_auto_detects_maple_path() {
+    let mut state = ExplorerState::default();
+    let detected = state.open_default_maple_path();
+    if let Some(expected_path) = wz_core::existing_default_maple_path() {
+        assert!(detected);
+        assert!(state.is_loading_archive);
+
+        let ok = wait_until(&mut state, Duration::from_secs(30), |s| {
+            s.structure.is_some()
+        });
+        assert!(
+            ok,
+            "worker must load auto-detected MapleStory Data directory"
+        );
+        assert_eq!(state.archive_path, Some(expected_path));
+        assert!(state.total_images > 0);
+    } else {
+        assert!(!detected);
+    }
+}
+
+#[test]
 fn real_canvas_wz_preview_smoke_test() {
     let test_archive = std::env::var("WZ_TEST_ARCHIVE")
         .map(PathBuf::from)
