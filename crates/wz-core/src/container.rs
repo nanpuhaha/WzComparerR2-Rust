@@ -364,6 +364,26 @@ pub fn load_bytes(bytes: Vec<u8>, name: impl Into<PathBuf>) -> Result<Structure>
     }
 }
 
+/// Discover and attach KMST1125 numeric shards and companion packages.
+pub(crate) fn attach_shards_and_packs(
+    s: &mut Structure,
+    dir: &Path,
+    stem: &str,
+    base_name: &str,
+) -> Result<()> {
+    let shards = discover_shards(dir, stem, base_name);
+    for shard in shards {
+        merge_wz_shard(s, &shard)?;
+    }
+    let packs = discover_companion_packs(dir, stem);
+    for pack in packs {
+        let ms = MsFile::open(&pack)?;
+        let file = Slice::open(&pack)?;
+        merge_ms_bundle(s, file, &pack, ms)?;
+    }
+    Ok(())
+}
+
 /// Load a `.wz` archive, transparently discovering and merging KMST1125 shards
 /// and companion packages if present, with a single inspection pass.
 pub fn load_wz(path: impl AsRef<Path>) -> Result<Structure> {
@@ -373,21 +393,8 @@ pub fn load_wz(path: impl AsRef<Path>) -> Result<Structure> {
         return load_list_wz(path);
     }
 
-    let mut file = Slice::open(path)?;
-    let hdr = header::parse(&mut file)?;
-
-    let mut tree = Tree::new();
-    let root = tree.alloc(name.clone());
-    let mut bindings = Vec::new();
-    let (key, version_num) = archive::read_tree(
-        &mut tree,
-        root,
-        &mut file,
-        &hdr,
-        KeyType::Bms,
-        &mut bindings,
-    )
-    .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+    let file = Slice::open(path)?;
+    let mut s = wz_from_slice(file, path)?;
 
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let base_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -404,58 +411,8 @@ pub fn load_wz(path: impl AsRef<Path>) -> Result<Structure> {
 
     // In KMST1125 folder layout, the base archive has an .ini sibling and
     // no images directly under its root (only subdirectories).
-    let is_kmst1125_archive = has_ini && bindings.is_empty();
-
-    let mut images = Vec::new();
-    let file_index = 0;
-    register_bindings(&mut tree, &mut images, file_index, key, bindings);
-
-    let image_count = images.len();
-    tree.get_mut(root).file = Some(file_index);
-
-    let handle = WzFileHandle {
-        path: path.to_path_buf(),
-        kind: FileKind::Wz,
-        header: Some(hdr),
-        slice: file,
-        key,
-        version: version_num,
-        is_sub_dir: false,
-        root,
-        ms: None,
-    };
-
-    let encryption = if key == KeyType::Bms {
-        "None".to_string()
-    } else {
-        key.name().to_string()
-    };
-
-    let mut s = Structure {
-        files: vec![handle],
-        images,
-        tree,
-        root,
-        key,
-        version: version_num,
-        encryption,
-        use_list_wz: false,
-        list: Vec::new(),
-        image_count,
-        skip_checksums: false,
-    };
-
-    if is_kmst1125_archive {
-        let shards = discover_shards(dir, stem, base_name);
-        for shard in shards {
-            merge_wz_shard(&mut s, &shard)?;
-        }
-        let packs = discover_companion_packs(dir, stem);
-        for pack in packs {
-            let ms = MsFile::open(&pack)?;
-            let file = Slice::open(&pack)?;
-            merge_ms_bundle(&mut s, file, &pack, ms)?;
-        }
+    if has_ini && s.images.is_empty() {
+        attach_shards_and_packs(&mut s, dir, stem, base_name)?;
     }
 
     Ok(s)
@@ -472,16 +429,7 @@ pub fn load_wz_folder(path: impl AsRef<Path>) -> Result<Structure> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or(base_name);
-        let shards = discover_shards(dir, stem, base_name);
-        for shard in shards {
-            merge_wz_shard(&mut s, &shard)?;
-        }
-        let packs = discover_companion_packs(dir, stem);
-        for pack in packs {
-            let ms = MsFile::open(&pack)?;
-            let file = Slice::open(&pack)?;
-            merge_ms_bundle(&mut s, file, &pack, ms)?;
-        }
+        attach_shards_and_packs(&mut s, dir, stem, base_name)?;
     }
     Ok(s)
 }
