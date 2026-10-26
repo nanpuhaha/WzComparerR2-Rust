@@ -26,8 +26,8 @@ struct Cli {
 enum Command {
     /// Dump a .wz file, .img, or .ms bundle.
     Dump {
-        /// File or folder to dump.
-        input: PathBuf,
+        /// File or folder to dump. If omitted, attempts to auto-detect platform MapleStory Data path.
+        input: Option<PathBuf>,
 
         /// Output directory.
         #[arg(short, long)]
@@ -96,7 +96,8 @@ enum Command {
 
     /// Show header, client version, and image counts without dumping.
     Info {
-        input: PathBuf,
+        /// File or folder to inspect. If omitted, attempts to auto-detect platform MapleStory Data path.
+        input: Option<PathBuf>,
         /// Emit JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -104,7 +105,8 @@ enum Command {
 
     /// Print the directory tree of an archive.
     Tree {
-        input: PathBuf,
+        /// File or folder to inspect. If omitted, attempts to auto-detect platform MapleStory Data path.
+        input: Option<PathBuf>,
         /// Only show entries at or above this depth.
         #[arg(long)]
         max_depth: Option<usize>,
@@ -197,6 +199,17 @@ impl Reporter for StderrReporter {
     }
 }
 
+fn resolve_input_path(input: Option<PathBuf>) -> Result<PathBuf, i32> {
+    if let Some(p) = input {
+        return Ok(p);
+    }
+    if let Some(p) = wz_core::existing_default_maple_path() {
+        return Ok(p);
+    }
+    eprintln!("error: no input path specified and default MapleStory Data path not found");
+    Err(2)
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -219,33 +232,51 @@ fn main() {
             dry_run,
             verbose,
             graceful_cancel,
-        } => run_dump(DumpArgs {
-            input,
-            threads,
-            dry_run,
-            verbose,
-            graceful_cancel,
-            opts: DumpOptions {
-                output_root: output,
-                format: format.into(),
-                link_type: link.into(),
-                extract_assets: assets,
-                only_assets,
-                skip_canvas,
-                skip_sound,
-                ignore_errors,
-                filter,
-                version_in_folder,
-                overwrite,
-                verify_checksums,
-            },
-        }),
-        Command::Info { input, json } => run_info(&input, json),
+        } => {
+            let input_path = match resolve_input_path(input) {
+                Ok(p) => p,
+                Err(code) => std::process::exit(code),
+            };
+            run_dump(DumpArgs {
+                input: input_path,
+                threads,
+                dry_run,
+                verbose,
+                graceful_cancel,
+                opts: DumpOptions {
+                    output_root: output,
+                    format: format.into(),
+                    link_type: link.into(),
+                    extract_assets: assets,
+                    only_assets,
+                    skip_canvas,
+                    skip_sound,
+                    ignore_errors,
+                    filter,
+                    version_in_folder,
+                    overwrite,
+                    verify_checksums,
+                },
+            })
+        }
+        Command::Info { input, json } => {
+            let input_path = match resolve_input_path(input) {
+                Ok(p) => p,
+                Err(code) => std::process::exit(code),
+            };
+            run_info(&input_path, json)
+        }
         Command::Tree {
             input,
             max_depth,
             json,
-        } => run_tree(&input, max_depth, json),
+        } => {
+            let input_path = match resolve_input_path(input) {
+                Ok(p) => p,
+                Err(code) => std::process::exit(code),
+            };
+            run_tree(&input_path, max_depth, json)
+        }
     };
 
     std::process::exit(code);
@@ -511,15 +542,7 @@ fn ext_of(p: &Path) -> String {
 
 /// `123.wz` style shards belong to the base file and must not be dumped alone.
 fn is_shard(p: &Path) -> bool {
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let Some(prefix) = stem.rsplit_once('_').map(|(a, _)| a) else {
-        return false;
-    };
-    !prefix.is_empty()
-        && stem
-            .rsplit('_')
-            .next()
-            .is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
+    wz_core::is_shard(p)
 }
 
 /// Print archive metadata: format, client version, encryption, counts.

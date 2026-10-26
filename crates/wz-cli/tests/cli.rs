@@ -68,6 +68,18 @@ fn missing_input_exits_two() {
 }
 
 #[test]
+fn missing_input_argument_auto_detects_or_exits_two() {
+    let output = wzd_bin()
+        .env("MAPLE_DATA_PATH", "/does/not/exist/maple/data")
+        .args(["info"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("default MapleStory Data path not found"));
+}
+
+#[test]
 fn dump_simple_img_xml_and_json() {
     let dir = tmp_dir("dump-img");
     let img_path = dir.join("Simple.img");
