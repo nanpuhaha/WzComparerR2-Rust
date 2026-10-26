@@ -37,7 +37,7 @@
 
 #![warn(missing_debug_implementations)]
 
-pub mod archive;
+pub(crate) mod archive;
 pub mod bc7;
 pub mod bc7_tables;
 pub mod container;

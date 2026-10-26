@@ -520,8 +520,8 @@ impl<'a> Dumper<'a> {
     )]
     pub fn render_image(&mut self, img: usize, _main_dir: &str) -> Result<String> {
         let text = match self.opts.format {
-            Format::Xml => self.wz.image_xml(img)?,
-            Format::Json => self.wz.image_json(img)?,
+            Format::Xml => self.wz.image_xml(img, Some(_main_dir))?,
+            Format::Json => self.wz.image_json(img, Some(_main_dir))?,
         };
         self.stats.images_dumped += 1;
         self.linked_images.clear();
@@ -560,8 +560,8 @@ impl<'a> Dumper<'a> {
             }
         } else {
             let text = match self.opts.format {
-                Format::Xml => self.wz.image_xml(img)?,
-                Format::Json => self.wz.image_json(img)?,
+                Format::Xml => self.wz.image_xml(img, Some(main_dir))?,
+                Format::Json => self.wz.image_json(img, Some(main_dir))?,
             };
 
             // Sanitise the *directory*, not the file path: routing the combined
