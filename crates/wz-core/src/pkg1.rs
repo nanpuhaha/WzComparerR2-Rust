@@ -360,7 +360,7 @@ fn candidate_versions(header: &Header) -> Vec<Pkg1Version> {
         }];
     }
     let mut out = Vec::new();
-    for v in 1..=i16::MAX as u32 {
+    for v in 0..i16::MAX as u32 {
         let hv = compute_pkg1_hash_version(v);
         if calc_encrypted_version(hv) == h.encver as u32 {
             out.push(Pkg1Version {
@@ -394,10 +394,9 @@ fn validate_offsets(tree: &DirTree, header_len: u32, hash_version: u32, file_len
             ranges.push((offs, end));
         } else {
             // A sub-directory entry points back into the directory itself.
-            if offs < tree.dir_start || offs + 1 > tree.dir_end {
+            if offs < tree.dir_start || offs >= tree.dir_end {
                 return false;
             }
-            ranges.push((offs, offs + 1));
         }
     }
     ranges.sort_unstable();

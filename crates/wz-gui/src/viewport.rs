@@ -9,12 +9,20 @@ use eframe::egui::{
 
 use crate::state::CanvasPreviewInfo;
 
+/// Cache key identifying an extracted canvas texture page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanvasCacheKey {
+    pub img_id: usize,
+    pub node_idx: usize,
+    pub page: u32,
+}
+
 /// Viewport widget state for panning, zooming, and texture management.
 pub struct CanvasViewport {
     pub pan: Vec2,
     pub zoom: f32,
     current_texture: Option<TextureHandle>,
-    last_canvas_key: Option<(usize, usize, u32)>, // (img_id, canvas_node.idx, page)
+    last_canvas_key: Option<CanvasCacheKey>,
 }
 
 impl Default for CanvasViewport {
@@ -37,7 +45,11 @@ impl CanvasViewport {
 
     /// Update or upload the texture if new canvas RGBA data is available.
     pub fn update_texture(&mut self, ctx: &egui::Context, info: &CanvasPreviewInfo) {
-        let key = (info.img_id, info.canvas_node.0, info.page);
+        let key = CanvasCacheKey {
+            img_id: info.img_id,
+            node_idx: info.canvas_node.0,
+            page: info.page,
+        };
         if self.last_canvas_key == Some(key) && self.current_texture.is_some() {
             return;
         }

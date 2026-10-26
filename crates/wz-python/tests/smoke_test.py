@@ -63,6 +63,16 @@ def test_metadata():
     assert names == ["Flat.img", "100.img"], f"unexpected names: {names}"
 
 
+@test("opens archive from in-memory bytes (open_bytes)")
+def test_open_bytes():
+    with open(SAMPLE_WZ, "rb") as f:
+        data = f.read()
+    wz = wz_core.WzFile.open_bytes(data, "Sample.wz")
+    assert wz.header == "PKG1 (v47)", f"unexpected header: {wz.header}"
+    assert wz.version == 776, f"unexpected version: {wz.version}"
+    assert wz.image_count == 2, f"unexpected image count: {wz.image_count}"
+
+
 @test("walks and finds nodes in image hierarchy")
 def test_walk_and_find():
     wz = wz_core.WzFile.open(str(SAMPLE_WZ))

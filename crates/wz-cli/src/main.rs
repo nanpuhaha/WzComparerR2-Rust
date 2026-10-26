@@ -221,22 +221,24 @@ fn main() {
             graceful_cancel,
         } => run_dump(DumpArgs {
             input,
-            output,
-            format: format.into(),
-            assets,
-            only_assets,
-            skip_canvas,
-            skip_sound,
-            ignore_errors,
-            filter,
-            link: link.into(),
-            version_in_folder,
-            overwrite,
-            verify_checksums,
             threads,
             dry_run,
             verbose,
             graceful_cancel,
+            opts: DumpOptions {
+                output_root: output,
+                format: format.into(),
+                link_type: link.into(),
+                extract_assets: assets,
+                only_assets,
+                skip_canvas,
+                skip_sound,
+                ignore_errors,
+                filter,
+                version_in_folder,
+                overwrite,
+                verify_checksums,
+            },
         }),
         Command::Info { input, json } => run_info(&input, json),
         Command::Tree {
@@ -251,22 +253,11 @@ fn main() {
 
 struct DumpArgs {
     input: PathBuf,
-    output: PathBuf,
-    format: Format,
-    assets: bool,
-    only_assets: bool,
-    skip_canvas: bool,
-    skip_sound: bool,
-    ignore_errors: bool,
-    filter: Option<String>,
-    link: LinkType,
-    version_in_folder: bool,
-    overwrite: bool,
-    verify_checksums: bool,
     threads: usize,
     dry_run: bool,
     verbose: bool,
     graceful_cancel: bool,
+    opts: DumpOptions,
 }
 
 /// Exit codes: 0 ok, 1 some input failed, 2 bad usage.
@@ -275,7 +266,7 @@ fn run_dump(args: DumpArgs) -> i32 {
         eprintln!("error: {} does not exist", args.input.display());
         return 2;
     }
-    std::fs::create_dir_all(&args.output).ok();
+    std::fs::create_dir_all(&args.opts.output_root).ok();
 
     let files = match collect_inputs(&args.input) {
         Ok(f) => f,
@@ -296,7 +287,7 @@ fn run_dump(args: DumpArgs) -> i32 {
         println!(
             "{} file(s) would be dumped into {}",
             files.len(),
-            args.output.display()
+            args.opts.output_root.display()
         );
         for f in &files {
             println!("  {}", f.display());
@@ -349,20 +340,7 @@ fn run_dump(args: DumpArgs) -> i32 {
     for _ in 0..workers {
         let queue = Arc::clone(&queue);
         let ctx = ctx.clone();
-        let opts = DumpOptions {
-            output_root: args.output.clone(),
-            format: args.format,
-            link_type: args.link,
-            extract_assets: args.assets,
-            version_in_folder: args.version_in_folder,
-            overwrite: args.overwrite,
-            verify_checksums: args.verify_checksums,
-            only_assets: args.only_assets,
-            skip_canvas: args.skip_canvas,
-            skip_sound: args.skip_sound,
-            ignore_errors: args.ignore_errors,
-            filter: args.filter.clone(),
-        };
+        let opts = args.opts.clone();
         handles.push(std::thread::spawn(move || {
             let mut stats = wz_core::dumper::Stats::default();
             let mut archive_errors = 0usize;
@@ -442,7 +420,7 @@ fn run_dump(args: DumpArgs) -> i32 {
     // cause run_dump to return a non-zero exit code.
     let failed = cancelled
         || worker_panics > 0
-        || (!args.ignore_errors
+        || (!args.opts.ignore_errors
             && (total_archive_errors > 0
                 || total.errors > 0
                 || reporter.errors.load(Ordering::Relaxed)));

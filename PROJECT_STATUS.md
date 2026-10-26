@@ -48,10 +48,16 @@ with a third implementation is what exposed it. See "BC7" below.
 ## Build and test
 
 ```sh
-cargo build --release          # wz-core and wzd
-cargo build --workspace        # including the binding crates
-cargo test --workspace         # 123 tests
-cargo clippy --workspace --all-targets
+cargo build --release                              # wz-core and wzd
+cargo test --workspace --exclude wz-python         # runs core, cli, gui, and wasm tests (107+ tests)
+cargo clippy --workspace --all-targets --exclude wz-python
+```
+
+For the Python bindings (`wz-python` cdylib):
+
+```sh
+RUSTFLAGS='-C link-arg=-undefined -C link-arg=dynamic_lookup' cargo build -p wz-python
+python3 crates/wz-python/tests/smoke_test.py       # 8 smoke and native parity tests
 ```
 
 The test suite is self-contained: `crates/wz-core/tests/end_to_end.rs` builds a
@@ -174,4 +180,5 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Synthetic-archive round trip | `crates/wz-core/tests/end_to_end.rs` |
 | BC7 conformance and reference build | `crates/wz-core/tests/bc7_conformance.rs`, `tests/tools/` |
 | Synthetic fixture for manual testing | `samples/Sample.wz` |
+| Fuzz targets (cargo-fuzz / libFuzzer) | `fuzz/` |
 | Porting notes and platform substitutions | `README.md` |
