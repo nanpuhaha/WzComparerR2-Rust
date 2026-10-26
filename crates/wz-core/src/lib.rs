@@ -37,8 +37,10 @@
 
 #![warn(missing_debug_implementations)]
 
+pub mod archive;
 pub mod bc7;
 pub mod bc7_tables;
+pub mod container;
 pub mod crypto;
 pub mod dumper;
 pub mod error;
@@ -54,7 +56,6 @@ pub mod snow2;
 pub mod sound;
 pub mod structure;
 pub mod tree;
-pub mod archive;
 
 pub use crypto::KeyType;
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};

@@ -782,25 +782,43 @@ fn transparent_canvas_link_resolution_inlink_outlink_uol() {
 
     // Transparent resolution via _inlink (same image)
     let inlink_png = wz.canvas_png(flat_img, inlink_canvas, 0).unwrap();
-    assert_eq!(inlink_png, source_png, "inlink PNG bytes must match source canvas");
+    assert_eq!(
+        inlink_png, source_png,
+        "inlink PNG bytes must match source canvas"
+    );
     let (iw, ih, inlink_rgba) = wz.canvas_rgba8(flat_img, inlink_canvas, 0).unwrap();
     assert_eq!((iw, ih), (sw, sh));
-    assert_eq!(inlink_rgba, source_rgba, "inlink RGBA pixels must match source canvas");
+    assert_eq!(
+        inlink_rgba, source_rgba,
+        "inlink RGBA pixels must match source canvas"
+    );
 
     // Transparent resolution via UOL (same image)
     let uol_png = wz.canvas_png(flat_img, uol_canvas, 0).unwrap();
-    assert_eq!(uol_png, source_png, "uol PNG bytes must match source canvas");
+    assert_eq!(
+        uol_png, source_png,
+        "uol PNG bytes must match source canvas"
+    );
     let (uw, uh, uol_rgba) = wz.canvas_rgba8(flat_img, uol_canvas, 0).unwrap();
     assert_eq!((uw, uh), (sw, sh));
-    assert_eq!(uol_rgba, source_rgba, "uol RGBA pixels must match source canvas");
+    assert_eq!(
+        uol_rgba, source_rgba,
+        "uol RGBA pixels must match source canvas"
+    );
 
     // Transparent resolution via UOL child string tag
     let uol_child_canvas = wz.tree.child(flat, "uol_child_icon").unwrap();
     let uol_child_png = wz.canvas_png(flat_img, uol_child_canvas, 0).unwrap();
-    assert_eq!(uol_child_png, source_png, "uol child property PNG bytes must match source canvas");
+    assert_eq!(
+        uol_child_png, source_png,
+        "uol child property PNG bytes must match source canvas"
+    );
     let (cw, ch, uol_child_rgba) = wz.canvas_rgba8(flat_img, uol_child_canvas, 0).unwrap();
     assert_eq!((cw, ch), (sw, sh));
-    assert_eq!(uol_child_rgba, source_rgba, "uol child property RGBA pixels must match source canvas");
+    assert_eq!(
+        uol_child_rgba, source_rgba,
+        "uol child property RGBA pixels must match source canvas"
+    );
 
     // Transparent resolution via _outlink (cross image)
     let item_dir = wz.tree.child(root, "Item").unwrap();
@@ -810,10 +828,16 @@ fn transparent_canvas_link_resolution_inlink_outlink_uol() {
     let outlink_canvas = wz.tree.child(sub, "outlink_icon").unwrap();
 
     let outlink_png = wz.canvas_png(sub_img, outlink_canvas, 0).unwrap();
-    assert_eq!(outlink_png, source_png, "outlink PNG bytes must match source canvas");
+    assert_eq!(
+        outlink_png, source_png,
+        "outlink PNG bytes must match source canvas"
+    );
     let (ow, oh, outlink_rgba) = wz.canvas_rgba8(sub_img, outlink_canvas, 0).unwrap();
     assert_eq!((ow, oh), (sw, sh));
-    assert_eq!(outlink_rgba, source_rgba, "outlink RGBA pixels must match source canvas");
+    assert_eq!(
+        outlink_rgba, source_rgba,
+        "outlink RGBA pixels must match source canvas"
+    );
 }
 
 #[test]
@@ -1399,6 +1423,152 @@ fn multi_shard_kmst1125_loading_and_attachment() {
         wz.tree.get(msg_node).value,
         Some(wz_core::Value::Text("hello shard 1".into()))
     );
+}
+
+fn build_test_ms(file_name: &str, salt: &str, entry_names: &[&str]) -> Vec<u8> {
+    use wz_core::snow2::Snow2;
+    let lower = file_name.to_lowercase();
+    let rand_byte_count = lower.chars().map(|c| c as usize).sum::<usize>() % 312 + 30;
+    let rand_bytes: Vec<u8> = (0..rand_byte_count)
+        .map(|i| (i as u8).wrapping_mul(7).wrapping_add(31))
+        .collect();
+    let salt_len = salt.len();
+    let hashed_salt_len: i32 = i32::from(rand_bytes[0] ^ salt_len as u8);
+    let salt_bytes: Vec<u8> = (0..salt_len)
+        .flat_map(|i| [rand_bytes[i] ^ salt.as_bytes()[i], 0u8])
+        .collect();
+
+    let version: u8 = 2;
+    let entry_count_field = entry_names.len() as i32;
+    let hash: i32 = salt_bytes.chunks_exact(2).fold(
+        hashed_salt_len
+            .wrapping_add(version as i32)
+            .wrapping_add(entry_count_field),
+        |acc, pair| acc.wrapping_add(u16::from_le_bytes([pair[0], pair[1]]) as i32),
+    );
+    let mut header_block = [0u8; 9];
+    header_block[0..4].copy_from_slice(&hash.to_le_bytes());
+    header_block[4] = version;
+    header_block[5..9].copy_from_slice(&entry_count_field.to_le_bytes());
+
+    let hkey = {
+        let combined: Vec<char> = format!("{lower}{salt}").chars().collect();
+        let mut key = [0u8; 16];
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = (combined[i % combined.len()] as u16).wrapping_add(i as u16) as u8;
+        }
+        key
+    };
+    Snow2::new(&hkey, None).encrypt(&mut header_block);
+
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&rand_bytes);
+    out.extend_from_slice(&hashed_salt_len.to_le_bytes());
+    out.extend_from_slice(&salt_bytes);
+    out.extend_from_slice(&header_block);
+
+    let pad = lower.chars().map(|c| (c as usize) * 3).sum::<usize>() % 212 + 33;
+    out.extend(vec![0u8; pad]);
+
+    let ekey = {
+        let file_name_with_salt = format!("{lower}{salt}");
+        let chars: Vec<u32> = file_name_with_salt.encode_utf16().map(u32::from).collect();
+        let len = chars.len();
+        let mut key = [0u8; 16];
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = (i as u32 + ((i % 3 + 2) as u32) * chars[len - 1 - (i % len)]) as u8;
+        }
+        key
+    };
+    let mut cipher = Snow2::new(&ekey, None);
+    for name in entry_names {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let mut name_bytes: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        let size = i32::try_from(units.len()).expect("test names are short");
+        let mut rest = [0u8; 4 + 4 + 4 + 4 + 4 + 4 + 4 + 16];
+        for (field, value) in [0i32, 0, 0, size, size, 0, 0].into_iter().enumerate() {
+            let at = field * 4;
+            rest[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        cipher.encrypt(&mut name_bytes);
+        cipher.encrypt(&mut rest);
+        out.extend_from_slice(&i32::try_from(units.len()).expect("short").to_le_bytes());
+        out.extend_from_slice(&name_bytes);
+        out.extend_from_slice(&rest);
+    }
+    out
+}
+
+#[test]
+fn container_ingestion_and_kmst1125_discovery_with_ini_and_companion_packs() {
+    let dir = tmp_dir("unified-container-kmst1125");
+    let shard_dir = dir.join("Item");
+    std::fs::create_dir_all(&shard_dir).unwrap();
+
+    // Sibling .ini using pipe delimiter rather than equals delimiter
+    std::fs::write(
+        shard_dir.join("Item.ini"),
+        b"[Directories]\r\nLastWzIndex|1\r\n",
+    )
+    .unwrap();
+
+    // Base Item.wz with empty directory "Sub" and no images
+    let base_wz_bytes = build_wz(&[Node::Dir("Sub".into(), vec![])]);
+    std::fs::write(shard_dir.join("Item.wz"), &base_wz_bytes).unwrap();
+
+    // Shard 0 with "Item0.img" under "Sub"
+    let mut p0 = Prop::new();
+    p0.text("tag", "item0");
+    let shard_000_bytes = build_wz(&[Node::Dir(
+        "Sub".into(),
+        vec![Node::Img("Item0.img".into(), p0.finish())],
+    )]);
+    std::fs::write(shard_dir.join("Item_000.wz"), &shard_000_bytes).unwrap();
+
+    // Shard 1 with "Item1.img" under "Sub"
+    let mut p1 = Prop::new();
+    p1.text("tag", "item1");
+    let shard_001_bytes = build_wz(&[Node::Dir(
+        "Sub".into(),
+        vec![Node::Img("Item1.img".into(), p1.finish())],
+    )]);
+    std::fs::write(shard_dir.join("Item_001.wz"), &shard_001_bytes).unwrap();
+
+    // Sibling Packs/ directory with Item_pack.ms containing "Sub/Companion.img"
+    let packs_dir = dir.join("Packs");
+    std::fs::create_dir_all(&packs_dir).unwrap();
+    let ms_bytes = build_test_ms("Item_pack.ms", "salt", &["Sub/Companion.img"]);
+    std::fs::write(packs_dir.join("Item_pack.ms"), &ms_bytes).unwrap();
+
+    // Load base Item.wz through Structure::load
+    let wz = Structure::load(shard_dir.join("Item.wz")).unwrap();
+
+    assert_eq!(wz.files.len(), 4, "base + 2 shards + 1 companion pack");
+    assert_eq!(
+        wz.images.len(),
+        3,
+        "2 shard images + 1 companion pack image"
+    );
+
+    // All images must be reachable under tree
+    let root_children = &wz.tree.get(wz.root).children;
+    let sub_dirs: Vec<_> = root_children
+        .iter()
+        .filter(|&&c| wz.tree.get(c).text == "Sub")
+        .collect();
+    assert_eq!(
+        sub_dirs.len(),
+        1,
+        "Sub directory must be merged, not duplicated"
+    );
+
+    let sub_node = *sub_dirs[0];
+    assert!(wz.tree.child(sub_node, "Item0.img").is_some());
+    assert!(wz.tree.child(sub_node, "Item1.img").is_some());
+
+    // Companion MS bundle is merged transparently under Sub
+    assert!(wz.tree.child(sub_node, "Companion.img").is_some());
+    assert!(wz.images.iter().any(|im| im.name == "Sub/Companion.img"));
 }
 
 #[test]

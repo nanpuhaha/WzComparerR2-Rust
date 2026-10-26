@@ -650,12 +650,7 @@ impl<'a> Dumper<'a> {
     }
 
     /// Walk a property tree node, executing extraction side effects (assets, links).
-    fn dump_assets_walk(
-        &mut self,
-        node: NodeId,
-        wz_path: &str,
-        is_canvas: bool,
-    ) -> Result<()> {
+    fn dump_assets_walk(&mut self, node: NodeId, wz_path: &str, is_canvas: bool) -> Result<()> {
         let data = self.wz.tree.get(node);
         let value = data.value.clone();
         let children = data.children.clone();
@@ -679,14 +674,7 @@ impl<'a> Dumper<'a> {
                     }
                 }
                 Value::Sound(_) if self.opts.should_extract_assets() && !self.opts.skip_sound => {
-                    self.write_sound_prop(
-                        img_of(self.wz, node),
-                        node,
-                        wz_path,
-                        None,
-                        false,
-                        None,
-                    )?;
+                    self.write_sound_prop(img_of(self.wz, node), node, wz_path, None, false, None)?;
                 }
                 _ => {}
             }
@@ -798,7 +786,10 @@ impl<'a> Dumper<'a> {
         canvas_node: NodeId,
         _copy_mode: bool,
     ) -> Result<bool> {
-        let target_node = self.wz.resolve_linked_node(canvas_node).unwrap_or(canvas_node);
+        let target_node = self
+            .wz
+            .resolve_linked_node(canvas_node)
+            .unwrap_or(canvas_node);
         let img = match img_of(self.wz, target_node).or_else(|| img_of(self.wz, canvas_node)) {
             Some(i) => i,
             None => return Ok(false),

@@ -13,10 +13,8 @@
 //! Once resolved, [`Pkg1Archive::read_tree`] decodes all directory entries and
 //! image offsets into the structure tree.
 
-use crate::archive::{
-    DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE, TYPE_STRING_REF_IMAGE,
-};
-use crate::crypto::{self, Keystream, KeyType, StringEncoding};
+use crate::archive::{DirEntry, ImageBinding, TYPE_DIRECTORY, TYPE_IMAGE, TYPE_STRING_REF_IMAGE};
+use crate::crypto::{self, KeyType, Keystream, StringEncoding};
 use crate::error::{Error, Result};
 use crate::header::Header;
 use crate::node::NodeId;

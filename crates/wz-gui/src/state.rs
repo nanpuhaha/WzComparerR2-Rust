@@ -146,9 +146,11 @@ impl ExplorerState {
                     if let Some(iid) = img_id {
                         let origin = find_canvas_origin(&st, node_id);
                         let (w, h, fmt) = match data.value {
-                            Some(Value::Canvas(ref info)) => {
-                                (info.width as u32, info.height as u32, format!("{:?}", info.format))
-                            }
+                            Some(Value::Canvas(ref info)) => (
+                                info.width as u32,
+                                info.height as u32,
+                                format!("{:?}", info.format),
+                            ),
                             _ => (0, 0, "Resolving...".to_string()),
                         };
                         self.active_canvas = Some(CanvasPreviewInfo {
