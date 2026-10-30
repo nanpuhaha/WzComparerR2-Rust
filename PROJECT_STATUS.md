@@ -81,7 +81,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | Randomised PKG2 archives | working (KMST 1205/1206 headers, 64-bit V2 offsets, V6 string keystream) |
 | Canvas decoding: Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5, BC7 | working |
 | RGBA32Float (HDR) canvases | working; tone-mapped when written to PNG |
-| SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
+| MS bundles (`.ms`/`.mn`) | v2/SNOW 2.0 및 v4/ChaCha20 직접 파싱; 설치본 9,579개 이미지 검증 완료 |
 | `List.wz`, KMST1125 split archives | working (shard merging resolved in M1) |
 | Desktop GUI explorer (`wz-gui`) | working, headless-testable egui/eframe UI (M3) |
 | wasm32 under Node and Web | working, tested |
@@ -106,6 +106,28 @@ keystream string decryption.
   and V6 directory string decryption.
 - End-to-end integration and unit tests verify complete directory walking, Canvas decoding,
   and PNG/XML dumping for PKG2.
+
+### MS Bundle v4 지원 (2026-10-31)
+
+최신 MS 번들은 기존 v2/SNOW 2.0 형식과 다른 v4/ChaCha20 형식을 사용한다. v4는
+난수 프리픽스 처리, 버전·salt 헤더, 항목 테이블, 이미지의 첫 1024바이트 복호화가
+v2와 다르다. 초기 문의에 나온 `145`는 실제 형식 버전이 아니며, 설치본 헤더를
+복호화하면 v4로 판별된다. 실데이터에서 남았던 실패 원인은 항목 표를 읽을 때의
+64바이트 선행 읽기를 데이터 시작 위치에 반영하지 않은 경계 계산이었다.
+
+- 참고 구현: WzComparerR2의 [`Ms_FileV2`](https://github.com/Kagamia/WzComparerR2/blob/master/WzComparerR2.WzLib/Ms_FileV2.cs)
+  와 [`Ms_ImageV2`](https://github.com/Kagamia/WzComparerR2/blob/master/WzComparerR2.WzLib/Ms_ImageV2.cs).
+  기존 PR #347은 v2 지원이므로 v4 근거 링크에서 제외했다.
+- 표 판독기가 64바이트 단위로 미리 읽은 실제 스트림 위치를 반영해 1024바이트
+  데이터 정렬을 계산한다. 이 차이로 실패하던 `Mob_00000.ms`와 `Skill_00002.ms`의
+  오프셋을 수정했다.
+- 이미지 파서는 바이너리 WZ 외에 `#Property`와 `Root <Property>` 텍스트 형식도
+  읽는다. BossPattern의 정수·실수·벡터·빈 값·여러 줄 문자열을 지원한다.
+- 설치본 전수 파싱과 독립 구현 대조의 결과·재현 절차는
+  [현재 상태 문서](docs/current-status.md)에 기록했다.
+- RFC 8439 ChaCha20 블록 벡터, 합성 v4 파일, 전체 코어 테스트 및 CLI 빌드를 검증했다.
+  새 Rust `wzd`는 설치 파일을 직접 읽으며 `WzExtract` 실행 파일이나 `WZEXTRACT`
+  환경 변수가 필요하지 않다.
 
 ### Architectural Deepening & Front-End Parity (#21, #22, #23, #24, #25, #26)
 

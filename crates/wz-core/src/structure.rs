@@ -6,6 +6,7 @@
 //! data; only the directory tree is read up front.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crate::crypto::{KeyType, Keystream, StringEncoding};
 use crate::error::{Error, Result};
@@ -58,6 +59,8 @@ pub struct ImageMeta {
     pub offset: u64,
     pub size: u32,
     pub checksum: u32,
+    /// MS bundle entry metadata, including its per-image decryption seed.
+    pub ms_entry: Option<MsEntry>,
     /// Keystream for this image's payload chunks. Some images differ from the
     /// file-wide key.
     pub key: KeyType,
@@ -92,6 +95,9 @@ pub struct Structure {
     pub image_count: usize,
     /// Set when a checksum mismatch should be ignored.
     pub skip_checksums: bool,
+    /// One-entry cache so repeated asset reads from the same MS image reuse
+    /// its decrypted bytes without retaining every visited image in memory.
+    pub(crate) ms_image_cache: Mutex<Option<(usize, Arc<[u8]>)>>,
 }
 
 pub use crate::container::ContainerKind;
@@ -130,6 +136,7 @@ impl Structure {
             list: Vec::new(),
             image_count: 0,
             skip_checksums: false,
+            ms_image_cache: Mutex::new(None),
         }
     }
 
@@ -141,9 +148,31 @@ impl Structure {
             .images
             .get(img)
             .ok_or_else(|| Error::not_found(format!("image index {img} is out of range")))?;
-        self.files[meta.file]
-            .slice
-            .sub(meta.offset, meta.size as u64)
+        let file = &self.files[meta.file];
+        if let Some(entry) = &meta.ms_entry {
+            let header = file
+                .ms
+                .as_ref()
+                .ok_or_else(|| Error::invalid("MS image is missing its bundle header"))?;
+            let mut cache = self
+                .ms_image_cache
+                .lock()
+                .map_err(|_| Error::invalid("MS image cache lock is poisoned"))?;
+            if let Some((cached_image, bytes)) = cache.as_ref() {
+                if *cached_image == img {
+                    return Ok(Slice::from_shared_bytes(
+                        Arc::clone(bytes),
+                        file.path.clone(),
+                    ));
+                }
+            }
+            let mut source = file.slice.sub(0, file.slice.file_len())?;
+            let bytes = Arc::<[u8]>::from(crate::ms::decrypt_image(header, entry, &mut source)?);
+            *cache = Some((img, Arc::clone(&bytes)));
+            Ok(Slice::from_shared_bytes(bytes, file.path.clone()))
+        } else {
+            file.slice.sub(meta.offset, meta.size as u64)
+        }
     }
 
     /// `true` when the image is a Lua script rather than a property tree.
@@ -154,6 +183,9 @@ impl Structure {
     /// Verify an image's checksum, if it has one.
     pub fn verify_checksum(&self, img: usize) -> Result<bool> {
         let meta = &self.images[img];
+        if let Some(entry) = &meta.ms_entry {
+            return Ok(crate::ms::image_checksum_ok(entry));
+        }
         if meta.checksum == 0 || self.skip_checksums || meta.size == 0 {
             return Ok(true);
         }
@@ -871,6 +903,7 @@ mod tests {
             offset: 0,
             size: 0,
             checksum: 0,
+            ms_entry: None,
             key: KeyType::Bms,
             root: NodeId(0),
             extracted: false,

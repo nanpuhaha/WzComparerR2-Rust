@@ -43,8 +43,282 @@ pub fn parse_image(
     ctx: &mut ImageContext,
 ) -> Result<()> {
     img.seek(0);
+    if img.file_len() >= 9 && img.read_vec_at(0, 9)?.as_slice() == b"#Property" {
+        return parse_text_image(tree, root, img);
+    }
+    if img.file_len() >= 15 && img.read_vec_at(0, 15)?.as_slice() == b"Root <Property>" {
+        return parse_typed_text_image(tree, root, img);
+    }
     let tag = img.read_object_type_name(&mut ctx.keys, ctx.string_ref_addend)?;
     parse_object(tree, root, img, ctx, &tag)
+}
+
+/// Parse the plain UTF-8 property format used by a small number of MS images.
+///
+/// These files start with `#Property`, followed by one property per line:
+/// `name = value`, or `name = {` with a matching `}` for nested properties.
+fn parse_text_image(tree: &mut Tree, root: NodeId, img: &mut Slice) -> Result<()> {
+    let bytes = img.read_vec_at(0, img.file_len() as usize)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    let _header = lines.next();
+    let mut parents = vec![root];
+    for (line_index, raw_line) in lines.enumerate() {
+        let line_number = line_index + 2;
+        let line = raw_line.trim_matches(|c| matches!(c, ' ' | '\t' | '\r'));
+        if line.is_empty() || matches!(line.as_bytes().first(), Some(b'#' | b'\'' | b'/')) {
+            continue;
+        }
+        if line == "}" {
+            if parents.len() == 1 {
+                return Err(Error::invalid(format!(
+                    "unexpected text property close at line {line_number}"
+                )));
+            }
+            parents.pop();
+            continue;
+        }
+
+        let Some(equal) = find_unescaped_char(line, '=') else {
+            return Err(Error::invalid(format!(
+                "expected an unescaped '=' in text property at line {line_number}"
+            )));
+        };
+        let key = unescape_text(line[..equal].trim_matches(|c| matches!(c, ' ' | '\t' | '\r')));
+        let value =
+            unescape_text(line[equal + 1..].trim_matches(|c| matches!(c, ' ' | '\t' | '\r')));
+        let child = tree.add_child(*parents.last().expect("root remains on the stack"), key);
+
+        if value.is_empty() {
+            continue;
+        }
+        if value == "{" {
+            if parents.len() > MAX_TEXT_PROPERTY_DEPTH {
+                return Err(Error::invalid(format!(
+                    "text property nesting exceeds {MAX_TEXT_PROPERTY_DEPTH} levels at line {line_number}"
+                )));
+            }
+            parents.push(child);
+            continue;
+        }
+
+        let parsed = if let Some(raw_long) = value.strip_prefix("!l") {
+            raw_long.parse::<i64>().ok().map(Value::Long)
+        } else if let Some(text) = value.strip_prefix("!s") {
+            Some(Value::Text(text.to_string()))
+        } else if let Some(target) = value.strip_prefix("[UOL]") {
+            Some(Value::Uol(target.to_string()))
+        } else if let Ok(value) = value.parse::<i32>() {
+            Some(Value::Int(value))
+        } else if let Ok(value) = value.parse::<f32>() {
+            Some(Value::Float(value))
+        } else {
+            None
+        };
+        tree.get_mut(child).value = Some(parsed.unwrap_or(Value::Text(value)));
+    }
+
+    if parents.len() == 1 {
+        Ok(())
+    } else {
+        Err(Error::invalid("unterminated nested text property"))
+    }
+}
+
+const MAX_TEXT_PROPERTY_DEPTH: usize = 256;
+
+fn find_unescaped_char(value: &str, target: char) -> Option<usize> {
+    let mut escaped = false;
+    for (index, ch) in value.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == target {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn unescape_text(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                result.push(escaped);
+            } else {
+                result.push(ch);
+            }
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}
+
+/// Parse the typed, indentation-based text format used by BossPattern MS images.
+///
+/// A line is `name <Type>\tvalue`; `<Property>` opens a nested property and
+/// `<Empty>` creates an empty leaf. Strings may use a `<Multi-Line/>` marker
+/// followed by indented text ending in `</Multi-Line>`.
+fn parse_typed_text_image(tree: &mut Tree, root: NodeId, img: &mut Slice) -> Result<()> {
+    let bytes = img.read_vec_at(0, img.file_len() as usize)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    let header = lines.next().unwrap_or_default().trim_end();
+    if header != "Root <Property>" {
+        return Err(Error::invalid("invalid typed text image root"));
+    }
+
+    let lines: Vec<&str> = lines.collect();
+    let mut stack = vec![(0usize, root)];
+    let mut index = 0usize;
+    while index < lines.len() {
+        let line_number = index + 2;
+        let raw_line = lines[index];
+        index += 1;
+        if raw_line.trim().is_empty() {
+            continue;
+        }
+        let indentation = raw_line.chars().take_while(|c| *c == '\t').count();
+        let line = raw_line[indentation..].trim_end_matches('\r');
+        if indentation == 0 {
+            return Err(Error::invalid(format!(
+                "expected indented typed text property at line {line_number}"
+            )));
+        }
+        let Some(type_start) = line.find(" <") else {
+            return Err(Error::invalid(format!(
+                "expected typed text property at line {line_number}"
+            )));
+        };
+        let name = line[..type_start].trim_end();
+        let type_and_value = &line[type_start + 2..];
+        let Some(type_end) = type_and_value.find('>') else {
+            return Err(Error::invalid(format!(
+                "unterminated typed text value at line {line_number}"
+            )));
+        };
+        let value_type = &type_and_value[..type_end];
+        let raw_value = &type_and_value[type_end + 1..];
+        let value_text = raw_value
+            .strip_prefix('\t')
+            .or_else(|| raw_value.strip_prefix(' '))
+            .unwrap_or(raw_value);
+
+        while stack.len() > 1 && stack.last().is_some_and(|(level, _)| *level >= indentation) {
+            stack.pop();
+        }
+        let expected_indentation = stack.last().map(|(level, _)| level + 1).unwrap_or(1);
+        if indentation != expected_indentation {
+            return Err(Error::invalid(format!(
+                "unexpected typed text indentation {indentation} at line {line_number}; expected {expected_indentation}"
+            )));
+        }
+        let parent = stack.last().expect("root property stack is never empty").1;
+        let child = tree.add_child(parent, name);
+        match value_type {
+            "Property" => {
+                if !value_text.trim().is_empty() && value_text != "[no_binary]" {
+                    return Err(Error::invalid(format!(
+                        "unexpected value after typed property at line {line_number}"
+                    )));
+                }
+                stack.push((indentation, child));
+            }
+            "Empty" => {}
+            "I4" => {
+                tree.get_mut(child).value = Some(Value::Int(parse_typed_number(
+                    value_text,
+                    "I4",
+                    line_number,
+                )?));
+            }
+            "I8" => {
+                tree.get_mut(child).value = Some(Value::Long(parse_typed_number(
+                    value_text,
+                    "I8",
+                    line_number,
+                )?));
+            }
+            "R4" => {
+                tree.get_mut(child).value = Some(Value::Float(parse_typed_number(
+                    value_text,
+                    "R4",
+                    line_number,
+                )?));
+            }
+            "R8" => {
+                tree.get_mut(child).value = Some(Value::Double(parse_typed_number(
+                    value_text,
+                    "R8",
+                    line_number,
+                )?));
+            }
+            "Vector" => {
+                let (x, y) = value_text.split_once(',').ok_or_else(|| {
+                    Error::invalid(format!("invalid Vector value at line {line_number}"))
+                })?;
+                tree.get_mut(child).value = Some(Value::Vector(Vec2 {
+                    x: parse_typed_number(x.trim(), "Vector x", line_number)?,
+                    y: parse_typed_number(y.trim(), "Vector y", line_number)?,
+                }));
+            }
+            "String" => {
+                let value = if let Some(multiline) = value_text.strip_prefix("<Multi-Line/>") {
+                    if !multiline.is_empty() {
+                        return Err(Error::invalid(format!(
+                            "unexpected text after multi-line marker at line {line_number}"
+                        )));
+                    }
+                    let mut parts = Vec::new();
+                    let mut terminated = false;
+                    while index < lines.len() {
+                        let part = lines[index];
+                        index += 1;
+                        let part_indentation = part.chars().take_while(|c| *c == '\t').count();
+                        let required_indentation = indentation + 1;
+                        if part_indentation < required_indentation {
+                            return Err(Error::invalid(format!(
+                                "unexpected indentation in multi-line string starting at line {line_number}"
+                            )));
+                        }
+                        let part = &part[required_indentation..];
+                        if let Some(content) = part.strip_suffix("</Multi-Line>") {
+                            parts.push(content);
+                            terminated = true;
+                            break;
+                        }
+                        parts.push(part);
+                    }
+                    if !terminated {
+                        return Err(Error::invalid(format!(
+                            "unterminated multi-line string starting at line {line_number}"
+                        )));
+                    }
+                    parts.join("\r\n")
+                } else {
+                    value_text.to_string()
+                };
+                tree.get_mut(child).value = Some(Value::Text(value));
+            }
+            other => {
+                return Err(Error::invalid(format!(
+                    "unsupported typed text value `{other}` at line {line_number}"
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_typed_number<T: std::str::FromStr>(value: &str, kind: &str, line: usize) -> Result<T> {
+    value
+        .trim()
+        .parse()
+        .map_err(|_| Error::invalid(format!("invalid {kind} value at typed text line {line}")))
 }
 
 /// Parse a Lua-bearing image (`.img` whose name ends in `lua`).
@@ -457,6 +731,118 @@ mod tests {
         assert_eq!(tree.get(ratio).value, Some(Value::Float(0.5)));
         let flag = tree.child(root, "flag").unwrap();
         assert_eq!(tree.get(flag).value, Some(Value::Bool(true)));
+    }
+
+    #[test]
+    fn parses_text_format_properties() {
+        let bytes = b"#Property\n# comment\ncount=42\nlarge = !l5000000000\nratio = 0.75\nlabel = !s001\nlink = [UOL]../target\nescaped\\=key = escaped\\=value\nempty =\nchild = {\n enabled = 1\n}\n".to_vec();
+        let mut s = tmp_slice(bytes);
+        let mut tree = Tree::new();
+        let root = tree.alloc("Recipe_9200.img");
+        let mut ctx = ImageContext::new(KeyType::Bms);
+        parse_image(&mut tree, root, &mut s, &mut ctx).unwrap();
+
+        assert_eq!(
+            tree.get(tree.child(root, "count").unwrap()).value,
+            Some(Value::Int(42))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "large").unwrap()).value,
+            Some(Value::Long(5_000_000_000))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "ratio").unwrap()).value,
+            Some(Value::Float(0.75))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "label").unwrap()).value,
+            Some(Value::Text("001".into()))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "link").unwrap()).value,
+            Some(Value::Uol("../target".into()))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "escaped=key").unwrap()).value,
+            Some(Value::Text("escaped=value".into()))
+        );
+        assert_eq!(tree.get(tree.child(root, "empty").unwrap()).value, None);
+        let child = tree.child(root, "child").unwrap();
+        assert_eq!(
+            tree.get(tree.child(child, "enabled").unwrap()).value,
+            Some(Value::Int(1))
+        );
+    }
+
+    #[test]
+    fn rejects_excessive_text_property_nesting_without_recursing() {
+        let mut text = String::from("#Property\n");
+        for depth in 0..=MAX_TEXT_PROPERTY_DEPTH {
+            text.push_str(&format!("node{depth} = {{\n"));
+        }
+        for _ in 0..=MAX_TEXT_PROPERTY_DEPTH {
+            text.push_str("}\n");
+        }
+
+        let mut s = tmp_slice(text.into_bytes());
+        let mut tree = Tree::new();
+        let root = tree.alloc("deep.img");
+        let mut ctx = ImageContext::new(KeyType::Bms);
+        let error = parse_image(&mut tree, root, &mut s, &mut ctx).unwrap_err();
+        assert!(error.to_string().contains("nesting exceeds"));
+    }
+
+    #[test]
+    fn parses_typed_text_properties_and_multiline_strings() {
+        let bytes = b"Root <Property>\n\
+\tcount <I4>\t42\n\
+\tlarge <I8>\t5000000000\n\
+\tratio <R4>\t1.25\n\
+\tprecise <R8>\t0.75\n\
+\tpoint <Vector>\t-3, 8\n\
+\tempty <Empty>\n\
+\tnested <Property>\n\
+\t\tmessage <String>\t<Multi-Line/>\n\
+\t\t\tfirst line\n\
+\t\t\t\tsecond line</Multi-Line>\n\
+\t\tlabel <String>\tplain text\n"
+            .to_vec();
+        let mut s = tmp_slice(bytes);
+        let mut tree = Tree::new();
+        let root = tree.alloc("PatternSystem.img");
+        let mut ctx = ImageContext::new(KeyType::Bms);
+        parse_image(&mut tree, root, &mut s, &mut ctx).unwrap();
+
+        assert_eq!(
+            tree.get(tree.child(root, "count").unwrap()).value,
+            Some(Value::Int(42))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "large").unwrap()).value,
+            Some(Value::Long(5_000_000_000))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "ratio").unwrap()).value,
+            Some(Value::Float(1.25))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "precise").unwrap()).value,
+            Some(Value::Double(0.75))
+        );
+        assert_eq!(
+            tree.get(tree.child(root, "point").unwrap()).value,
+            Some(Value::Vector(Vec2 { x: -3, y: 8 }))
+        );
+        assert_eq!(tree.get(tree.child(root, "empty").unwrap()).value, None);
+        let nested = tree.child(root, "nested").unwrap();
+        assert_eq!(
+            tree.get(tree.child(nested, "message").unwrap()).value,
+            Some(Value::Text("first line\r\n\tsecond line".into()))
+        );
+        assert_eq!(
+            tree.get(tree.child(nested, "label").unwrap()).value,
+            Some(Value::Text("plain text".into()))
+        );
     }
 
     #[test]

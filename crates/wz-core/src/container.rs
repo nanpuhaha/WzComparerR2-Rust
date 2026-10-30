@@ -90,6 +90,7 @@ pub(crate) fn register_bindings(
                 offset: b.entry.offset,
                 size,
                 checksum,
+                ms_entry: None,
                 key,
                 root: b.node,
                 extracted: false,
@@ -318,7 +319,8 @@ pub(crate) fn merge_ms_bundle(
                 file: file_index,
                 offset: e.start_pos,
                 size: e.size,
-                checksum: e.calculated_checksum as u32,
+                checksum: e.checksum as u32,
+                ms_entry: Some(e.clone()),
                 key: KeyType::Bms,
                 root: node,
                 extracted: false,
@@ -786,6 +788,7 @@ pub fn load_img_from_slice(file: Slice) -> Result<Structure> {
             offset: 0,
             size: len as u32,
             checksum: 0,
+            ms_entry: None,
             key: KeyType::Bms,
             root: img_node,
             extracted: false,
@@ -815,6 +818,7 @@ pub fn load_img_from_slice(file: Slice) -> Result<Structure> {
         list: Vec::new(),
         image_count: 1,
         skip_checksums: true,
+        ms_image_cache: std::sync::Mutex::new(None),
     })
 }
 
@@ -895,6 +899,7 @@ pub fn wz_from_slice(mut file: Slice, path: &Path) -> Result<Structure> {
         list: Vec::new(),
         image_count,
         skip_checksums: false,
+        ms_image_cache: std::sync::Mutex::new(None),
     })
 }
 

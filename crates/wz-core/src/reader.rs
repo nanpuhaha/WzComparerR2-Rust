@@ -6,6 +6,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::crypto::{self, KeyType, Keystream, StringEncoding};
 use crate::error::{Error, Result};
@@ -17,6 +18,8 @@ enum Source {
     File(File),
     /// Bytes held in memory, which is how `wasm32` and embedded callers work.
     Memory(Vec<u8>),
+    /// Immutable bytes shared by cached, decrypted MS images.
+    Shared(Arc<[u8]>),
 }
 
 /// A seekable window into a WZ file.
@@ -73,6 +76,18 @@ impl Slice {
         }
     }
 
+    /// Create a full window over immutable bytes shared with other slices.
+    pub(crate) fn from_shared_bytes(bytes: Arc<[u8]>, name: impl Into<PathBuf>) -> Self {
+        let len = bytes.len() as u64;
+        Slice {
+            source: Source::Shared(bytes),
+            path: name.into(),
+            base: 0,
+            len,
+            pos: 0,
+        }
+    }
+
     /// `true` when this window is backed by a real file.
     pub fn is_file_backed(&self) -> bool {
         matches!(self.source, Source::File(_))
@@ -98,6 +113,7 @@ impl Slice {
             // Memory is copy-on-create: cheap enough for the sizes involved, and
             // it keeps `Slice` free of interior mutability.
             Source::Memory(b) => Source::Memory(b.clone()),
+            Source::Shared(b) => Source::Shared(Arc::clone(b)),
         };
         Ok(Slice {
             source,
@@ -168,6 +184,10 @@ impl Slice {
                 })?;
             }
             Source::Memory(b) => {
+                let at = (self.base + self.pos) as usize;
+                buf.copy_from_slice(&b[at..at + buf.len()]);
+            }
+            Source::Shared(b) => {
                 let at = (self.base + self.pos) as usize;
                 buf.copy_from_slice(&b[at..at + buf.len()]);
             }

@@ -23,7 +23,7 @@ preserved in [LICENSE](LICENSE).
 | PKG1 archives, XML/JSON output, assets | working, byte-compatible with the original |
 | Randomised PKG2 archives | working (KMST 1205/1206 headers, 64-bit V2 offsets, V6 string keystream) |
 | Canvas decoding (Raw, ARGB4444/8888/1555, RGB565, R16, A8, RGBA1010102, DXT1/3/5, BC7) | working |
-| SNOW 2.0, MS bundles (`.ms`/`.mn`) | working |
+| MS bundles (`.ms`/`.mn`) | v2/SNOW 2.0 및 v4/ChaCha20 직접 파싱; 설치본 9,579개 이미지 검증 완료 |
 | `List.wz`, KMST1125 split archives | working |
 | RGBA32Float canvases | decoded to HDR floats, tone-mapped for PNG output |
 | wasm32 build (Node) | builds and tested under Node |

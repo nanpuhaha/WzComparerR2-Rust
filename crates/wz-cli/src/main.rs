@@ -77,7 +77,7 @@ enum Command {
         #[arg(long)]
         verify_checksums: bool,
 
-        /// Number of files to dump concurrently when the input is a folder.
+        /// Number of files to dump concurrently when the input is a folder without asset extraction.
         #[arg(short = 'j', long, default_value_t = 0)]
         threads: usize,
 
@@ -354,6 +354,33 @@ fn run_dump(args: DumpArgs) -> i32 {
         install_ctrlc(move || cancel_ctx.cancel());
     }
 
+    if args.input.is_dir() && (args.opts.extract_assets || args.opts.only_assets) {
+        ctx.status(format!("parsing {}", args.input.display()));
+        let (stats, archive_errors) =
+            match dump_merged_directory(&args.input, args.opts.clone(), ctx.clone()) {
+                Ok(stats) => (stats, 0),
+                Err(error) => {
+                    ctx.error(format!("{}: {error}", args.input.display()));
+                    let stats = wz_core::dumper::Stats {
+                        errors: 1,
+                        ..wz_core::dumper::Stats::default()
+                    };
+                    (stats, 1)
+                }
+            };
+        if let Some(pb) = bar {
+            pb.finish_and_clear();
+        }
+        print_summary(&stats, ctx.cancelled());
+        return i32::from(
+            ctx.cancelled()
+                || (!args.opts.ignore_errors
+                    && (archive_errors > 0
+                        || stats.errors > 0
+                        || reporter.errors.load(Ordering::Relaxed))),
+        );
+    }
+
     // One structure per worker thread: each owns its file handles, so there is
     // no shared mutable state to lock around.
     let workers = if args.threads == 0 {
@@ -431,20 +458,7 @@ fn run_dump(args: DumpArgs) -> i32 {
     }
 
     let cancelled = ctx.cancelled();
-    println!(
-        "{} image(s), {} asset(s), {} link(s){}, {} error(s), {} warning(s){}",
-        total.images_dumped,
-        total.assets_written,
-        total.links_created,
-        if total.links_fallback > 0 {
-            format!(" ({} fallback)", total.links_fallback)
-        } else {
-            String::new()
-        },
-        total.errors,
-        total.warnings,
-        if cancelled { " [cancelled]" } else { "" }
-    );
+    print_summary(&total, cancelled);
 
     // Cancelling and thread panics are always fatal failures. When ignore_errors is set,
     // archive and per-image extraction errors are reported in stats and stderr but do not
@@ -456,6 +470,44 @@ fn run_dump(args: DumpArgs) -> i32 {
                 || total.errors > 0
                 || reporter.errors.load(Ordering::Relaxed)));
     i32::from(failed)
+}
+
+fn print_summary(stats: &wz_core::dumper::Stats, cancelled: bool) {
+    println!(
+        "{} image(s), {} asset(s), {} link(s){}, {} error(s), {} warning(s){}",
+        stats.images_dumped,
+        stats.assets_written,
+        stats.links_created,
+        if stats.links_fallback > 0 {
+            format!(" ({} fallback)", stats.links_fallback)
+        } else {
+            String::new()
+        },
+        stats.errors,
+        stats.warnings,
+        if cancelled { " [cancelled]" } else { "" }
+    );
+}
+
+fn dump_merged_directory(
+    path: &Path,
+    opts: DumpOptions,
+    ctx: Context,
+) -> wz_core::Result<wz_core::dumper::Stats> {
+    let mut structure = Structure::load(path)?;
+    if structure.use_list_wz {
+        return Ok(wz_core::dumper::Stats::default());
+    }
+    let mut dumper = Dumper::with_context(&mut structure, opts, ctx);
+    dumper.dump_all()?;
+    Ok(wz_core::dumper::Stats {
+        images_dumped: dumper.stats.images_dumped,
+        assets_written: dumper.stats.assets_written,
+        links_created: dumper.stats.links_created,
+        links_fallback: dumper.stats.links_fallback,
+        errors: dumper.stats.errors,
+        warnings: dumper.stats.warnings,
+    })
 }
 
 /// Dump a single file and report its stats.
