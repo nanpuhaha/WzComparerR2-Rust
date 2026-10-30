@@ -148,6 +148,70 @@ fn dump_dry_run() {
 }
 
 #[test]
+fn directory_dry_run_uses_core_recursive_plan_and_shows_companions() {
+    let dir = tmp_dir("directory-dry-run-plan");
+    let mob_dir = dir.join("Mob");
+    let deep_ms_dir = dir.join("Skill").join("Client");
+    let depth_five_dir = dir.join("d1").join("d2").join("d3").join("d4").join("d5");
+    let depth_six_dir = depth_five_dir.join("d6");
+    let packs_dir = dir.join("Packs");
+    std::fs::create_dir_all(&mob_dir).unwrap();
+    std::fs::create_dir_all(&deep_ms_dir).unwrap();
+    std::fs::create_dir_all(&depth_five_dir).unwrap();
+    std::fs::create_dir_all(&depth_six_dir).unwrap();
+    std::fs::create_dir_all(&packs_dir).unwrap();
+
+    let main_inputs = [
+        dir.join("Base.wz"),
+        dir.join("Preview.img"),
+        mob_dir.join("Mob.wz"),
+        deep_ms_dir.join("Skill.ms"),
+        depth_five_dir.join("Voice.mn"),
+        depth_six_dir.join("TooDeep.img"),
+        mob_dir.join("Mob_000.wz"),
+        packs_dir.join("Mob_pack.ms"),
+    ];
+    for path in &main_inputs {
+        std::fs::write(path, []).unwrap();
+    }
+    std::fs::write(mob_dir.join("Mob.ini"), "LastWzIndex=0").unwrap();
+
+    let plan = wz_core::plan_inputs(&dir).unwrap();
+    let planned_paths: Vec<_> = plan.inputs.iter().map(|input| input.path.clone()).collect();
+    assert!(planned_paths.contains(&depth_five_dir.join("Voice.mn")));
+    assert!(!planned_paths.contains(&depth_six_dir.join("TooDeep.img")));
+    assert!(!planned_paths.contains(&mob_dir.join("Mob_000.wz")));
+    assert!(!planned_paths.contains(&packs_dir.join("Mob_pack.ms")));
+
+    let out = dir.join("out");
+    for extra in [vec!["--dry-run"], vec!["--dry-run", "--assets"]] {
+        let merged_mode = extra.len() == 2;
+        let mut args = vec!["dump", dir.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        args.extend(extra.iter().copied());
+        let output = wzd_bin().args(args).output().unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(&format!("{} ", plan.inputs.len())));
+        let mut listed: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("  "))
+            .filter(|line| !line.starts_with("  "))
+            .map(PathBuf::from)
+            .collect();
+        let mut expected = planned_paths.clone();
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected, "stdout: {stdout}");
+        assert!(stdout.contains("Mob_000.wz"));
+        assert!(stdout.contains("Mob_pack.ms"));
+        assert!(!stdout.contains("TooDeep.img"));
+        if merged_mode {
+            assert!(stdout.contains("merged and dumped"));
+        }
+    }
+}
+
+#[test]
 fn info_command_text_and_json() {
     let dir = tmp_dir("info");
     let img_path = dir.join("Simple.img");

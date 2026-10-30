@@ -299,13 +299,20 @@ fn run_dump(args: DumpArgs) -> i32 {
     }
     std::fs::create_dir_all(&args.opts.output_root).ok();
 
-    let files = match collect_inputs(&args.input) {
-        Ok(f) => f,
+    let input_plan = match wz_core::plan_inputs(&args.input) {
+        Ok(plan) => plan,
         Err(e) => {
             eprintln!("error: {e}");
             return 2;
         }
     };
+    let mut files: Vec<PathBuf> = input_plan
+        .inputs
+        .iter()
+        .map(|input| input.path.clone())
+        .collect();
+    // Small archives finish first, leaving the largest files at the tail.
+    files.sort_by_key(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0));
     if files.is_empty() {
         eprintln!(
             "error: no .wz, .img, .ms or .mn files found in {}",
@@ -315,13 +322,31 @@ fn run_dump(args: DumpArgs) -> i32 {
     }
 
     if args.dry_run {
-        println!(
-            "{} file(s) would be dumped into {}",
-            files.len(),
-            args.opts.output_root.display()
-        );
+        let merged_directory =
+            args.input.is_dir() && (args.opts.extract_assets || args.opts.only_assets);
+        if merged_directory {
+            println!(
+                "{} archive input(s) would be merged and dumped into {}",
+                files.len(),
+                args.opts.output_root.display()
+            );
+        } else {
+            println!(
+                "{} file(s) would be dumped into {}",
+                files.len(),
+                args.opts.output_root.display()
+            );
+        }
         for f in &files {
             println!("  {}", f.display());
+            if let Some(input) = input_plan.inputs.iter().find(|input| input.path == *f) {
+                for companion in &input.companions {
+                    println!(
+                        "    companion candidate (KMST1125 rules): {}",
+                        companion.display()
+                    );
+                }
+            }
         }
         return 0;
     }
@@ -534,67 +559,6 @@ fn dump_one(
         warnings: dumper.stats.warnings,
     };
     Ok(stats)
-}
-
-/// Expand the input into a list of files to dump.
-///
-/// A file input yields itself. A folder yields its `*.wz`, then the `*.wz` of
-/// each immediate subfolder (which is how KMST1125 style layouts look), skipping
-/// the numbered shard files that the base file already accounts for.
-fn collect_inputs(input: &Path) -> wz_core::Result<Vec<PathBuf>> {
-    if input.is_file() {
-        return Ok(vec![input.to_path_buf()]);
-    }
-
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(input)? {
-        let p = entry?.path();
-        if !p.is_file() {
-            continue;
-        }
-        let ext = ext_of(&p);
-        if matches!(ext.as_str(), "wz" | "img" | "ms" | "mn") && !is_shard(&p) {
-            out.push(p);
-        }
-    }
-
-    for entry in std::fs::read_dir(input)? {
-        let p = entry?.path();
-        if !p.is_dir() {
-            continue;
-        }
-        if p.file_name()
-            .and_then(|s| s.to_str())
-            .map(|s| s.eq_ignore_ascii_case("Packs"))
-            == Some(true)
-        {
-            // Packs are merged by their owning archive, not dumped separately.
-            continue;
-        }
-        for child in std::fs::read_dir(&p)? {
-            let c = child?.path();
-            if c.is_file() && ext_of(&c) == "wz" && !is_shard(&c) {
-                out.push(c);
-            }
-        }
-    }
-
-    // Biggest last: small archives finish first, so a long tail of big files
-    // does not sit idle at the end of the queue.
-    out.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0));
-    Ok(out)
-}
-
-fn ext_of(p: &Path) -> String {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase()
-}
-
-/// `123.wz` style shards belong to the base file and must not be dumped alone.
-fn is_shard(p: &Path) -> bool {
-    wz_core::is_shard(p)
 }
 
 /// Print archive metadata: format, client version, encryption, counts.

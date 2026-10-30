@@ -30,6 +30,74 @@ pub enum ContainerKind {
     Ms,
 }
 
+/// One archive input selected from a file or directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedInput {
+    /// The file opened as an independent input or merged into a directory structure.
+    pub path: PathBuf,
+    /// Shards and companion packs associated with this WZ input.
+    ///
+    /// These are candidates, not independent work items. WZ loading applies its
+    /// existing KMST1125 eligibility rules before attaching them.
+    pub companions: Vec<PathBuf>,
+}
+
+/// The archive work list shared by directory loading and front ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputPlan {
+    pub inputs: Vec<PlannedInput>,
+}
+
+/// Select archive inputs using the same rules as [`load_directory`].
+///
+/// A file input yields itself. A directory input recursively discovers supported
+/// archives to the directory loader's existing maximum depth, excludes numbered
+/// shards and `Packs/`, and associates discovered shards and companion packs with
+/// each WZ input for preview purposes.
+pub fn plan_inputs(path: impl AsRef<Path>) -> Result<InputPlan> {
+    let path = path.as_ref();
+    if !path.exists() {
+        return Err(Error::not_found(format!(
+            "{} does not exist",
+            path.display()
+        )));
+    }
+
+    let paths = if path.is_dir() {
+        discover_directory_archives(path)?
+    } else if path.is_file() {
+        vec![path.to_path_buf()]
+    } else {
+        return Err(Error::not_found(format!(
+            "{} is not a file or directory",
+            path.display()
+        )));
+    };
+
+    let inputs = paths.into_iter().map(plan_input).collect();
+    Ok(InputPlan { inputs })
+}
+
+fn plan_input(path: PathBuf) -> PlannedInput {
+    let is_wz = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wz"));
+    let is_list = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("list.wz"));
+    let companions = if is_wz && !is_list {
+        let ctx = FolderLayoutContext::from_path(&path);
+        let mut companions = discover_shards(&ctx);
+        companions.extend(discover_companion_packs(&ctx));
+        companions
+    } else {
+        Vec::new()
+    };
+    PlannedInput { path, companions }
+}
+
 /// Sniff the container type from its leading bytes.
 pub fn detect_kind(bytes: &[u8]) -> ContainerKind {
     if bytes.len() < 4 {
@@ -283,7 +351,7 @@ pub(crate) fn merge_wz_shard(s: &mut Structure, path: &Path) -> Result<()> {
         key,
         version,
         is_sub_dir: true,
-        root: temp_root,
+        root: s.root,
         ms: None,
     });
     s.image_count = s.images.len();
@@ -346,7 +414,7 @@ pub(crate) fn merge_ms_bundle(
         key: KeyType::Bms,
         version: None,
         is_sub_dir: !is_standalone,
-        root,
+        root: if is_standalone { root } else { s.root },
         ms: Some(ms.header),
     });
     s.image_count = s.images.len();
@@ -566,7 +634,10 @@ pub(crate) fn merge_structure_into(
     let file_offset = target.files.len();
     let image_offset = target.images.len();
 
-    for handle in source.files.drain(..) {
+    for mut handle in source.files.drain(..) {
+        // The imported structure's arena is discarded below. Its file roots
+        // must therefore point at the node that now owns its contents.
+        handle.root = target_parent;
         target.files.push(handle);
     }
 
@@ -605,8 +676,8 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
         )));
     }
 
-    let files = discover_directory_archives(dir)?;
-    if files.is_empty() {
+    let plan = plan_inputs(dir)?;
+    if plan.inputs.is_empty() {
         return Err(Error::not_found(format!(
             "no WZ archives found in {}",
             dir.display()
@@ -617,7 +688,8 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
     let root_name = file_name_of(dir);
     root_struct.root = root_struct.tree.alloc(root_name);
 
-    for file_path in &files {
+    for planned in &plan.inputs {
+        let file_path = &planned.path;
         let sub_struct = load_path(file_path)?;
 
         let stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");

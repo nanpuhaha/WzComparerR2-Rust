@@ -57,7 +57,10 @@ pub mod sound;
 pub mod structure;
 pub mod tree;
 
-pub use container::{default_maple_path, existing_default_maple_path, is_shard, load_directory};
+pub use container::{
+    default_maple_path, existing_default_maple_path, is_shard, load_directory, plan_inputs,
+    InputPlan, PlannedInput,
+};
 pub use crypto::KeyType;
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};
 pub use error::{Error, Result};

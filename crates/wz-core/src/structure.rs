@@ -43,7 +43,9 @@ pub struct WzFileHandle {
     pub version: Option<u32>,
     /// `true` for the pseudo-files created by the KMST1125 folder layout.
     pub is_sub_dir: bool,
-    /// Tree node standing for this file.
+    /// Tree node at which this file's contents are attached.
+    ///
+    /// In a merged structure, several file handles may share the same owning node.
     pub root: NodeId,
     /// MS bookkeeping, when [`Self::kind`] is [`FileKind::Ms`].
     pub ms: Option<MsHeader>,
@@ -227,7 +229,6 @@ impl Structure {
                 }
                 // Retry with the file-wide key before giving up.
                 let mut slice = self.image_slice(img)?;
-                self.tree.clear_children(root);
                 let mut ctx = ImageContext::new(self.key);
                 image::parse_image(&mut self.tree, root, &mut slice, &mut ctx).map_err(|e2| {
                     Error::invalid(format!(

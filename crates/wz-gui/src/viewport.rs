@@ -133,7 +133,7 @@ impl CanvasViewport {
             painter.rect_stroke(
                 image_rect,
                 0.0,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
                 egui::StrokeKind::Outside,
             );
 
@@ -142,7 +142,7 @@ impl CanvasViewport {
                 let origin_screen = top_left + Vec2::new(ox as f32, oy as f32) * self.zoom;
                 // Draw small crosshair
                 let cross_size = 6.0;
-                let cross_stroke = Stroke::new(1.5, Color32::from_rgb(255, 69, 58)); // Red
+                let cross_stroke = Stroke::new(1.5_f32, Color32::from_rgb(255, 69, 58)); // Red
                 painter.line_segment(
                     [
                         Pos2::new(origin_screen.x - cross_size, origin_screen.y),

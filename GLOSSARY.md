@@ -16,7 +16,7 @@ Domain terms for WzDumper-Rust. Architecture vocabulary (module, interface, seam
 
 **Shard**: An auxiliary numeric split container (e.g. `Morph_000.wz`, `Base_000.wz`) in KMST1125 folder layouts. Its directory entries and images are merged transparently into the base archive's tree (`Structure::root`) so that callers navigate canonical WZ relative paths without synthetic shard container folder names.
 
-**ContainerLoader**: The centralized deep module [`container`](crates/wz-core/src/container.rs) responsible for container format sniffing (`detect_kind`, `ContainerKind`), single-inspection header and directory parsing, KMST1125 shard discovery via `.ini` configuration, and companion pack (`Packs/*.ms`, `*.mn`) attachment under a unified tree.
+**ContainerLoader**: [`container`](crates/wz-core/src/container.rs)의 통합 아카이브 로더. 파일 형식 판별, 디렉터리 입력 목록과 Shard·`Packs/` 연결 후보 탐색, KMST1125 분할 아카이브 결합, 여러 Tree를 하나의 `Structure`로 합치는 일을 맡는다. 병합된 Structure 안에서 각 파일의 root는 해당 파일 내용이 배치된 소유 노드를 가리킨다.
 
 **Transparent Link Resolution**: The core canvas extraction capability in [`Structure`](crates/wz-core/src/structure.rs) (`resolve_linked_node`, `resolve_outlink`, `find_child_flexible`). Automatically follows `_inlink`, `_outlink`, and `UOL` alias chains across property nodes and companion images up to 16 hops with cycle protection, returning valid decoded pixel buffers to all front-end consumers without caller choreography.
 

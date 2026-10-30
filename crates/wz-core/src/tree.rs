@@ -74,6 +74,28 @@ impl Tree {
         }
     }
 
+    /// Run a mutation against one existing node and roll back appended nodes
+    /// plus that node's state when the operation fails.
+    ///
+    /// The operation may add nodes under `root` and update `root` itself. It
+    /// must not reparent nodes that existed before the checkpoint.
+    pub(crate) fn transaction<T, E>(
+        &mut self,
+        root: NodeId,
+        operation: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let node_count = self.nodes.len();
+        let root_snapshot = self.nodes[root.0].clone();
+        match operation(self) {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                self.nodes.truncate(node_count);
+                self.nodes[root.0] = root_snapshot;
+                Err(error)
+            }
+        }
+    }
+
     /// Look up a direct child by exact name.
     ///
     /// Returns the *last* match, matching `WzNodeCollection`'s reverse linear

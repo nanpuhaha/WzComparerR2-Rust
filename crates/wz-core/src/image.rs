@@ -15,7 +15,7 @@ use crate::sound::{self, SoundInfo};
 use crate::tree::Tree;
 
 /// Everything the image parser needs beyond the byte slice.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ImageContext {
     /// Keystream used for property names and object type tags.
     pub keys: Keystream,
@@ -37,6 +37,21 @@ impl ImageContext {
 /// `root` is the node that represents the `.img` itself; children are added
 /// directly to it. Callers must have seeked `img` to the start of the image.
 pub fn parse_image(
+    tree: &mut Tree,
+    root: NodeId,
+    img: &mut Slice,
+    ctx: &mut ImageContext,
+) -> Result<()> {
+    let context_snapshot = ctx.clone();
+    let result = tree.transaction(root, |tree| parse_image_inner(tree, root, img, ctx));
+    if result.is_err() {
+        *ctx = context_snapshot;
+        img.seek(0);
+    }
+    result
+}
+
+fn parse_image_inner(
     tree: &mut Tree,
     root: NodeId,
     img: &mut Slice,
@@ -326,28 +341,35 @@ fn parse_typed_number<T: std::str::FromStr>(value: &str, kind: &str, line: usize
 /// Lua payloads have no type tag: the image is a sequence of length-prefixed
 /// encrypted chunks that concatenate into the script source.
 pub fn parse_lua_image(tree: &mut Tree, root: NodeId, img: &mut Slice) -> Result<()> {
-    let mut source = String::new();
-    while img.pos() < img.file_len() {
-        match img.read_u8()? {
-            0x01 => {
-                let len = img.read_compressed_i32()?.max(0) as usize;
-                let mut buf = img.read_vec(len)?;
-                // Each chunk picks its own key by whichever one yields the most
-                // printable bytes, matching `TryDetectLuaEnc`.
-                let key = crypto::detect_key_type_by_printability(&buf);
-                Keystream::new(key).apply(&mut buf, 0);
-                source.push_str(&String::from_utf8_lossy(&buf));
-            }
-            other => {
-                return Err(Error::invalid(format!(
-                    "unknown Lua chunk flag 0x{other:02X} at +{}",
-                    img.pos()
-                )))
+    img.seek(0);
+    let result = tree.transaction(root, |tree| {
+        let mut source = String::new();
+        while img.pos() < img.file_len() {
+            match img.read_u8()? {
+                0x01 => {
+                    let len = img.read_compressed_i32()?.max(0) as usize;
+                    let mut buf = img.read_vec(len)?;
+                    // Each chunk picks its own key by whichever one yields the most
+                    // printable bytes, matching `TryDetectLuaEnc`.
+                    let key = crypto::detect_key_type_by_printability(&buf);
+                    Keystream::new(key).apply(&mut buf, 0);
+                    source.push_str(&String::from_utf8_lossy(&buf));
+                }
+                other => {
+                    return Err(Error::invalid(format!(
+                        "unknown Lua chunk flag 0x{other:02X} at +{}",
+                        img.pos()
+                    )))
+                }
             }
         }
+        tree.get_mut(root).value = Some(Value::Text(source));
+        Ok(())
+    });
+    if result.is_err() {
+        img.seek(0);
     }
-    tree.get_mut(root).value = Some(Value::Text(source));
-    Ok(())
+    result
 }
 
 /// Parse one object whose type tag has already been read.
@@ -932,6 +954,68 @@ mod tests {
         let mut tree = Tree::new();
         let root = tree.alloc("Test.img");
         let mut ctx = ImageContext::new(KeyType::Bms);
+        let snapshot = tree.get(root).clone();
+        let node_count = tree.len();
         assert!(parse_image(&mut tree, root, &mut s, &mut ctx).is_err());
+        assert_eq!(
+            tree.len(),
+            node_count,
+            "detached parser nodes must roll back"
+        );
+        assert_eq!(tree.get(root), &snapshot);
+    }
+
+    #[test]
+    fn failed_binary_and_text_parses_restore_tree_and_allow_retry() {
+        let mut binary = Vec::new();
+        push_inline_tag(&mut binary, "Property");
+        binary.extend_from_slice(&[0, 0, 2]);
+        binary.push(0x00);
+        push_masked_string(&mut binary, "first");
+        binary.extend_from_slice(&[0x03, 42]);
+        binary.push(0x00);
+        push_masked_string(&mut binary, "broken");
+        binary.push(0xFF);
+
+        let cases = [
+            binary,
+            b"#Property\nfirst = value\nmalformed line\n".to_vec(),
+            b"Root <Property>\n\tfirst <String>\tok\n\tsecond <I4>\tbad\n".to_vec(),
+        ];
+        for bytes in cases {
+            let mut slice = tmp_slice(bytes);
+            let mut tree = Tree::new();
+            let root = tree.alloc("Test.img");
+            let old_child = tree.add_child(root, "existing");
+            tree.get_mut(old_child).value = Some(Value::Int(7));
+            let snapshot = tree.get(root).clone();
+            let node_count = tree.len();
+            let mut ctx = ImageContext::new(KeyType::Bms);
+
+            for _ in 0..2 {
+                assert!(parse_image(&mut tree, root, &mut slice, &mut ctx).is_err());
+                assert_eq!(tree.len(), node_count);
+                assert_eq!(tree.get(root), &snapshot);
+                assert_eq!(tree.get(old_child).parent, Some(root));
+                assert_eq!(slice.pos(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn failed_lua_parse_preserves_existing_tree_state() {
+        let mut slice = tmp_slice(vec![0x02]);
+        let mut tree = Tree::new();
+        let root = tree.alloc("Script.lua");
+        tree.get_mut(root).value = Some(Value::Text("original".into()));
+        let snapshot = tree.get(root).clone();
+        let node_count = tree.len();
+
+        for _ in 0..2 {
+            assert!(parse_lua_image(&mut tree, root, &mut slice).is_err());
+            assert_eq!(tree.len(), node_count);
+            assert_eq!(tree.get(root), &snapshot);
+            assert_eq!(slice.pos(), 0);
+        }
     }
 }

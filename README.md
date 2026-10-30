@@ -90,6 +90,12 @@ wzd info Sample.wz --json                 # header and counts only
 wzd tree Sample.wz                         # directory tree
 ```
 
+폴더 입력은 core의 공통 목록을 사용해 깊이 5까지 `.wz`, `.img`, `.ms`, `.mn`을
+찾습니다. 숫자 Shard와 `Packs/` 파일은 독립 입력으로 세지 않고 소유 WZ의
+연결 후보로 표시하며, `--dry-run`도 실제 폴더 처리와 같은 아카이브 목록을 보여줍니다.
+폴더에서 에셋을 추출하면 여러 아카이브를 병합해 교차 아카이브 링크를 해석하고,
+XML/JSON만 덤프하면 기존처럼 파일별로 처리합니다.
+
 Useful flags: `--link {copy,hard,symbolic}` for duplicated assets,
 `--verify-checksums` to detect corruption, `--version-in-folder`, `--overwrite`,
 `--graceful-cancel` to stop on Ctrl-C after the image in flight.

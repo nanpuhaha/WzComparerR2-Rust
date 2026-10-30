@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use wz_core::dumper::{DumpOptions, Dumper, Format, LinkType, Stats};
-use wz_core::{png, sound, Structure};
+use wz_core::{png, sound, KeyType, Structure};
 
 /// Client version used by the fixtures.
 ///
@@ -1547,6 +1547,7 @@ fn container_ingestion_and_kmst1125_discovery_with_ini_and_companion_packs() {
     let wz = Structure::load(shard_dir.join("Item.wz")).unwrap();
 
     assert_eq!(wz.files.len(), 4, "base + 2 shards + 1 companion pack");
+    assert!(wz.files.iter().all(|file| file.root == wz.root));
     assert_eq!(
         wz.images.len(),
         3,
@@ -1836,6 +1837,61 @@ fn in_memory_serialization_errors_on_invalid_image() {
     assert!(wz.image_json(999, None).is_err());
 }
 
+fn malformed_property_image_with_partial_entry() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    tag("Property", &mut bytes);
+    bytes.extend_from_slice(&[0, 0]);
+    vint(2, &mut bytes);
+    key("first", &mut bytes);
+    bytes.extend_from_slice(&[0x03, 42]);
+    key("broken", &mut bytes);
+    bytes.push(0xFF);
+    bytes
+}
+
+#[test]
+fn failed_image_extraction_rolls_back_and_is_safe_to_retry() {
+    let bytes = build_wz(&[Node::Img(
+        "Broken.img".into(),
+        malformed_property_image_with_partial_entry(),
+    )]);
+    let mut wz = Structure::from_bytes(bytes, "Broken.wz").unwrap();
+    assert_eq!(wz.key, KeyType::Bms);
+    wz.images[0].key = KeyType::Gms;
+    let root = wz.images[0].root;
+    let before = wz.tree.get(root).clone();
+    let node_count = wz.tree.len();
+
+    for _ in 0..2 {
+        assert!(wz.extract_image(0).is_err());
+        assert_eq!(wz.tree.len(), node_count);
+        assert_eq!(wz.tree.get(root), &before);
+        assert!(!wz.images[0].extracted);
+    }
+}
+
+#[test]
+fn fallback_key_success_commits_one_image_tree() {
+    let mut property = Prop::new();
+    property.int("answer", 42);
+    let bytes = build_wz(&[Node::Img("Fallback.img".into(), property.finish())]);
+    let mut wz = Structure::from_bytes(bytes, "Fallback.wz").unwrap();
+    assert_eq!(wz.key, KeyType::Bms);
+    wz.images[0].key = KeyType::Gms;
+    let root = wz.images[0].root;
+    let node_count = wz.tree.len();
+
+    wz.extract_image(0)
+        .expect("file-wide key should parse the image");
+
+    assert_eq!(wz.images[0].key, KeyType::Bms);
+    assert_eq!(wz.tree.len(), node_count + 1);
+    assert_eq!(
+        wz.tree.get(wz.tree.child(root, "answer").unwrap()).value,
+        Some(wz_core::Value::Int(42))
+    );
+}
+
 #[test]
 fn directory_loading_merges_multiple_archives_and_subdirectories() {
     let data_dir = tmp_dir("multi_archive_data");
@@ -1900,6 +1956,29 @@ fn directory_loading_merges_multiple_archives_and_subdirectories() {
         .tree
         .child_ignore_case(root, "Character")
         .expect("Character dir must exist");
+    for file in &wz.files {
+        let stem = file.path.file_stem().unwrap().to_str().unwrap();
+        let expected_root = match stem {
+            "Base" => root,
+            "Character" => char_node,
+            "Cap" => wz
+                .tree
+                .find_path(root, "Character/Cap")
+                .expect("Cap archive owner must exist"),
+            "Item" => wz.tree.child_ignore_case(root, "Item").unwrap(),
+            "Coat" => wz
+                .tree
+                .find_path(root, "Character/Coat")
+                .expect("Coat archive owner must exist"),
+            other => panic!("unexpected archive {other}"),
+        };
+        assert_eq!(
+            file.root,
+            expected_root,
+            "file root for {}",
+            file.path.display()
+        );
+    }
     let item_node = wz
         .tree
         .child_ignore_case(root, "Item")
