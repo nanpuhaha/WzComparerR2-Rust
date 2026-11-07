@@ -79,7 +79,9 @@ mod tests;
 
 pub use achievement::{Achievement, AchievementReward};
 pub use arena::Arena;
-pub use calc::{evaluate_expression, CalcError};
+pub use calc::{
+    evaluate_expression, evaluate_expression_decimal, evaluate_expression_text, CalcError,
+};
 pub use chara_prop::CharaProp;
 pub use chara_tooltip::{npc_lines, npc_locations, reactor_from_node, NpcTooltip, ReactorTooltip};
 pub use common_controls::{

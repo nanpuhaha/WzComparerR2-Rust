@@ -1,16 +1,12 @@
 use serde_json::Value;
 
 pub fn cmd_oracle_expr(expr: &str, args_str: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<f64> = if args_str.trim().is_empty() {
-        Vec::new()
-    } else {
-        args_str
-            .split(',')
-            .filter_map(|s| s.trim().parse::<f64>().ok())
-            .collect()
-    };
-
-    let evaluated = wz_db::evaluate_expression(expr, &args)?;
+    // 원본 `Calculator.Parse` 는 `System.Decimal` 로 계산한다. f64 로 평가하면
+    // `0.1+0.2`/`1/3` 같은 값이 달라지므로 wz-db 의 decimal 포트를 쓴다.
+    // 결과는 기존 JSON 계약(숫자 `value`)을 유지하기 위해 `(double)decimal`
+    // 표기로 직렬화한다.
+    let evaluated_text = wz_db::evaluate_expression_text(expr, args_str)?;
+    let evaluated: f64 = evaluated_text.parse()?;
 
     let mut doc = serde_json::Map::new();
     doc.insert("schema_version".into(), serde_json::Value::Number(1.into()));

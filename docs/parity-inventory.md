@@ -2065,3 +2065,50 @@ C#: `-- setitems <Etc_000.wz> <Item_000.wz>`.
 
 여전히 GDI+의 premultiplied/감마·글리프 힌팅과의 픽셀 동일성은 주장하지
 않는다(게임 폰트 래스터 사용).
+
+## 스킬 수식 계산기 (`Calculator.Parse`)
+
+원본 `WzComparerR2.Common/Calculator.cs`(372줄)는 **`System.Decimal`** 로
+수식을 평가한다. f64 로 옮기면 `0.1 + 0.2` 가 `0.30000000000000004` 가 되고
+`1/3` 의 반올림 자리도 달라진다. 그래서 `rust_decimal` 로 10진 의미론을
+재현하고, shunting-yard/후위 표기 알고리즘을 원본 그대로 옮겼다
+(`crates/wz-db/src/calc.rs`).
+
+원본에서 그대로 가져온 동작:
+
+- `x`/`X` 는 첫 인자, `y`/`z`/`w` 는 **소문자만** 인자 (대문자 `Y`/`U` 는 ID 오류)
+- 단항 `+`/`-` 는 앞 토큰이 없거나 `(`/연산자일 때만 성립, 우선순위 4
+- 함수는 `u`(ceil)·`d`(floor)·`min`·`logN` 뿐이며 `max` 는 없다
+- `logN` 은 `(decimal)Math.Floor(Math.Log(x, N))`; `x <= 0` 은 0,
+  `N == 1` 또는 (`N == 0` && `x != 1`) 은 NaN → decimal 캐스팅 실패
+- 식 끝의 불필요한 `)` 는 무시하지만, 끝이 아닌 `)` 는 괄호 오류
+- `%` 와 공백은 렉서가 버린다; `,` 는 인자 구분자일 뿐 후위 표기에는 남지 않는다
+- `.` 는 멤버 접근 연산자로, `0.5` 처럼 숫자 없이 시작하면 `NotSupportedException`
+
+검증(실제 C# 실행):
+
+- C# 하네스 `tools/csharp-worldmap` 에 `expr <expr> [args]` 모드를 추가해
+  원본 `Calculator.Parse` 를 직접 호출, **83케이스** 결과를 캡처
+  (`crates/wz-db/tests/fixtures/calculator_cases.json`)
+- `crates/wz-db/tests/calculator_parity.rs` — 성공 케이스는
+  `decimal.ToString(InvariantCulture)` 문자열을 **정확히** 비교하고,
+  실패 케이스는 C# 예외 타입을 `CalcError` 분기로 매핑해 대조한다
+- 대표 근거:
+  - `0.1+0.2 → 0.3`, `1.10+2.20 → 3.30`, `1.0*2.0 → 2.00` (scale 보존)
+  - `1/3 → 0.3333333333333333333333333333`, `1/3*3 → 0.9999999999999999999999999999`
+  - `1/7*7 → 1.0000000000000000000000000003`
+  - `log10(1000) → 2` (`Math.Log(1000,10)` 의 f64 오차를 floor)
+  - `min(-1,-2)`, `u(1,2)`, `min(1,2,3)` → 인자 수 불일치
+  - `log0(1) → 0` 이지만 `log0(2)` 는 NaN→캐스팅 오류
+  - `.5`, `1.2.3`, `1..2` → 지원하지 않는 연산
+  - `1))` 만 괄호 오류, `1)`, `(1`, `(1))` 는 1
+  - `79228162514264337593543950335 + 1` → decimal 오버플로
+- 단위 테스트 7종 (`calc::tests`)
+
+CLI: `wz oracle expr --expr "1/3"` 는 이제 decimal 로 평가한 뒤 기존 JSON
+계약(숫자 `value`)을 위해 `(double)decimal` 로 직렬화한다. 인자도 decimal
+문자열로 받는다(`--args "20,2"`).
+
+한계: 원본 `Suffix` 의 `Token` 참조 별칭(리스트 원소를 직접 태그)은 Rust
+소유권 모델상 `Token` 복제 + 인덱스 갱신으로 대체했지만, 관측되는 동작은
+83케이스에서 동일하다.

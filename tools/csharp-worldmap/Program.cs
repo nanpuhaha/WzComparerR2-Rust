@@ -119,6 +119,38 @@ class Program
         Console.WriteLine(JsonSerializer.Serialize(new { display_name = display, quests, fogs, spots },
             new JsonSerializerOptions { WriteIndented = true }));
     }
+    static void CalcExpr(string expr, string argText)
+    {
+        var args = argText.Length == 0
+            ? Array.Empty<decimal>()
+            : argText.Split(',').Select(s => decimal.Parse(s.Trim(), CultureInfo.InvariantCulture)).ToArray();
+        object result;
+        try
+        {
+            decimal value = WzComparerR2.Calculator.Parse(expr, args);
+            result = new
+            {
+                expr,
+                args = args.Select(a => a.ToString(CultureInfo.InvariantCulture)).ToArray(),
+                ok = true,
+                value = value.ToString(CultureInfo.InvariantCulture),
+                asDouble = (double)value,
+            };
+        }
+        catch (Exception ex)
+        {
+            result = new
+            {
+                expr,
+                args = args.Select(a => a.ToString(CultureInfo.InvariantCulture)).ToArray(),
+                ok = false,
+                exception = ex.GetType().Name,
+                message = ex.Message,
+            };
+        }
+        Console.WriteLine(JsonSerializer.Serialize(result));
+    }
+
     static void Real(string path)
     {
         var st = new Wz_Structure();
@@ -4889,6 +4921,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "spritecompose") SpriteCompose(args[1]);
         else if (args[0] == "pluginribbon") PluginRibbon(args[1], args[2]);
         else if (args[0] == "pluginmodel") PluginModel(args[1]);
+        else if (args[0] == "expr") CalcExpr(args[1], args.Length > 2 ? args[2] : "");
         else if (args[0] == "mainwindow") MainWindow(args[1], args[2], args[3]);
         else if (args[0] == "framebake") FrameBake(args[1]);
         else if (args[0] == "desctags") DescTags(args[1], args[2]);

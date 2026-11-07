@@ -389,6 +389,14 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   아이템**의 name/desc/attributes가 C#과 완전 일치 (해시 fixture). 두 문자열
   (`sharableOnce`, `accountSharableAfterExchange`)의 개행 위치도 원본과
   맞췄다.
+- 스킬 수식 계산기: `Calculator.Parse`를 `rust_decimal` 기반 shunting-yard로
+  포팅했다(`wz-db::calc`). f64 였다면 `0.1+0.2`, `1/3`, `1/3*3`이 원본과
+  달라지므로 `System.Decimal` 의미론을 재현했다. C# 하네스 `expr` 모드로
+  **83케이스**(성공 값 문자열 + 예외 타입)를 캡처해
+  `crates/wz-db/tests/calculator_parity.rs`에서 완전 일치. `min(-1,-2)`의
+  인자 수 예외, `log0/log1`의 NaN→decimal 실패, `.5`/`1.2.3`의 미지원 연산,
+  `1)`/`(1`/`(1))` vs `1))`, `log10(1000)=2`(f64 오차 floor) 같은 원본
+  특이점까지 포함한다. 단위 테스트 7종 + CLI `wz oracle expr` decimal 전환.
 
 ## 남은 작업
 
