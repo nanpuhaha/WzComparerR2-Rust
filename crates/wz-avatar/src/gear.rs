@@ -211,7 +211,9 @@ impl GearDeps {
 }
 
 /// `Gear` — CharaSim 장비.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Clone` 은 손으로 구현한다 ([`Gear::clone_memberwise`]).
+#[derive(Debug, PartialEq)]
 pub struct Gear {
     pub item_id: i32,
     /// `GearType` 숫자 값 (`GetGearType(ItemID)`).
@@ -285,6 +287,19 @@ impl Default for Gear {
             icon_raw: BitmapOriginRef::default(),
             sample: BitmapOriginRef::default(),
         }
+    }
+}
+
+/// `Gear.Clone()` — `MemberwiseClone` + 세 컨테이너만 새로 만든다.
+///
+/// 원본은 `Clone()` 에서 `Props`(새 딕셔너리), `Options`(새 배열),
+/// `Additions`(새 리스트) 만 새로 만들고 나머지는 `MemberwiseClone` 의
+/// 참조 공유를 그대로 둔다. Rust 값 모델에서는 참조 공유가 관측되지 않으므로
+/// 모든 필드를 **값으로 복제**한다. 필드별 대응은 [`Gear::clone_memberwise`]
+/// 문서를 참고.
+impl Clone for Gear {
+    fn clone(&self) -> Self {
+        self.clone_memberwise()
     }
 }
 
@@ -413,6 +428,114 @@ impl Gear {
     pub fn restore_standard_properties(&mut self) {
         if let Some(standard) = &self.standard_props {
             self.props = standard.clone();
+        }
+    }
+
+    /// `Gear.Upgrade(infoNode, count)` — 실제 스크롤을 `count` 번 적용한다.
+    ///
+    /// 원본 그대로:
+    /// 1. `ScrollUp += count`
+    /// 2. `infoNode.Nodes` 를 순서대로 돌며
+    ///    - **숫자 이름은 건너뛴다** (`int.TryParse` 가 성공하면 skip).
+    ///    - `Enum.TryParse(text, ignoreCase: true)` 가 실패하면 건너뛴다.
+    ///    - `(int)type < 100` 인 속성만 대상 (1..49 구간: `incSTR` 등).
+    ///    - `Props[type] += Convert.ToInt32(value) * count` (없으면 추가).
+    /// 3. `tuc` 가 있으면 `tuc -= count`.
+    ///
+    /// 원본 `Convert.ToInt32` 실패는 `try/finally` 라 그대로 전파되지만,
+    /// `create_from_node` 와 같은 이유로 여기서는 **그 노드를 건너뛴다**
+    /// (실데이터의 스크롤 `info` 에는 해당 없음, `docs/parity-inventory.md`).
+    /// C# 의 `int` 연산은 unchecked 이므로 넘침은 감싼다.
+    pub fn upgrade(&mut self, info_node: &Node, count: i32) {
+        self.scroll_up = self.scroll_up.wrapping_add(count);
+        for sub_node in info_node.object_children() {
+            let text = sub_node.name.as_ref();
+            // `!int.TryParse(subNode.Text, out _)` — 숫자 이름은 GearPropType 숫자로
+            // 해석하지 않는다.
+            if text.trim().parse::<i32>().is_ok() {
+                continue;
+            }
+            // `Enum.TryParse(subNode.Text, true, out type)`.
+            let Some(prop) = GearPropType::parse_ci(text) else {
+                continue;
+            };
+            // `(int)type < 100`
+            if prop.value() >= 100 {
+                continue;
+            }
+            let Some(value) = convert_i32(sub_node) else {
+                continue;
+            };
+            let delta = value.wrapping_mul(count);
+            let old = self.props.get(&prop).copied().unwrap_or(0);
+            self.props.insert(prop, old.wrapping_add(delta));
+        }
+        if let Some(tuc) = self.props.get(&GearPropType(200)).copied() {
+            self.props
+                .insert(GearPropType(200), tuc.wrapping_sub(count));
+        }
+    }
+
+    /// `Gear.Clone()` 의 필드별 복제 동작을 명시한 구현.
+    ///
+    /// C# `Clone()` 은 `MemberwiseClone` 후 세 필드만 새로 만든다.
+    /// 아래 표는 원본 동작과 Rust 동작을 필드별로 정리한 것이다.
+    ///
+    /// | 필드 | C# `Clone()` | Rust |
+    /// |------|--------------|------|
+    /// | `Props` | `new Dictionary` + `Add` (내용 독립) | `BTreeMap::clone` (독립) |
+    /// | `Options`/`AdditionalOptions` | `(Potential[])Clone()` (배열 독립, 원소 공유) | `Vec::clone` (값 복제) |
+    /// | `Additions` | `new List<Addition>` (리스트 독립, 원소 공유) | `Vec::clone` (값 복제) |
+    /// | `VariableStat`/`AbilityTimeLimited` | 참조 공유 | 값 복제 |
+    /// | `StandardProps` | 참조 공유 | 값 복제 |
+    /// | `ReqSpecJobs` | 참조 공유 | 값 복제 |
+    /// | `Levels`/`Seals` | 리스트 참조 공유 | 값 복제 |
+    /// | 아이콘 5종 | `BitmapOrigin` 참조 공유 | 값 복제 |
+    /// | `AlienStoneSlot`/`LimitedLabel` | 클래스 참조 공유 | 값 복제 |
+    /// | 그 외 스칼라/문자열 | 값 복사 | 값 복사 |
+    ///
+    /// C# 의 참조 공유는 `clone.VariableStat[...] = ...` 처럼 **복제본을 통해
+    /// 원본을 고치는** 경우에만 관측된다. Rust 에서 같은 별칭을 만들려면
+    /// `Rc<RefCell<_>>`/`Arc<Mutex<_>>` 가 필요해 값 타입 모델을 해치므로,
+    /// 여기서는 값 복제로 둔다 (의도된 차이, `docs/parity-inventory.md`).
+    /// 원본이 실제로 깊은 복사하는 `Props` 는 Rust 에서도 독립이다.
+    pub fn clone_memberwise(&self) -> Self {
+        Self {
+            // 원본이 새 딕셔너리를 만드는 필드 — 복제본과 완전히 독립.
+            props: self.props.clone(),
+            // 원본이 새 배열/리스트를 만드는 필드 — Rust 는 값까지 복제.
+            options: self.options.clone(),
+            additional_options: self.additional_options.clone(),
+            additions: self.additions.clone(),
+            // 나머지는 `MemberwiseClone` 값 복사.
+            item_id: self.item_id,
+            gear_type: self.gear_type,
+            grade: self.grade,
+            addition_grade: self.addition_grade,
+            state: self.state,
+            alien_stone_slot: self.alien_stone_slot.clone(),
+            limited_label: self.limited_label.clone(),
+            star: self.star,
+            scroll_up: self.scroll_up,
+            hammer: self.hammer,
+            has_tuc: self.has_tuc,
+            platinum_hammer: self.platinum_hammer,
+            can_potential: self.can_potential,
+            epic_hs: self.epic_hs.clone(),
+            specific_target_desc: self.specific_target_desc.clone(),
+            tool_tip_preview: self.tool_tip_preview.clone(),
+            illusion_ring_preview: self.illusion_ring_preview.clone(),
+            fix_level: self.fix_level,
+            levels: self.levels.clone(),
+            seals: self.seals.clone(),
+            addition_hide_desc: self.addition_hide_desc,
+            variable_stat: self.variable_stat.clone(),
+            ability_time_limited: self.ability_time_limited.clone(),
+            req_spec_jobs: self.req_spec_jobs.clone(),
+            standard_props: self.standard_props.clone(),
+            icon: self.icon.clone(),
+            icon_raw: self.icon_raw.clone(),
+            sample: self.sample.clone(),
         }
     }
 
@@ -905,6 +1028,241 @@ pub fn get_prop_type_weight(prop: GearPropType) -> i32 {
         }
     }
     i32::MAX
+}
+
+/// `object` 값 — `Gear.CombineProperties(IEnumerable<KeyValuePair<GearPropType, object>>)`
+/// 의 박싱된 값.
+///
+/// 실사용처는 `int` 만 넘기지만, 원본 시그니처가 `object` 라 `incAllStat`
+/// 분기에서 `(int)prop.Value` 언박싱이 실패할 수 있다. 그 실패는
+/// [`CombinePropertiesError::NotInt`] 로 돌려준다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PropValue {
+    Int(i32),
+    Float(f32),
+    Double(f64),
+}
+
+impl PropValue {
+    /// `(int)value` — `int` 가 아니면 `None` (원본은 `InvalidCastException`).
+    pub fn as_int(self) -> Option<i32> {
+        match self {
+            Self::Int(value) => Some(value),
+            Self::Float(_) | Self::Double(_) => None,
+        }
+    }
+
+    /// `object.Equals(a, b)` — 박싱된 값의 타입까지 같아야 참이다.
+    pub fn equals(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a == b,
+            // `float.Equals` 는 NaN 끼리도 참이다.
+            (Self::Float(a), Self::Float(b)) => a == b || (a.is_nan() && b.is_nan()),
+            (Self::Double(a), Self::Double(b)) => a == b || (a.is_nan() && b.is_nan()),
+            _ => false,
+        }
+    }
+}
+
+/// `Gear.CombineProperties` 가 실패하는 경우.
+///
+/// 원본은 `SortedDictionary.Add` 의 중복 키 예외와 `(int)object` 언박싱
+/// 예외를 던진다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CombinePropertiesError {
+    /// 입력에 같은 `GearPropType` 이 두 번 있다 (`SortedDictionary.Add`).
+    DuplicateKey(GearPropType),
+    /// `incAllStat` 값이 `int` 가 아니다 (`(int)prop.Value`).
+    NotInt(GearPropType),
+}
+
+impl std::fmt::Display for CombinePropertiesError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DuplicateKey(prop) => write!(f, "중복 속성 키: {}", prop.value()),
+            Self::NotInt(prop) => write!(f, "int 가 아닌 속성 값: {}", prop.value()),
+        }
+    }
+}
+
+impl std::error::Error for CombinePropertiesError {}
+
+// `CombineProperties` 가 만드는 합성 키 (GearPropType.cs 값).
+const INC_ALL_STAT_MHP25: GearPropType = GearPropType(11);
+const INC_ALL_STAT_MHP50_MMP50: GearPropType = GearPropType(12);
+const INC_ALL_STAT: GearPropType = GearPropType(13);
+const INC_MHP_MMP: GearPropType = GearPropType(15);
+const INC_MHPR_MMPR: GearPropType = GearPropType(16);
+const INC_MHP: GearPropType = GearPropType(17);
+const INC_MHPR: GearPropType = GearPropType(18);
+const INC_MMP: GearPropType = GearPropType(19);
+const INC_MMPR: GearPropType = GearPropType(20);
+const INC_PAD_MAD: GearPropType = GearPropType(22);
+const INC_PAD: GearPropType = GearPropType(23);
+const INC_MAD: GearPropType = GearPropType(25);
+const INC_PDD_MDD: GearPropType = GearPropType(27);
+const INC_PDD: GearPropType = GearPropType(28);
+const INC_MDD: GearPropType = GearPropType(29);
+const INC_ACC_EVA: GearPropType = GearPropType(30);
+const INC_ACC: GearPropType = GearPropType(31);
+const INC_EVA: GearPropType = GearPropType(32);
+
+/// `Gear.CombineProperties(IEnumerable<KeyValuePair<GearPropType, int>>)`.
+///
+/// 툴팁에서 `incAllStat`+`incMHP` 같은 쌍을 `incAllStat_incMHP25`,
+/// `incMHP_incMMP` 같은 합성 속성으로 접는다. 입력은 `Gear.Props` 처럼
+/// 키가 유일한 맵이다. 출력은 `SortedDictionary` 와 같이 **키 오름차순**.
+pub fn combine_properties(props: &BTreeMap<GearPropType, i32>) -> Vec<(GearPropType, i32)> {
+    let wrapped: BTreeMap<GearPropType, PropValue> = props
+        .iter()
+        .map(|(prop, value)| (*prop, PropValue::Int(*value)))
+        .collect();
+    // int 입력은 모든 값이 int 라 `NotInt` 가 날 수 없다.
+    let combined = combine_object_map(&wrapped).expect("int 값은 항상 int");
+    combined
+        .into_iter()
+        .map(|(prop, value)| {
+            // 원본 `Convert.ToInt32(kv.Value)` — 여기서는 항상 int 다.
+            (prop, value.as_int().unwrap_or(0))
+        })
+        .collect()
+}
+
+/// `Gear.CombineProperties(IEnumerable<KeyValuePair<GearPropType, object>>)`.
+///
+/// 입력은 **순서 있는 쌍 목록**이다. 원본 `SortedDictionary.Add` 처럼 중복
+/// 키는 [`CombinePropertiesError::DuplicateKey`] 로 실패한다.
+pub fn combine_properties_object(
+    props: &[(GearPropType, PropValue)],
+) -> Result<Vec<(GearPropType, PropValue)>, CombinePropertiesError> {
+    let mut prop_cache = BTreeMap::new();
+    for (prop, value) in props {
+        if prop_cache.insert(*prop, *value).is_some() {
+            return Err(CombinePropertiesError::DuplicateKey(*prop));
+        }
+    }
+    Ok(combine_object_map(&prop_cache)?.into_iter().collect())
+}
+
+/// 원본 `CombineProperties` 본문. `prop_cache` 는 이미 정렬·중복 제거된 상태.
+fn combine_object_map(
+    prop_cache: &BTreeMap<GearPropType, PropValue>,
+) -> Result<BTreeMap<GearPropType, PropValue>, CombinePropertiesError> {
+    let mut combined: BTreeMap<GearPropType, PropValue> = BTreeMap::new();
+    for (prop, value) in prop_cache {
+        match *prop {
+            INC_ALL_STAT => {
+                if combined.contains_key(&INC_ALL_STAT_MHP25)
+                    || combined.contains_key(&INC_ALL_STAT_MHP50_MMP50)
+                {
+                    continue;
+                }
+                // 원본은 `propCache.TryGetValue(incMHP, ...)` 가 성공한 뒤에만
+                // `(int)prop.Value` 를 언박싱한다.
+                if let Some(mhp) = prop_cache.get(&INC_MHP) {
+                    let stat = value
+                        .as_int()
+                        .ok_or(CombinePropertiesError::NotInt(*prop))?;
+                    let all_stat_mhp25 = PropValue::Int(stat.wrapping_mul(25));
+                    let all_stat_mhp50 = PropValue::Int(stat.wrapping_mul(50));
+                    if all_stat_mhp25.equals(*mhp) && !prop_cache.contains_key(&INC_MMP) {
+                        combined.insert(INC_ALL_STAT_MHP25, *value);
+                        continue;
+                    }
+                    if all_stat_mhp50.equals(*mhp)
+                        && prop_cache
+                            .get(&INC_MMP)
+                            .is_some_and(|mmp| all_stat_mhp50.equals(*mmp))
+                    {
+                        combined.insert(INC_ALL_STAT_MHP50_MMP50, *value);
+                        continue;
+                    }
+                }
+                combined.insert(*prop, *value);
+            }
+            INC_MHP | INC_MMP => {
+                // `case incMHP:` 는 11 이 있으면 먼저 빠지고 `case incMMP:` 로 간다.
+                if *prop == INC_MHP && combined.contains_key(&INC_ALL_STAT_MHP25) {
+                    continue;
+                }
+                if combined.contains_key(&INC_MHP_MMP)
+                    || combined.contains_key(&INC_ALL_STAT_MHP50_MMP50)
+                {
+                    continue;
+                }
+                let other = if *prop == INC_MHP { INC_MMP } else { INC_MHP };
+                if let Some(other_value) = prop_cache.get(&other) {
+                    if value.equals(*other_value)
+                        && !combined.contains_key(&INC_ALL_STAT_MHP50_MMP50)
+                    {
+                        combined.insert(INC_MHP_MMP, *value);
+                        continue;
+                    }
+                }
+                combined.insert(*prop, *value);
+            }
+            INC_MHPR | INC_MMPR => {
+                if combined.contains_key(&INC_MHPR_MMPR) {
+                    continue;
+                }
+                let other = if *prop == INC_MHPR {
+                    INC_MMPR
+                } else {
+                    INC_MHPR
+                };
+                if let Some(other_value) = prop_cache.get(&other) {
+                    if value.equals(*other_value) {
+                        combined.insert(INC_MHPR_MMPR, *value);
+                        continue;
+                    }
+                }
+                combined.insert(*prop, *value);
+            }
+            INC_PAD | INC_MAD => {
+                if combined.contains_key(&INC_PAD_MAD) {
+                    continue;
+                }
+                let other = if *prop == INC_PAD { INC_MAD } else { INC_PAD };
+                if let Some(other_value) = prop_cache.get(&other) {
+                    if value.equals(*other_value) {
+                        combined.insert(INC_PAD_MAD, *value);
+                        continue;
+                    }
+                }
+                combined.insert(*prop, *value);
+            }
+            INC_PDD | INC_MDD => {
+                if combined.contains_key(&INC_PDD_MDD) {
+                    continue;
+                }
+                let other = if *prop == INC_PDD { INC_MDD } else { INC_PDD };
+                if let Some(other_value) = prop_cache.get(&other) {
+                    if value.equals(*other_value) {
+                        combined.insert(INC_PDD_MDD, *value);
+                        continue;
+                    }
+                }
+                combined.insert(*prop, *value);
+            }
+            INC_ACC | INC_EVA => {
+                if combined.contains_key(&INC_ACC_EVA) {
+                    continue;
+                }
+                let other = if *prop == INC_ACC { INC_EVA } else { INC_ACC };
+                if let Some(other_value) = prop_cache.get(&other) {
+                    if value.equals(*other_value) {
+                        combined.insert(INC_ACC_EVA, *value);
+                        continue;
+                    }
+                }
+                combined.insert(*prop, *value);
+            }
+            _ => {
+                combined.insert(*prop, *value);
+            }
+        }
+    }
+    Ok(combined)
 }
 
 /// `Gear.Compare(gear, originGear)` — 같은 ID 의 속성 가중 차이.
@@ -1584,5 +1942,97 @@ mod tests {
         props.insert(GearPropType(17), 50);
         let standard = BTreeMap::new();
         assert_eq!(gear_diff(&props, &standard), 0);
+    }
+
+    #[test]
+    fn upgrade_accumulates_low_props_and_subtracts_tuc() {
+        let info = parent(
+            "info",
+            vec![
+                int("incSTR", 3),
+                int("IncDEX", 2),            // 대소문자 무시
+                int("tuc", 99),              // 200 이라 대상 아님
+                int("reqLevel", 120),        // 100 이상
+                parent("5", vec![]),         // 숫자 이름은 건너뛴다
+                parent("butterfly", vec![]), // enum 이름 아님
+                leaf("incINT", ImageValue::Str("4".into())),
+            ],
+        );
+        let mut gear = Gear::default();
+        gear.props.insert(GearPropType(200), 5);
+        gear.props.insert(GearPropType(3), 1);
+        gear.upgrade(&info, 2);
+        assert_eq!(gear.scroll_up, 2);
+        // 기존 값에 누적된다: 1 + 3*2.
+        assert_eq!(gear.props.get(&GearPropType(3)), Some(&7));
+        assert_eq!(gear.props.get(&GearPropType(5)), Some(&4));
+        // 문자열 값도 `Convert.ToInt32` 처럼 변환한다.
+        assert_eq!(gear.props.get(&GearPropType(7)), Some(&8));
+        assert_eq!(gear.props.get(&GearPropType(200)), Some(&3));
+        assert_eq!(gear.props.get(&GearPropType(1000)), None);
+    }
+
+    #[test]
+    fn combine_properties_folds_pairs_in_key_order() {
+        let mut props = BTreeMap::new();
+        props.insert(GearPropType(13), 2); // incAllStat
+        props.insert(GearPropType(17), 50); // incMHP = 2*25
+                                            // incMMP 가 없으므로 incAllStat_incMHP25. 이어서 incMHP 는 11 이
+                                            // 이미 있으므로 출력되지 않는다.
+        assert_eq!(combine_properties(&props), vec![(GearPropType(11), 2)]);
+
+        let mut props = BTreeMap::new();
+        props.insert(GearPropType(3), 5);
+        props.insert(GearPropType(31), 7);
+        props.insert(GearPropType(32), 7);
+        assert_eq!(
+            combine_properties(&props),
+            vec![(GearPropType(3), 5), (GearPropType(30), 7),]
+        );
+    }
+
+    #[test]
+    fn combine_properties_object_handles_types_and_errors() {
+        // float 끼리는 `object.Equals` 가 참이라 합쳐진다.
+        let combined = combine_properties_object(&[
+            (GearPropType(18), PropValue::Float(1.5)),
+            (GearPropType(20), PropValue::Float(1.5)),
+        ])
+        .expect("합쳐져야 한다");
+        assert_eq!(combined, vec![(GearPropType(16), PropValue::Float(1.5))]);
+
+        // incMHP 가 없으면 incAllStat 값을 int 로 언박싱하지 않는다.
+        let combined = combine_properties_object(&[(GearPropType(13), PropValue::Float(2.0))])
+            .expect("언박싱하지 않는다");
+        assert_eq!(combined, vec![(GearPropType(13), PropValue::Float(2.0))]);
+
+        // incMHP 가 있으면 `(int)prop.Value` 가 실패한다.
+        let error = combine_properties_object(&[
+            (GearPropType(13), PropValue::Float(2.0)),
+            (GearPropType(17), PropValue::Int(50)),
+        ])
+        .expect_err("int 가 아니면 실패");
+        assert_eq!(error, CombinePropertiesError::NotInt(GearPropType(13)));
+
+        let error = combine_properties_object(&[
+            (GearPropType(3), PropValue::Int(1)),
+            (GearPropType(3), PropValue::Int(2)),
+        ])
+        .expect_err("중복 키");
+        assert_eq!(error, CombinePropertiesError::DuplicateKey(GearPropType(3)));
+    }
+
+    #[test]
+    fn clone_copies_props_and_keeps_values() {
+        let mut gear = Gear::default();
+        gear.props.insert(GearPropType(3), 5);
+        gear.scroll_up = 2;
+        let mut clone = gear.clone();
+        assert_eq!(clone, gear);
+        clone.props.insert(GearPropType(3), 9);
+        clone.scroll_up = 3;
+        // Props 는 원본처럼 독립이다.
+        assert_eq!(gear.props.get(&GearPropType(3)), Some(&5));
+        assert_eq!(gear.scroll_up, 2);
     }
 }

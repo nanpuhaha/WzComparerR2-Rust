@@ -6690,6 +6690,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "gearfx") GearModelReference.Run(args);
         else if (args[0] == "gearmodels") GearModelReference.Run(args);
         else if (args[0] == "gearhelpers") GearModelReference.Run(args);
+        else if (args[0] == "gearupgrade") GearOpsReference.Run(args);
+        else if (args[0] == "gearcombine") GearOpsReference.Run(args);
+        else if (args[0] == "gearclone") GearOpsReference.Run(args);
         else if (args[0] == "openapi") OpenApi(args[1]);
         else if (args[0] == "networkrc4") NetworkRc4(args[1], args[2], args[3]);
         else if (args[0] == "jobnames") JobNames(int.Parse(args[1]));

@@ -20,6 +20,7 @@
 | Android `Etc/Android` basic/costume | `loader.rs` | ✅ | `android_item_assembles_avatar_from_etc_android` |
 | Ring `Effect/ItemEff.img` | `loader.rs` | ✅ | `ring_effect_loads_from_item_eff` |
 | CharaSim `Gear` 모델 (`Gear.cs` `CreateFromNode`/helper) | `crates/wz-avatar/src/gear.rs` | ✅ | Character 22 카테고리/41,120 장비 전 필드 SHA-256 + 22+46 행, C# `gearfx`/`gearmodels`/`gearhelpers` |
+| `Gear.Upgrade`/`CombineProperties`/`Clone` | `crates/wz-avatar/src/gear.rs` | ✅ | 실제 스크롤 12종 × 41,120 장비 × count 1/2/5 = 1,480,320 케이스 SHA-256, 합성 조합 34케이스, Clone 프로브 5장비, C# `gearupgrade`/`gearcombine`/`gearclone` |
 | `Gear` 스탯 집계/세트/잠재/최대별 | `crates/wz-avatar/src/stats.rs` | ✅ | 3 stats tests |
 | `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
 | `Item.cs` + `ItemBase.cs` (`info`/`spec`/`corespec`) | `crates/wz-avatar/src/item.rs` | ✅ | 6개 그룹 이미지 455 + 기능 13 + 전체 33,334 해시, C# `itemmodels`/`itemhash` |
@@ -1035,8 +1036,65 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
 - C#: `-- gearfx <Data>`, `-- gearmodels <Data> <file> <image>`,
   `-- gearhelpers <max>`
 
-남는 것: `Upgrade`(스크롤 적용), `CombineProperties`(툴팁 병합), `Clone`,
-그리고 GDI `Bitmap` 픽셀(의도된 차이).
+남는 것: GDI `Bitmap` 픽셀(의도된 차이)과 위에 적은 `findNode` 대체.
+
+## `Gear.Upgrade` / `Gear.CombineProperties` / `Gear.Clone` (`Gear.cs`)
+
+`crates/wz-avatar/src/gear.rs` 의 `Gear::upgrade`, `combine_properties` /
+`combine_properties_object`, `Gear::clone_memberwise`(`Clone` 구현)로 옮겼다.
+
+### `Upgrade(infoNode, count)`
+
+원본 `Gear.cs:239` 그대로다.
+
+- `ScrollUp += count`
+- `infoNode.Nodes` 순서대로:
+  - **숫자 이름은 건너뛴다** (`int.TryParse(text, out _)` 성공 → skip).
+  - `Enum.TryParse(text, ignoreCase: true)` 실패 → skip.
+  - `(int)type < 100` 인 속성만 (`incSTR`..=49 구간).
+  - `Props[type] += Convert.ToInt32(value) * count` (기존 값에 누적, 없으면 추가).
+- `Props` 에 `tuc` 가 있으면 `tuc -= count`.
+- C# `int` 연산은 unchecked 라 넘침은 `wrapping_*` 로 감싼다.
+- `Convert.ToInt32` 실패는 `CreateFromNode` 와 같은 이유로 그 노드를 건너뛴다
+  (실데이터 스크롤에는 해당 없음).
+
+### `CombineProperties`
+
+- `combine_properties(&BTreeMap<GearPropType, i32>)` — int 오버로드.
+- `combine_properties_object(&[(GearPropType, PropValue)])` — object 오버로드.
+  `PropValue` 는 `Int`/`Float`/`Double` 이고 `object.Equals` 의 **타입까지 같은**
+  비교를 재현한다. `incAllStat` 분기의 `(int)prop.Value` 언박싱 실패는
+  `CombinePropertiesError::NotInt`, 중복 키는 `DuplicateKey` 로 돌려준다.
+- 입력은 `SortedDictionary` 처럼 키 오름차순으로 처리하고, 출력도 키
+  오름차순이다. 조합 키 7쌍(`incAllStat`+`incMHP`/`incMMP`,
+  `incMHP`+`incMMP`, `incMHPr`+`incMMPr`, `incPAD`+`incMAD`,
+  `incPDD`+`incMDD`, `incACC`+`incEVA`)과 이미 합쳐진 키가 있을 때의 skip
+  순서를 원본 `switch`/`goto` 그대로 유지했다.
+
+### `Clone`
+
+원본은 `MemberwiseClone` 뒤 `Props`(새 딕셔너리), `Options`(새 배열),
+`Additions`(새 리스트) 만 새로 만든다. Rust 는 `Clone` 을 손으로 구현해
+`props` 를 독립 복제하고 나머지 필드는 값 복제한다. C# 이 참조를 공유하는
+`VariableStat`/`AbilityTimeLimited`/`StandardProps`/`ReqSpecJobs`/`Levels`/
+`Seals`/아이콘/`AlienStoneSlot`/`LimitedLabel` 은 Rust 값 모델에서 별칭을
+표현하지 않으므로 **의도된 차이**다. 필드별 표는 `Gear::clone_memberwise`
+문서에 있다.
+
+검증:
+- C# `gearupgrade`: 실제 스크롤 12종(`Item/Consume/*.wz` 에서 속성 이름 조합이
+  겹치지 않게 고른 실제 스크롤) × 실제 장비 **41,120개** × count 1/2/5 =
+  **1,480,320 케이스**. 파일별 `ScrollUp`/`tuc`/전체 `Props` SHA-256 + 샘플 40행.
+- C# `gearcombine`: 실제 `Props`/`PropsV5` 41,120개 결합 파일별 SHA-256 +
+  합성 34케이스(int 25 / object 9: 모든 조합 키, 값 불일치, 기존 합성 키,
+  int 넘침, float 값, 중복 키, int 언박싱 실패).
+- C# `gearclone`: 기능별 장비 5개(plain/options/levels/additions/variableStat)의
+  Clone 후 프로브. `Props`/추가속성 리스트/Options 슬롯/Star 는 독립,
+  `VariableStat`/`StandardProps`/`Levels` 는 C# 이 공유함을 기록.
+- fixture: `crates/wz-avatar/tests/fixtures/gear_{upgrade,combine,clone}_expected.json`
+- 테스트: `crates/wz-avatar/tests/gear_ops_parity.rs`
+- CLI: `wz gear-upgrade <wz> <scroll-wz> <scroll-image> <scroll-id> --count N [--combine]`
+- C#: `-- gearupgrade <Data>`, `-- gearcombine <Data>`, `-- gearclone <Data>`
 
 ## PluginBase `LoadPlugin` 인스턴스화
 

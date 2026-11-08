@@ -15,6 +15,7 @@ use wz_avatar::{
 };
 use wz_core::image::Node;
 use wz_core::WzArchive;
+use wz_db::gear_prop::GearPropType;
 
 struct LoadedArchive {
     archive: WzArchive,
@@ -388,4 +389,158 @@ pub fn cmd_gear_model(
     }
     println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())
+}
+
+/// `wz gear-upgrade <wz> <scroll-wz> <scroll-image> <scroll-id>` —
+/// 실제 스크롤을 적용한 `Gear.Upgrade` 결과.
+///
+/// `--combine` 을 주면 `Gear.CombineProperties` 결과도 함께 낸다. 스크롤의
+/// `info` 노드는 `Gear.Upgrade` 가 그대로 순회하므로 여기서 UOL 만 해석한다.
+#[allow(clippy::too_many_arguments)]
+pub fn cmd_gear_upgrade(
+    wz: &Path,
+    scroll_wz: &Path,
+    scroll_image: &str,
+    scroll_id: i32,
+    gear_image: Option<&str>,
+    count: i32,
+    combine: bool,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rows = gear_upgrade_rows(
+        wz,
+        scroll_wz,
+        scroll_image,
+        scroll_id,
+        gear_image,
+        count,
+        combine,
+        limit,
+    )?;
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gear_upgrade_rows(
+    wz: &Path,
+    scroll_wz: &Path,
+    scroll_image: &str,
+    scroll_id: i32,
+    gear_image: Option<&str>,
+    count: i32,
+    combine: bool,
+    limit: usize,
+) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let data_root = find_data_root(wz);
+    let deps = data_root.as_deref().map(GearDeps::load).unwrap_or_default();
+
+    // 스크롤 아이템 → `info` 노드 (UOL 해석).
+    let scroll_loaded = open_archive(scroll_wz)?;
+    let scroll_root = load_image(&scroll_loaded, scroll_image)?;
+    let item = scroll_root
+        .object_children()
+        .iter()
+        .find(|node| node.name.trim().parse::<i32>() == Ok(scroll_id))
+        .ok_or_else(|| format!("{scroll_image} 에 {scroll_id} 가 없습니다"))?;
+    let info = child(item, "info").ok_or_else(|| format!("{scroll_id} 에 info 가 없습니다"))?;
+    let base = [
+        scroll_image.to_string(),
+        scroll_id.to_string(),
+        "info".to_string(),
+    ];
+    let (scroll_info, _) = wz_avatar::chara_node::resolve_node_path(&scroll_root, &base, info)
+        .ok_or_else(|| format!("{scroll_id}/info UOL 을 해석할 수 없습니다"))?;
+
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, gear_image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(mut gear) = Gear::create_from_node(&node, &[], &node, &deps) else {
+            continue;
+        };
+        let standard = gear.standard_props.clone();
+        gear.upgrade(scroll_info, count);
+        let tuc = gear.props.get(&GearPropType(200)).copied();
+        let mut row = json!({
+            "image": name,
+            "id": gear.item_id,
+            "count": count,
+            "scroll_up": gear.scroll_up,
+            "tuc": tuc,
+            "props": gear.props.iter()
+                .map(|(prop, value)| json!([prop.name().unwrap_or(""), prop.value(), value]))
+                .collect::<Vec<_>>(),
+        });
+        if combine {
+            row["combined"] = json!(wz_avatar::combine_properties(&gear.props)
+                .iter()
+                .map(|(prop, value)| json!([prop.name().unwrap_or(""), prop.value(), value]))
+                .collect::<Vec<_>>());
+        }
+        if standard.is_some() {
+            row["standard_props_len"] = json!(standard.as_ref().map(|props| props.len()));
+        }
+        rows.push(row);
+        remaining -= 1;
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod gear_upgrade_tests {
+    use serde_json::Value;
+
+    /// 실제 장비 + 실제 스크롤 스모크. 수치의 정본은
+    /// `crates/wz-avatar/tests/gear_ops_parity.rs` 다.
+    #[test]
+    fn real_gear_upgrade_applies_scroll_and_tuc() {
+        let Some(root) = std::env::var_os("WZ_DATA_ROOT").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let gear_wz = root.join("Character/Accessory/Accessory_000.wz");
+        let scroll_wz = root.join("Item/Consume/Consume_000.wz");
+        if !gear_wz.exists() || !scroll_wz.exists() {
+            return;
+        }
+        let rows = super::gear_upgrade_rows(
+            &gear_wz,
+            &scroll_wz,
+            "0204.img",
+            2040072,
+            Some("01012020.img"),
+            2,
+            true,
+            usize::MAX,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["id"], 1_012_020, "이미지 id");
+        assert_eq!(row["scroll_up"], 2);
+        // 01012020 은 tuc 6 → 2회 적용 후 4.
+        assert_eq!(row["tuc"], 4);
+        let props: Vec<&Value> = row["props"].as_array().unwrap().iter().collect();
+        let find = |name: &str| {
+            props
+                .iter()
+                .find(|prop| prop[0] == name)
+                .map(|prop| prop[2].as_i64().unwrap())
+                .unwrap_or(0)
+        };
+        assert_eq!(find("incMHP"), 100);
+        assert_eq!(find("incMMP"), 100);
+        assert_eq!(find("incSTR"), 2);
+        assert_eq!(find("incEVA"), 20);
+        // `incMHP`+`incMMP` 가 같은 값이라 합성 키로 접힌다.
+        let combined = row["combined"].as_array().unwrap();
+        assert!(combined
+            .iter()
+            .any(|prop| prop[0] == "incMHP_incMMP" && prop[2] == 100));
+        assert!(!combined.iter().any(|prop| prop[0] == "incMHP"));
+    }
 }

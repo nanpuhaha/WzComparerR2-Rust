@@ -30,10 +30,9 @@ static class GearModelReference
     // 원본 `GlobalFindNodeFunction` 은 임의 WZ 경로를 찾는다. 여기서는
     // `Gear.CreateFromNode` 가 실제로 찾는 세 이미지만 허용한다. `source`/
     // `_outlink` 아이콘 링크는 Rust 구현과 같이 해석하지 않는다.
-    sealed class Deps
+    internal sealed class Deps
     {
-        readonly string dataRoot;
-        readonly Dictionary<string, Wz_Node> images = new();
+        readonly string dataRoot;        readonly Dictionary<string, Wz_Node> images = new();
         readonly Dictionary<string, (int has, int w, int h, int ox, int oy)> installSigs = new();
 
         public Deps(string dataRoot)
@@ -664,7 +663,7 @@ static class GearModelReference
     }
 
     // ── 이미지/파일 순회 ──────────────────────────────────────────
-    static IEnumerable<string> GearFiles(string dataRoot)
+    internal static IEnumerable<string> GearFiles(string dataRoot)
     {
         var root = Path.Combine(dataRoot, "Character");
         return Directory.EnumerateDirectories(root)
@@ -675,9 +674,19 @@ static class GearModelReference
             .OrderBy(p => p, StringComparer.Ordinal);
     }
 
-    static IEnumerable<(string file, Wz_Node image)> Images(string wzPath)
+    /// 다른 하네스 모드에서도 같은 이미지/장비 로딩을 쓰도록 노출한다.
+    internal static IEnumerable<(string file, Wz_Node image)> EnumerateImages(string wzPath) =>
+        Images(wzPath);
+
+    /// 아이콘 픽셀을 만들지 않고 `Gear.CreateFromNode` 를 실행한다.
+    internal static CharaSim.Gear ParseWithoutIcons(Wz_Node image, Deps deps)
     {
-        var st = new Wz_Structure();
+        CaptureAndNeutralize(image);
+        return CharaSim.Gear.CreateFromNode(image, deps.FindNode, null);
+    }
+
+    internal static IEnumerable<(string file, Wz_Node image)> Images(string wzPath)
+    {        var st = new Wz_Structure();
         st.Load(wzPath);
         var root = st.wz_files[0].Node;
         foreach (Wz_Node node in root.Nodes)
