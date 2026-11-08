@@ -75,3 +75,15 @@ Character+Item 전체 39,144 이미지를 파싱한 결과다.
 | `Morph` (`Morph_000.wz`) | 289 이미지, 모든 프레임 캔버스는 1x1 placeholder | 구현·C# 비교 완료. `Default`는 마지막 `fly/0` 1x1 |
 
 `sealed` 는 데이터가 추가되면 `parity-scan` 수치가 바뀌므로 즉시 드러난다.
+
+## 2026-11-08 `Gear.CreateFromNode` 전 필드 스캔
+
+Character 22개 카테고리 **41,120개** 장비를 C# `gearfx` 로 파싱한 결과다
+(오류 0, 파일별 SHA-256 은 `gear_models_parity` 가 재계산).
+
+| 항목 | 근거 | 상태 |
+|---|---|---|
+| `GearSealedInfo` (`info/sealed`) | 41,120개 중 **0개** | 데이터 없음 → 모델 필드만 구현, 합성 4케이스 (`sealed_input.json`) |
+| `KarmaScissor_WZ2.img` 컷 횟수 오버라이드 | `Etc_000`~`Etc_002` 에 이미지 **0개** | 데이터 없음 → 분기 미검증 (모델은 `GearDeps` 로 구현) |
+| `info/level` 300 / `info/addition` 183 / `option` 372 / `variableStat` 24 / `abilityTimeLimited` 157 / `onlyUpgrade` 211 / `epic` 6 / `gatherTool` 18 / `reqSpecJobs` 28 / `limitedLabel` 121 / `specificTarget` 8 / `toolTipPreview` 5 / 환영 반지 136 / `fixLevel` 44 / C 이외 등급 372 / cash 29,333 / timeLimited 727 / genesis 111 | C# `gearfx` 합계 (41,120) | 구현·C# 전 필드 비교 완료 |
+| Afterimage | 8자리 이미지 0개 (무기별 이름) | gear 스캔 대상 아님 |

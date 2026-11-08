@@ -40,7 +40,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| CharaSim | 54 | 10,121 | `wz-avatar::stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Set/Potential/MaxStar + Level/Sealed/Addition/Morph/Item) |
+| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear 모델/helper + Set/Potential/MaxStar + Level/Sealed/Addition/Morph/Item) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
 | Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |

@@ -10,8 +10,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use wz_avatar::chara_node::{child, BitmapOriginRef};
 use wz_avatar::{
-    item_model_json, level_fix_flag, parse_additions_from_info, parse_level_node, Addition,
-    GearLevelInfo, Item, Morph,
+    gear_model_json, item_model_json, level_fix_flag, parse_additions_from_info, parse_level_node,
+    Addition, Gear, GearDeps, GearLevelInfo, Item, Morph,
 };
 use wz_core::image::Node;
 use wz_core::WzArchive;
@@ -337,6 +337,54 @@ pub fn cmd_items_model(
         if !items.is_empty() {
             rows.push(json!({ "image": name, "items": items }));
         }
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
+/// WZ 경로에서 위로 올라가 `Item`/`Etc` 가 있는 데이터 루트를 찾는다.
+fn find_data_root(wz: &Path) -> Option<std::path::PathBuf> {
+    wz.ancestors().skip(1).find_map(|dir| {
+        (dir.join("Item").is_dir() && dir.join("Etc").is_dir()).then(|| dir.to_path_buf())
+    })
+}
+
+/// `wz gear-model <wz> [--image NAME] [--limit N]` — `Gear` 모델 JSON.
+///
+/// `Gear.CreateFromNode` 의 **모델 필드 전부**를 낸다. `findNode` 로 찾던
+/// `ItemOption.img`/`KarmaScissor_WZ2.img`/`0380.img` 는 WZ 경로의 데이터
+/// 루트에서 자동으로 읽는다 (없으면 그 분기를 건너뛴다).
+pub fn cmd_gear_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let data_root = find_data_root(wz);
+    let deps = data_root.as_deref().map(GearDeps::load).unwrap_or_default();
+    let destiny = data_root
+        .as_deref()
+        .map(wz_avatar::load_destiny_weapons)
+        .unwrap_or_default();
+    let astra = data_root
+        .as_deref()
+        .map(wz_avatar::load_astra_sub_weapons)
+        .unwrap_or_default();
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(gear) = Gear::create_from_node(&node, &[], &node, &deps) else {
+            continue;
+        };
+        rows.push(json!({
+            "image": name,
+            "gear": gear_model_json(&gear, &destiny, &astra),
+        }));
+        remaining -= 1;
     }
     println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())

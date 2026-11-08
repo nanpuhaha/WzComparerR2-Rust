@@ -82,6 +82,26 @@ fn round_to_i64(value: f64) -> Option<i64> {
     }
 }
 
+/// `Convert.ToSingle(node.Value)` — 지원하지 않는 값 타입은 `None`.
+///
+/// `null`/`Wz_Property` 는 0, 문자열은 불변 culture 숫자 파싱(실패 시 `None`).
+pub fn get_value_f32(node: Option<&Node>, default_value: f32) -> Option<f32> {
+    let node = node?;
+    Some(match &node.value {
+        None | Some(ImageValue::Null) | Some(ImageValue::Property(_)) => 0.0,
+        Some(ImageValue::Int(v)) => *v as f32,
+        Some(ImageValue::Short(v)) => f32::from(*v),
+        Some(ImageValue::Uint(v)) => *v as f32,
+        Some(ImageValue::Long(v)) => *v as f32,
+        Some(ImageValue::Float(v)) => *v,
+        Some(ImageValue::Double(v)) => *v as f32,
+        Some(ImageValue::Str(s)) | Some(ImageValue::Uol(s)) => {
+            s.trim().parse::<f32>().unwrap_or(default_value)
+        }
+        _ => return None,
+    })
+}
+
 /// `Convert.ToString(node.Value)` — 원본이 예외 없이 문자열을 얻는 경로.
 ///
 /// C# `Convert.ToString((object)null)` 은 빈 문자열이고, 지원하지 않는 값

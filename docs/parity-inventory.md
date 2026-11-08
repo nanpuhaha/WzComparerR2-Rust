@@ -19,7 +19,8 @@
 | `AvatarCanvas.cs` body/equipment/action/delay | `crates/wz-avatar/src/loader.rs` | ✅ | 84 avatar tests |
 | Android `Etc/Android` basic/costume | `loader.rs` | ✅ | `android_item_assembles_avatar_from_etc_android` |
 | Ring `Effect/ItemEff.img` | `loader.rs` | ✅ | `ring_effect_loads_from_item_eff` |
-| CharaSim `Gear`/`SetItem`/`Potential`/`GetMaxStar` | `crates/wz-avatar/src/stats.rs` | ✅ | 3 stats tests |
+| CharaSim `Gear` 모델 (`Gear.cs` `CreateFromNode`/helper) | `crates/wz-avatar/src/gear.rs` | ✅ | Character 22 카테고리/41,120 장비 전 필드 SHA-256 + 22+46 행, C# `gearfx`/`gearmodels`/`gearhelpers` |
+| `Gear` 스탯 집계/세트/잠재/최대별 | `crates/wz-avatar/src/stats.rs` | ✅ | 3 stats tests |
 | `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
 | `Item.cs` + `ItemBase.cs` (`info`/`spec`/`corespec`) | `crates/wz-avatar/src/item.rs` | ✅ | 6개 그룹 이미지 455 + 기능 13 + 전체 33,334 해시, C# `itemmodels`/`itemhash` |
 | `ItemPropType.cs` / `ItemSpecType.cs` / `ItemCoreSpecType.cs` + `Enum.Parse` | `crates/wz-db/src/item_prop.rs` | ✅ | C# `itemenums` 55+8+17 완전 일치 |
@@ -929,6 +930,50 @@ fixture: `crates/wz-cli/tests/fixtures/item_cosmetic_eulo.expected.json`,
 테스트: `item_cosmetic_eulo_matches_csharp`,
 CLI: `wz item-cosmetic-eulo <Data> --string <String_000.wz>`,
 C#: `-- itemcosmetic <Data> <String_000.wz>`.
+
+## `Gear.CreateFromNode` 모델 + 순수 helper (`Gear.cs`)
+
+`WzComparerR2.CharaSim.Gear` 전체 필드를 `crates/wz-avatar/src/gear.rs` 로 옮겼다.
+`GearLevelInfo`/`GearSealedInfo`/`Addition`/`Potential`(`wz-db::potential::PotentialOption`)/
+`AstraSubWeaponInfo`/`GearPropType` 는 기존 구현을 재사용한다.
+
+- 모델: `Grade`/`AdditionGrade`/`State`/`Options`/`AdditionalOptions`/`AlienStoneSlot`/
+  `LimitedLabel`/`Star`/`ScrollUp`/`Hammer`/`HasTuc`/`PlatinumHammer`/`CanPotential`/
+  `EpicHs`/`SpecificTargetDesc`/`ToolTIpPreview`/`IllusionRingPreview`/`FixLevel`/
+  `Levels`/`Seals`/`Additions`/`AdditionHideDesc`/`Props`/`VariableStat`/
+  `AbilityTimeLimited`/`ReqSpecJobs`/`StandardProps` + 아이콘 3종 + `diff`.
+- `CreateFromNode` 순서: `icon`/`iconRaw`/`sample`/`toolTipPreview` → `addition` →
+  `option` → `level` → `sealed` → `variableStat` → `abilityTimeLimited` →
+  `onlyUpgrade` → `epic` → `gatherTool` → `reqSpecJobs` → `limitedLabel*` →
+  `specificTarget*` → default. 이후 `tuc`/`CanPotential`, `fixedGrade`→`Grade`,
+  기본 요구조건 6종, 악마 방패 `incMMP`→`incMDF`, 컷 횟수, `StandardProps`,
+  한시 속성 반영, face/hair/head 아이콘 교체, icon↔iconRaw 대체, 환영 반지 미리보기.
+- helper: `GetMaxStar`/`GetGenesisSkillList`/`GetAstraIndex`/`IsGenesisWeapon`/
+  `IsFace`/`IsHair`/`IsCosmetic`/`IsCashWeapon`/`IsEmblem`/`IsArmor`/`IsAccessory`/
+  `IsTamingMob`/`IsEnhanceable`/`CanEnhanceBonusStat`/`CanCustomIllust`/`CanPrism`/
+  `IsMechanicGear`/`IsDragonGear`/`SpecialCanPotential`/`IsEpicPropType`/
+  `IsV5SupportPropType`/`GetPropTypeWeight`/`Compare`(`diff`).
+- `GetGearType`/`GetGender`/`GetCosmeticGender`/`IsSubWeapon` 는 기존
+  `wz-db::cosmetic_eulo` 를 재사용한다. **Astra 보조무기 표가 원본과 달랐던 것을
+  수정**했다 (예: index 0 → `135220`, 26/32 → `1099`). 0..2,000,000 전 코드 해시로 확인.
+- 원본 `findNode` 는 `GearDeps`(ItemOption.img / KarmaScissor_WZ2.img / 0380.img)로
+  대체했다. `source`/`_outlink` 아이콘 링크는 지원하지 않는다 (실데이터 해당 없음).
+
+검증:
+- C# `gearfx`: Character 22개 카테고리(Afterimage·`_Canvas` 제외) **41,120개** 장비를
+  전부 파싱(오류 0). 파일별 수 + 모델 서명 SHA-256 일치.
+- C# `gearfx`: 카테고리별 1개(22) + 기능 샘플 46행의 전 필드 JSON 일치.
+- C# `gearhelpers`: `GetGearType`/`GetGender`/`GetCosmeticGender` 0..2,000,000
+  SHA-256 + enum/`starData`/`AstraSubweaponTable` 완전 일치.
+- fixture: `crates/wz-avatar/tests/fixtures/gear_models_expected.json`,
+  `gear_helpers_expected.json`
+- 테스트: `crates/wz-avatar/tests/gear_models_parity.rs`
+- CLI: `wz gear-model <wz> [--image NAME] [--limit N]`
+- C#: `-- gearfx <Data>`, `-- gearmodels <Data> <file> <image>`,
+  `-- gearhelpers <max>`
+
+남는 것: `Upgrade`(스크롤 적용), `CombineProperties`(툴팁 병합), `Clone`,
+그리고 GDI `Bitmap` 픽셀(의도된 차이).
 
 ## PluginBase `LoadPlugin` 인스턴스화
 
