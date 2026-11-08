@@ -45,7 +45,7 @@
 | `ParticleItem`/`ParticleSystem`/`ParticleEmitter`/`ParticleRandom` | `crates/wz-db/src/particle.rs`(설명) + `particle_sim.rs`·`dotnet_random.rs`(시뮬레이션) + `wz-gui/src/particles.rs` | ✅ | 배포본 C# `ParticleSystem` 직접 실행 오라클과 **비트 단위 일치**(4 desc × 시드 2+ × 60~120프레임), .NET `Random(seed)` 수열 일치 |
 | `MapEvent` effect | `map.rs` | ✅ | 실제 100000000 effect 01 |
 | `ReactorItem` stage/hit | `crates/wz-gui/src/reactor.rs` | ✅ | 1002009/100000 실데이터 |
-| `LifeItem` + `BehaviorController` 이동/전투/비행 | `crates/wz-gui/src/life.rs` | ✅ | 순찰/hit/die/attack/chase/fly, 실 mob 9833307 attack/fly |
+| `LifeItem` + `BehaviorController` 이동/전투/비행 | `crates/wz-db/src/behavior.rs`(순수 상태 머신) + `crates/wz-gui/src/life.rs`(렌더용 단순 AI) | 🟢 | 배포본 **실제 `BehaviorController`** 오라클(`behavior`)과 6 케이스/42 스텝/2,340 프레임/11 프로브 비트 단위 일치 + 실맵 `000020000` 스모크 |
 | `SkyWhaleItem` | `map.rs` + GUI overlay | ✅ | 합성 파서 테스트 |
 | `IlluminantClusterItem` 시작/끝 스프라이트 | `wz-gui/src/illuminant.rs` | ✅ | sellas cluster 0/1 실데이터 |
 | `ToolTip` 맵 오브젝트 | `map.rs` + `String/ToolTipHelp.img` | ✅ | 실제 000050000 |
@@ -104,6 +104,66 @@
 - `IsQuestVisible`(사전에 없으면 표시) 과 `IsQuestVisibleExact`(숨김) 는
   **서로 다르다**.
 
+### 4.2 `BehaviorController` 순수 상태 머신 (`behavior`)
+
+`BehaviorController.cs`(1,630줄)는 게임 오브젝트/렌더와 분리 가능한 부분이
+많아 다음처럼 나눴다.
+
+**순수 계산으로 포팅 (`crates/wz-db/src/behavior.rs`)**
+
+- 상태 enum/전이: `BaseState`/`HorizontalState`/`VerticalState`/`ProvokeState`/
+  `FlyingState`, `SetBaseState`/`SetHorizontalState`/`SetVerticalState`/
+  `SetProvokeState`, `Reset`/`SetRegen`/`SetBaseIdle`/`SetHit`/`SetDied`/
+  `SetAttack`/`SetChase`/`RecoverHit`/`RecoverDied`/`EndAttack`/`EndRegen`.
+- 시간/속도: `Update(TimeSpan)`(33ms 상한), rest 타이머, `SetSpeed` 공식,
+  `finalSpeed`/`jumpTriggerDistance`, `EnableMovement`, `Fixed`.
+- 이동/물리: `MoveX`/`MoveY`, 중력/최대 낙하 속도, 점프/낙하, `DoJump`/
+  `DoFall`, `RandomJump`, `PosGuard`, `IntRelPos`/`IntCurPos`.
+- 비행: `InitFlyState`, `FlyToTarget`(X/Y 축·바운스), `SetFlyTarget`
+  (같은 그룹/다른 그룹/전체 그룹 후보, ±15px 금지 구간, 세그먼트 랜덤),
+  `EndFlyTarget`.
+- 충돌/발판 탐색: `GetNextFoothold`, `IsLastFoothold`,
+  `IsEndOfAvailableRange`, `VRayCastingTest`(+현재 그룹), `HCollisionTest`,
+  `CollisionTest`, `HandleHCollision`, `HandleFallVCollision`,
+  `GetRelYOnFoothold`, `HasPossibleFoothold`(30fps 경로 시뮬레이션).
+- 초기화: `InitCurFoothold`, `InitMoveXLimit`(rx0/rx1, 소환 몹 그룹 제한,
+  평평한 발판 체인 ±20px 확장), `FootholdGraph`가 원본
+  `FootholdManager`의 전역 그룹 인덱스/`GroupArea`/`FootholdArea`/
+  prev·next 링크(같은 레이어 우선)/`Area` 합집합을 재현.
+- 판단/랜덤: `DecideState`, `DecideAttack`, `DecideDie`, `DoDamage`,
+  `RandomJump`, 고정 시드 `BehaviorRandom`(`.NET Random(seed)` 재현).
+
+**게임/렌더 결합으로 남긴 부분**
+
+- 애니메이션 재생/선택(`StateMachineAnimator`), regen/hit/die/attack 사운드,
+  스프라이트 origin/flip 그리기, 툴팁 → `wz-gui` 담당. 여기서는
+  `SetAnimationList`의 **문자열 존재 판정**(move/jump/fly/chase/attack*/skill*)만
+  수행한다.
+- `LifeItem`의 WZ 로딩/`LifeInfo`(speed/flySpeed/chaseSpeed), `ItemView`,
+  소환/리스폰 수명주기, 데미지 입력, 화면 컬링은 GUI/맵 로더에 남는다.
+  그래서 `LifeSeed`(원본이 읽는 필드만)와 `FootholdGraph`를 입력으로 받는다.
+- C# 이벤트(`StateChanged`/`LayerChanged`/`MobHit`)는 구독자 대신
+  `BehaviorEvent` 값 큐로 바꿨다. 생성자 중 발생한 전이는 원본 GUI도
+  구독 전이라 큐를 비운다.
+- `ExecuteOthers()`는 원본에서도 빈 함수, `Walk_Force`/`Walk_Drag` 감가속
+  블록은 원본에서 주석 처리 상태라 그대로 비활성이다.
+- 문서화된 차이: `VRayCastingTestInCurGroup`은 C#에서 그룹이 `-1`이면
+  `NullReferenceException`이지만 Rust는 `false`로 방어한다.
+
+검증:
+
+- `tools/csharp-worldmap behavior` — 배포본 `WzComparerR2.MapRender.dll`의
+  실제 `BehaviorController`를 macOS에서 직접 인스턴스화(그리기 경로 미사용).
+  고정 `Random(seed)`로 상태 시퀀스(스폰→idle→hit→attack→chase→die→regen),
+  평지/경사/절벽/비행 30fps 프레임, `HasPossibleFoothold` 경계 프로브를 캡처.
+- `crates/wz-db/tests/behavior_parity.rs` — 6 케이스/42 스텝/2,340 프레임/
+  11 프로브를 float 비트 단위로 대조.
+- `crates/wz-db/tests/behavior_real_map.rs` — 실제 `000020000` 발판 위
+  일반 몹 이동, `9833307`(fly/attack1) 비행 스모크 — 애니메이션 목록은 실제
+  `Mob/_Canvas/_Canvas_087.wz` 루트 노드 이름에서 읽는다.
+- GUI `crates/wz-gui/src/life.rs`는 기존 단순 AI를 그대로 두었다(최소 침습).
+  순수 모듈은 `LifeSeed::from_map_life`로 GUI/CLI에서 바로 쓸 수 있다.
+
 ## 5. Patcher / Sound / CLI
 
 | C# | Rust | 상태 | 검증 |
@@ -138,8 +198,11 @@
 
 ## 6. 남은 항목
 
-- ✅ Life 공격/추적/비행: attack/chase/fly 상태, 실 mob `9833307`
-  (fly/attack1) 로드와 합성 상태 테스트.
+- ✅ Life 공격/추적/비행: `wz-db::behavior`가 원본 `BehaviorController`와
+  상태 전이/이동/비행/`HasPossibleFoothold`를 비트 단위로 일치. 실 mob
+  `9833307`(fly/attack1)은 GUI 애니메이션 로드 + 실맵 발판/실데이터
+  애니메이션 목록 스모크로 검증.
+  남은 결합: 애니메이션 재생/사운드/리스폰 수명주기.
 - ✅ WorldMap QuestLimit/Fog: `tests/fixtures/worldmap_quest_fog.json`을
   실제 WZ 노드 구조로 파싱하고 expected JSON(QuestLimit open/close/quest/
   state/default, Fog quest/qState, MapList mapNo)과 GUI selector 라벨을 비교.

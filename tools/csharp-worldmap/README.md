@@ -22,6 +22,14 @@ Commands:
   `-p:MapRenderPath=.../WzComparerR2.MapRender.dll
   -p:MonoGamePath=.../Lib/MonoGame.Framework.dll` 이 필요하다.
   Rust 대조: `crates/wz-db/tests/particle_sim_parity.rs`.
+- `behavior <cases.json> <out.json>` — `BehaviorController` 상태 머신 오라클.
+  배포본 `WzComparerR2.MapRender.dll` 의 실제 `BehaviorController` 를 macOS
+  에서 **직접 인스턴스화**한다(`LifeItem`/`FootholdManager`/XNA 수학 타입만
+  쓰고 그리기는 하지 않는다). 고정 시드 `IRandom`(=원본 `ParticleRandom`
+  전사)으로 상태 전이, 30fps `Update` 프레임, `HasPossibleFoothold` 프로브를
+  덤프한다. 입력은 `crates/wz-db/tests/fixtures/behavior_cases.json`,
+  출력은 `behavior.json`, 대조는 `crates/wz-db/tests/behavior_parity.rs`.
+  빌드에 `-p:MapRenderPath=...` 가 필요하다.
 - `easycompare <cases.json> <out_dir>` — `EasyComparer` HTML 생성 참조
   구현(`EasyCompareReference.cs`). 원본 `EasyCompareWzStructures`/`OutputFile`
   본문을 옮겼고, `Wz_File`/`Wz_Image`는 동등 메타 타입으로 대체했다. 원본
@@ -894,3 +902,17 @@ All per-frame particle pos/dir/angle/colors/sizes/spins/life/radius and the
 `wz_db::dotnet_random`/`ParticleRandom` for 5 seeds.
 Fixture: `crates/wz-db/tests/fixtures/particle_sim_cases.json` (input) +
 `particle_sim.json` (C# output). Test: `crates/wz-db/tests/particle_sim_parity.rs`.
+
+Verified behavior controller (`behavior`):
+```
+6 cases (state sequence / ground walk / slope / ledge fall / flyer / probes)
+x fixed Random(seed) -> 2,340 frames at 33ms + 11 HasPossibleFoothold probes
+```
+The harness instantiates the real `BehaviorController` from the release
+`WzComparerR2.MapRender.dll` (no `SpriteBatch`), drives it through
+`InitRandom`/`SetAnimationList`/`SetSpeed`/`InitFlyState` and
+reset/idle/hit/attack/chase/die/regen, then dumps every frame's
+pos/rel/flip/state/rest/hSpeed/vSpeed/fly state plus private-field internals.
+All match Rust `wz_db::behavior` bit-for-bit
+(`crates/wz-db/tests/behavior_parity.rs`). Real map `000020000` and mob
+`9833307` smoke: `crates/wz-db/tests/behavior_real_map.rs`.

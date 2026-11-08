@@ -6750,6 +6750,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "luaclr") LuaClr();
 #if HAS_MAPRENDER
         else if (args[0] == "particlesim") ParticleSimHarness.Run(args);
+        else if (args[0] == "behavior") BehaviorHarness.Run(args);
 #endif
         else if (args[0] == "summaryprobe")
         {
