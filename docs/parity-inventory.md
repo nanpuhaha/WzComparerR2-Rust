@@ -20,6 +20,11 @@
 | Android `Etc/Android` basic/costume | `loader.rs` | ✅ | `android_item_assembles_avatar_from_etc_android` |
 | Ring `Effect/ItemEff.img` | `loader.rs` | ✅ | `ring_effect_loads_from_item_eff` |
 | CharaSim `Gear`/`SetItem`/`Potential`/`GetMaxStar` | `crates/wz-avatar/src/stats.rs` | ✅ | 3 stats tests |
+| `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
+| `GearLevelInfo.cs` + `Gear/Item`의 case 병합 | `crates/wz-avatar/src/gear_level_info.rs` | ✅ | 실제 300 이미지/1,528 레벨, C# 전 필드 일치 (`chara_models_parity`) |
+| `GearSealedInfo.cs` | `crates/wz-avatar/src/gear_sealed_info.rs` | 🟡 | 실데이터 0건 → 합성 4케이스. 아이콘은 `PngRef`(UOL 해석)만 |
+| `Addition.cs` / `AdditionType.cs` | `crates/wz-avatar/src/addition.rs` | ✅ | 실제 183 이미지/295 노드 + `GetPropString`/`GetConString` C# 일치 |
+| `Morph.cs` | `crates/wz-avatar/src/morph.rs` | ✅ | `Morph_000.wz` 289 이미지, info/기본 프레임(1x1 placeholder 포함) 일치 |
 | 비트맵 툴팁 | `render_tooltip_bitmap` | ✅ | `tooltip_bitmap_renders_title_and_lines` |
 | CharaSim gear tooltip | `wz-avatar/src/gear_tooltip.rs` | ✅ | C# `gear`/`set`/`potential` 출력과 라인 일치 + 비트맵 |
 | Skill description summary | `wz-db/src/skill_summary.rs` | ✅ | C# `SummaryParser.GetSkillSummary` 20629행과 완전 일치 |

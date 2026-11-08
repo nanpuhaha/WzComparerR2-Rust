@@ -5,24 +5,34 @@
 
 use std::sync::Arc;
 
+pub mod addition;
 pub mod astra_job_req;
+pub mod chara_node;
 mod compose;
 pub mod frame;
 pub mod frame_bake;
 mod frame_layers;
+pub mod gear_level_info;
+pub mod gear_sealed_info;
 pub mod gear_tooltip;
 pub mod item_tooltip_canvas;
 pub mod job_name;
 mod loader;
 pub mod mix;
+pub mod morph;
 pub mod prism;
 pub mod scene;
 pub mod set_item;
 mod stats;
 pub mod zmap;
+pub use addition::{
+    get_personality_level, get_week_day_string, parse_addition_node, parse_additions_from_info,
+    parse_day_of_week, sort_additions, Addition, AdditionType,
+};
 pub use astra_job_req::{
     extra_job_req_string_for_gear, get_astra_extra_job_req_string, AstraSubWeaponInfo,
 };
+pub use chara_node::BitmapOriginRef;
 pub use compose::{bounding_box, compose, ComposeError, ComposedFrame, LayerSource};
 pub use frame::FrameTiming;
 pub use frame_bake::{apply_flip, apply_rotation, BakedFrame};
@@ -30,6 +40,8 @@ pub use frame_layers::{
     avatar_z_priority, collect_frame_assembly, collect_frame_layers, decode_canvas_pixels,
     resolve_outlink, split_outlink, FrameAssembly, FrameLayer, ResolvedCanvas,
 };
+pub use gear_level_info::{level_fix_flag, parse_level_node, GearLevelInfo, GearLevelRange};
+pub use gear_sealed_info::{parse_sealed_node, GearSealedInfo, UnknownSealedProp};
 pub use gear_tooltip::{
     build_gear_tooltip, build_gear_tooltip_full, gear_prop_line, render_gear_tooltip,
     tooltip_stat_line, GearTooltip,
@@ -48,6 +60,7 @@ pub use loader::{
     MixOptions,
 };
 pub use mix::mix_rgba8;
+pub use morph::{morph_id, Morph};
 pub use prism::{apply_prism_rgba8, PrismData};
 pub use scene::{AvatarBatch, AvatarScene, AvatarVertex};
 pub use set_item::{

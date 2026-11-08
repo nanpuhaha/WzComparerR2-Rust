@@ -1,0 +1,51 @@
+{
+  "name": "image.img",
+  "children": [
+    {
+      "name": "sealed",
+      "children": [
+        {
+          "name": "info",
+          "children": [
+            {
+              "name": "1",
+              "children": [
+                { "name": "exp", "value": { "Int": 10 } },
+                { "name": "incSTR", "value": { "Int": 3 } },
+                { "name": "IncDex", "value": { "Int": 4 } },
+                { "name": "nbdR", "value": { "Int": 5 } }
+              ]
+            },
+            {
+              "name": "25",
+              "children": [
+                { "name": "reqLevel", "value": { "Int": 100 } },
+                { "name": "incMHPr", "value": { "Int": 7 } },
+                { "name": "exp", "value": { "Float": 2.5 } }
+              ]
+            },
+            {
+              "name": "bad",
+              "children": [{ "name": "exp", "value": { "Int": -2 } }]
+            },
+            {
+              "name": "7",
+              "children": [
+                { "name": "exp", "value": { "Int": 55 } },
+                {
+                  "name": "icon",
+                  "value": { "Png": [5, 6] },
+                  "children": [
+                    { "name": "origin", "value": { "Vector": [-2, 3] } }
+                  ]
+                },
+                { "name": "iconRaw", "value": { "Uol": "../7/icon" } },
+                { "name": "incPAD", "value": { "Int": 9 } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

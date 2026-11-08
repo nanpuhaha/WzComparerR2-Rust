@@ -26,6 +26,13 @@ class Program
             else if (v.TryGetProperty("Float", out var f)) n.Value = (float)f.GetDouble();
             else if (v.TryGetProperty("Vector", out var vec))
                 n.Value = new Wz_Vector(vec[0].GetInt32(), vec[1].GetInt32());
+            else if (v.TryGetProperty("Uol", out var uol)) n.Value = new Wz_Uol(uol.GetString());
+            else if (v.TryGetProperty("Png", out var pngSpec))
+            {
+                // 2D 캔버스. 픽셀 데이터는 없다 (`ExtractPng` 를 부르지 않는다).
+                int w = pngSpec[0].GetInt32(), h = pngSpec[1].GetInt32();
+                n.Value = new Wz_Png(w, h, 0, (Wz_TextureFormat)1, 0, 0, 0, 0, null);
+            }
         }
         if (e.TryGetProperty("children", out var children))
             foreach (var c in children.EnumerateArray()) n.Nodes.Add(Build(c));
@@ -5713,6 +5720,428 @@ return tostring(ok) .. '|' .. tostring(acc)
         Console.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
     }
 
+
+    // ── CharaSim 모델 대조 (GearLevelInfo / GearSealedInfo / Addition / Morph) ──
+
+    // 실제 `GearPropType` enum 이름/값 표.
+    static void GearPropTypes()
+    {
+        var rows = Enum.GetNames(typeof(WzComparerR2.CharaSim.GearPropType))
+            .Select(name =>
+            {
+                var value = (WzComparerR2.CharaSim.GearPropType)Enum.Parse(
+                    typeof(WzComparerR2.CharaSim.GearPropType), name);
+                return new { name, value = (int)value };
+            })
+            .ToList();
+        Console.WriteLine(JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    static IEnumerable<string> SplitWzFiles(string root)
+    {
+        return Directory.EnumerateFiles(root, "*_000.wz", SearchOption.AllDirectories)
+            .Where(p => !p.Contains("/_Canvas/") && !p.Contains("\\_Canvas\\"))
+            .OrderBy(p => p, StringComparer.Ordinal);
+    }
+
+    static IEnumerable<(string file, Wz_Node image)> EnumerateImages(string wzPath)
+    {
+        var st = new Wz_Structure();
+        st.Load(wzPath);
+        var root = st.wz_files[0].Node;
+        var file = Path.GetFileName(wzPath);
+        foreach (Wz_Node node in root.Nodes)
+        {
+            if (node.Value is not Wz_Image img) continue;
+            if (!img.TryExtract()) continue;
+            yield return (file, img.Node);
+        }
+    }
+
+    // Gear.cs / Item.cs 의 `info/level` 조립부.
+    static List<WzComparerR2.CharaSim.GearLevelInfo> ParseLevels(Wz_Node levelNode)
+    {
+        var levels = new List<WzComparerR2.CharaSim.GearLevelInfo>();
+        var infoNode = levelNode.Nodes["info"];
+        if (infoNode != null)
+        {
+            for (int i = 1; ; i++)
+            {
+                var levelInfoNode = infoNode.Nodes[i.ToString()];
+                if (levelInfoNode == null) break;
+                var info = WzComparerR2.CharaSim.GearLevelInfo.CreateFromNode(levelInfoNode);
+                int lv;
+                Int32.TryParse(levelInfoNode.Text, out lv);
+                info.Level = lv;
+                levels.Add(info);
+            }
+        }
+
+        var caseNode = levelNode.Nodes["case"];
+        if (caseNode != null)
+        {
+            int probTotal = 0;
+            foreach (Wz_Node caseItem in caseNode.Nodes)
+            {
+                int prob = caseItem.Nodes["prob"].GetValueEx(0);
+                probTotal += prob;
+                foreach (var info in levels)
+                {
+                    var caseLevel = caseItem.Nodes[info.Level.ToString()];
+                    if (caseLevel == null) continue;
+                    var caseHS = caseLevel.Nodes["hs"];
+                    if (caseHS != null) info.HS = caseHS.GetValue<string>();
+                    var caseSkill = caseLevel.Nodes["Skill"];
+                    if (caseSkill != null)
+                    {
+                        foreach (Wz_Node skillNode in caseSkill.Nodes)
+                        {
+                            int id = skillNode.Nodes["id"].GetValueEx(-1);
+                            int level = skillNode.Nodes["level"].GetValueEx(-1);
+                            if (id >= 0 && level >= 0) info.Skills[id] = level;
+                        }
+                    }
+                    var equipSkill = caseLevel.Nodes["EquipmentSkill"];
+                    if (equipSkill != null)
+                    {
+                        foreach (Wz_Node skillNode in equipSkill.Nodes)
+                        {
+                            int id = skillNode.Nodes["id"].GetValueEx(-1);
+                            int level = skillNode.Nodes["level"].GetValueEx(-1);
+                            if (id >= 0 && level >= 0) info.EquipmentSkills[id] = level;
+                        }
+                    }
+                    info.Prob = prob;
+                }
+            }
+            foreach (var info in levels) info.ProbTotal = probTotal;
+        }
+        return levels;
+    }
+
+    static object DumpLevels(List<WzComparerR2.CharaSim.GearLevelInfo> levels)
+    {
+        return levels.Select(info => new
+        {
+            level = info.Level,
+            exp = info.Exp,
+            point = info.Point,
+            dec_point = info.DecPoint,
+            bonus_props = info.BonusProps
+                .OrderBy(kv => (int)kv.Key)
+                .Select(kv => new
+                {
+                    value = (int)kv.Key,
+                    name = Enum.GetName(typeof(WzComparerR2.CharaSim.GearPropType), kv.Key),
+                    min = kv.Value.Min,
+                    max = kv.Value.Max,
+                })
+                .ToList(),
+            hs = info.HS,
+            prob = info.Prob,
+            prob_total = info.ProbTotal,
+            skills = info.Skills.OrderBy(kv => kv.Key).Select(kv => new[] { kv.Key, kv.Value }).ToList(),
+            equipment_skills = info.EquipmentSkills.OrderBy(kv => kv.Key)
+                .Select(kv => new[] { kv.Key, kv.Value }).ToList(),
+        }).ToList();
+    }
+
+    // 실제 데이터 전체에서 `info/level` 을 덤프한다.
+    static void GearLevels(params string[] dataRoots)
+    {
+        var rows = new List<object>();
+        foreach (var wz in dataRoots.SelectMany(SplitWzFiles))
+        {
+            foreach (var (file, image) in EnumerateImages(wz))
+            {
+                var info = image.Nodes["info"];
+                var levelNode = info?.Nodes["level"];
+                if (levelNode == null) continue;
+                rows.Add(new
+                {
+                    file,
+                    image = image.Text,
+                    fix_level = levelNode.Nodes["fixLevel"].GetValueEx(0) != 0,
+                    levels = DumpLevels(ParseLevels(levelNode)),
+                });
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new { count = rows.Count, rows },
+            new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    // 실제 데이터 전체에서 `info/addition` 을 덤프한다.
+    static void Additions(params string[] dataRoots)
+    {
+        var rows = new List<object>();
+        foreach (var wz in dataRoots.SelectMany(SplitWzFiles))
+        {
+            foreach (var (file, image) in EnumerateImages(wz))
+            {
+                var additionNode = image.Nodes["info"]?.Nodes["addition"];
+                if (additionNode == null) continue;
+                bool hideDesc = false;
+                var additions = new List<object>();
+                foreach (Wz_Node addiNode in additionNode.Nodes)
+                {
+                    if (addiNode.Text == "hideDesc")
+                    {
+                        hideDesc = true;
+                        continue;
+                    }
+                    var addi = WzComparerR2.CharaSim.Addition.CreateFromNode(addiNode);
+                    if (addi == null) continue;
+                    additions.Add(new
+                    {
+                        type = addi.Type.ToString(),
+                        type_value = (int)addi.Type,
+                        con_type = (int)addi.ConType,
+                        con_type_name = addi.ConType.ToString(),
+                        con_value = addi.ConValue,
+                        props = addi.Props.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                            .Select(kv => new[] { kv.Key, kv.Value }).ToList(),
+                        prop_string = addi.GetPropString(),
+                        con_string = addi.GetConString(),
+                    });
+                }
+                rows.Add(new { file, image = image.Text, hide_desc = hideDesc, additions });
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new { count = rows.Count, rows },
+            new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    // `BitmapOrigin.CreateFromNode` 의 GDI 없는 등가물 (UOL + Png + origin).
+    static object? DumpOrigin(Wz_Node node)
+    {
+        if (node == null) return null;
+        var resolved = node.ResolveUol();
+        if (resolved == null) return null;
+        var source = resolved.Nodes["source"]?.GetValueEx<string>(null);
+        Wz_Node linkNode = resolved;
+        var inlink = resolved.Nodes["_inlink"]?.GetValueEx<string>(null);
+        if (!string.IsNullOrEmpty(inlink))
+        {
+            var img = resolved.GetNodeWzImage();
+            linkNode = img?.Node.FindNodeByPath(true, inlink.Split('/')) ?? resolved;
+        }
+        else if (!string.IsNullOrEmpty(source))
+        {
+            return null; // 다른 WZ 파일 검색은 하네스 범위 밖
+        }
+        var png = (Wz_Png)linkNode.Value;
+        var originNode = resolved.Nodes["origin"];
+        var vec = originNode?.GetValue<Wz_Vector>();
+        return new
+        {
+            has_png = png != null,
+            width = png?.Width ?? 0,
+            height = png?.Height ?? 0,
+            origin_x = vec?.X ?? 0,
+            origin_y = vec?.Y ?? 0,
+        };
+    }
+
+    static void SealedInfo(params string[] dataRoots)
+    {
+        var rows = new List<object>();
+        foreach (var wz in dataRoots.SelectMany(SplitWzFiles))
+        {
+            foreach (var (file, image) in EnumerateImages(wz))
+            {
+                var sealedNode = image.Nodes["info"]?.Nodes["sealed"];
+                if (sealedNode == null) continue;
+                var infoNode = sealedNode.Nodes["info"];
+                var seals = new List<object>();
+                if (infoNode != null)
+                {
+                    foreach (Wz_Node levelNode in infoNode.Nodes)
+                    {
+                        int lv;
+                        Int32.TryParse(levelNode.Text, out lv);
+                        // GDI `BitmapOrigin` 대신 UOL/Png/원점만 덤프한다.
+                        // (실데이터 0건이라 이 경로는 아직 비어 있다.)
+                        int exp = 0;
+                        bool hasIcon = false;
+                        var props = new SortedDictionary<int, (string? name, int value)>();
+                        foreach (Wz_Node sub in levelNode.Nodes)
+                        {
+                            switch (sub.Text)
+                            {
+                                case "exp": exp = sub.GetValue(0); break;
+                                case "icon":
+                                case "iconRaw": hasIcon = true; break;
+                                default:
+                                    var type = (WzComparerR2.CharaSim.GearPropType)Enum.Parse(
+                                        typeof(WzComparerR2.CharaSim.GearPropType), sub.Text, true);
+                                    props[(int)type] = (Enum.GetName(
+                                        typeof(WzComparerR2.CharaSim.GearPropType), type), sub.GetValue(0));
+                                    break;
+                            }
+                        }
+                        seals.Add(new
+                        {
+                            level = lv,
+                            exp,
+                            has_icon = hasIcon,
+                            icon = DumpOrigin(levelNode.Nodes["icon"]),
+                            icon_raw = DumpOrigin(levelNode.Nodes["iconRaw"]),
+                            bonus_props = props.Select(kv => new
+                            {
+                                value = kv.Key,
+                                name = kv.Value.name,
+                                value_int = kv.Value.value,
+                            }).ToList(),
+                        });
+                    }
+                }
+                rows.Add(new { file, image = image.Text, seals });
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new { count = rows.Count, rows },
+            new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    // 실제 `Morph` 데이터. `BitmapOrigin` 대신 UOL/Png/origin 만 덤프한다.
+    static void MorphModels(string morphWzPath)
+    {
+        var st = new Wz_Structure();
+        st.Load(morphWzPath);
+        var rows = new List<object>();
+        foreach (Wz_Node node in st.WzNode.Nodes)
+        {
+            if (node.Value is not Wz_Image img) continue;
+            if (!img.TryExtract()) continue;
+            var image = img.Node;
+            var m = System.Text.RegularExpressions.Regex.Match(image.Text, @"^(\d+)\.img$");
+            if (!(m.Success && Int32.TryParse(m.Result("$1"), out var id))) continue;
+
+            int speed = 0, jump = 0, swim = 0, fs = 0, morphEffect = 0;
+            bool noCancelDamage = false, noCancelMouse = false, superman = false, kaiser = false;
+            var infoNode = image.FindNodeByPath("info")?.ResolveUol();
+            if (infoNode != null)
+            {
+                foreach (var propNode in infoNode.Nodes)
+                {
+                    switch (propNode.Text)
+                    {
+                        case "speed": speed = propNode.GetValueEx<int>(0); break;
+                        case "jump": jump = propNode.GetValueEx<int>(0); break;
+                        case "swim": swim = propNode.GetValueEx<int>(0); break;
+                        case "fs": fs = propNode.GetValueEx<int>(0); break;
+                        case "morphEffect": morphEffect = propNode.GetValueEx<int>(0); break;
+                        case "noCancelDamage": noCancelDamage = propNode.GetValueEx<int>(0) != 0; break;
+                        case "noCancelMouse": noCancelMouse = propNode.GetValueEx<int>(0) != 0; break;
+                        case "kaiser": kaiser = propNode.GetValueEx<int>(0) != 0; break;
+                        case "superman": superman = propNode.GetValueEx<int>(0) != 0; break;
+                    }
+                }
+            }
+
+            // Morph.cs 의 프레임 루프. Bitmap 대신 Png 크기로 1x1 판정.
+            object chosen = new { has_png = false, width = 0, height = 0, origin_x = 0, origin_y = 0 };
+            foreach (var action in new[] { @"stand\0", @"walk\0", @"fly\0" })
+            {
+                var actNode = image.FindNodeByPath(action);
+                chosen = actNode == null
+                    ? new { has_png = false, width = 0, height = 0, origin_x = 0, origin_y = 0 }
+                    : DumpOrigin(actNode)!;
+                var png = actNode?.ResolveUol()?.Value as Wz_Png;
+                if (png != null && !(png.Width == 1 && png.Height == 1)) break;
+            }
+
+            rows.Add(new
+            {
+                image = image.Text,
+                id,
+                speed,
+                jump,
+                swim,
+                fs,
+                morph_effect = morphEffect,
+                no_cancel_damage = noCancelDamage,
+                no_cancel_mouse = noCancelMouse,
+                superman,
+                kaiser,
+                @default = chosen,
+            });
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new { count = rows.Count, rows },
+            new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    // 합성 sealed 노드 (`{name, children}` JSON) — 아이콘이 없는 케이스만
+    // 실제 `GearSealedInfo.CreateFromNode` 로 돌린다.
+    static void SealedFixture(string fixturePath)
+    {
+        var root = Build(JsonDocument.Parse(File.ReadAllText(fixturePath)).RootElement);
+        var rows = new List<object>();
+        foreach (var child in root.Nodes["sealed"].Nodes["info"].Nodes)
+        {
+            int lv;
+            Int32.TryParse(child.Text, out lv);
+
+            // 아이콘이 있으면 GDI `BitmapOrigin` 대신 UOL/Png/원점만 확인한다.
+            bool hasIconNode = child.Nodes["icon"] != null || child.Nodes["iconRaw"] != null;
+            if (!hasIconNode)
+            {
+                var info = WzComparerR2.CharaSim.GearSealedInfo.CreateFromNode(child, null, null);
+                info.Level = lv;
+                rows.Add(new
+                {
+                    name = child.Text,
+                    level = info.Level,
+                    exp = info.Exp,
+                    has_icon = info.HasIcon,
+                    icon = (object?)null,
+                    icon_raw = (object?)null,
+                    bonus_props = info.BonusProps.OrderBy(kv => (int)kv.Key)
+                        .Select(kv => new
+                        {
+                            value = (int)kv.Key,
+                            name = Enum.GetName(typeof(WzComparerR2.CharaSim.GearPropType), kv.Key),
+                            value_int = kv.Value,
+                        }).ToList(),
+                });
+                continue;
+            }
+
+            int exp = 0;
+            var props = new SortedDictionary<int, (string? name, int value)>();
+            foreach (Wz_Node sub in child.Nodes)
+            {
+                switch (sub.Text)
+                {
+                    case "exp": exp = sub.GetValue(0); break;
+                    case "icon":
+                    case "iconRaw": break;
+                    default:
+                        var type = (WzComparerR2.CharaSim.GearPropType)Enum.Parse(
+                            typeof(WzComparerR2.CharaSim.GearPropType), sub.Text, true);
+                        props[(int)type] = (Enum.GetName(typeof(WzComparerR2.CharaSim.GearPropType), type),
+                            sub.GetValue(0));
+                        break;
+                }
+            }
+            rows.Add(new
+            {
+                name = child.Text,
+                level = lv,
+                exp,
+                has_icon = true,
+                icon = DumpOrigin(child.Nodes["icon"]),
+                icon_raw = DumpOrigin(child.Nodes["iconRaw"]),
+                bonus_props = props.Select(kv => new
+                {
+                    value = kv.Key,
+                    name = kv.Value.name,
+                    value_int = kv.Value.value,
+                }).ToList(),
+            });
+        }
+        Console.WriteLine(JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = false }));
+    }
+
     static void Main(string[] args)
     {
         if (args[0] == "mapui") MapUi();
@@ -5752,6 +6181,12 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "itemtypes") ItemTypes(args[1]);
         else if (args[0] == "potcases") PotentialCases(args[1], args[2]);
         else if (args[0] == "setitems") SetItems(args[1], args[2]);
+        else if (args[0] == "gearproptypes") GearPropTypes();
+        else if (args[0] == "gearlevels") GearLevels(args.Skip(1).ToArray());
+        else if (args[0] == "sealedinfo") SealedInfo(args.Skip(1).ToArray());
+        else if (args[0] == "sealedfixture") SealedFixture(args[1]);
+        else if (args[0] == "additions") Additions(args.Skip(1).ToArray());
+        else if (args[0] == "morphmodels") MorphModels(args[1]);
         else if (args[0] == "openapi") OpenApi(args[1]);
         else if (args[0] == "networkrc4") NetworkRc4(args[1], args[2], args[3]);
         else if (args[0] == "jobnames") JobNames(int.Parse(args[1]));

@@ -60,8 +60,13 @@ fn image_nodes(archive: &WzArchive) -> Vec<Node> {
         .entries
         .iter()
         .filter(|e| e.node_type == 4)
-        .filter_map(|e| e.offset)
-        .filter_map(|offset| archive.parse_image_at(offset).ok())
+        .filter_map(|e| Some((e.name.clone()?, e.offset?)))
+        .filter_map(|(name, offset)| {
+            archive.parse_image_at(offset).ok().map(|mut node| {
+                node.name = name;
+                node
+            })
+        })
         .collect()
 }
 
@@ -195,6 +200,80 @@ fn scan_worldmap(root: &Path) -> (u64, BTreeMap<String, u64>) {
     (images, counts)
 }
 
+/// `GearLevelInfo`/`GearSealedInfo`/`Addition`/`Morph` 노드 분포.
+///
+/// `Character`/`Item` 의 `*_000.wz` 전체(39,144 이미지)와 `Morph` 아카이브를
+/// 센다. `sealed` 는 실데이터 0건이라 "N/A" 근거가 된다.
+fn scan_chara_models(data_root: &Path) -> (u64, u64, u64, u64, u64, u64, u64) {
+    let mut level_images = 0u64;
+    let mut level_nodes = 0u64;
+    let mut sealed_images = 0u64;
+    let mut sealed_nodes = 0u64;
+    let mut addition_images = 0u64;
+    let mut addition_nodes = 0u64;
+    let mut morph_images = 0u64;
+
+    for group in ["Character", "Item"] {
+        for path in wz_files(&data_root.join(group)) {
+            let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !file_name.ends_with("_000.wz") || file_name.starts_with('_') {
+                continue;
+            }
+            let Ok(archive) = WzArchive::open(&path) else {
+                continue;
+            };
+            for image in image_nodes(&archive) {
+                let Some(info) = child(&image, "info") else {
+                    continue;
+                };
+                if let Some(level_node) = child(info, "level") {
+                    level_images += 1;
+                    level_nodes += wz_avatar::parse_level_node(level_node).len() as u64;
+                }
+                if let Some(sealed) = child(info, "sealed") {
+                    sealed_images += 1;
+                    sealed_nodes += child(sealed, "info")
+                        .map(|info| info.object_children().len() as u64)
+                        .unwrap_or(0);
+                }
+                if let Some((_, additions)) = wz_avatar::parse_additions_from_info(info) {
+                    addition_images += 1;
+                    addition_nodes += additions.len() as u64;
+                }
+            }
+        }
+    }
+
+    for path in wz_files(&data_root.join("Morph")) {
+        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !file_name.ends_with("_000.wz") || file_name.starts_with('_') {
+            continue;
+        }
+        let Ok(archive) = WzArchive::open(&path) else {
+            continue;
+        };
+        for image in image_nodes(&archive) {
+            if wz_avatar::Morph::create_from_node(&image).is_some() {
+                morph_images += 1;
+            }
+        }
+    }
+
+    (
+        level_images,
+        level_nodes,
+        sealed_images,
+        sealed_nodes,
+        addition_images,
+        addition_nodes,
+        morph_images,
+    )
+}
+
 /// `wz parity-scan` 구현.
 pub fn cmd_parity_scan(data_root: &Path) -> Result<(), Box<dyn Error>> {
     println!("Data root: {}", data_root.display());
@@ -237,6 +316,19 @@ pub fn cmd_parity_scan(data_root: &Path) -> Result<(), Box<dyn Error>> {
         name.to_ascii_uppercase().ends_with(".BIN")
     });
     println!("BIN files: {}", bins.len());
+
+    let (
+        level_images,
+        level_nodes,
+        sealed_images,
+        sealed_nodes,
+        addition_images,
+        addition_nodes,
+        morph_images,
+    ) = scan_chara_models(data_root);
+    println!(
+        "CharaModels: level {level_images} images/{level_nodes} nodes, sealed {sealed_images} images/{sealed_nodes} nodes, addition {addition_images} images/{addition_nodes} nodes, morph {morph_images} images"
+    );
 
     println!("weather: 원본 C# 소스에 weather 구현 없음");
     Ok(())

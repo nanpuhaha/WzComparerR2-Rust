@@ -621,6 +621,51 @@ enum Command {
         limit: usize,
     },
 
+    /// 장비 성장/레벨업 정보 (`info/level`)
+    GearLevels {
+        /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 01022262.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+        /// 최대 이미지 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 장비 추가 속성 (`info/addition`)
+    Additions {
+        /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
+        wz: PathBuf,
+        /// 이미지 이름 (생략하면 아카이브 전체)
+        #[arg(long)]
+        image: Option<String>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+        /// 최대 이미지 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 변신/몬스터 외형 (`Morph/<id>.img`)
+    Morphs {
+        /// Morph/Morph_NNN.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 0001.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+        /// 최대 이미지 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
     /// 배타 장비(`ExclusiveEquip.img`) 목록
     ExclusiveEquips {
         /// Etc/<Etc_NNN>.wz 경로
@@ -1396,6 +1441,24 @@ fn main() {
             json,
             limit,
         } => cmd_cash_packages(&item_wz, &etc_wz, json, limit),
+        Command::GearLevels {
+            wz,
+            image,
+            json,
+            limit,
+        } => cmd_gear_levels(&wz, image.as_deref(), json, limit),
+        Command::Additions {
+            wz,
+            image,
+            json,
+            limit,
+        } => cmd_additions(&wz, image.as_deref(), json, limit),
+        Command::Morphs {
+            wz,
+            image,
+            json,
+            limit,
+        } => cmd_morphs(&wz, image.as_deref(), json, limit),
         Command::ExclusiveEquips {
             etc_wz,
             json,

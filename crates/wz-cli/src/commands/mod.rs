@@ -3,6 +3,8 @@ pub use avatar::*;
 mod chara_etc;
 mod config;
 pub use chara_etc::*;
+mod chara_models;
+pub use chara_models::*;
 pub use config::*;
 mod corpus;
 pub use corpus::*;
