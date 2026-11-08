@@ -2153,3 +2153,39 @@ API: `DiffEngine::diff_core_nodes_with` / `diff_dirtree_with` /
 오프셋**만 갖고 있어 원본 바이트 소스에 접근할 수 없다(C# 은 `Wz_Png.WzImage`
 를 통해 접근). fixture 에 `Pixel` 결과를 기록해 두었으므로 arena 에 이미지
 base offset/바이트 소스를 붙이면 같은 파일로 바로 검증할 수 있다.
+
+## 캐시샵/패키지/배타장비 모델 (`Commodity`, `CashPackage`, `ExclusiveEquip`)
+
+원본 `WzComparerR2.Common/CharaSim` 의 세 모델은 `Wz_Node` 순회만 하는
+순수 데이터 파서다(GDI/호스트 의존 없음). `wz-db::commodity` 로 옮겼다.
+
+- `Commodity::from_node` — `Commodity.cs` 그대로
+  - `Int32.TryParse(Convert.ToString(value), out v)` 실패는 0
+  - `gameWorld` 문자열을 `/` 로 쪼개 정수만 `gameWorlds` 에 넣는다
+  - `termEnd` 는 값이 0이 아니면 `"{value/100:D8}/{value%100:D2}0000"`,
+    아니면 원문 문자열
+  - `PriceInfo`: `Meso = SN/10000000 == 8`,
+    `Reboot = gameWorlds.Contains(45) && (!Contains(1) || !Contains(0))`
+  - `CompareTo` 순서: Reboot → Count → Meso → Price
+- `CashPackage::from_node` — 아이템 텍스트에서 ID 파싱(`.img` 접미 허용),
+  `name`/`desc`/`onlyCash`, `CashPackage.img/<ID>/SN` 목록,
+  `icon` 이 UOL 이면 부모 기준 상대 경로로 해석해 PNG 인지 확인
+- `ExclusiveEquip::from_node` — `info`/`item`/`msg`
+- 적재 규칙은 `CharaSimLoader.LoadCommodities`/`LoadExclusiveEquips` 와
+  동일하게 **숫자 이름 노드만** 사용한다.
+
+검증(실제 C# 실행, 실제 데이터):
+
+- C# 하네스 `tools/csharp-worldmap` 에 `commodities` / `cashpackages` /
+  `exclusiveequips` 모드를 추가
+- `crates/wz-db/tests/commodity_parity.rs` 가 **전 필드**를 JSON 으로 대조
+  - `Commodity.img` **19,585행**
+  - `0910.img` + `CashPackage.img` **1,659행**
+  - `ExclusiveEquip.img` **19행**
+- C# 쪽 `has_icon` 은 macOS 에서 `System.Drawing.Bitmap` 생성이 불가능해
+  `BitmapOrigin.CreateFromNode` 의 **해석 경로**(HandleFullUol →
+  GetLinkedSourceNode → `Wz_Png` 존재)만 따라 확인했다. 픽셀 디코드는
+  비교하지 않는다.
+
+CLI: `wz commodities <Etc_NNN.wz>`, `wz cash-packages <Special_NNN.wz> <Etc_NNN.wz>`,
+`wz exclusive-equips <Etc_NNN.wz>` (`--json`, `--limit`).

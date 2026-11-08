@@ -228,6 +228,153 @@ class Program
         Console.WriteLine(JsonSerializer.Serialize(cases));
     }
 
+    static void Commodities(string etcPath)
+    {
+        var st = new Wz_Structure();
+        st.Load(etcPath);
+        var root = FindImage(st, "Commodity.img");
+        var rows = new List<object>();
+        if (root != null)
+        {
+            foreach (Wz_Node node in root.Nodes)
+            {
+                if (!int.TryParse(node.Text, out _)) continue;
+                var c = Commodity.CreateFromNode(node);
+                if (c == null) continue;
+                rows.Add(new
+                {
+                    SN = c.SN,
+                    ItemId = c.ItemId,
+                    Count = c.Count,
+                    Price = c.Price,
+                    Bonus = c.Bonus,
+                    Period = c.Period,
+                    Priority = c.Priority,
+                    ReqPOP = c.ReqPOP,
+                    ReqLEV = c.ReqLEV,
+                    Gender = c.Gender,
+                    OnSale = c.OnSale,
+                    Class = c.Class,
+                    Limit = c.Limit,
+                    LimitMax = c.LimitMax,
+                    LimitQuestID = c.LimitQuestID,
+                    gameWorld = c.gameWorld,
+                    gameWorlds = c.gameWorlds,
+                    originalPrice = c.originalPrice,
+                    discount = c.discount,
+                    PbCash = c.PbCash,
+                    PbPoint = c.PbPoint,
+                    PbGift = c.PbGift,
+                    Refundable = c.Refundable,
+                    WebShop = c.WebShop,
+                    termStart = c.termStart,
+                    termEnd = c.termEnd,
+                    PriceInfo = new
+                    {
+                        c.PriceInfo.Count,
+                        c.PriceInfo.Price,
+                        c.PriceInfo.Meso,
+                        c.PriceInfo.Reboot,
+                    },
+                });
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(rows));
+    }
+
+    static void ExclusiveEquips(string etcPath)
+    {
+        var st = new Wz_Structure();
+        st.Load(etcPath);
+        var root = FindImage(st, "ExclusiveEquip.img");
+        var rows = new List<object>();
+        if (root != null)
+        {
+            foreach (Wz_Node node in root.Nodes)
+            {
+                if (!int.TryParse(node.Text, out int id)) continue;
+                var equip = ExclusiveEquip.CreateFromNode(node);
+                if (equip == null) continue;
+                rows.Add(new object[]
+                {
+                    id,
+                    new { info = equip.Info, items = equip.Items, msg = equip.Msg },
+                });
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(rows));
+    }
+
+    static bool IconNodeHasPng(Wz_Node node)
+    {
+        // macOS 에서는 System.Drawing.Bitmap 생성이 불가능하므로
+        // `BitmapOrigin.CreateFromNode` 대신 **같은 해석 경로**만 따라가
+        // PNG 값이 있는지 확인한다 (ExtractPng 생략).
+        node = node.HandleFullUol(null, null);
+        if (node == null) return false;
+        var linkNode = node.GetLinkedSourceNode(null, null);
+        var png = linkNode?.GetValue<Wz_Png>() ?? node.Value as Wz_Png;
+        return png != null;
+    }
+
+    static void CashPackages(string itemPath, string etcPath)
+    {
+        var ist = new Wz_Structure();
+        ist.Load(itemPath);
+        var itemRoot = FindImage(ist, "0910.img");
+        var est = new Wz_Structure();
+        est.Load(etcPath);
+        var cashRoot = FindImage(est, "CashPackage.img");
+        var rows = new List<object>();
+        if (itemRoot != null)
+        {
+            foreach (Wz_Node node in itemRoot.Nodes)
+            {
+                if (!int.TryParse(node.Text, out int id)) continue;
+                var cashNode = cashRoot?.Nodes[id.ToString()];
+                var sn = new List<int>();
+                if (cashNode?.Nodes["SN"] != null)
+                {
+                    foreach (Wz_Node sub in cashNode.Nodes["SN"].Nodes)
+                    {
+                        sn.Add(Convert.ToInt32(sub.Value));
+                    }
+                }
+                string name = null, desc = null;
+                int onlyCash = 0;
+                bool hasIcon = false;
+                foreach (Wz_Node sub in node.Nodes)
+                {
+                    switch (sub.Text)
+                    {
+                        case "icon":
+                            hasIcon = IconNodeHasPng(sub);
+                            break;
+                        case "name":
+                            name = Convert.ToString(sub.Value);
+                            break;
+                        case "desc":
+                            desc = Convert.ToString(sub.Value);
+                            break;
+                        case "onlyCash":
+                            onlyCash = Convert.ToInt32(sub.Value);
+                            break;
+                    }
+                }
+                rows.Add(new
+                {
+                    ItemID = id,
+                    name,
+                    desc,
+                    onlyCash,
+                    SN = sn,
+                    has_icon = hasIcon,
+                });
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(rows));
+    }
+
     static void Real(string path)
     {
         var st = new Wz_Structure();
@@ -5000,6 +5147,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "pluginmodel") PluginModel(args[1]);
         else if (args[0] == "expr") CalcExpr(args[1], args.Length > 2 ? args[2] : "");
         else if (args[0] == "diffdata") DiffData();
+        else if (args[0] == "commodities") Commodities(args[1]);
+        else if (args[0] == "exclusiveequips") ExclusiveEquips(args[1]);
+        else if (args[0] == "cashpackages") CashPackages(args[1], args[2]);
         else if (args[0] == "mainwindow") MainWindow(args[1], args[2], args[3]);
         else if (args[0] == "framebake") FrameBake(args[1]);
         else if (args[0] == "desctags") DescTags(args[1], args[2]);

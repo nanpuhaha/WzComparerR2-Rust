@@ -406,6 +406,11 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   `crates/wz-diff/tests/diffdata_parity.rs`에서 전수 대조했다. `diff_core_nodes_with`
   /`diff_dirtree_with`/`diff_archives_with`와 CLI `wz diff --png-comparison`을
   추가했다. `Pixel` 모드는 arena 노드에 이미지 바이트 소스가 없어 미이식.
+- 캐시샵/패키지/배타장비 모델: `Commodity`(가격/기간/세계/한도),
+  `CashPackage`(+`SN` 목록/UOL 아이콘 해석), `ExclusiveEquip`을
+  `wz-db::commodity`로 옮겼다. 실제 데이터로 `Commodity.img` **19,585행**,
+  패키지 **1,659행**, 배타장비 **19행**을 C# 실행 결과와 전 필드 대조했다.
+  CLI `wz commodities` / `wz cash-packages` / `wz exclusive-equips`.
 
 ## 남은 작업
 

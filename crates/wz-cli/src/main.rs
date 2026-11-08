@@ -575,7 +575,43 @@ enum Command {
         limit: usize,
     },
 
-    /// Skill 설명 요약(`SummaryParser.GetSkillSummary`) 출력
+    /// 캐시샵 상품(`Commodity.img`) 목록
+    Commodities {
+        /// Etc/<Etc_NNN>.wz 경로
+        etc_wz: PathBuf,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+        /// 최대 행
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 캐시 패키지(`0910.img` + `CashPackage.img`) 목록
+    CashPackages {
+        /// Item/Special/<Special_NNN>.wz 경로
+        item_wz: PathBuf,
+        /// Etc/<Etc_NNN>.wz 경로
+        etc_wz: PathBuf,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+        /// 최대 행
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 배타 장비(`ExclusiveEquip.img`) 목록
+    ExclusiveEquips {
+        /// Etc/<Etc_NNN>.wz 경로
+        etc_wz: PathBuf,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+        /// 최대 행
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
     SkillSummary {
         /// String_000.wz 경로
         string: PathBuf,
@@ -1253,6 +1289,22 @@ fn main() {
             json,
             limit,
         } => cmd_db2_characters(&wz, &string, json, limit),
+        Command::Commodities {
+            etc_wz,
+            json,
+            limit,
+        } => cmd_commodities(&etc_wz, json, limit),
+        Command::CashPackages {
+            item_wz,
+            etc_wz,
+            json,
+            limit,
+        } => cmd_cash_packages(&item_wz, &etc_wz, json, limit),
+        Command::ExclusiveEquips {
+            etc_wz,
+            json,
+            limit,
+        } => cmd_exclusive_equips(&etc_wz, json, limit),
         Command::SkillSummary {
             string,
             limit,

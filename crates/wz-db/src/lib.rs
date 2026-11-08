@@ -25,6 +25,7 @@ pub mod arena;
 pub mod calc;
 pub mod chara_prop;
 pub mod chara_tooltip;
+pub mod commodity;
 pub mod common_controls;
 pub mod controls_input;
 pub mod cosmetic_eulo;
@@ -84,6 +85,10 @@ pub use calc::{
 };
 pub use chara_prop::CharaProp;
 pub use chara_tooltip::{npc_lines, npc_locations, reactor_from_node, NpcTooltip, ReactorTooltip};
+pub use commodity::{
+    cash_packages_from_images, commodities_from_image, exclusive_equips_from_image, CashPackage,
+    Commodity, CommodityPriceInfo, ExclusiveEquip,
+};
 pub use common_controls::{
     add_item_times, clamp_scale, create_timeline, get_process_from_timeline, gif_timeline,
     max_length, playing_indices, should_reset, update_time_offset, KeyFrame,
