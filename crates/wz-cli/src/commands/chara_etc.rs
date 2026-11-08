@@ -106,3 +106,138 @@ pub fn cmd_exclusive_equips(
     }
     Ok(())
 }
+
+/// `String/<String_NNN>.wz` 에서 `StringEqp`/`StringItem` 이름만 모은다.
+///
+/// 원본 `StringLinker` 를 그대로 쓰므로 적재 규칙(UOL·분류 경로)이 C# 과 같다.
+fn load_item_names(string_wz: &Path) -> Result<wz_db::ItemNames, Box<dyn std::error::Error>> {
+    use wz_db::{Arena, StringLinker};
+
+    let mut linker = StringLinker::new();
+    for image in [
+        "Eqp.img",
+        "Cash.img",
+        "Consume.img",
+        "Etc.img",
+        "Ins.img",
+        "Pet.img",
+    ] {
+        let node = load_image(string_wz, image)?;
+        let (arena, root) = Arena::from_wz_node(&node);
+        linker.load_image(&arena, image, root);
+    }
+    Ok(wz_db::ItemNames {
+        eqp: linker
+            .string_eqp
+            .iter()
+            .map(|(id, sr)| (*id, sr.name.clone()))
+            .collect(),
+        item: linker
+            .string_item
+            .iter()
+            .map(|(id, sr)| (*id, sr.name.clone()))
+            .collect(),
+    })
+}
+
+/// 캐시 패키지 하나의 툴팁 **텍스트**를 출력한다.
+///
+/// 레이아웃(픽셀 폭/열 나눔/아이콘)은 GDI 영역이라 출력하지 않는다.
+pub fn cmd_cash_package_tooltip(
+    item_wz: &Path,
+    etc_wz: &Path,
+    string_wz: &Path,
+    item_id: i32,
+    ani22: bool,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let item_root = load_image(item_wz, "0910.img")?;
+    let cash_root = load_image(etc_wz, "CashPackage.img")?;
+    let commodity_root = load_image(etc_wz, "Commodity.img")?;
+    let package = wz_db::cash_packages_from_images(&item_root, &cash_root)
+        .into_iter()
+        .find(|package| package.item_id == item_id)
+        .ok_or_else(|| format!("캐시 패키지를 찾을 수 없습니다: {item_id}"))?;
+
+    let names = load_item_names(string_wz)?;
+    let mut catalog = wz_db::CommodityCatalog::new(wz_db::commodities_from_image(&commodity_root));
+    let style = if ani22 {
+        wz_db::CashPackageTooltipStyle::Ani22
+    } else {
+        wz_db::CashPackageTooltipStyle::Default
+    };
+    let text = catalog.render_cash_package(&package, &names, style)?;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&text)?);
+        return Ok(());
+    }
+
+    println!("{}", text.title);
+    for banner in text.plain_banners() {
+        println!("{banner}");
+    }
+    println!();
+    println!("{}", text.plain_description());
+    println!();
+    for item in &text.items {
+        let time = item.time.as_deref().unwrap_or("");
+        let discount = item.discount.as_deref().unwrap_or("");
+        println!(
+            "{:<24} {:<20} {:<16} {}",
+            item.display_name, item.info, time, discount
+        );
+    }
+    println!();
+    println!(
+        "{} {}",
+        text.total.text,
+        text.total.discount.as_deref().unwrap_or("")
+    );
+    Ok(())
+}
+
+/// `String/ToolTipHelp.img` 의 도움말 그룹을 출력한다.
+///
+/// `path` 를 주면 그 그룹만, 생략하면 전체 그룹을 출력한다.
+pub fn cmd_help_tooltip(
+    string_wz: &Path,
+    path: Option<&str>,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let node = load_image(string_wz, "ToolTipHelp.img")?;
+    if json {
+        let value = match path {
+            Some(path) => serde_json::to_value(wz_db::help_group_at(&node, path))?,
+            None => serde_json::to_value(wz_db::help_groups_from_image(&node))?,
+        };
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+
+    let groups = match path {
+        Some(path) => wz_db::help_group_at(&node, path).into_iter().collect(),
+        None => wz_db::help_groups_from_image(&node),
+    };
+    for group in groups {
+        println!("[{}]", group.path);
+        for entry in group.entries {
+            let rect = entry.rect();
+            println!(
+                "  {:<12} ({},{})-({},{})",
+                entry.key, rect.left, rect.top, rect.right, rect.bottom
+            );
+            if let Some(title) = entry.help.title.as_deref().filter(|t| !t.is_empty()) {
+                println!("    {title}");
+            }
+            if let Ok(text) = entry.help.text() {
+                if let Some(desc) = text.desc {
+                    for line in desc.lines() {
+                        println!("    {line}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

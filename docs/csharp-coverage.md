@@ -425,6 +425,18 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   `wz-db::commodity`로 옮겼다. 실제 데이터로 `Commodity.img` **19,585행**,
   패키지 **1,659행**, 배타장비 **19행**을 C# 실행 결과와 전 필드 대조했다.
   CLI `wz commodities` / `wz cash-packages` / `wz exclusive-equips`.
+- 캐시패키지/도움말 툴팁 텍스트: `CashPackageRender.RenderCashPackage` 와
+  `HelpTooltipRender.RenderHelp` 에서 GDI/레이아웃을 걷어낸 문자열 모델을
+  `wz-db::cash_package_tooltip` / `wz-db::help_tooltip` 으로 옮겼다.
+  - 캐시패키지: `0910.img` **1,659 패키지 × 2 스타일 = 3,318건**의
+    제목/판매기간/구매제한/설명/아이템/합계/할인율을 C# 참조 구현과 완전
+    일치. `originalPrice` 추론의 상태 공유도 재현/검증한다.
+  - 도움말: `String/ToolTipHelp.img` 그룹 **719개**, 단일 Title/Desc 노드
+    **2,022개**, `string.Format(Desc, 0)` **12건** 일치.
+  - 원본 private 메서드는 GDI 때문에 호출할 수 없어 하네스에 **본문 이식
+    참조 구현**을 두었다(`CashPackageTooltipReference.cs`,
+    `TooltipHelpReference.cs`, 파일 머리말에 명시).
+  - CLI `wz cash-package-tooltip` / `wz help-tooltip`.
 - 장비 성장/추가속성/변신 모델: `GearLevelInfo`(info/case 병합), `Addition`
   (+`AdditionType`, `GetPropString`/`GetConString`), `Morph`(기본 프레임 선택)을
   `wz-avatar`로 옮겼다. 실제 데이터 **level 300 이미지/1,528 노드**,

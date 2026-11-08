@@ -23,6 +23,7 @@
 pub mod achievement;
 pub mod arena;
 pub mod calc;
+pub mod cash_package_tooltip;
 pub mod chara_prop;
 pub mod chara_tooltip;
 pub mod commodity;
@@ -51,6 +52,7 @@ pub mod format_parser;
 pub mod gear_prop;
 pub mod gear_stats;
 pub mod gear_type_names;
+pub mod help_tooltip;
 pub mod item_tooltip;
 pub mod item_tooltip_extra;
 pub mod item_tooltip_layout;
@@ -84,6 +86,12 @@ pub use achievement::{Achievement, AchievementReward};
 pub use arena::Arena;
 pub use calc::{
     evaluate_expression, evaluate_expression_decimal, evaluate_expression_text, CalcError,
+};
+pub use cash_package_tooltip::{
+    description as cash_package_description, plain_text as plain_markup_text, render_cash_package,
+    top_banners as cash_package_top_banners, CashPackageTooltipError, CashPackageTooltipItem,
+    CashPackageTooltipStyle, CashPackageTooltipText, CashPackageTooltipTotal, CommodityCatalog,
+    ItemNameSource, ItemNames,
 };
 pub use chara_prop::CharaProp;
 pub use chara_tooltip::{npc_lines, npc_locations, reactor_from_node, NpcTooltip, ReactorTooltip};
@@ -144,6 +152,11 @@ pub use format_parser::{parse as parse_format, DocElement, Span};
 pub use gear_prop::{GearPropType, ALL as GEAR_PROP_TYPES};
 pub use gear_stats::extract_gear_props;
 pub use gear_type_names::gear_type_string;
+pub use help_tooltip::{
+    format_desc as format_help_desc, help_group_at, help_groups_from_image, help_nodes_from_image,
+    FormatDescError, HelpTooltipText, TooltipHelp, TooltipHelpEntry, TooltipHelpGroup,
+    TooltipHelpRect,
+};
 pub use item_tooltip::{
     build_item_tooltip, extra_job_req_string, extra_job_req_string_list, get_attack_speed_string,
     get_gear_grade_string, get_mob_category_name, get_mob_skill_name, item_attribute_lines,

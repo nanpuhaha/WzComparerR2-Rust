@@ -2256,6 +2256,73 @@ API: `DiffEngine::diff_core_nodes_with` / `diff_dirtree_with` /
 CLI: `wz commodities <Etc_NNN.wz>`, `wz cash-packages <Special_NNN.wz> <Etc_NNN.wz>`,
 `wz exclusive-equips <Etc_NNN.wz>` (`--json`, `--limit`).
 
+## 캐시패키지/도움말 툴팁 텍스트 (`CashPackageRender`, `HelpTooltipRender`)
+
+원본 툴팁 렌더러는 `Bitmap`/`Graphics` 로 직접 그리므로 문자열이 중간값으로
+남지 않는다. `wz-db::cash_package_tooltip` / `wz-db::help_tooltip` 은
+**그리기 직전의 문자열과 순서**만 옮기고, 레이아웃(픽셀 폭, 열 나눔, 아이콘,
+점선, GDI 폰트 측정)은 다루지 않는다.
+
+### 캐시패키지 — `wz-db::cash_package_tooltip`
+
+순서(원본 `RenderCashPackage`):
+1. 제목 `CashPackage.name`
+2. 상단 배너 — 판매기간(`termStart`/`termEnd`), 구매 제한
+   (`LimitMax` 1/2/3 → 메이플 ID/월드/넥슨 ID, `Limit` 2/3/4 →
+   없음/넥슨 ID/캐릭터)
+3. 설명 — `desc` + `onlyCash`/`onlyCashTrade` 분기(기본/22 스타일)
+4. 아이템별 — 이름, `N개`, 원가/현재가/보너스, `N일동안 사용 가능`,
+   `-N%`
+5. 합계 — 원가 합계/현재가 합계/할인율
+
+원본의 **상태 부수효과**도 옮겼다. `originalPrice == 0` 이면
+`LoadedCommoditiesBySN` 전체에서 같은 아이템/수량/기간/월드의 더 비싼 가격을
+찾아 상품 객체에 기록하고, 그 값이 이후 패키지에도 남는다.
+`CommodityCatalog` 가 `Commodity.img` 의 삽입 순서와 참조 공유를 유지하며
+`&mut` 로 갱신한다. `termEnd` 파싱 실패/없는 SN 은 원본의
+`FormatException`/`KeyNotFoundException` 에 대응하는 오류로 돌려준다.
+
+검증:
+- C# 하네스 `tools/csharp-worldmap cashpackagetooltips` +
+  `CashPackageTooltipReference.cs`.
+- 원본 `RenderCashPackage` 는 private + GDI 라 호출할 수 없다. 하네스는
+  원본 메서드에서 **문자열 구간만 옮긴 참조 구현**이며, 그 사실을 파일
+  머리말에 적었다(같은 오독을 공유할 가능성은 남는다. 소스 줄 대조 병행).
+- `crates/wz-db/tests/cash_package_tooltip_parity.rs` 가
+  **1,659 패키지 × 2 스타일 = 3,318건**의 제목/배너 순서/설명/아이템
+  문자열/합계/할인율을 JSON 으로 완전 일치시킨다. 카탈로그 하나를 전
+  패키지에 재사용해 `originalPrice` 상태 공유까지 검증한다.
+
+CLI: `wz cash-package-tooltip <Special_NNN.wz> <Etc_NNN.wz> <String_NNN.wz> <item_id>`
+(`--ani22`, `--json`).
+
+### 도움말 — `wz-db::help_tooltip`
+
+로딩 경로는 **`String/ToolTipHelp.img`** 다. 원본 사용처는
+`AfrmStat`(`Game/UIWnd/Stat`, `Game/UIWnd/StatDetail`)과
+`MapData`(`PortalTooltip/<mapId>`, `Mapobject/<mapId>`)이며, 각 항목의
+`lt`/`rb`(Vector)와 `Title`/`Desc`(String)를 읽는다.
+`TooltipHelp` 는 `Title`/`Desc`/`FlexibleWidth`/`Empty` 를 모델링하고,
+`Desc` 는 `string.Format(Desc, 0)` 를 거친다. `format_desc` 는 `{0}`,
+`{{`/`}}`, `D/X/N/F/G` 서식과 정렬을 지원하며 `C`(통화)는 문화권 의존이라
+오류로 둔다.
+
+`FlexibleWidth` 는 WZ 에서 오지 않는다 — 코드 생성 항목만 true 이고
+(`QuestTooltipRenderer` 의 경험치/메소 보상 줄), 폭 계산은 GDI
+`TextRenderer.MeasureText` 라 범위 밖이다. 따라서 플래그/텍스트만 검증하고
+픽셀 폭은 다루지 않는다.
+
+검증:
+- C# 하네스 `tooltiphelps` + `formatdesc` + `TooltipHelpReference.cs`
+  (역시 원본 private `RenderHelp` 의 텍스트 구간 이식).
+- `crates/wz-db/tests/help_tooltip_parity.rs`
+  - `ToolTipHelp.img` 그룹 **719개**, 단일 `Title`/`Desc` 노드 **2,022개**
+    (경로/lt/rb/Title/Desc/치환 결과) 완전 일치
+  - `string.Format(desc, 0)` 실제 .NET 결과 **12건** 일치
+  - `FlexibleWidth` 합성 케이스
+
+CLI: `wz help-tooltip <String_NNN.wz> [--path Game/UIWnd/Stat] [--json]`.
+
 ## Config 계층 (`Setting.config`)
 
 원본 `System.Configuration` 직렬화를 `crates/wz-config` 로 옮겼다.

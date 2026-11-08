@@ -621,6 +621,39 @@ enum Command {
         limit: usize,
     },
 
+    /// 캐시 패키지 툴팁 텍스트 조회
+    ///
+    /// 원본 `CashPackageTooltipRender.RenderCashPackage` 에서 GDI/레이아웃을
+    /// 제외한 문자열만 출력한다(제목/판매기간/구매제한/설명/아이템/합계).
+    CashPackageTooltip {
+        /// Item/Special/<Special_NNN>.wz 경로
+        item_wz: PathBuf,
+        /// Etc/<Etc_NNN>.wz 경로
+        etc_wz: PathBuf,
+        /// String/<String_NNN>.wz 경로
+        string_wz: PathBuf,
+        /// 패키지 아이템 ID (예: 9101999)
+        item_id: i32,
+        /// 22주년/신 스타일(`Enable22AniStyle`)
+        #[arg(long)]
+        ani22: bool,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 도움말 툴팁(`String/ToolTipHelp.img`) 텍스트 조회
+    HelpTooltip {
+        /// String/<String_NNN>.wz 경로
+        string_wz: PathBuf,
+        /// 슬래시 경로 (예: Game/UIWnd/Stat). 생략하면 전체 그룹
+        #[arg(long)]
+        path: Option<String>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 장비 성장/레벨업 정보 (`info/level`)
     GearLevels {
         /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
@@ -1441,6 +1474,19 @@ fn main() {
             json,
             limit,
         } => cmd_cash_packages(&item_wz, &etc_wz, json, limit),
+        Command::CashPackageTooltip {
+            item_wz,
+            etc_wz,
+            string_wz,
+            item_id,
+            ani22,
+            json,
+        } => cmd_cash_package_tooltip(&item_wz, &etc_wz, &string_wz, item_id, ani22, json),
+        Command::HelpTooltip {
+            string_wz,
+            path,
+            json,
+        } => cmd_help_tooltip(&string_wz, path.as_deref(), json),
         Command::GearLevels {
             wz,
             image,

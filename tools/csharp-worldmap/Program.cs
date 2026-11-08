@@ -655,9 +655,27 @@ class Program
         Console.WriteLine(JsonSerializer.Serialize(rows));
     }
 
-    static void Real(string path)
+    static void CashPackageTooltips(string itemPath, string etcPath, string stringPath)
     {
-        var st = new Wz_Structure();
+        var ist = new Wz_Structure(); ist.Load(itemPath);
+        var itemRoot = FindImage(ist, "0910.img");
+        var est = new Wz_Structure(); est.Load(etcPath);
+        var cashRoot = FindImage(est, "CashPackage.img");
+        var commodityRoot = FindImage(est, "Commodity.img");
+        var str = new Wz_Structure(); str.Load(stringPath);
+        var linker = new StringLinker();
+        linker.Load(str.wz_files[0], null, null);
+        CashPackageTooltipReference.Run(itemRoot, cashRoot, commodityRoot, linker);
+    }
+
+    static void TooltipHelps(string stringPath)
+    {
+        var str = new Wz_Structure(); str.Load(stringPath);
+        TooltipHelpReference.Run(FindImage(str, "ToolTipHelp.img"));
+    }
+
+    static void Real(string path)
+    {        var st = new Wz_Structure();
         st.Load(path);
         int images = 0, quest = 0, fog = 0;
         var stack = new Stack<Wz_Node>();
@@ -6238,6 +6256,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "commodities") Commodities(args[1]);
         else if (args[0] == "exclusiveequips") ExclusiveEquips(args[1]);
         else if (args[0] == "cashpackages") CashPackages(args[1], args[2]);
+        else if (args[0] == "cashpackagetooltips") CashPackageTooltips(args[1], args[2], args[3]);
+        else if (args[0] == "tooltiphelps") TooltipHelps(args[1]);
+        else if (args[0] == "formatdesc") TooltipHelpReference.FormatCases();
         else if (args[0] == "mainwindow") MainWindow(args[1], args[2], args[3]);
         else if (args[0] == "framebake") FrameBake(args[1]);
         else if (args[0] == "desctags") DescTags(args[1], args[2]);
