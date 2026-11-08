@@ -74,7 +74,10 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 1. `WzComparerR2` root WinForms UI (26,281 LOC) — Rust egui PoC만 존재.
 2. `CharaSimControl` (21,299 LOC) — 비트맵 툴팁 일부만.
-3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Set/Potential/MaxStar만.
+3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Set/Potential/MaxStar +
+   `GearLevelInfo`/`GearSealedInfo`/`Addition`/`Morph`. 남은 것: `Item`/`Gear`
+   전체 모델과 `Mob`/`Npc`/`Skill`/`Recipe` 모델(표시 동작은 툴팁/DB2로 이미
+   검증됨).
 4. `MapRender/UI` (8,753 LOC) — Minimap/WorldMap 계산·데이터·상태 기계 포팅
    (`wz-db::map_ui`, `minimap_panel`, `worldmap_panel`). 9-patch 프레임/GDI+
    비트맵 폰트 렌더만 Windows 의존으로 남음 (`docs/map-ui.md`).
@@ -109,7 +112,9 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
    `Utils.Unpack`(비트 읽기 + ExpandOffset 삽입)을 구현했고, 19개 버전 ×
    2개 팩 38케이스가 C# 결과와 일치한다. 캐릭터 조회/아바타 HTTP 호출은
    Nexon API 키가 필요해 제외한다.
-7. `LuaConsole` (1,451) — 미구현.
+7. `LuaConsole` (1,451) — 샌드박스, NLua CLR 브리지, 델리게이트 마샬링,
+   `env:Write/WriteLine`, `DoStringAsync` 취소, `Lua.xshd` 토크나이저, GUI
+   에디터/콘솔 패널까지 구현. 남은 것: WinForms `TextEditor` 문법강조 렌더.
    `PluginBase` (693) 중 `PluginManager.FindWz` 경로 조회를 `wz find-wz`로
    옮겼다. 타입별 WZ 등록 후 세그먼트를 따라가며 `.img`를 추출하는 원본
    동작과 57개 실제 경로가 C# WzLib `FindNodeByPath(true, ...)`와 일치한다.
@@ -120,8 +125,9 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
    (`wz-db::dotnet_metadata`): 어셈블리 이름/버전, AssemblyTitle/Company/
    Informational/FileVersion, public 타입/기반 타입/추상 여부. fixture
    어셈블리에서 C# `Assembly.GetExportedTypes()` 결과(Alpha/Derived)와 완전
-   일치한다. 인스턴스화(`Activator` + `PluginContext`)와 메뉴 주입은 WinForms
-   호스트가 필요해 여전히 미구현이다.
+   일치한다. 인스턴스화(`Activator` + `PluginContext`)는 fixture 2개로
+   검증했고, 메뉴 주입(`OnLoad` → RibbonBar)만 WinForms 호스트가 필요해
+   미구현이다.
    `Network` (1,954) 중 RC4 스트림, `EncodePack` 프레이밍, 패킷 계약 JSON
    직렬화를 `wz-network`로 옮겼다. RC4는 C# `RC4CryptoServiceProvider`와
    12개 벡터, 패킷은 `WcClient.EncodePack`과 7개 계약(하트비트/로그인/채팅/
