@@ -22,6 +22,7 @@
 
 pub mod achievement;
 pub mod arena;
+pub mod behavior;
 pub mod calc;
 pub mod cash_package_tooltip;
 pub mod chara_prop;

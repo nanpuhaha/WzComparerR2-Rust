@@ -58,11 +58,23 @@ C# 하네스 `mapmath` 가 원본 본문을 그대로 실행한 값과 bit-exact
 (`crates/wz-db/tests/map_math_parity.rs`, 실맵 스모크 `map_math_real_map.rs`),
 남은 미구현은 XNA/SharpDX 그리기 경로와 WinForms/EmptyKeys UI 이다.
 
+`BehaviorController.cs`(1,630줄)도 `LifeItem`/`FootholdManager`/`IRandom`/
+XNA 수학 타입만 쓰므로 macOS에서 원본 클래스를 직접 실행할 수 있다. 순수
+상태 머신/이동 계산은 `wz-db::behavior`로 포팅했고(상태 전이, `Update`,
+속도/중력/점프/비행, `HasPossibleFoothold`, 충돌/발판 탐색, 레이어/`IntRelPos`),
+C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
+6 케이스/42 스텝/2,340 프레임/11 프로브를 float 비트 단위로 대조한다
+(`crates/wz-db/tests/behavior_parity.rs`). 실맵 `000020000` 발판과
+`9833307`(fly/attack1) 스모크는 `behavior_real_map.rs` (애니메이션 목록은
+실제 `Mob/_Canvas/_Canvas_087.wz` 노드).
+애니메이션 재생/사운드/스프라이트 그리기/리스폰 수명주기는 여전히
+`wz-gui`(기존 `life.rs` 단순 AI)에 남는다.
+
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
 | (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui`, `wz-db::map_camera`/`map_math`/`patch_visibility`/`render_animate`/`map_background` | 🟡 |
 | UI | 31 | 8,753 | minimap/worldmap 계산/데이터, Camera/MathHelper2/PatchVisibility/RenderAnimate ✅ (프레임/폰트는 Windows) | 🟡 |
-| Patches2 | 20 | 1,573 | background/life/reactor/portal/particle(실제 시뮬레이션) | ✅ |
+| Patches2 | 20 | 1,573 | background/life/reactor/portal/particle(실제 시뮬레이션), `BehaviorController` 순수 상태 머신(`wz-db::behavior`) | ✅ |
 | Patches | 10 | 855 | 대부분 Patches2로 대체 | 🟡 |
 | Effects | 3 | 685 | `water.rs`, `light.rs` | ✅/🟡 |
 | Animation | 4 | 410 | `wz-avatar`/frame | 🟡 |
