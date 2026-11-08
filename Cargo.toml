@@ -71,6 +71,8 @@ rayon = "1.10"
 # KMST1206 hashVersion 은 HMAC-SHA256 기반이다 (WzVersionHasher.cs:61-89).
 hmac = "0.12"
 sha2 = "0.10"
+# EasyComparer `HashPngFileName` 의 MD5 파일명 해시 (표시 전용, 보안 용도 아님).
+md-5 = "0.10"
 # System.Decimal 의미론(28~29자리, banker's rounding)을 재현한다.
 # `Calculator.Parse`/`SummaryParser`의 0.1+0.2 같은 케이스가 f64와 다르다.
 rust_decimal = { version = "1.36", default-features = false, features = ["std"] }

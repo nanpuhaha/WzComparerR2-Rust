@@ -15,6 +15,7 @@ wz-db.workspace = true
 wz-image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+md-5.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"
