@@ -40,7 +40,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| CharaSim | 54 | 10,121 | `wz-avatar::stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`, `wz-db::gear_prop` | 🟡 (Gear/Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
+| CharaSim | 54 | 10,121 | `wz-avatar::stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Set/Potential/MaxStar + Level/Sealed/Addition/Morph/Item) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
 | Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |
@@ -75,9 +75,9 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 1. `WzComparerR2` root WinForms UI (26,281 LOC) — Rust egui PoC만 존재.
 2. `CharaSimControl` (21,299 LOC) — 비트맵 툴팁 일부만.
 3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Set/Potential/MaxStar +
-   `GearLevelInfo`/`GearSealedInfo`/`Addition`/`Morph`. 남은 것: `Item`/`Gear`
-   전체 모델과 `Mob`/`Npc`/`Skill`/`Recipe` 모델(표시 동작은 툴팁/DB2로 이미
-   검증됨).
+   `GearLevelInfo`/`GearSealedInfo`/`Addition`/`Morph`/`Item`. 남은 것:
+   `Gear` 전체 모델과 `Mob`/`Npc`/`Skill`/`Recipe` 모델(표시 동작은
+   툴팁/DB2로 이미 검증됨).
 4. `MapRender/UI` (8,753 LOC) — Minimap/WorldMap 계산·데이터·상태 기계 포팅
    (`wz-db::map_ui`, `minimap_panel`, `worldmap_panel`). 9-patch 프레임/GDI+
    비트맵 폰트 렌더만 Windows 의존으로 남음 (`docs/map-ui.md`).
@@ -433,8 +433,16 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   검증하고, 아이콘은 GDI 대신 UOL 해석 후 `PngRef` 크기/원점으로 비교한다.
   `GearPropType` 192개 이름/값 표는 `wz-db::gear_prop` 한 곳에 두고
   `Enum.Parse(ignoreCase)`/숫자 문자열 동작을 재현했다.
-- CLI `wz gear-levels` / `wz additions` / `wz morphs`,
-  `wz parity-scan`의 `CharaModels` 요약 추가.
+- 아이템 모델: `Item`(+`ItemBase`)과 `ItemPropType`(55)/`ItemSpecType`(8)/
+  `ItemCoreSpecType`(17)을 `wz-avatar::item`/`wz-db::item_prop`로 옮겼다.
+  `info`/`spec`/`corespec` 순회, `exp_*` 파생, `level`(`GearLevelInfo`),
+  `addTooltip` 두 형태, `customChair`의 `tamingMob`, `Ctrl_addMission` 만
+  남기는 corespec 정리까지 원본 순서 그대로다. 실데이터 **33,334개** 아이템을
+  파일별 SHA-256 으로, 6개 그룹 이미지 **455개**를 전 필드로, 기능
+  아이템 **13개**를 개별 대조했다. 아이콘은 GDI `BitmapOrigin` 대신 UOL
+  해석 후 `PngRef` 존재/크기/origin 만 담는다(하네스도 같은 지점만 비교).
+- CLI `wz gear-levels` / `wz additions` / `wz morphs` / `wz items-model`,
+  `wz parity-scan`의 `CharaModels`/`ItemModels` 요약 추가.
 
 ## 남은 작업
 

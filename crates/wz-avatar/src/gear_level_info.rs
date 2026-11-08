@@ -94,6 +94,30 @@ pub fn level_fix_flag(level_node: &Node) -> bool {
     get_value_i32(child(level_node, "fixLevel"), 0) != 0
 }
 
+/// `GearLevelInfo` 한 개를 JSON 으로 — CLI/파리티 공용 표현.
+///
+/// 필드 이름은 C# 하네스(`DumpLevels`)와 같다.
+pub fn gear_level_json(level: &GearLevelInfo) -> serde_json::Value {
+    serde_json::json!({
+        "level": level.level,
+        "exp": level.exp,
+        "point": level.point,
+        "dec_point": level.dec_point,
+        "bonus_props": level.bonus_props.iter().map(|(prop, range)| serde_json::json!({
+            "value": prop.value(),
+            "name": prop.name(),
+            "min": range.min,
+            "max": range.max,
+        })).collect::<Vec<_>>(),
+        "hs": level.hs,
+        "prob": level.prob,
+        "prob_total": level.prob_total,
+        "skills": level.skills.iter().map(|(k, v)| serde_json::json!([k, v])).collect::<Vec<_>>(),
+        "equipment_skills": level.equipment_skills.iter()
+            .map(|(k, v)| serde_json::json!([k, v])).collect::<Vec<_>>(),
+    })
+}
+
 /// `info/level` 서브트리를 `Gear.cs`/`Item.cs` 와 같은 순서로 조립한다.
 ///
 /// 1. `info/1`, `info/2`, … 를 **연속으로 존재하는 동안** 읽고 `Level` 을

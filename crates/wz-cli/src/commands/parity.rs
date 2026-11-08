@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use wz_avatar::Item;
 use wz_core::image::Node;
 use wz_core::WzArchive;
 
@@ -185,6 +186,66 @@ fn scan_item_extra(root: &Path) -> (u64, u64, u64, u64) {
     stats
 }
 
+/// `Item.CreateFromNode` 모델 분포 — 그룹별 `*_000.wz` 전체.
+///
+/// 이미지가 단일 아이템(Pet)인지, 하위 노드가 아이템들인지 구분한다.
+/// `Item_000.wz`(ItemOption/SkillOption)는 아이템이 아니라 제외한다.
+fn scan_item_models(data_root: &Path) -> (u64, u64, u64, u64, u64) {
+    // (items, levels, specs, core_specs, recipes)
+    let mut stats = (0, 0, 0, 0, 0);
+    for group in ["Cash", "Consume", "Etc", "Install", "Pet", "Special"] {
+        for path in wz_files(&data_root.join("Item").join(group)) {
+            if path.components().any(|c| c.as_os_str() == "_Canvas") {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !file_name.ends_with("_000.wz") {
+                continue;
+            }
+            let Ok(archive) = WzArchive::open(&path) else {
+                continue;
+            };
+            for image in image_nodes(&archive) {
+                let image_name = image.name.to_string();
+                let single = image_name
+                    .strip_suffix(".img")
+                    .is_some_and(|id| id.parse::<i32>().is_ok())
+                    && child(&image, "info").is_some();
+                let candidates: Vec<(&Node, Vec<String>)> = if single {
+                    vec![(&image, Vec::new())]
+                } else {
+                    image
+                        .object_children()
+                        .iter()
+                        .map(|node| (node, vec![node.name.to_string()]))
+                        .collect()
+                };
+                for (node, base) in candidates {
+                    let Some(item) = Item::create_from_node(&image, &base, node) else {
+                        continue;
+                    };
+                    stats.0 += 1;
+                    if item.levels.is_some() {
+                        stats.1 += 1;
+                    }
+                    if !item.specs.is_empty() {
+                        stats.2 += 1;
+                    }
+                    if !item.core_specs.is_empty() {
+                        stats.3 += 1;
+                    }
+                    if !item.recipes.is_empty() {
+                        stats.4 += 1;
+                    }
+                }
+            }
+        }
+    }
+    stats
+}
+
 fn scan_worldmap(root: &Path) -> (u64, BTreeMap<String, u64>) {
     let mut images = 0;
     let mut counts = BTreeMap::new();
@@ -328,6 +389,12 @@ pub fn cmd_parity_scan(data_root: &Path) -> Result<(), Box<dyn Error>> {
     ) = scan_chara_models(data_root);
     println!(
         "CharaModels: level {level_images} images/{level_nodes} nodes, sealed {sealed_images} images/{sealed_nodes} nodes, addition {addition_images} images/{addition_nodes} nodes, morph {morph_images} images"
+    );
+
+    let (item_models, item_levels, item_specs, item_cores, item_recipes) =
+        scan_item_models(data_root);
+    println!(
+        "ItemModels: {item_models} items, {item_levels} with level, {item_specs} with specs, {item_cores} with corespec, {item_recipes} with recipes"
     );
 
     println!("weather: 원본 C# 소스에 weather 구현 없음");

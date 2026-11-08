@@ -51,6 +51,7 @@ pub mod format_parser;
 pub mod gear_prop;
 pub mod gear_stats;
 pub mod gear_type_names;
+pub mod item_prop;
 pub mod item_tooltip;
 pub mod item_tooltip_extra;
 pub mod item_tooltip_layout;
@@ -144,6 +145,10 @@ pub use format_parser::{parse as parse_format, DocElement, Span};
 pub use gear_prop::{GearPropType, ALL as GEAR_PROP_TYPES};
 pub use gear_stats::extract_gear_props;
 pub use gear_type_names::gear_type_string;
+pub use item_prop::{
+    ItemCoreSpecType, ItemPropType, ItemSpecType, ITEM_CORE_SPEC_ALL, ITEM_CORE_SPEC_NAMES,
+    ITEM_PROP_ALL, ITEM_PROP_NAMES, ITEM_SPEC_ALL, ITEM_SPEC_NAMES,
+};
 pub use item_tooltip::{
     build_item_tooltip, extra_job_req_string, extra_job_req_string_list, get_attack_speed_string,
     get_gear_grade_string, get_mob_category_name, get_mob_skill_name, item_attribute_lines,
