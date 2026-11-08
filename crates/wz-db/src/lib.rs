@@ -48,6 +48,7 @@ pub mod db2_taming_mobs;
 pub mod dotnet_metadata;
 pub mod draw_math;
 pub mod format_parser;
+pub mod gear_prop;
 pub mod gear_stats;
 pub mod gear_type_names;
 pub mod item_tooltip;
@@ -139,6 +140,7 @@ pub use draw_math::{
     BlendFactor, BlendFactors, BlendFunction, GlyphDraw, SpriteCall,
 };
 pub use format_parser::{parse as parse_format, DocElement, Span};
+pub use gear_prop::{GearPropType, ALL as GEAR_PROP_TYPES};
 pub use gear_stats::extract_gear_props;
 pub use gear_type_names::gear_type_string;
 pub use item_tooltip::{

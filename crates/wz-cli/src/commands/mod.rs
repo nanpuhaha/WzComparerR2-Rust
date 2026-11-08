@@ -2,6 +2,8 @@ mod avatar;
 pub use avatar::*;
 mod chara_etc;
 pub use chara_etc::*;
+mod chara_models;
+pub use chara_models::*;
 mod corpus;
 pub use corpus::*;
 mod db2;

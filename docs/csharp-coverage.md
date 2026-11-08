@@ -40,7 +40,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| CharaSim | 54 | 10,121 | `wz-avatar::stats` | 🟡 (Gear/Set/Potential/MaxStar) |
+| CharaSim | 54 | 10,121 | `wz-avatar::stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`, `wz-db::gear_prop` | 🟡 (Gear/Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
 | Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |
@@ -411,6 +411,16 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   `wz-db::commodity`로 옮겼다. 실제 데이터로 `Commodity.img` **19,585행**,
   패키지 **1,659행**, 배타장비 **19행**을 C# 실행 결과와 전 필드 대조했다.
   CLI `wz commodities` / `wz cash-packages` / `wz exclusive-equips`.
+- 장비 성장/추가속성/변신 모델: `GearLevelInfo`(info/case 병합), `Addition`
+  (+`AdditionType`, `GetPropString`/`GetConString`), `Morph`(기본 프레임 선택)을
+  `wz-avatar`로 옮겼다. 실제 데이터 **level 300 이미지/1,528 노드**,
+  **addition 183 이미지/295 노드**, **Morph 289 이미지**를 실제 C# 호출과
+  전 필드 대조했다. `GearSealedInfo`는 실데이터 0건이라 합성 4케이스로만
+  검증하고, 아이콘은 GDI 대신 UOL 해석 후 `PngRef` 크기/원점으로 비교한다.
+  `GearPropType` 192개 이름/값 표는 `wz-db::gear_prop` 한 곳에 두고
+  `Enum.Parse(ignoreCase)`/숫자 문자열 동작을 재현했다.
+- CLI `wz gear-levels` / `wz additions` / `wz morphs`,
+  `wz parity-scan`의 `CharaModels` 요약 추가.
 
 ## 남은 작업
 

@@ -55,3 +55,23 @@ Data: 792 WZ files, Recipe.img=0, Familiar* 이미지=0, weather* 이미지=0
 - `fog` 4건은 `Effect3.img/BossLucid/fog`, `ForestTraining.img/obj/fog`로
   WorldMap 안개 필드가 아니다.
 - `Recipe.img`는 파일명이 아니라 WZ 내부 이미지 이름으로 찾아도 0건이다.
+
+## 2026-11-08 CharaSim 모델 재스캔
+
+`wz parity-scan` 추가 출력(Character+Item `*_000.wz` 전체):
+
+```
+CharaModels: level 300 images/1528 nodes, sealed 0 images/0 nodes,
+             addition 183 images/295 nodes, morph 289 images
+```
+
+Character+Item 전체 39,144 이미지를 파싱한 결과다.
+
+| 항목 | 근거 | 상태 |
+|---|---|---|
+| `GearSealedInfo` (`info/sealed`) | 39,144 이미지 중 `info/sealed` **0개** | 데이터 없음 → 합성 fixture 4케이스만 검증 (`sealed_input.json`) |
+| `GearLevelInfo` (`info/level`) | 300 이미지 / 1,528 `info/N` 노드 / 470 `case` 노드 | 구현·C# 전 필드 비교 완료 |
+| `Addition` (`info/addition`) | 183 이미지 / 295 Addition 노드 (`knockback` 2개는 원본도 무시) / `hideDesc` 10 | 구현·C# 문자열 비교 완료 |
+| `Morph` (`Morph_000.wz`) | 289 이미지, 모든 프레임 캔버스는 1x1 placeholder | 구현·C# 비교 완료. `Default`는 마지막 `fly/0` 1x1 |
+
+`sealed` 는 데이터가 추가되면 `parity-scan` 수치가 바뀌므로 즉시 드러난다.
