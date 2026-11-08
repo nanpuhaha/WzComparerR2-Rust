@@ -145,6 +145,24 @@ enum Command {
         png_comparison: Option<String>,
     },
 
+    /// EasyComparer 스타일 HTML 비교 페이지 생성 (이미지 산출 제외)
+    ///
+    /// 원본 `EasyComparer.EasyCompareWzFiles` 의 비-Base 경로를 옮겼다.
+    /// `index.html`, `{type}.html`, `style.css` 를 만들고 변경/추가/제거
+    /// 카운트를 출력한다. PNG/MP3 같은 실제 이미지 파일은 생성하지 않는다
+    /// (`-OutputPng` 미이식). `.img` 내부 노드 비교 표는 HTML 로 출력된다.
+    EasyCompare {
+        /// 이전 버전 WZ 파일
+        old_wz: PathBuf,
+
+        /// 새 버전 WZ 파일
+        new_wz: PathBuf,
+
+        /// HTML 출력 디렉터리
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// 이미지 내부 리소스 / 캔버스 덤프
     Dump {
         /// WZ 파일 경로
@@ -1196,6 +1214,11 @@ fn main() {
             json,
             png_comparison.as_deref(),
         ),
+        Command::EasyCompare {
+            old_wz,
+            new_wz,
+            out,
+        } => cmd_easy_compare(&old_wz, &new_wz, &out),
         Command::Dump { wz, offset, json } => cmd_dump(&wz, offset, json),
         Command::Avatar {
             demo,

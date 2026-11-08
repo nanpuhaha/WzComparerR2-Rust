@@ -5336,6 +5336,16 @@ return tostring(ok) .. '|' .. tostring(acc)
         Console.WriteLine(JsonSerializer.Serialize(new { count = rows.Count, rows },
             new JsonSerializerOptions { WriteIndented = false }));
     }
+    static void EasyCompare(string fixture, string outDir)
+    {
+        var doc = JsonDocument.Parse(File.ReadAllText(fixture));
+        var manifest = new List<object>();
+        Directory.CreateDirectory(outDir);
+        foreach (var c in doc.RootElement.GetProperty("cases").EnumerateArray())
+            EasyCompareReference.Reference.RunCase(c, outDir, manifest);
+        Console.WriteLine(JsonSerializer.Serialize(new { cases = manifest }));
+    }
+
     static void Main(string[] args)
     {
         if (args[0] == "fixture") Fixture(args[1]);
@@ -5419,6 +5429,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "pluginribbon") PluginRibbon(args[1], args[2]);
         else if (args[0] == "pluginmodel") PluginModel(args[1]);
         else if (args[0] == "expr") CalcExpr(args[1], args.Length > 2 ? args[2] : "");
+        else if (args[0] == "easycompare") EasyCompare(args[1], args[2]);
         else if (args[0] == "diffdata") DiffData();
         else if (args[0] == "diffdata-pixel") DiffDataPixel(args[1]);
         else if (args[0] == "commodities") Commodities(args[1]);

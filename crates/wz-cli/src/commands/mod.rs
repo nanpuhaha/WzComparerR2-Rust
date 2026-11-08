@@ -11,6 +11,8 @@ pub mod parity;
 pub use db2::*;
 mod diff;
 pub use diff::*;
+mod easy;
+pub use easy::*;
 mod image;
 pub use image::*;
 mod oracle;

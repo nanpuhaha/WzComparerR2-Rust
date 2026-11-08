@@ -1,0 +1,14 @@
+﻿body { font-size:12px; background-color:#101010; color:#EEEEEE; }
+a { color:#FFFF00; }
+p.wzf { }
+table, tr, th, td { border:1px solid #ff8000; border-collapse:collapse; }
+table { margin-bottom:16px; }
+th { text-align:left; }
+table.lst0 { }
+table.lst1 { }
+table.lst2 { }
+table.img { }
+table.img tr.r0 { background-color:#330000; color:#FF0000; }
+table.img tr.r1 { background-color:#003300; color:#00FF00; }
+table.img tr.r2 { background-color:#000033; color:#0000FF; }
+table.img.noChange { display:none; }

@@ -1,0 +1,1536 @@
+{
+ "cases": [
+  {
+   "name": "01_changed_added_removed",
+   "mode": "structures",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 262,
+   "old_version": 261,
+   "options": {},
+   "new": {
+    "files": [
+     {
+      "type": "Character",
+      "file_name": "Character_000.wz",
+      "file_size": 1234567,
+      "version": 262,
+      "root": {
+       "name": "Character",
+       "children": [
+        {
+         "name": "00002000.img",
+         "value": {
+          "kind": "image",
+          "size": 200,
+          "checksum": 7,
+          "root": {
+           "name": "00002000.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 100
+               }
+              },
+              {
+               "name": "name",
+               "value": {
+                "kind": "str",
+                "value": "New"
+               }
+              }
+             ]
+            },
+            {
+             "name": "icon",
+             "value": {
+              "kind": "png",
+              "width": 10,
+              "height": 20,
+              "len": 300,
+              "format": 1,
+              "scale": 0
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "name": "00002001.img",
+         "value": {
+          "kind": "image",
+          "size": 300,
+          "checksum": 8,
+          "root": {
+           "name": "00002001.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 500
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        },
+        {
+         "name": "00002003.img",
+         "value": {
+          "kind": "image",
+          "size": 400,
+          "checksum": 9,
+          "root": {
+           "name": "00002003.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 1
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Character",
+      "file_name": "Character_000.wz",
+      "file_size": 1234560,
+      "version": 261,
+      "root": {
+       "name": "Character",
+       "children": [
+        {
+         "name": "00002000.img",
+         "value": {
+          "kind": "image",
+          "size": 200,
+          "checksum": 6,
+          "root": {
+           "name": "00002000.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 100
+               }
+              },
+              {
+               "name": "name",
+               "value": {
+                "kind": "str",
+                "value": "Old"
+               }
+              }
+             ]
+            },
+            {
+             "name": "icon",
+             "value": {
+              "kind": "png",
+              "width": 10,
+              "height": 20,
+              "len": 300,
+              "format": 1,
+              "scale": 0
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "name": "00002002.img",
+         "value": {
+          "kind": "image",
+          "size": 500,
+          "checksum": 10,
+          "root": {
+           "name": "00002002.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 900
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        },
+        {
+         "name": "00002003.img",
+         "value": {
+          "kind": "image",
+          "size": 400,
+          "checksum": 9,
+          "root": {
+           "name": "00002003.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 1
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "02_added_removed_img_two_files",
+   "mode": "structures",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 263,
+   "old_version": 262,
+   "options": {
+    "output_added_img": true,
+    "output_removed_img": true
+   },
+   "new": {
+    "files": [
+     {
+      "type": "Item",
+      "file_name": "Item_000.wz",
+      "file_size": 1000,
+      "version": 263,
+      "root": {
+       "name": "Item",
+       "children": [
+        {
+         "name": "0200.img",
+         "value": {
+          "kind": "image",
+          "size": 100,
+          "checksum": 1,
+          "root": {
+           "name": "0200.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 10
+               }
+              }
+             ]
+            },
+            {
+             "name": "a",
+             "value": {
+              "kind": "uol",
+              "value": "x/y"
+             }
+            },
+            {
+             "name": "v",
+             "value": {
+              "kind": "vector",
+              "x": 1,
+              "y": 2
+             }
+            },
+            {
+             "name": "s",
+             "value": {
+              "kind": "sound",
+              "ms": 1500,
+              "len": 500
+             }
+            },
+            {
+             "name": "c",
+             "value": {
+              "kind": "convex",
+              "points": [
+               [
+                1,
+                2
+               ],
+               [
+                3,
+                4
+               ]
+              ]
+             }
+            },
+            {
+             "name": "raw",
+             "value": {
+              "kind": "rawdata",
+              "len": 64
+             }
+            },
+            {
+             "name": "vid",
+             "value": {
+              "kind": "video",
+              "len": 128
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "name": "0201.img",
+         "value": {
+          "kind": "image",
+          "size": 101,
+          "checksum": 2,
+          "root": {
+           "name": "0201.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 1
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Item",
+      "file_name": "Item_001.wz",
+      "file_size": 2000,
+      "version": 0,
+      "root": {
+       "name": "Item",
+       "children": [
+        {
+         "name": "0202.img",
+         "value": {
+          "kind": "image",
+          "size": 102,
+          "checksum": 3,
+          "root": {
+           "name": "0202.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 2
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      },
+      "merged": [
+       {
+        "file_name": "Item_001.wz",
+        "file_size": 2000,
+        "version": 263
+       }
+      ]
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Item",
+      "file_name": "Item_000.wz",
+      "file_size": 900,
+      "version": 262,
+      "root": {
+       "name": "Item",
+       "children": [
+        {
+         "name": "0200.img",
+         "value": {
+          "kind": "image",
+          "size": 101,
+          "checksum": 6,
+          "root": {
+           "name": "0200.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 9
+               }
+              }
+             ]
+            },
+            {
+             "name": "a",
+             "value": {
+              "kind": "uol",
+              "value": "x/z"
+             }
+            },
+            {
+             "name": "v",
+             "value": {
+              "kind": "vector",
+              "x": 2,
+              "y": 2
+             }
+            },
+            {
+             "name": "s",
+             "value": {
+              "kind": "sound",
+              "ms": 1600,
+              "len": 500
+             }
+            },
+            {
+             "name": "c",
+             "value": {
+              "kind": "convex",
+              "points": [
+               [
+                1,
+                2
+               ],
+               [
+                3,
+                5
+               ]
+              ]
+             }
+            },
+            {
+             "name": "raw",
+             "value": {
+              "kind": "rawdata",
+              "len": 65
+             }
+            },
+            {
+             "name": "vid",
+             "value": {
+              "kind": "video",
+              "len": 129
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "name": "0203.img",
+         "value": {
+          "kind": "image",
+          "size": 103,
+          "checksum": 4,
+          "root": {
+           "name": "0203.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 3
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Item",
+      "file_name": "Item_001.wz",
+      "file_size": 1900,
+      "version": 262,
+      "root": {
+       "name": "Item",
+       "children": [
+        {
+         "name": "0204.img",
+         "value": {
+          "kind": "image",
+          "size": 104,
+          "checksum": 5,
+          "root": {
+           "name": "0204.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 4
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "03_three_files_selected_off",
+   "mode": "structures",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 264,
+   "old_version": 263,
+   "options": {
+    "selected_nodes_off": [
+     "Character"
+    ]
+   },
+   "new": {
+    "files": [
+     {
+      "type": "Sound",
+      "file_name": "Sound_000.wz",
+      "file_size": 111,
+      "version": 264,
+      "root": {
+       "name": "Sound",
+       "children": [
+        {
+         "name": "Bgm00.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 1,
+          "root": {
+           "name": "Bgm00.img",
+           "children": [
+            {
+             "name": "0",
+             "value": {
+              "kind": "sound",
+              "ms": 1000,
+              "len": 100
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Sound",
+      "file_name": "Sound_001.wz",
+      "file_size": 222,
+      "version": 0,
+      "root": {
+       "name": "Sound",
+       "children": [
+        {
+         "name": "Bgm00.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 1,
+          "root": {
+           "name": "Bgm00.img",
+           "children": [
+            {
+             "name": "0",
+             "value": {
+              "kind": "sound",
+              "ms": 1000,
+              "len": 100
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Sound",
+      "file_name": "Sound_002.wz",
+      "file_size": 333,
+      "version": 0,
+      "root": {
+       "name": "Sound",
+       "children": [
+        {
+         "name": "Bgm00.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 1,
+          "root": {
+           "name": "Bgm00.img",
+           "children": [
+            {
+             "name": "0",
+             "value": {
+              "kind": "sound",
+              "ms": 1000,
+              "len": 100
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Character",
+      "file_name": "Character_000.wz",
+      "file_size": 444,
+      "version": 264,
+      "root": {
+       "name": "Character",
+       "children": [
+        {
+         "name": "00002000.img",
+         "value": {
+          "kind": "image",
+          "size": 1,
+          "checksum": 1,
+          "root": {
+           "name": "00002000.img"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Sound",
+      "file_name": "Sound_000.wz",
+      "file_size": 110,
+      "version": 263,
+      "root": {
+       "name": "Sound",
+       "children": [
+        {
+         "name": "Bgm00.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 2,
+          "root": {
+           "name": "Bgm00.img",
+           "children": [
+            {
+             "name": "0",
+             "value": {
+              "kind": "sound",
+              "ms": 1000,
+              "len": 101
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Sound",
+      "file_name": "Sound_001.wz",
+      "file_size": 221,
+      "version": 0,
+      "root": {
+       "name": "Sound",
+       "children": [
+        {
+         "name": "Bgm00.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 2,
+          "root": {
+           "name": "Bgm00.img",
+           "children": [
+            {
+             "name": "0",
+             "value": {
+              "kind": "sound",
+              "ms": 1000,
+              "len": 101
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Sound",
+      "file_name": "Sound_002.wz",
+      "file_size": 332,
+      "version": 0,
+      "root": {
+       "name": "Sound",
+       "children": [
+        {
+         "name": "Bgm00.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 2,
+          "root": {
+           "name": "Bgm00.img",
+           "children": [
+            {
+             "name": "0",
+             "value": {
+              "kind": "sound",
+              "ms": 1000,
+              "len": 101
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "type": "Character",
+      "file_name": "Character_000.wz",
+      "file_size": 443,
+      "version": 263,
+      "root": {
+       "name": "Character",
+       "children": [
+        {
+         "name": "00002000.img",
+         "value": {
+          "kind": "image",
+          "size": 2,
+          "checksum": 2,
+          "root": {
+           "name": "00002000.img"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "04_zero_diff",
+   "mode": "structures",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 265,
+   "old_version": 265,
+   "options": {},
+   "new": {
+    "files": [
+     {
+      "type": "Map",
+      "file_name": "Map_000.wz",
+      "file_size": 500,
+      "version": 265,
+      "root": {
+       "name": "Map",
+       "children": [
+        {
+         "name": "000010000.img",
+         "value": {
+          "kind": "image",
+          "size": 50,
+          "checksum": 5,
+          "root": {
+           "name": "000010000.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "bgm",
+               "value": {
+                "kind": "str",
+                "value": "x"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Map",
+      "file_name": "Map_000.wz",
+      "file_size": 500,
+      "version": 265,
+      "root": {
+       "name": "Map",
+       "children": [
+        {
+         "name": "000010000.img",
+         "value": {
+          "kind": "image",
+          "size": 50,
+          "checksum": 5,
+          "root": {
+           "name": "000010000.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "bgm",
+               "value": {
+                "kind": "str",
+                "value": "x"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "05_files_output_png",
+   "mode": "files",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 266,
+   "old_version": 265,
+   "options": {
+    "output_png": true
+   },
+   "new": {
+    "files": [
+     {
+      "type": "Map",
+      "file_name": "Map_000.wz",
+      "file_size": 500,
+      "version": 266,
+      "root": {
+       "name": "Map",
+       "children": [
+        {
+         "name": "000010000.img",
+         "value": {
+          "kind": "image",
+          "size": 50,
+          "checksum": 6,
+          "root": {
+           "name": "000010000.img",
+           "children": [
+            {
+             "name": "_Canvas",
+             "children": [
+              {
+               "name": "0",
+               "value": {
+                "kind": "png",
+                "width": 32,
+                "height": 48,
+                "len": 700,
+                "format": 1,
+                "scale": 0
+               }
+              }
+             ]
+            },
+            {
+             "name": "sound",
+             "value": {
+              "kind": "sound",
+              "ms": 2000,
+              "len": 900
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Map",
+      "file_name": "Map_000.wz",
+      "file_size": 500,
+      "version": 265,
+      "root": {
+       "name": "Map",
+       "children": [
+        {
+         "name": "000010000.img",
+         "value": {
+          "kind": "image",
+          "size": 50,
+          "checksum": 5,
+          "root": {
+           "name": "000010000.img",
+           "children": [
+            {
+             "name": "_Canvas",
+             "children": [
+              {
+               "name": "0",
+               "value": {
+                "kind": "png",
+                "width": 32,
+                "height": 48,
+                "len": 701,
+                "format": 1,
+                "scale": 0
+               }
+              }
+             ]
+            },
+            {
+             "name": "sound",
+             "value": {
+              "kind": "sound",
+              "ms": 2100,
+              "len": 901
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "06_windows_long_name",
+   "mode": "files",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 267,
+   "old_version": 266,
+   "options": {
+    "output_png": true,
+    "os_windows": true
+   },
+   "new": {
+    "files": [
+     {
+      "type": "Etc",
+      "file_name": "Etc_000.wz",
+      "file_size": 100,
+      "version": 267,
+      "root": {
+       "name": "Etc",
+       "children": [
+        {
+         "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.img",
+         "value": {
+          "kind": "image",
+          "size": 1,
+          "checksum": 2,
+          "root": {
+           "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.img",
+           "children": [
+            {
+             "name": "x",
+             "value": {
+              "kind": "png",
+              "width": 1,
+              "height": 1,
+              "len": 10,
+              "format": 1,
+              "scale": 0
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Etc",
+      "file_name": "Etc_000.wz",
+      "file_size": 100,
+      "version": 266,
+      "root": {
+       "name": "Etc",
+       "children": [
+        {
+         "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.img",
+         "value": {
+          "kind": "image",
+          "size": 1,
+          "checksum": 1,
+          "root": {
+           "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.img",
+           "children": [
+            {
+             "name": "x",
+             "value": {
+              "kind": "png",
+              "width": 1,
+              "height": 1,
+              "len": 11,
+              "format": 1,
+              "scale": 0
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "07_nochange_image",
+   "mode": "files",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 268,
+   "old_version": 267,
+   "options": {},
+   "new": {
+    "files": [
+     {
+      "type": "Npc",
+      "file_name": "Npc_000.wz",
+      "file_size": 100,
+      "version": 268,
+      "root": {
+       "name": "Npc",
+       "children": [
+        {
+         "name": "00003000.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 2,
+          "root": {
+           "name": "00003000.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 1
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Npc",
+      "file_name": "Npc_000.wz",
+      "file_size": 100,
+      "version": 267,
+      "root": {
+       "name": "Npc",
+       "children": [
+        {
+         "name": "00003000.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 1,
+          "root": {
+           "name": "00003000.img",
+           "children": [
+            {
+             "name": "info",
+             "children": [
+              {
+               "name": "price",
+               "value": {
+                "kind": "int",
+                "value": 1
+               }
+              }
+             ]
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "08_value_escaping",
+   "mode": "files",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 269,
+   "old_version": 268,
+   "options": {},
+   "new": {
+    "files": [
+     {
+      "type": "String",
+      "file_name": "String_000.wz",
+      "file_size": 100,
+      "version": 269,
+      "root": {
+       "name": "String",
+       "children": [
+        {
+         "name": "00004000.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 2,
+          "root": {
+           "name": "00004000.img",
+           "children": [
+            {
+             "name": "a",
+             "value": {
+              "kind": "str",
+              "value": "a&b<c>d\"e'f"
+             }
+            },
+            {
+             "name": "b",
+             "value": {
+              "kind": "str",
+              "value": "café"
+             }
+            },
+            {
+             "name": "c",
+             "value": {
+              "kind": "bool",
+              "value": true
+             }
+            },
+            {
+             "name": "d",
+             "value": {
+              "kind": "float",
+              "value": 1.5
+             }
+            },
+            {
+             "name": "e",
+             "value": {
+              "kind": "short",
+              "value": -3
+             }
+            },
+            {
+             "name": "f",
+             "value": {
+              "kind": "uint",
+              "value": 42
+             }
+            },
+            {
+             "name": "g",
+             "value": {
+              "kind": "double",
+              "value": 2.25
+             }
+            },
+            {
+             "name": "h",
+             "value": {
+              "kind": "int",
+              "value": 7
+             }
+            },
+            {
+             "name": "i",
+             "value": {
+              "kind": "null"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "String",
+      "file_name": "String_000.wz",
+      "file_size": 100,
+      "version": 268,
+      "root": {
+       "name": "String",
+       "children": [
+        {
+         "name": "00004000.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 1,
+          "root": {
+           "name": "00004000.img",
+           "children": [
+            {
+             "name": "a",
+             "value": {
+              "kind": "str",
+              "value": "a&b<c>d\"e'g"
+             }
+            },
+            {
+             "name": "b",
+             "value": {
+              "kind": "str",
+              "value": "cafe"
+             }
+            },
+            {
+             "name": "c",
+             "value": {
+              "kind": "bool",
+              "value": false
+             }
+            },
+            {
+             "name": "d",
+             "value": {
+              "kind": "float",
+              "value": 1.25
+             }
+            },
+            {
+             "name": "e",
+             "value": {
+              "kind": "short",
+              "value": -4
+             }
+            },
+            {
+             "name": "f",
+             "value": {
+              "kind": "uint",
+              "value": 41
+             }
+            },
+            {
+             "name": "g",
+             "value": {
+              "kind": "double",
+              "value": 2.5
+             }
+            },
+            {
+             "name": "h",
+             "value": {
+              "kind": "int",
+              "value": 6
+             }
+            },
+            {
+             "name": "i",
+             "value": {
+              "kind": "str",
+              "value": "was null"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "09_custom_colors",
+   "mode": "files",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 270,
+   "old_version": 269,
+   "options": {
+    "colors": [
+     "#101010",
+     "#EEEEEE",
+     "#330000",
+     "#003300",
+     "#000033",
+     "#FF0000",
+     "#00FF00",
+     "#0000FF",
+     "#FFFF00"
+    ]
+   },
+   "new": {
+    "files": [
+     {
+      "type": "Effect",
+      "file_name": "Effect_000.wz",
+      "file_size": 100,
+      "version": 270,
+      "root": {
+       "name": "Effect",
+       "children": [
+        {
+         "name": "BasicEff.img",
+         "value": {
+          "kind": "image",
+          "size": 1,
+          "checksum": 1,
+          "root": {
+           "name": "BasicEff.img"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "Effect",
+      "file_name": "Effect_000.wz",
+      "file_size": 100,
+      "version": 269,
+      "root": {
+       "name": "Effect",
+       "children": [
+        {
+         "name": "BasicEff.img",
+         "value": {
+          "kind": "image",
+          "size": 1,
+          "checksum": 1,
+          "root": {
+           "name": "BasicEff.img"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "10_link_prefix",
+   "mode": "files",
+   "now": "2026-11-08 12:34:56.789",
+   "new_version": 271,
+   "old_version": 270,
+   "options": {},
+   "new": {
+    "files": [
+     {
+      "type": "String",
+      "file_name": "String_000.wz",
+      "file_size": 100,
+      "version": 271,
+      "root": {
+       "name": "String",
+       "children": [
+        {
+         "name": "00005000.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 2,
+          "root": {
+           "name": "00005000.img",
+           "children": [
+            {
+             "name": "a",
+             "value": {
+              "kind": "str",
+              "value": "new"
+             },
+             "link": {
+              "kind": "str",
+              "value": "resolved-new"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "old": {
+    "files": [
+     {
+      "type": "String",
+      "file_name": "String_000.wz",
+      "file_size": 100,
+      "version": 270,
+      "root": {
+       "name": "String",
+       "children": [
+        {
+         "name": "00005000.img",
+         "value": {
+          "kind": "image",
+          "size": 10,
+          "checksum": 1,
+          "root": {
+           "name": "00005000.img",
+           "children": [
+            {
+             "name": "a",
+             "value": {
+              "kind": "str",
+              "value": "old"
+             },
+             "link": {
+              "kind": "str",
+              "value": "resolved-old"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -11,6 +11,12 @@ dotnet run -c Release \
 ```
 
 Commands:
+- `easycompare <cases.json> <out_dir>` — `EasyComparer` HTML 생성 참조
+  구현(`EasyCompareReference.cs`). 원본 `EasyCompareWzStructures`/`OutputFile`
+  본문을 옮겼고, `Wz_File`/`Wz_Image`는 동등 메타 타입으로 대체했다. 원본
+  클래스를 직접 호출하지 못하는 이유는 `StrCmpLogicalW` P/Invoke,
+  `Wz_File` 생성자의 실제 파일 요구, `DevComponents.MessageBoxEx` 참조 때문이다.
+  생성 파일의 SHA-256 매니페스트를 stdout에 JSON으로 출력한다.
 - `fixture <json>` — builds a `Wz_Node` tree and runs the C# `UIWorldMap`
   `LoadQuestLimit`/`LoadFog`/MapList field extraction; prints JSON.
 - `real <wz>` — loads a real WZ and counts images / QuestLimit / Fog nodes.
@@ -779,6 +785,7 @@ Dumps full structure (id parts, effects, Option potentials, OptionToMob,
 activeSkill, bonusByTime, Desc-combined weapon/subweapon/pocket/emblem parts);
 matches Rust `wz_avatar::set_item` exactly.
 
+
 - `config <defaults|write|read|roundtrip> <path> [out]` — WzComparerR2
   `Setting.config` 검증. `ConfigReference.cs` 는 원본 Config 소스에서
   WinForms/DevComponents 의존성만 제거한 참조 구현이고, `ConfigHarness.cs` 가
@@ -795,3 +802,17 @@ matches Rust `wz_avatar::set_item` exactly.
   하네스 타입 이름으로 바꾼 임시 파일을 만들어 읽는다(구조/값 검증 목적).
   JSON 은 Rust `wz-config::ConfigDocument::to_json()` 과 같은 표현이며
   `crates/wz-config/tests/fixtures/*.expected.json` 으로 고정되어 있다.
+
+Verified EasyComparer HTML (`easycompare <cases.json> <out_dir>`):
+```
+10 cases -> 30 files (HTML/CSS/index)
+```
+The harness compiles the verbatim `EasyComparer.OutputFile` / `CompareImg` /
+`OutputImg` / `OutputNodeValue` / `CreateStyleSheet` bodies and uses `RF`/`RI`
+stand-ins for `Wz_File`/`Wz_Image`. Rust `wz-diff::easy_compare` reproduces
+every file byte-for-byte on macOS for:
+changed/added/removed/not-changed, zero diffs, 1/2/3 files per type,
+2-column `OutputImg` and 3-column `CompareImg`, custom colors, `OutputPng`
+tags (`<img>`/`<audio>`, `_Canvas`), and Windows long-filename MD5.
+Bitmap composition and tooltip PNG output remain GDI-bound and are not ported.
+

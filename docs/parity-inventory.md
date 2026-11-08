@@ -70,6 +70,29 @@
 | `Wz_Sound.ExtractSound` | `wz sound` | ✅ | Bgm00 1,261,192B MP3, afplay exit 0 |
 | GUI 사운드 재생 | `wz-gui/src/sound_player.rs` | ✅ | 실제 BGM, UOL 리액터 사운드 |
 | oracle diff/tree/image/map-scene | `wz-cli/src/commands/oracle` | ✅ | JSON 스키마/실데이터 |
+| `EasyComparer` HTML/인덱스/`style.css` | `wz-diff::easy_compare`, `wz easy-compare` | ✅ (이미지 산출 제외) | C# 참조 구현과 10케이스 byte-for-byte 대조 |
+| `EasyComparer` PNG/툴팁 비트맵 | — | ⬜ | GDI+ `Bitmap`/`Graphics` 의존 |
+
+## 5.1 EasyComparer HTML
+
+- 포팅: `EasyCompareWzStructures`(가상 노드 그룹)와 `EasyCompareWzFiles`의
+  **비-Base 경로**. 파일 타입별 페이지, 메뉴/카운트, `.img` 펼침 표,
+  인덱스 문서, `CreateStyleSheet` 바이트를 옮겼다.
+- CLI: `wz easy-compare <old_wz> <new_wz> --out <dir>`.
+- 검증: `crates/wz-diff/tests/fixtures/easy_compare/cases.json` 10케이스
+  (변경/추가/제거/NotChanged/0건, 1·2·3파일, 2열 `OutputImg`/3열 `CompareImg`,
+  커스텀 색, `OutputPng` 태그, Windows 파일명 MD5)를 C# 하네스
+  `easycompare` 모드와 **byte-for-byte** 대조한다
+  (`tests/easy_compare_parity.rs`).
+- 시각: `DateTime.Now`는 `Clock` 주입. 테스트는 `FixedClock`. CLI의
+  `SystemClock`은 로컬 오프셋을 얻을 수 없어 UTC로 출력한다.
+- 미이식(GDI): 실제 PNG/MP3 저장, 툴팁 PNG(`SaveTooltip` 계열), Bitmap 합성.
+  HTML 태그/경로/`_Canvas`/파일명 해시는 재현하며, 파일 쓰기는
+  `AssetSink` 훅으로 비워 두었다.
+- 미이식(비-GDI): Base WZ 하위 파일 분할, `ResolvePngLink` 해석 연결,
+  `GetLinkedSourceNode` 기반 링크 해석(HTML의 `(link) ` 접두 자체는 픽스처로
+  검증), 다중 링크(`HasMultiValues`) 쌍별 비교. `CompareImg`/`OutputImg`가
+  쓰는 `WzFileComparer`의 기본 경로만 옮겼다.
 
 ## 6. 남은 항목
 
