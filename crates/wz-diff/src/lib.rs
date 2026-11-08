@@ -5,6 +5,62 @@ use serde::{Deserialize, Serialize};
 use wz_core::image::Node as WzCoreNode;
 use wz_db::{Arena, NodeId};
 
+/// PNG 비교 정책 (`WzFileComparer.PngComparison`).
+///
+/// 원본 C# 은 `SizeOnly` / `SizeAndDataLength`(기본값) / `Pixel` 세 가지다.
+/// 현재는 앞의 두 가지만 옮겼다. `Pixel` 은 `Wz_Png.GetRawData()` 로 압축을
+/// 풀어 바이트를 비교해야 하는데, arena 노드의 `PngRef` 는 **이미지 기준
+/// 상대 오프셋**만 갖고 있어 원본 바이트 소스에 접근할 수 없다. (C# 은
+/// `Wz_Png.WzImage` 를 통해 접근한다.) `Pixel` 을 쓰려면 arena 에 이미지
+/// base offset/바이트 소스를 함께 보관해야 한다 — `docs/parity-inventory.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PngComparison {
+    /// `w == w && h == h`
+    SizeOnly,
+    /// `w == w && h == h && data_len == data_len` (원본 기본값)
+    #[default]
+    SizeAndDataLength,
+}
+
+/// 원본 `WzFileComparer.CompareData` 의 값 비교 규칙.
+///
+/// C# 은 타입별로 **일부 필드만** 비교한다. 예를 들어 사운드는 `offset` 을
+/// 무시하고 `Ms`/`DataLength` 만, RawData/Video 는 `Length` 만 본다. arena 의
+/// `PartialEq`(offset 포함)를 그대로 쓰면 같은 이미지라도 오프셋이 다르면
+/// 변경으로 잘못 보고된다.
+pub fn values_equal(
+    old: Option<&wz_db::NodeValue>,
+    new: Option<&wz_db::NodeValue>,
+    png: PngComparison,
+) -> bool {
+    use wz_db::NodeValue;
+
+    match (old, new) {
+        // arena 의 디렉터리는 `None`, WZ Null 노드는 `Some(Null)` 이다.
+        // C# 에서는 둘 다 노드 값 `null` 이므로 동일하게 취급한다.
+        (None, None) | (None, Some(NodeValue::Null)) | (Some(NodeValue::Null), None) => true,
+        (Some(NodeValue::Null), Some(NodeValue::Null)) => true,
+        (None, Some(_)) | (Some(_), None) => false,
+        (Some(a), Some(b)) => match (a, b) {
+            (NodeValue::Canvas(a), NodeValue::Canvas(b)) => match png {
+                PngComparison::SizeOnly => a.width == b.width && a.height == b.height,
+                PngComparison::SizeAndDataLength => {
+                    a.width == b.width && a.height == b.height && a.data_len == b.data_len
+                }
+            },
+            // `Wz_Sound`: Ms + DataLength (offset 무시)
+            (NodeValue::Sound(a), NodeValue::Sound(b)) => {
+                a.duration == b.duration && a.data_len == b.data_len
+            }
+            // `Wz_RawData` / `Wz_Video`: Length 만
+            (NodeValue::RawData(a), NodeValue::RawData(b)) => a.len == b.len,
+            (NodeValue::Video(a), NodeValue::Video(b)) => a.len == b.len,
+            // 나머지(문자열/UOL/벡터/Convex/수치/불리언)는 타입+값 동일.
+            _ => a == b,
+        },
+    }
+}
+
 /// Type of difference between two nodes
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiffType {
@@ -57,6 +113,16 @@ impl DiffEngine {
         new_node: Option<&WzCoreNode>,
         path: &str,
     ) -> Vec<DiffItem> {
+        Self::diff_core_nodes_with(old_node, new_node, path, PngComparison::default())
+    }
+
+    /// Compare two `wz_core::image::Node` trees with an explicit PNG policy.
+    pub fn diff_core_nodes_with(
+        old_node: Option<&WzCoreNode>,
+        new_node: Option<&WzCoreNode>,
+        path: &str,
+        png: PngComparison,
+    ) -> Vec<DiffItem> {
         let (old_arena, old_id) = match old_node {
             Some(n) => {
                 let (a, root) = Arena::from_wz_node(n);
@@ -74,12 +140,13 @@ impl DiffEngine {
         };
 
         let empty = Arena::new();
-        Self::diff_arena_nodes(
+        Self::diff_arena_nodes_with(
             old_arena.as_ref().unwrap_or(&empty),
             new_arena.as_ref().unwrap_or(&empty),
             old_id,
             new_id,
             path,
+            png,
         )
     }
 
@@ -89,14 +156,25 @@ impl DiffEngine {
         new_tree: &wz_core::dirtree::DirTree,
         root_name: &str,
     ) -> Vec<DiffItem> {
+        Self::diff_dirtree_with(old_tree, new_tree, root_name, PngComparison::default())
+    }
+
+    /// Compare two `wz_core::dirtree::DirTree` structures with an explicit PNG policy.
+    pub fn diff_dirtree_with(
+        old_tree: &wz_core::dirtree::DirTree,
+        new_tree: &wz_core::dirtree::DirTree,
+        root_name: &str,
+        png: PngComparison,
+    ) -> Vec<DiffItem> {
         let (old_arena, old_root) = Self::dirtree_to_arena(old_tree, root_name);
         let (new_arena, new_root) = Self::dirtree_to_arena(new_tree, root_name);
-        Self::diff_arena_nodes(
+        Self::diff_arena_nodes_with(
             &old_arena,
             &new_arena,
             Some(old_root),
             Some(new_root),
             root_name,
+            png,
         )
     }
 
@@ -108,14 +186,34 @@ impl DiffEngine {
         new_tree: &wz_core::dirtree::DirTree,
         root_name: &str,
     ) -> Vec<DiffItem> {
+        Self::diff_archives_with(
+            old_archive,
+            old_tree,
+            new_archive,
+            new_tree,
+            root_name,
+            PngComparison::default(),
+        )
+    }
+
+    /// Compare two full `WzArchive` instances with an explicit PNG policy.
+    pub fn diff_archives_with(
+        old_archive: &wz_core::WzArchive,
+        old_tree: &wz_core::dirtree::DirTree,
+        new_archive: &wz_core::WzArchive,
+        new_tree: &wz_core::dirtree::DirTree,
+        root_name: &str,
+        png: PngComparison,
+    ) -> Vec<DiffItem> {
         let (old_arena, old_root) = Self::archive_to_arena(old_archive, old_tree, root_name);
         let (new_arena, new_root) = Self::archive_to_arena(new_archive, new_tree, root_name);
-        Self::diff_arena_nodes(
+        Self::diff_arena_nodes_with(
             &old_arena,
             &new_arena,
             Some(old_root),
             Some(new_root),
             root_name,
+            png,
         )
     }
 
@@ -239,13 +337,32 @@ impl DiffEngine {
         items
     }
 
-    /// Compare two `wz-db` Arena nodes recursively
+    /// Compare two `wz-db` Arena nodes recursively (원본 기본 PNG 정책).
     pub fn diff_arena_nodes(
         old_arena: &Arena,
         new_arena: &Arena,
         old_id: Option<NodeId>,
         new_id: Option<NodeId>,
         path: &str,
+    ) -> Vec<DiffItem> {
+        Self::diff_arena_nodes_with(
+            old_arena,
+            new_arena,
+            old_id,
+            new_id,
+            path,
+            PngComparison::default(),
+        )
+    }
+
+    /// Compare two `wz-db` Arena nodes recursively with an explicit PNG policy.
+    pub fn diff_arena_nodes_with(
+        old_arena: &Arena,
+        new_arena: &Arena,
+        old_id: Option<NodeId>,
+        new_id: Option<NodeId>,
+        path: &str,
+        png: PngComparison,
     ) -> Vec<DiffItem> {
         match (old_id, new_id) {
             (None, Some(nid)) => Self::collect_subtree(new_arena, nid, DiffType::Append, path),
@@ -255,7 +372,7 @@ impl DiffEngine {
                 let o_val = old_arena.value(oid);
                 let n_val = new_arena.value(nid);
 
-                if o_val != n_val {
+                if !values_equal(o_val, n_val, png) {
                     items.push(DiffItem {
                         path: path.to_string(),
                         diff_type: DiffType::Changed,

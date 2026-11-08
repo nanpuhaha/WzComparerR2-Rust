@@ -2112,3 +2112,44 @@ CLI: `wz oracle expr --expr "1/3"` 는 이제 decimal 로 평가한 뒤 기존 J
 한계: 원본 `Suffix` 의 `Token` 참조 별칭(리스트 원소를 직접 태그)은 Rust
 소유권 모델상 `Token` 복제 + 인덱스 갱신으로 대체했지만, 관측되는 동작은
 83케이스에서 동일하다.
+
+## WZ 비교 값 규칙 (`WzFileComparer.CompareData`)
+
+원본 `WzComparerR2/Comparer/WzFileComparer.cs` 의 `CompareData` 는 노드 값
+종류별로 **일부 필드만** 비교한다. Rust 의 `NodeValue: PartialEq` 를 그대로
+쓰면 offset 이 다른 같은 이미지/사운드가 "변경"으로 잘못 보고된다.
+`wz-diff::values_equal` 이 원본 규칙을 그대로 옮겼다.
+
+| 값 | 원본 비교 필드 | 무시하는 필드 |
+|---|---|---|
+| PNG (`Canvas`) | `SizeOnly`: width/height<br>`SizeAndDataLength`(기본): width/height/`DataLength` | offset, format, scale, pages |
+| `Sound` | `Ms` + `DataLength` | offset |
+| `RawData` / `Video` | `Length` | offset |
+| `Convex` | 점 개수 + 좌표 | — |
+| 그 외(수치/문자열/UOL/벡터/불리언) | 타입 + 값 | — |
+| `null` | `null` 과 동일 (디렉터리와 WZ Null 모두) | — |
+
+검증(실제 C# 실행):
+
+- C# 하네스 `tools/csharp-worldmap` 에 `diffdata` 모드를 추가해 원본
+  `WzFileComparer.CompareData` 를 3개 PNG 정책으로 직접 호출, **26케이스**를
+  캡처 (`crates/wz-diff/tests/fixtures/diffdata_cases.json`)
+- `crates/wz-diff/tests/diffdata_parity.rs` — `SizeOnly`/`SizeAndDataLength`
+  결과를 `values_equal` 과 전수 대조. offset/format/scale/pages 만 다른 PNG 가
+  두 정책 모두에서 동일하다는 케이스도 고정한다.
+- 대표 근거:
+  - `png_len_diff`: `SizeOnly=true`, `SizeAndDataLength=false`
+  - `png_format_diff`/`png_scale_diff`: 두 정책 모두 `true`
+  - `sound_same`(offset 만 다름) `true`, `sound_ms_diff`/`sound_len_diff` `false`
+  - `raw_same`/`video_same`(offset 만 다름) `true`
+  - `int_vs_str` `false` (타입이 다르면 변경)
+
+API: `DiffEngine::diff_core_nodes_with` / `diff_dirtree_with` /
+`diff_archives_with` 가 `PngComparison` 을 받는다. 기존 함수는 원본 기본값인
+`SizeAndDataLength` 를 유지한다. CLI: `wz diff --png-comparison size|size-and-data`.
+
+한계: `Pixel` 모드는 아직 옮기지 않았다. 원본은 `Wz_Png.GetRawData()` 로
+압축을 풀어 바이트를 비교하는데, arena 의 `PngRef` 는 **이미지 기준 상대
+오프셋**만 갖고 있어 원본 바이트 소스에 접근할 수 없다(C# 은 `Wz_Png.WzImage`
+를 통해 접근). fixture 에 `Pixel` 결과를 기록해 두었으므로 arena 에 이미지
+base offset/바이트 소스를 붙이면 같은 파일로 바로 검증할 수 있다.

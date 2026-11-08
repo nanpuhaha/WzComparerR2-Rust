@@ -151,6 +151,83 @@ class Program
         Console.WriteLine(JsonSerializer.Serialize(result));
     }
 
+    static void DiffData()
+    {
+        var cases = new List<object>();
+        void Add(string name, object a, object b)
+        {
+            var results = new Dictionary<string, object>();
+            foreach (var mode in new[]
+            {
+                WzComparerR2.Comparer.WzPngComparison.SizeOnly,
+                WzComparerR2.Comparer.WzPngComparison.SizeAndDataLength,
+                WzComparerR2.Comparer.WzPngComparison.Pixel,
+            })
+            {
+                var comparer = new WzComparerR2.Comparer.WzFileComparer { PngComparison = mode };
+                try
+                {
+                    results[mode.ToString()] = comparer.CompareData(a, b);
+                }
+                catch (Exception ex)
+                {
+                    // 합성 Wz_Png 는 WzImage 가 없어 Pixel 모드의 GetRawData 가 실패한다.
+                    results[mode.ToString()] = null;
+                }
+            }
+            cases.Add(new { name, results });
+        }
+
+        Wz_Png Png(int w, int h, int len, int fmt, int scale, int pages = 1, uint off = 0)
+            => new Wz_Png(w, h, len, (Wz_TextureFormat)fmt, scale, pages, 0, off, null);
+
+        // PNG: 기본값 SizeAndDataLength 는 offset/format/scale/pages 를 무시한다.
+        Add("png_flags_only", Png(10, 20, 100, 1, 0), Png(10, 20, 100, 2, 1, 2, 999));
+        Add("png_size_diff", Png(10, 20, 100, 1, 0), Png(11, 20, 100, 1, 0));
+        Add("png_len_diff", Png(10, 20, 100, 1, 0), Png(10, 20, 101, 1, 0));
+        Add("png_format_diff", Png(10, 20, 100, 1, 0), Png(10, 20, 100, 2, 0));
+        Add("png_scale_diff", Png(10, 20, 100, 1, 0), Png(10, 20, 100, 1, 1));
+
+        // 스칼라/문자열/UOL/벡터.
+        Add("str_same", "abc", "abc");
+        Add("str_diff", "abc", "abd");
+        Add("int_same", 7, 7);
+        Add("int_diff", 7, 8);
+        Add("int_vs_str", 7, "7");
+        Add("vector_same", new Wz_Vector(1, 2), new Wz_Vector(1, 2));
+        Add("vector_diff", new Wz_Vector(1, 2), new Wz_Vector(2, 1));
+        Add("uol_same", new Wz_Uol("a/b"), new Wz_Uol("a/b"));
+        Add("uol_diff", new Wz_Uol("a/b"), new Wz_Uol("a/c"));
+
+        // 사운드는 offset 을 무시하고 ms/dataLength 만 본다.
+        Add("sound_same", new Wz_Sound(0, 1600, 500, null, null), new Wz_Sound(9999, 1600, 500, null, null));
+        Add("sound_ms_diff", new Wz_Sound(0, 1600, 500, null, null), new Wz_Sound(0, 1600, 501, null, null));
+        Add("sound_len_diff", new Wz_Sound(0, 1600, 500, null, null), new Wz_Sound(0, 1601, 500, null, null));
+
+        // Convex 는 점 개수 + 좌표.
+        Add("convex_same",
+            new Wz_Convex(new[] { new Wz_Vector(1, 2), new Wz_Vector(3, 4) }),
+            new Wz_Convex(new[] { new Wz_Vector(1, 2), new Wz_Vector(3, 4) }));
+        Add("convex_diff",
+            new Wz_Convex(new[] { new Wz_Vector(1, 2), new Wz_Vector(3, 4) }),
+            new Wz_Convex(new[] { new Wz_Vector(1, 2), new Wz_Vector(3, 5) }));
+        Add("convex_len_diff",
+            new Wz_Convex(new[] { new Wz_Vector(1, 2) }),
+            new Wz_Convex(new[] { new Wz_Vector(1, 2), new Wz_Vector(3, 4) }));
+
+        // RawData/Video 는 length 만, offset 은 무시.
+        Add("raw_same", new Wz_RawData(0, 64, null), new Wz_RawData(9999, 64, null));
+        Add("raw_len_diff", new Wz_RawData(0, 64, null), new Wz_RawData(0, 65, null));
+        Add("video_same", new Wz_Video(0, 128, null), new Wz_Video(9999, 128, null));
+        Add("video_len_diff", new Wz_Video(0, 128, null), new Wz_Video(0, 129, null));
+
+        // null 조합.
+        Add("null_null", null, null);
+        Add("null_str", null, "x");
+
+        Console.WriteLine(JsonSerializer.Serialize(cases));
+    }
+
     static void Real(string path)
     {
         var st = new Wz_Structure();
@@ -4922,6 +4999,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "pluginribbon") PluginRibbon(args[1], args[2]);
         else if (args[0] == "pluginmodel") PluginModel(args[1]);
         else if (args[0] == "expr") CalcExpr(args[1], args.Length > 2 ? args[2] : "");
+        else if (args[0] == "diffdata") DiffData();
         else if (args[0] == "mainwindow") MainWindow(args[1], args[2], args[3]);
         else if (args[0] == "framebake") FrameBake(args[1]);
         else if (args[0] == "desctags") DescTags(args[1], args[2]);

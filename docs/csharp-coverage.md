@@ -397,6 +397,15 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   인자 수 예외, `log0/log1`의 NaN→decimal 실패, `.5`/`1.2.3`의 미지원 연산,
   `1)`/`(1`/`(1))` vs `1))`, `log10(1000)=2`(f64 오차 floor) 같은 원본
   특이점까지 포함한다. 단위 테스트 7종 + CLI `wz oracle expr` decimal 전환.
+- WZ 비교 값 규칙: `WzFileComparer.CompareData`의 타입별 비교 필드를
+  `wz-diff::values_equal`로 옮겼다. PNG는 `SizeOnly`(width/height)와
+  `SizeAndDataLength`(기본값, +DataLength) 두 정책, Sound는 `Ms`+`DataLength`,
+  RawData/Video는 `Length`만, Convex는 점 개수+좌표, null은 null과 동일.
+  offset/format/scale/pages를 무시하는 원본 동작 때문에 `NodeValue: PartialEq`를
+  그대로 쓰면 오탐이 난다. C# 하네스 `diffdata` 모드로 **26케이스**를 캡처해
+  `crates/wz-diff/tests/diffdata_parity.rs`에서 전수 대조했다. `diff_core_nodes_with`
+  /`diff_dirtree_with`/`diff_archives_with`와 CLI `wz diff --png-comparison`을
+  추가했다. `Pixel` 모드는 arena 노드에 이미지 바이트 소스가 없어 미이식.
 
 ## 남은 작업
 

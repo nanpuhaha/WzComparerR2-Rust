@@ -133,6 +133,14 @@ enum Command {
         /// JSON 출력
         #[arg(long)]
         json: bool,
+
+        /// PNG 비교 정책 (size | size-and-data, 기본값: size-and-data)
+        ///
+        /// 원본 `WzFileComparer.PngComparison` 과 같다. `size` 는 width/height 만,
+        /// `size-and-data` 는 width/height/DataLength 를 본다. 어느 쪽이든
+        /// offset/format/scale/pages 는 무시한다.
+        #[arg(long, value_name = "MODE")]
+        png_comparison: Option<String>,
     },
 
     /// 이미지 내부 리소스 / 캔버스 덤프
@@ -1070,7 +1078,15 @@ fn main() {
             old_offset,
             new_offset,
             json,
-        } => cmd_diff(&old_wz, &new_wz, old_offset, new_offset, json),
+            png_comparison,
+        } => cmd_diff(
+            &old_wz,
+            &new_wz,
+            old_offset,
+            new_offset,
+            json,
+            png_comparison.as_deref(),
+        ),
         Command::Dump { wz, offset, json } => cmd_dump(&wz, offset, json),
         Command::Avatar {
             demo,

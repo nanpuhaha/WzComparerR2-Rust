@@ -18,8 +18,17 @@ pub fn cmd_diff(
     old_offset: Option<u64>,
     new_offset: Option<u64>,
     json: bool,
+    png_comparison: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use wz_diff::DiffEngine;
+    use wz_diff::{DiffEngine, PngComparison};
+
+    let png = match png_comparison.unwrap_or("size-and-data") {
+        "size" => PngComparison::SizeOnly,
+        "size-and-data" | "size_and_data" => PngComparison::SizeAndDataLength,
+        other => {
+            return Err(format!("알 수 없는 PNG 비교 정책: {other} (size | size-and-data)").into())
+        }
+    };
 
     let (old_off, new_off) = match (old_offset, new_offset) {
         (Some(o1), Some(o2)) => (Some(o1), Some(o2)),
@@ -34,7 +43,7 @@ pub fn cmd_diff(
             let a2 = wz_core::WzArchive::open(new_wz)?;
             let n1 = a1.parse_image_at(o1)?;
             let n2 = a2.parse_image_at(o2)?;
-            let diffs = DiffEngine::diff_core_nodes(Some(&n1), Some(&n2), "root");
+            let diffs = DiffEngine::diff_core_nodes_with(Some(&n1), Some(&n2), "root", png);
             if json {
                 println!("{}", serde_json::to_string_pretty(&diffs)?);
             } else {
@@ -46,7 +55,7 @@ pub fn cmd_diff(
             let a2 = wz_core::WzArchive::open(new_wz)?;
             let t1 = a1.read_tree()?;
             let t2 = a2.read_tree()?;
-            let diffs = DiffEngine::diff_dirtree(&t1, &t2, "root");
+            let diffs = DiffEngine::diff_dirtree_with(&t1, &t2, "root", png);
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&diffs)?);
