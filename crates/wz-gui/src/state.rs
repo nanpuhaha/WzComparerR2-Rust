@@ -207,6 +207,8 @@ pub struct AppState {
     pub map_minimap_area: (f32, f32),
     /// 미니맵 카메라 영역 사각형 표시 (`UIOptions.Minimap_CameraRegionVisible`).
     pub minimap_camera_region: bool,
+    /// 오브젝트 표시 토글 (`PatchVisibility.cs`). 기본값은 전부 표시다.
+    pub patch_visibility: wz_db::patch_visibility::PatchVisibility,
     pub map_tooltips: Vec<MapTooltipView>,
     pub worldmap_list: Vec<String>,
     pub worldmap_selected: String,
@@ -404,6 +406,7 @@ impl Default for AppState {
             map_minimap_canvas_offset: (0.0, 0.0),
             map_minimap_area: (0.0, 0.0),
             minimap_camera_region: true,
+            patch_visibility: wz_db::patch_visibility::PatchVisibility::new(),
             map_tooltips: Vec::new(),
             worldmap_list: Vec::new(),
             worldmap_selected: String::new(),

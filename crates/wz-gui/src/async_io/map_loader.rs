@@ -1748,7 +1748,13 @@ fn load_water_layer(
                     ry: background.ry,
                     cx: background.cx,
                     cy: background.cy,
-                    tile_mode: background.tile_mode,
+                    tile_mode: crate::background::tile_mode_from_type(background.tile_mode),
+                    w: background.w,
+                    wx: background.wx,
+                    wy: background.wy,
+                    flow_x: background.flow_x,
+                    flow_y: background.flow_y,
+                    screen_mode: background.screen_mode,
                     flip: background.flip,
                     alpha: background.alpha.clamp(0, 255) as u8,
                     front: background.front,
@@ -1832,7 +1838,13 @@ fn load_background_layer(
                     ry: background.ry,
                     cx: background.cx,
                     cy: background.cy,
-                    tile_mode: background.tile_mode,
+                    tile_mode: crate::background::tile_mode_from_type(background.tile_mode),
+                    w: background.w,
+                    wx: background.wx,
+                    wy: background.wy,
+                    flow_x: background.flow_x,
+                    flow_y: background.flow_y,
+                    screen_mode: background.screen_mode,
                     flip: background.flip,
                     alpha: background.alpha.clamp(0, 255) as u8,
                     front: background.front,
@@ -2813,7 +2825,8 @@ mod tests {
 
         let layer = load_background_layer(&root, &map.backgrounds[1]).expect("tile background");
         assert_eq!(layer.cx, 0);
-        assert_eq!(layer.tile_mode, 4);
+        // WZ type 4 → Horizontal | ScrollHorizontal (5).
+        assert_eq!(layer.tile_mode, 5);
         assert_eq!(layer.rx, -1);
         assert!(!layer.frames.is_empty());
         assert!(layer.width() > 0 && layer.height() > 0);

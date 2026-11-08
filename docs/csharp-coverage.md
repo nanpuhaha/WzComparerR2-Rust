@@ -11,7 +11,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 |---|---:|---:|---|---|
 | WzComparerR2.WzLib | 54 | 13,513 | `wz-core`, `wz-image`, `wz-pool` | ✅ (핵심) |
 | WzComparerR2.Common | 146 | 23,950 | `wz-db`, `wz-avatar`, `wz-render` | 🟡 |
-| WzComparerR2.MapRender | 124 | 29,291 | `wz-db::map`, `wz-gui`, `wz-render` | 🟡 |
+| WzComparerR2.MapRender | 124 | 29,291 | `wz-db::map`, `wz-db::{map_camera,map_math,patch_visibility,render_animate,map_background}`, `wz-gui`, `wz-render` | 🟡 |
 | WzComparerR2.Avatar | 13 | 7,055 | `wz-avatar` | ✅ |
 | WzComparerR2 (main) | 150 | 61,035 | `wz-cli`, `wz-gui` | 🟡 |
 | WzComparerR2.DB2 | 12 | 6,292 | `wz db2`, `wz db2-icons`, `wz db2-items`, `wz db2-item-tab`, `wz db2-maps`, `wz db2-map-part`, `wz db2-mobs`, `wz db2-mob-part`, `wz db2-skills`, `wz db2-npcs`, `wz db2-reactors`, `wz db2-music`, `wz db2-damage-skins`, `wz db2-morphs`, `wz db2-taming-mobs`, `wz db2-characters`, GUI 표/이미지 뷰어 | 🟢 |
@@ -52,9 +52,15 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 ### WzComparerR2.MapRender
 
+`Camera.cs`/`MathHelper2.cs`/`PatchVisibility.cs`/`RenderAnimate.cs`/`TileMode.cs`
+(및 `GetMeshBack` 좌표/타일) 는 XNA 비의존 순수 계산이라 포팅 완료했다.
+C# 하네스 `mapmath` 가 원본 본문을 그대로 실행한 값과 bit-exact 로 비교하며
+(`crates/wz-db/tests/map_math_parity.rs`, 실맵 스모크 `map_math_real_map.rs`),
+남은 미구현은 XNA/SharpDX 그리기 경로와 WinForms/EmptyKeys UI 이다.
+
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui` | 🟡 |
+| (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui`, `wz-db::map_camera`/`map_math`/`patch_visibility`/`render_animate`/`map_background` | 🟡 |
 | UI | 31 | 8,753 | minimap/worldmap 계산/데이터 ✅ (프레임/폰트는 Windows) | 🟡 |
 | Patches2 | 20 | 1,573 | background/life/reactor/portal/particle | ✅ |
 | Patches | 10 | 855 | 대부분 Patches2로 대체 | 🟡 |

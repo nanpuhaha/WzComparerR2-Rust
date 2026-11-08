@@ -455,13 +455,8 @@ pub fn map_ui_smoke(state: &mut crate::state::AppState) -> Result<Vec<String>, S
             MINIMAP_MIN_SIZE,
             MINIMAP_MAX_SIZE,
         );
-        let zoom = state.camera.zoom.max(0.01);
-        let camera_world = RectF::new(
-            state.camera.center.x - state.camera.viewport_size.x / (2.0 * zoom),
-            state.camera.center.y - state.camera.viewport_size.y / (2.0 * zoom),
-            state.camera.viewport_size.x / zoom,
-            state.camera.viewport_size.y / zoom,
-        );
+        let visible = state.camera.visible_world_rect();
+        let camera_world = RectF::new(visible[0], visible[1], visible[2], visible[3]);
         let camera = minimap_camera_rect(camera_world, region, canvas);
         let offset =
             minimap_canvas_offset(layout.area, canvas, camera, state.map_minimap_canvas_offset);

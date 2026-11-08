@@ -136,6 +136,20 @@ impl Camera2D {
         Vec2::new(norm_x * self.viewport_size.x, norm_y * self.viewport_size.y)
     }
 
+    /// 스크린에 보이는 월드 사각형 `[x, y, width, height]`.
+    ///
+    /// 원본 `Camera.ScaledClipRect` 의 연속 줌 대응이다 (`MapCamera` 는 이산
+    /// 줌/정수 사각형 버전). 회전은 반영하지 않는다 (AABB).
+    pub fn visible_world_rect(&self) -> [f32; 4] {
+        let zoom = self.zoom.max(0.01);
+        [
+            self.center.x - self.viewport_size.x / (2.0 * zoom),
+            self.center.y - self.viewport_size.y / (2.0 * zoom),
+            self.viewport_size.x / zoom,
+            self.viewport_size.y / zoom,
+        ]
+    }
+
     /// GPU 바인딩용 유니폼 빌드.
     pub fn build_uniforms(&self, time_seconds: f32, delta_seconds: f32) -> SpriteUniformsGpu {
         let vp = self.vp_matrix();
@@ -191,5 +205,18 @@ mod tests {
 
         assert!((recovered.x - test_pt.x).abs() < 1e-3);
         assert!((recovered.y - test_pt.y).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_visible_world_rect_follows_zoom() {
+        let mut camera = Camera2D::new(800.0, 600.0);
+        camera.center = Vec2::new(100.0, 200.0);
+        assert_eq!(camera.visible_world_rect(), [-300.0, -100.0, 800.0, 600.0]);
+        camera.zoom = 2.0;
+        assert_eq!(camera.visible_world_rect(), [-100.0, 50.0, 400.0, 300.0]);
+        // 줌 0 은 0.01 로 클램프된다.
+        camera.zoom = 0.0;
+        let rect = camera.visible_world_rect();
+        assert!(rect[2] > 0.0 && rect[3] > 0.0);
     }
 }

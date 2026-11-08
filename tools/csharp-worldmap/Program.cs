@@ -6145,6 +6145,7 @@ return tostring(ok) .. '|' .. tostring(acc)
     static void Main(string[] args)
     {
         if (args[0] == "mapui") MapUi();
+        else if (args[0] == "mapmath") MapMathRef.MapMathHarness.Run();
         else if (args[0] == "fixture") Fixture(args[1]);
         else if (args[0] == "mapnodes") MapNodes(args[1], args[2]);
         else if (args[0] == "nodepaths") NodePaths(args[1], args[2]);

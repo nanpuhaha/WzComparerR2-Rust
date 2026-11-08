@@ -25,6 +25,15 @@ Commands:
   state machine, fog count, jump target, hit order) and prints JSON.
   EmptyKeys/SharpDX controls cannot be instantiated on macOS, so only the
   pure math blocks are executed with real .NET `Math.Round`/`Min`/`Max`.
+- `mapmath` — runs the verbatim `MathHelper2.cs` (compiled against the same
+  MonoGame `Vector2`/`Matrix`/`Color` the original uses) plus the XNA-free parts
+  of `Camera.cs`, `PatchVisibility.cs`, `RenderAnimate.UpdateTimeLine` /
+  `RenderPatch.UpdateCurrentFrameIndex`, `BackItem.GetBackTileMode` and the
+  `GetMeshBack` coordinate/tile block (`MapMathHarness.cs`). Prints round /
+  transform / max / min / lerp_color / hsv / camera / anim / visibility /
+  background cases with float results as bit patterns. Committed as
+  `crates/wz-db/tests/fixtures/map_math.json` and compared by
+  `crates/wz-db/tests/map_math_parity.rs`.
 - `real <wz>` — loads a real WZ and counts images / QuestLimit / Fog nodes.
 - `mapnodes <wz> <image.img>` — recursively counts parsed image nodes.
 - `gear <wz> <image.img>` — emits CharaSim gear tooltip lines for the item
@@ -79,6 +88,13 @@ Verified output (macOS, .NET 10):
   layouts 7, canvas offsets 7, icon rects 6, camera rects 3, base origins 6,
   item origins 4, quest states 5, fog counts 5, current spots 3, jump targets 3,
   hit orders 5.
+- `mapmath` output is committed as `crates/wz-db/tests/fixtures/map_math.json`
+  and compared by `crates/wz-db/tests/map_math_parity.rs` (9 tests, float
+  results compared as bit patterns):
+  round 33, transform 18, max 5, min 5, lerp_color 40, hsv 260, camera 7,
+  anim 504, visibility 10, background 3912. Real-map smoke
+  (`map_math_real_map.rs`) checks `000010000` vrect clamping, background
+  tiling and `PatchVisibility` defaults.
 - `Data/Map/WorldMap/WorldMap_000.wz` → `{"images":85,"quest":0,"fog":0}`.
 - `Data/Map/Map/Map0/Map0_000.wz 000010000.img` → C# 4721 nodes.
   Rust oracle reports 4722 because it counts the outer Directory wrapper.
