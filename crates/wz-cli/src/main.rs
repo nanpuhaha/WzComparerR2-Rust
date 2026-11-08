@@ -654,6 +654,18 @@ enum Command {
         json: bool,
     },
 
+    /// 아이템 모델 전체 필드 (`Item.CreateFromNode`) — 항상 JSON
+    ItemsModel {
+        /// Item/<Category>/<...>.wz 또는 Item/Pet/Pet_000.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 0200.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 아이템 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
     /// 장비 성장/레벨업 정보 (`info/level`)
     GearLevels {
         /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
@@ -1487,6 +1499,7 @@ fn main() {
             path,
             json,
         } => cmd_help_tooltip(&string_wz, path.as_deref(), json),
+        Command::ItemsModel { wz, image, limit } => cmd_items_model(&wz, image.as_deref(), limit),
         Command::GearLevels {
             wz,
             image,

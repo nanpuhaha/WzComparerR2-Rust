@@ -6160,6 +6160,484 @@ return tostring(ok) .. '|' .. tostring(acc)
         Console.WriteLine(JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = false }));
     }
 
+    // ── Item 모델 대조 (Item.cs / ItemPropType / ItemSpecType / ItemCoreSpecType) ──
+
+    // 세 enum 의 실제 이름/값 표.
+    static void ItemEnums()
+    {
+        static List<object> Table(Type t) => Enum.GetNames(t)
+            .Select(name =>
+            {
+                var value = (int)Enum.Parse(t, name);
+                return (object)new { name, value };
+            })
+            .ToList();
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            props = Table(typeof(WzComparerR2.CharaSim.ItemPropType)),
+            specs = Table(typeof(WzComparerR2.CharaSim.ItemSpecType)),
+            core_specs = Table(typeof(WzComparerR2.CharaSim.ItemCoreSpecType)),
+        }, new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    static string ItemWzPath(string dataRoot, string group)
+    {
+        return group == "Item"
+            ? Path.Combine(dataRoot, "Item", "Item_000.wz")
+            : Path.Combine(dataRoot, "Item", group, group + "_000.wz");
+    }
+
+    // `BitmapOrigin.CreateFromNode` 의 해석부 (source 는 다른 WZ 라 범위 밖).
+    static (Wz_Node resolved, Wz_Node link) ResolveOriginNode(Wz_Node node)
+    {
+        if (node == null) return (null, null);
+        var resolved = node.ResolveUol();
+        if (resolved == null) return (null, null);
+        var source = resolved.Nodes["source"]?.GetValueEx<string>(null);
+        Wz_Node linkNode = resolved;
+        var inlink = resolved.Nodes["_inlink"]?.GetValueEx<string>(null);
+        if (!string.IsNullOrEmpty(inlink))
+        {
+            var img = resolved.GetNodeWzImage();
+            linkNode = img?.Node.FindNodeByPath(true, inlink.Split('/')) ?? resolved;
+        }
+        else if (!string.IsNullOrEmpty(source))
+        {
+            // 다른 WZ 파일 검색은 하네스 범위 밖 — png 없음으로 둔다.
+            return (resolved, null);
+        }
+        return (resolved, linkNode);
+    }
+
+    // (has_png, width, height, origin_x, origin_y) — 서명과 JSON 이 공유한다.
+    static (int has, int w, int h, int ox, int oy) OriginSig(Wz_Node node)
+    {
+        var (resolved, linkNode) = ResolveOriginNode(node);
+        var png = linkNode?.Value as Wz_Png;
+        var vec = resolved?.Nodes["origin"]?.GetValue<Wz_Vector>();
+        return (png != null ? 1 : 0, png?.Width ?? 0, png?.Height ?? 0, vec?.X ?? 0, vec?.Y ?? 0);
+    }
+
+    static object OriginJson((int has, int w, int h, int ox, int oy) sig) => new
+    {
+        has_png = sig.has != 0,
+        width = sig.w,
+        height = sig.h,
+        origin_x = sig.ox,
+        origin_y = sig.oy,
+    };
+
+    sealed class ItemIconSlots
+    {
+        public Wz_Node Icon, IconRaw, Sample;
+        public object IconValue, IconRawValue, SampleValue;
+        public (int has, int w, int h, int ox, int oy) IconSig, IconRawSig, SampleSig;
+    }
+
+    // `Item.CreateFromNode` 은 `BitmapOrigin.CreateFromNode` 로 GDI 픽셀을 만든다.
+    // macOS 에서는 불가능하므로 icon/iconRaw/sample 노드 값을 잠시 null 로
+    // 바꿔 그 분기만 건너뛴다. 원본/크기/origin 은 미리 덤프해 둔다.
+    static ItemIconSlots NeutralizeItemIcons(Wz_Node itemNode)
+    {
+        var slots = new ItemIconSlots();
+        var resolved = itemNode.ResolveUol() ?? itemNode;
+        var info = resolved.FindNodeByPath("info")?.ResolveUol();
+        if (info != null)
+        {
+            slots.Icon = info.Nodes["icon"];
+            slots.IconRaw = info.Nodes["iconRaw"];
+            slots.Sample = info.Nodes["sample"];
+        }
+        slots.IconSig = OriginSig(slots.Icon);
+        slots.IconRawSig = OriginSig(slots.IconRaw);
+        slots.SampleSig = OriginSig(slots.Sample);
+        slots.IconValue = slots.Icon?.Value;
+        slots.IconRawValue = slots.IconRaw?.Value;
+        slots.SampleValue = slots.Sample?.Value;
+        if (slots.Icon != null) slots.Icon.Value = null;
+        if (slots.IconRaw != null) slots.IconRaw.Value = null;
+        if (slots.Sample != null) slots.Sample.Value = null;
+
+        // 원본 `Item.CreateFromNode` 의 icon/iconRaw 대체.
+        if (slots.IconSig.has == 0) slots.IconSig = slots.IconRawSig;
+        else if (slots.IconRawSig.has == 0) slots.IconRawSig = slots.IconSig;
+        return slots;
+    }
+
+    static void RestoreItemIcons(ItemIconSlots slots)
+    {
+        if (slots.Icon != null) slots.Icon.Value = slots.IconValue;
+        if (slots.IconRaw != null) slots.IconRaw.Value = slots.IconRawValue;
+        if (slots.Sample != null) slots.Sample.Value = slots.SampleValue;
+    }
+
+    static long? ItemNodeValue(Wz_Node node)
+    {
+        if (node == null || node.Value == null) return 0;
+        try { return Convert.ToInt64(node.Value); }
+        catch { return (long?)null; }
+    }
+
+    static int? ItemNodeInt(Wz_Node node)
+    {
+        if (node == null || node.Value == null) return 0;
+        try { return Convert.ToInt32(node.Value); }
+        catch { return (int?)null; }
+    }
+
+    static object ItemCoreSpecJson(Wz_Node node)
+    {
+        var children = node.Nodes
+            .Select(sub => new object[] { sub.Text, ItemNodeValue(sub) })
+            .ToList();
+        int? firstNumeric = null;
+        foreach (Wz_Node sub in node.Nodes)
+        {
+            if (int.TryParse(sub.Text, out var value))
+            {
+                firstNumeric = value;
+                break;
+            }
+        }
+        return new
+        {
+            name = node.Text,
+            value = ItemNodeValue(node),
+            text = node.Value == null ? "" : Convert.ToString(node.Value),
+            children,
+            desc = Convert.ToString(node.Nodes["desc"]?.Value),
+            mob_id = ItemNodeInt(node.Nodes["mobID"]),
+            first_numeric_child = firstNumeric,
+        };
+    }
+
+    static object ItemModelRow(
+        WzComparerR2.CharaSim.Item item,
+        ItemIconSlots icons)
+    {
+        int baseTypeCode = item.ItemID / 1000000;
+        return new
+        {
+            id = item.ItemID,
+            type = item.type.ToString(),
+            type_code = (int)item.type,
+            base_type_code = baseTypeCode,
+            base_type = Enum.GetName(
+                typeof(WzComparerR2.CharaSim.ItemBaseType), (WzComparerR2.CharaSim.ItemBaseType)baseTypeCode),
+            level = item.Level,
+            damage_skin_id = item.DamageSkinID,
+            consumable_from = item.ConsumableFrom,
+            end_use_date = item.EndUseDate,
+            sample_path = item.SamplePath,
+            familiar_id = item.FamiliarID,
+            grade = item.Grade,
+            props = item.Props.OrderBy(kv => (int)kv.Key).Select(kv => new
+            {
+                value = (int)kv.Key,
+                name = Enum.GetName(typeof(WzComparerR2.CharaSim.ItemPropType), kv.Key),
+                v = kv.Value,
+            }).ToList(),
+            specs = item.Specs.OrderBy(kv => (int)kv.Key).Select(kv => new
+            {
+                value = (int)kv.Key,
+                name = Enum.GetName(typeof(WzComparerR2.CharaSim.ItemSpecType), kv.Key),
+                v = kv.Value,
+            }).ToList(),
+            core_specs = item.CoreSpecs.OrderBy(kv => (int)kv.Key).Select(kv => new
+            {
+                value = (int)kv.Key,
+                name = Enum.GetName(typeof(WzComparerR2.CharaSim.ItemCoreSpecType), kv.Key),
+                node = ItemCoreSpecJson(kv.Value),
+            }).ToList(),
+            add_tooltips = item.AddTooltips,
+            recipes = item.Recipes,
+            levels = item.Levels == null ? (object)null : DumpLevels(item.Levels),
+            cash = item.Cash,
+            time_limited = item.TimeLimited,
+            show_cosmetic = item.ShowCosmetic,
+            is_pet = item.IsPet,
+            icon = OriginJson(icons.IconSig),
+            icon_raw = OriginJson(icons.IconRawSig),
+            sample = OriginJson(icons.SampleSig),
+        };
+    }
+
+    // 서명용 문자열 escape — 필드/레코드 구분자와 `\` 만 막는다.
+    static string ItemEsc(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return text.Replace("\\", "\\\\")
+            .Replace("\u001e", "\\e")
+            .Replace("\u001f", "\\f");
+    }
+
+    static void ItemSigField(StringBuilder sb, string text) =>
+        sb.Append(ItemEsc(text)).Append('\u001f');
+
+    static void ItemSigValue(StringBuilder sb, long value) =>
+        sb.Append(value.ToString(CultureInfo.InvariantCulture)).Append('\u001f');
+
+    // Rust `item_signature` 와 같은 순서/구분자. 해시 전용.
+    static string ItemSignature(WzComparerR2.CharaSim.Item item, ItemIconSlots icons)
+    {
+        var sb = new StringBuilder();
+        ItemSigValue(sb, item.ItemID);
+        ItemSigValue(sb, (int)item.type);
+        ItemSigValue(sb, item.ItemID / 1000000);
+        ItemSigValue(sb, item.Level);
+        ItemSigValue(sb, item.DamageSkinID ?? -1);
+        ItemSigValue(sb, item.FamiliarID ?? -1);
+        ItemSigValue(sb, item.Grade);
+        ItemSigField(sb, item.ConsumableFrom == null ? "\u0001null" : item.ConsumableFrom);
+        ItemSigField(sb, item.EndUseDate == null ? "\u0001null" : item.EndUseDate);
+        ItemSigField(sb, item.SamplePath == null ? "\u0001null" : item.SamplePath);
+
+        foreach (var kv in item.Props.OrderBy(kv => (int)kv.Key))
+        {
+            sb.Append('P');
+            ItemSigValue(sb, (int)kv.Key);
+            ItemSigField(sb, Enum.GetName(typeof(WzComparerR2.CharaSim.ItemPropType), kv.Key) ?? "\u0001null");
+            ItemSigValue(sb, kv.Value);
+        }
+        foreach (var kv in item.Specs.OrderBy(kv => (int)kv.Key))
+        {
+            sb.Append('S');
+            ItemSigValue(sb, (int)kv.Key);
+            ItemSigField(sb, Enum.GetName(typeof(WzComparerR2.CharaSim.ItemSpecType), kv.Key) ?? "\u0001null");
+            ItemSigValue(sb, kv.Value);
+        }
+        foreach (var kv in item.CoreSpecs.OrderBy(kv => (int)kv.Key))
+        {
+            sb.Append('C');
+            ItemSigValue(sb, (int)kv.Key);
+            ItemSigField(sb, Enum.GetName(typeof(WzComparerR2.CharaSim.ItemCoreSpecType), kv.Key) ?? "\u0001null");
+            ItemSigField(sb, kv.Value.Text);
+            ItemSigValue(sb, ItemNodeValue(kv.Value) ?? -9223372036854775807L);
+            ItemSigField(sb, kv.Value.Value == null ? "" : Convert.ToString(kv.Value.Value));
+            ItemSigField(sb, Convert.ToString(kv.Value.Nodes["desc"]?.Value));
+            ItemSigValue(sb, ItemNodeInt(kv.Value.Nodes["mobID"]) ?? -2147483647);
+            int? firstNumeric = null;
+            foreach (Wz_Node sub in kv.Value.Nodes)
+            {
+                if (int.TryParse(sub.Text, out var value)) { firstNumeric = value; break; }
+            }
+            ItemSigValue(sb, firstNumeric ?? -2147483647);
+            foreach (Wz_Node sub in kv.Value.Nodes)
+            {
+                ItemSigField(sb, sub.Text);
+                ItemSigValue(sb, ItemNodeValue(sub) ?? -9223372036854775807L);
+            }
+        }
+        foreach (var t in item.AddTooltips) ItemSigValue(sb, t);
+        sb.Append('\u001e');
+        foreach (var r in item.Recipes) ItemSigValue(sb, r);
+        sb.Append('\u001e');
+        if (item.Levels == null)
+        {
+            sb.Append("null");
+        }
+        else
+        {
+            ItemSigValue(sb, item.Levels.Count);
+            foreach (var level in item.Levels)
+            {
+                ItemSigValue(sb, level.Level);
+                ItemSigValue(sb, level.Exp);
+                ItemSigValue(sb, level.Point);
+                ItemSigValue(sb, level.DecPoint);
+                foreach (var kv in level.BonusProps.OrderBy(kv => (int)kv.Key))
+                {
+                    ItemSigValue(sb, (int)kv.Key);
+                    ItemSigValue(sb, kv.Value.Min);
+                    ItemSigValue(sb, kv.Value.Max);
+                }
+                sb.Append('\u001e');
+                ItemSigField(sb, level.HS);
+                ItemSigValue(sb, level.Prob);
+                ItemSigValue(sb, level.ProbTotal);
+                foreach (var kv in level.Skills.OrderBy(kv => kv.Key))
+                {
+                    ItemSigValue(sb, kv.Key);
+                    ItemSigValue(sb, kv.Value);
+                }
+                sb.Append('\u001e');
+                foreach (var kv in level.EquipmentSkills.OrderBy(kv => kv.Key))
+                {
+                    ItemSigValue(sb, kv.Key);
+                    ItemSigValue(sb, kv.Value);
+                }
+                sb.Append('\u001e');
+            }
+        }
+        sb.Append('\u001e');
+        sb.Append(item.Cash ? '1' : '0');
+        sb.Append(item.TimeLimited ? '1' : '0');
+        sb.Append(item.ShowCosmetic ? '1' : '0');
+        sb.Append(item.IsPet ? '1' : '0');
+        sb.Append('\u001e');
+        foreach (var sig in new[] { icons.IconSig, icons.IconRawSig, icons.SampleSig })
+        {
+            ItemSigValue(sb, sig.has);
+            ItemSigValue(sb, sig.w);
+            ItemSigValue(sb, sig.h);
+            ItemSigValue(sb, sig.ox);
+            ItemSigValue(sb, sig.oy);
+        }
+        return sb.ToString();
+    }
+
+    // 이미지가 단일 아이템(Pet)인지, 하위 노드가 아이템들인지 판별한다.
+    static IEnumerable<Wz_Node> ItemCandidates(System.Text.RegularExpressions.Regex idImage, Wz_Node image)
+    {
+        if (idImage.IsMatch(image.Text) && image.FindNodeByPath("info") != null)
+        {
+            return new[] { image };
+        }
+        return image.Nodes;
+    }
+
+    // 한 이미지의 모든 아이템을 전 필드 덤프한다.
+    static void ItemModels(string dataRoot, string group, string imageName)
+    {
+        var path = ItemWzPath(dataRoot, group);
+        var relative = Path.GetRelativePath(dataRoot, path).Replace('\\', '/');
+        var st = new Wz_Structure();
+        st.Load(path);
+        var imgNode = st.WzNode.Nodes.FirstOrDefault(n => n.Text == imageName);
+        var img = imgNode?.Value as Wz_Image;
+        if (img == null) { Console.WriteLine("{\"error\":\"image not found\"}"); return; }
+        img.TryExtract();
+
+        var idImage = new System.Text.RegularExpressions.Regex(@"^\d+\.img$");
+        var rows = new List<object>();
+        foreach (Wz_Node itemNode in ItemCandidates(idImage, img.Node))
+        {
+            var icons = NeutralizeItemIcons(itemNode);
+            WzComparerR2.CharaSim.Item item;
+            try
+            {
+                item = WzComparerR2.CharaSim.Item.CreateFromNode(itemNode, null, null);
+            }
+            finally
+            {
+                RestoreItemIcons(icons);
+            }
+            if (item == null) continue;
+            rows.Add(ItemModelRow(item, icons));
+        }
+        Console.WriteLine(JsonSerializer.Serialize(
+            new { path = relative, image = imageName, count = rows.Count, rows },
+            new JsonSerializerOptions { WriteIndented = false }));
+    }
+
+    // 전체 Item WZ 를 훑어 파일별 아이템 수와 서명 SHA-256 을 낸다.
+    static void ItemHash(string dataRoot)
+    {
+        var rows = new List<object>();
+        var idImage = new System.Text.RegularExpressions.Regex(@"^\d+\.img$");
+        // `Item_000.wz`(ItemOption/SkillOption 등)는 아이템이 아니므로 제외한다.
+        var groups = new[] { "Cash", "Consume", "Etc", "Install", "Pet", "Special" };
+        foreach (var wz in groups.SelectMany(g => SplitWzFiles(Path.Combine(dataRoot, "Item", g))))
+        {
+            var relative = Path.GetRelativePath(dataRoot, wz).Replace('\\', '/');
+            var sb = new StringBuilder();
+            int count = 0;
+            int withLevels = 0, withSpecs = 0, withCoreSpecs = 0, withRecipes = 0,
+                withAddTooltips = 0, withGrade = 0, withDamageSkin = 0, withSamplePath = 0,
+                withConsumableFrom = 0, cashCount = 0, timeLimitedCount = 0, petCount = 0;
+            var coreSamples = new List<string>();
+            var levelSamples = new List<string>();
+            var recipeSamples = new List<string>();
+            var specSamples = new List<string>();
+            var gradeSamples = new List<string>();
+            var skinSamples = new List<string>();
+            var samplePathSamples = new List<string>();
+            var fromSamples = new List<string>();
+            var addTooltipSamples = new List<string>();
+            var timeLimitedSamples = new List<string>();
+            foreach (var (_, image) in EnumerateImages(wz))
+            {
+                foreach (Wz_Node itemNode in ItemCandidates(idImage, image))
+                {
+                    var icons = NeutralizeItemIcons(itemNode);
+                    WzComparerR2.CharaSim.Item item;
+                    try
+                    {
+                        item = WzComparerR2.CharaSim.Item.CreateFromNode(itemNode, null, null);
+                    }
+                    finally
+                    {
+                        RestoreItemIcons(icons);
+                    }
+                    if (item == null) continue;
+                    sb.Append(ItemSignature(item, icons)).Append('\u001e');
+                    count++;
+                    if (item.Levels != null) withLevels++;
+                    if (item.Specs.Count > 0) withSpecs++;
+                    if (item.CoreSpecs.Count > 0)
+                    {
+                        withCoreSpecs++;
+                        if (coreSamples.Count < 5)
+                            coreSamples.Add(image.Text + "/" + item.ItemID.ToString("d8"));
+                    }
+                    if (item.Recipes.Count > 0) withRecipes++;
+                    if (item.AddTooltips.Count > 0) withAddTooltips++;
+                    if (item.Grade != 0) withGrade++;
+                    if (item.DamageSkinID != null) withDamageSkin++;
+                    if (item.SamplePath != null) withSamplePath++;
+                    if (item.ConsumableFrom != null) withConsumableFrom++;
+                    if (item.Cash) cashCount++;
+                    if (item.TimeLimited) timeLimitedCount++;
+                    if (item.IsPet) petCount++;
+
+                    var sampleId = image.Text + "/" + item.ItemID.ToString("d8");
+                    if (item.Levels != null && levelSamples.Count < 5) levelSamples.Add(sampleId);
+                    if (item.Recipes.Count > 0 && recipeSamples.Count < 5) recipeSamples.Add(sampleId);
+                    if (item.Specs.Count > 0 && specSamples.Count < 5) specSamples.Add(sampleId);
+                    if (item.Grade != 0 && gradeSamples.Count < 5) gradeSamples.Add(sampleId);
+                    if (item.DamageSkinID != null && skinSamples.Count < 5) skinSamples.Add(sampleId);
+                    if (item.SamplePath != null && samplePathSamples.Count < 5) samplePathSamples.Add(sampleId);
+                    if (item.ConsumableFrom != null && fromSamples.Count < 5) fromSamples.Add(sampleId);
+                    if (item.AddTooltips.Count > 0 && addTooltipSamples.Count < 5) addTooltipSamples.Add(sampleId);
+                    if (item.TimeLimited && timeLimitedSamples.Count < 5) timeLimitedSamples.Add(sampleId);
+                }
+            }
+            using var sha = SHA256.Create();
+            var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
+            rows.Add(new
+            {
+                file = relative,
+                count,
+                sha256 = Convert.ToHexString(hash).ToLowerInvariant(),
+                with_levels = withLevels,
+                with_specs = withSpecs,
+                with_core_specs = withCoreSpecs,
+                with_recipes = withRecipes,
+                with_add_tooltips = withAddTooltips,
+                with_grade = withGrade,
+                with_damage_skin = withDamageSkin,
+                with_sample_path = withSamplePath,
+                with_consumable_from = withConsumableFrom,
+                cash = cashCount,
+                time_limited = timeLimitedCount,
+                pets = petCount,
+                core_samples = coreSamples,
+                level_samples = levelSamples,
+                recipe_samples = recipeSamples,
+                spec_samples = specSamples,
+                grade_samples = gradeSamples,
+                skin_samples = skinSamples,
+                sample_path_samples = samplePathSamples,
+                consumable_from_samples = fromSamples,
+                add_tooltip_samples = addTooltipSamples,
+                time_limited_samples = timeLimitedSamples,
+            });
+        }
+        Console.WriteLine(JsonSerializer.Serialize(
+            new { count = rows.Count, total = rows.Sum(r => (int)r.GetType().GetProperty("count").GetValue(r)), rows },
+            new JsonSerializerOptions { WriteIndented = false }));
+    }
+
     static void Main(string[] args)
     {
         if (args[0] == "mapui") MapUi();
@@ -6206,6 +6684,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "sealedfixture") SealedFixture(args[1]);
         else if (args[0] == "additions") Additions(args.Skip(1).ToArray());
         else if (args[0] == "morphmodels") MorphModels(args[1]);
+        else if (args[0] == "itemenums") ItemEnums();
+        else if (args[0] == "itemmodels") ItemModels(args[1], args[2], args[3]);
+        else if (args[0] == "itemhash") ItemHash(args[1]);
         else if (args[0] == "openapi") OpenApi(args[1]);
         else if (args[0] == "networkrc4") NetworkRc4(args[1], args[2], args[3]);
         else if (args[0] == "jobnames") JobNames(int.Parse(args[1]));

@@ -1,8 +1,9 @@
 //! `Item.GetItemType` — 아이템 ID → 분류.
 
 /// 원본 `Item.ItemType` (값 유지).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ItemType {
+    #[default]
     Unknown,
     Consume,
     Install,

@@ -49,6 +49,48 @@ fn round_to_i32(value: f64) -> Option<i32> {
     }
 }
 
+/// `Convert.ToInt64(node.Value)` — 원본 `Item.Props`/`Specs` 의 `long` 변환.
+///
+/// `Int32` 와 같은 규칙이되 범위만 `i64` 다. `Short`/`Uint`/`Long`/문자열
+/// 숫자를 받고, 실수는 banker's rounding, 그 외 타입은 `default_value`.
+pub fn get_value_i64(node: Option<&Node>, default_value: i64) -> i64 {
+    let Some(node) = node else {
+        return default_value;
+    };
+    let Some(value) = &node.value else {
+        // C# `Convert.ToInt64(null)` 은 0 이다.
+        return 0;
+    };
+    match value {
+        ImageValue::Int(v) => i64::from(*v),
+        ImageValue::Short(v) => i64::from(*v),
+        ImageValue::Uint(v) => i64::from(*v),
+        ImageValue::Long(v) => *v,
+        ImageValue::Float(v) => round_to_i64(f64::from(*v)).unwrap_or(default_value),
+        ImageValue::Double(v) => round_to_i64(*v).unwrap_or(default_value),
+        ImageValue::Str(s) | ImageValue::Uol(s) => s.trim().parse::<i64>().unwrap_or(default_value),
+        _ => default_value,
+    }
+}
+
+fn round_to_i64(value: f64) -> Option<i64> {
+    let rounded = value.round_ties_even();
+    if rounded.is_finite() && rounded >= i64::MIN as f64 && rounded <= i64::MAX as f64 {
+        Some(rounded as i64)
+    } else {
+        None
+    }
+}
+
+/// `Convert.ToString(node.Value)` — 원본이 예외 없이 문자열을 얻는 경로.
+///
+/// C# `Convert.ToString((object)null)` 은 빈 문자열이고, 지원하지 않는 값
+/// 타입은 `ToString()` 을 부른다. Rust 트리에는 `Wz_Vector` 등 `ToString`
+/// 대응이 없으므로 그 경우만 빈 문자열로 접는다 (실데이터 해당 없음).
+pub fn convert_to_string(node: &Node) -> String {
+    node_text(node).unwrap_or_default()
+}
+
 /// `Convert.ToString(node.Value)` — 노드 값의 문자열 표현.
 ///
 /// 원본은 `IConvertible.ToString(null)` 을 쓴다. 정수/실수/문자열만 실제
@@ -90,6 +132,18 @@ pub fn get_value_string(node: Option<&Node>) -> Option<String> {
 /// 이미지 경계를 넘어 다른 WZ 이미지로 이동하지만, 트리 노드에는 부모/형제
 /// 이미지 정보가 없으므로 여기서는 지원하지 않는다 (실데이터 해당 없음).
 pub fn resolve_uol<'a>(root: &'a Node, base: &[String], target: &str) -> Option<&'a Node> {
+    resolve_uol_path(root, base, target).map(|(node, _)| node)
+}
+
+/// [`resolve_uol`] 과 같지만 해석된 노드의 **경로**도 돌려준다.
+///
+/// `Item` 처럼 아이콘 UOL 의 기준 경로가 `info` 노드의 **해석된** 위치에
+/// 달려 있는 경우에 필요하다 (`info` 자체가 UOL 이면 그 경로가 달라진다).
+pub fn resolve_uol_path<'a>(
+    root: &'a Node,
+    base: &[String],
+    target: &str,
+) -> Option<(&'a Node, Vec<String>)> {
     let mut stack: Vec<&str> = base.iter().map(String::as_str).collect();
     for part in target.split(['/', '\\']) {
         match part {
@@ -101,23 +155,35 @@ pub fn resolve_uol<'a>(root: &'a Node, base: &[String], target: &str) -> Option<
         }
     }
     let mut cur = root;
-    for part in stack {
+    for part in &stack {
         cur = child(cur, part)?;
     }
-    Some(cur)
+    Some((cur, stack.into_iter().map(str::to_string).collect()))
 }
 
-/// UOL 체인을 끝까지 따라간 노드. 순환은 `None`.
-pub fn resolve_node<'a>(root: &'a Node, base: &[String], node: &'a Node) -> Option<&'a Node> {
+/// UOL 체인을 끝까지 따라간 노드와 그 경로. 순환은 `None`.
+pub fn resolve_node_path<'a>(
+    root: &'a Node,
+    base: &[String],
+    node: &'a Node,
+) -> Option<(&'a Node, Vec<String>)> {
     let mut cur = node;
+    let mut path = base.to_vec();
     let mut seen: HashSet<*const Node> = HashSet::new();
     while let Some(ImageValue::Uol(target)) = &cur.value {
         if !seen.insert(cur as *const Node) {
             return None;
         }
-        cur = resolve_uol(root, base, target)?;
+        let (next, next_path) = resolve_uol_path(root, &path, target)?;
+        cur = next;
+        path = next_path;
     }
-    Some(cur)
+    Some((cur, path))
+}
+
+/// UOL 체인을 끝까지 따라간 노드. 순환은 `None`.
+pub fn resolve_node<'a>(root: &'a Node, base: &[String], node: &'a Node) -> Option<&'a Node> {
+    resolve_node_path(root, base, node).map(|(node, _)| node)
 }
 
 /// `BitmapOrigin.CreateFromNode` 의 macOS 검증 가능 부분.

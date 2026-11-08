@@ -21,6 +21,8 @@
 | Ring `Effect/ItemEff.img` | `loader.rs` | ✅ | `ring_effect_loads_from_item_eff` |
 | CharaSim `Gear`/`SetItem`/`Potential`/`GetMaxStar` | `crates/wz-avatar/src/stats.rs` | ✅ | 3 stats tests |
 | `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
+| `Item.cs` + `ItemBase.cs` (`info`/`spec`/`corespec`) | `crates/wz-avatar/src/item.rs` | ✅ | 6개 그룹 이미지 455 + 기능 13 + 전체 33,334 해시, C# `itemmodels`/`itemhash` |
+| `ItemPropType.cs` / `ItemSpecType.cs` / `ItemCoreSpecType.cs` + `Enum.Parse` | `crates/wz-db/src/item_prop.rs` | ✅ | C# `itemenums` 55+8+17 완전 일치 |
 | `GearLevelInfo.cs` + `Gear/Item`의 case 병합 | `crates/wz-avatar/src/gear_level_info.rs` | ✅ | 실제 300 이미지/1,528 레벨, C# 전 필드 일치 (`chara_models_parity`) |
 | `GearSealedInfo.cs` | `crates/wz-avatar/src/gear_sealed_info.rs` | 🟡 | 실데이터 0건 → 합성 4케이스. 아이콘은 `PngRef`(UOL 해석)만 |
 | `Addition.cs` / `AdditionType.cs` | `crates/wz-avatar/src/addition.rs` | ✅ | 실제 183 이미지/295 노드 + `GetPropString`/`GetConString` C# 일치 |
@@ -2359,6 +2361,48 @@ CLI: `wz cash-package-tooltip <Special_NNN.wz> <Etc_NNN.wz> <String_NNN.wz> <ite
   - `FlexibleWidth` 합성 케이스
 
 CLI: `wz help-tooltip <String_NNN.wz> [--path Game/UIWnd/Stat] [--json]`.
+## 아이템 모델 (`Item`, `ItemPropType`/`ItemSpecType`/`ItemCoreSpecType`)
+
+원본 `WzComparerR2.Common/CharaSim/Item.cs`(408줄)·`ItemBase.cs` 와 세 enum 을
+옮겼다. GDI `BitmapOrigin` 은 UOL/`_inlink` 해석 후 `PngRef` 존재·크기·origin
+만 담는 `BitmapOriginRef` 로 대체했다.
+
+- `Item::create_from_node(image_root, base, node)` — `CreateFromNode` 순서 유지
+  - ID 파싱: `"02000012"` / `"02000012.img"` (`Int32.TryParse` + `.img` 접두)
+  - 아이템 노드 자체 UOL 해석 (msn), 실패 시 ID 만 담은 item
+  - `info`(UOL 해석) 순회: `icon`/`iconRaw`/`sample`, `lv`, `damageSkinID`,
+    `familiarID`, `grade`(숫자/`normal..legendary`), `consumableFrom`,
+    `endUseDate`, `samplePath`, `exp_*`, `level`(`GearLevelInfo`), `addTooltip`
+    (단일 값/자식 목록 두 형태), 그 외 `ItemPropType`
+  - icon ↔ iconRaw 대체는 **PngRef 존재 여부**로 같은 규칙
+  - `info/customChair/self/tamingMob` → `Props[tamingMob]`
+  - `spec`: `recipe`(단일/목록) → `Recipes`, 나머지는 `ItemSpecType`
+  - `corespec`: `Props.Remove(tradeBlock)`, enum 별 **노드 요약**
+    (`value`/`text`/`children`/`desc`/`mobID`/첫 숫자 이름 자식),
+    `Ctrl_addMission` 이 있으면 나머지 제거
+  - `type = GetItemType(ItemID)`, `base_type = ItemID / 1000000`
+- `wz-db::item_prop` — C# 선언 이름/값 표 55/8/17 과
+  `Enum.TryParse`(대소문자 구분)/`Enum.Parse(..., true)`(무시)/숫자 문자열.
+- 아이콘은 픽셀이 아니라 `{has_png,width,height,origin_x,origin_y}` 로 비교한다.
+  GDI 디코드 차이는 의도된 것이며, 하네스도 icon/iconRaw/sample 값을 잠시
+  비워 `BitmapOrigin.CreateFromNode` 만 건너뛴다.
+
+검증(실제 C# 실행, 실제 데이터):
+
+- `itemenums` — `ItemPropType` 55 + `ItemSpecType` 8 + `ItemCoreSpecType` 17
+- `itemmodels` — 그룹별 1개 이미지의 **모든 아이템 455개**(Consume 0221,
+  Etc 0422, Install 0360, Cash 0504, Pet 5000000, Special 0900)와 기능
+  커버리지 13개(level/spec/recipe/addTooltip/consumableFrom/damageSkinID/
+  samplePath/tamingMob/corespec)를 전 필드 대조
+- `itemhash` — 6개 그룹 WZ **33,334개** 아이템의 파일별 SHA-256 일치.
+  `wz parity-scan` 의 기존 `Item: 71,249 items` 는 `_Canvas`/`ItemOption` 등
+  숫자 이름 노드를 모두 센 값이고, 모델 기준 실제 아이템은 33,334개다
+  (`ItemModels:` 줄).
+- fixture: `crates/wz-avatar/tests/fixtures/item_enums_expected.json`,
+  `item_models_expected.json`, `item_models_hash.json`
+
+CLI: `wz items-model <wz> [--image NAME] [--limit N]` (항상 JSON).
+`wz item-tooltip`(이름/설명/속성 태그)과 다른 명령이다.
 
 ## Config 계층 (`Setting.config`)
 

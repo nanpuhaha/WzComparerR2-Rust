@@ -82,6 +82,14 @@ Commands:
   `SummaryParser.GetSkillSummary` on every skill `desc` and `h/h1..hn`.
 - `itemtooltip <item.wz> <image.img> <id> <String_000.wz>` — runs
   `ItemTooltipRender2.GetItemAttributeString` + StringLinker name/desc.
+- `itemenums` — real `ItemPropType`/`ItemSpecType`/`ItemCoreSpecType`
+  name/value tables.
+- `itemmodels <dataRoot> <group> <image.img>` — full `Item.CreateFromNode`
+  fields for every item in one image. `icon`/`iconRaw`/`sample` values are
+  temporarily cleared so the GDI decode is skipped; UOL-resolved `Wz_Png`
+  size/origin is dumped separately.
+- `itemhash <dataRoot>` — per-WZ item count + SHA-256 of a canonical signature
+  for `Cash`/`Consume`/`Etc`/`Install`/`Pet`/`Special` (33,334 items).
 - `diffdata` — emits `WzFileComparer.CompareData` results for 26 synthetic
   cases under `SizeOnly` / `SizeAndDataLength` / `Pixel`
   (`crates/wz-diff/tests/fixtures/diffdata_cases.json`).
@@ -822,6 +830,24 @@ Verified set item model (`setitems <Etc_000.wz> <Item_000.wz>`):
 Dumps full structure (id parts, effects, Option potentials, OptionToMob,
 activeSkill, bonusByTime, Desc-combined weapon/subweapon/pocket/emblem parts);
 matches Rust `wz_avatar::set_item` exactly.
+
+Verified item model (`itemenums`, `itemmodels`, `itemhash`):
+```
+55 ItemPropType + 8 ItemSpecType + 17 ItemCoreSpecType name/value
+455 items across 6 groups (Consume 0221/Etc 0422/Install 0360/Cash 0504/
+  Pet 5000000/Special 0900) — every field
+13 feature items (level, spec, recipe, addTooltip, consumableFrom,
+  damageSkinID, samplePath, tamingMob, customChair)
+33,334 items across 6 WZ files -> per-file SHA-256
+```
+`Item.CreateFromNode` runs for real; icon/iconRaw/sample node values are
+temporarily cleared to skip `BitmapOrigin.CreateFromNode` (GDI). Icon
+existence/size/origin comes from a separate UOL + `_inlink` walk, mirroring
+the Rust `BitmapOriginRef`. Inline vs nested `addTooltip`, `Ctrl_addMission`
+pruning, `corespec` removing `tradeBlock`, and `exp_*` prop names all match
+Rust `wz_avatar::Item` / `wz_db::ITEM_PROP_*` exactly. CLI:
+`wz items-model <wz> [--image NAME] [--limit N]` (JSON, distinct from
+`wz item-tooltip`).
 
 
 - `config <defaults|write|read|roundtrip> <path> [out]` — WzComparerR2

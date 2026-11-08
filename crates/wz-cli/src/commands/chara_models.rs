@@ -10,7 +10,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use wz_avatar::chara_node::{child, BitmapOriginRef};
 use wz_avatar::{
-    level_fix_flag, parse_additions_from_info, parse_level_node, Addition, GearLevelInfo, Morph,
+    item_model_json, level_fix_flag, parse_additions_from_info, parse_level_node, Addition,
+    GearLevelInfo, Item, Morph,
 };
 use wz_core::image::Node;
 use wz_core::WzArchive;
@@ -284,5 +285,59 @@ pub fn cmd_morphs(
             default["origin_y"],
         );
     }
+    Ok(())
+}
+
+/// `Item.CreateFromNode` 후보 — 이미지가 단일 아이템(Pet)인지, 하위
+/// 노드가 아이템들인지 판별한다. 반환값은 `(노드, UOL 기준 경로)`.
+fn item_candidates<'a>(image: &'a Node, image_name: &str) -> Vec<(&'a Node, Vec<String>)> {
+    let single = image_name
+        .strip_suffix(".img")
+        .is_some_and(|id| id.parse::<i32>().is_ok())
+        && child(image, "info").is_some();
+    if single {
+        vec![(image, Vec::new())]
+    } else {
+        image
+            .object_children()
+            .iter()
+            .map(|node| (node, vec![node.name.to_string()]))
+            .collect()
+    }
+}
+
+/// `wz items-model <wz> [--image NAME] [--limit N]` — `Item` 모델 JSON.
+///
+/// 이름이 비슷한 `wz item-tooltip`(문자열/속성 태그)과 달리 이 명령은
+/// `Item.CreateFromNode` 의 **모델 필드 전부**를 낸다. 출력은 항상 JSON 이다.
+pub fn cmd_items_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let mut items = Vec::new();
+        for (item_node, base) in item_candidates(&node, &name) {
+            if remaining == 0 {
+                break;
+            }
+            let Some(item) = Item::create_from_node(&node, &base, item_node) else {
+                continue;
+            };
+            items.push(item_model_json(&item));
+            remaining -= 1;
+        }
+        if !items.is_empty() {
+            rows.push(json!({ "image": name, "items": items }));
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())
 }

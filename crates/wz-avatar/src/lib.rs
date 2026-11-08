@@ -15,6 +15,7 @@ mod frame_layers;
 pub mod gear_level_info;
 pub mod gear_sealed_info;
 pub mod gear_tooltip;
+pub mod item;
 pub mod item_tooltip_canvas;
 pub mod job_name;
 mod loader;
@@ -40,7 +41,9 @@ pub use frame_layers::{
     avatar_z_priority, collect_frame_assembly, collect_frame_layers, decode_canvas_pixels,
     resolve_outlink, split_outlink, FrameAssembly, FrameLayer, ResolvedCanvas,
 };
-pub use gear_level_info::{level_fix_flag, parse_level_node, GearLevelInfo, GearLevelRange};
+pub use gear_level_info::{
+    gear_level_json, level_fix_flag, parse_level_node, GearLevelInfo, GearLevelRange,
+};
 pub use gear_sealed_info::{parse_sealed_node, GearSealedInfo, UnknownSealedProp};
 pub use gear_tooltip::{
     build_gear_tooltip, build_gear_tooltip_full, gear_prop_line, render_gear_tooltip,
@@ -50,6 +53,7 @@ pub use gear_tooltip::{
     gear_prop_diff_pair, gear_prop_diff_string, gear_prop_line_with_sign, gear_prop_pair,
     item_prop_string, item_top_attribute_lines,
 };
+pub use item::{item_base_type, item_model_json, parse_item_id, CoreSpecNode, Item, ItemBaseType};
 pub use item_tooltip_canvas::{render_item_tooltip, ItemTooltipSpec};
 pub use job_name::{get_fifth_job_name, get_job_name};
 pub use loader::{

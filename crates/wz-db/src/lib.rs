@@ -54,6 +54,7 @@ pub mod gear_prop;
 pub mod gear_stats;
 pub mod gear_type_names;
 pub mod help_tooltip;
+pub mod item_prop;
 pub mod item_tooltip;
 pub mod item_tooltip_extra;
 pub mod item_tooltip_layout;
@@ -163,6 +164,10 @@ pub use help_tooltip::{
     format_desc as format_help_desc, help_group_at, help_groups_from_image, help_nodes_from_image,
     FormatDescError, HelpTooltipText, TooltipHelp, TooltipHelpEntry, TooltipHelpGroup,
     TooltipHelpRect,
+};
+pub use item_prop::{
+    ItemCoreSpecType, ItemPropType, ItemSpecType, ITEM_CORE_SPEC_ALL, ITEM_CORE_SPEC_NAMES,
+    ITEM_PROP_ALL, ITEM_PROP_NAMES, ITEM_SPEC_ALL, ITEM_SPEC_NAMES,
 };
 pub use item_tooltip::{
     build_item_tooltip, extra_job_req_string, extra_job_req_string_list, get_attack_speed_string,
