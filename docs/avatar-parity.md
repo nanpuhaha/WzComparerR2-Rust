@@ -147,9 +147,11 @@ remaining CharaSim gaps.
   (`mode`, ambient/directional/back color, luminance limit, per-light type/x/y/color/
   radii/angles). The viewport draws the same 36-segment additive spot-light mesh as
   `LightRenderer.DrawSpotLight`. `MapData.particles` parses `ParticleItem` nodes and
-  `wz-db::particle` parses `Effect/particle.img` descriptors; the viewport loads the
-  particle texture via `_outlink` and samples position/size/color/alpha/rotation like
-  `ParticleSystem.Draw`. `MapData.map_events` parses `effect/<n>` (`type`,
+  `wz-db::particle` parses `Effect/particle.img` descriptors. The viewport drives a
+  real `wz-db::particle_sim::ParticleSystem` per layer (emission, gravity/radial
+  acceleration, lifetime, pool reuse, alpha points) and renders `DrawGroup`'s
+  color/size/rotation, verified bit-exactly against the shipped C# `ParticleSystem`.
+  `MapData.map_events` parses `effect/<n>` (`type`,
   `defaultAnimation`, `changedAnimation`, `tags`).
 - Equipment slots: `FaceAccessory`, `EyeAccessory`, `Earrings`, `Pendant`, `Belt`,
   `ShoulderPad`, `Pocket`, `Emblem` load from `Character/Accessory`; `Saddle` loads

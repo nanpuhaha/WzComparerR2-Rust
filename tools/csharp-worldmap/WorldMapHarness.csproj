@@ -24,6 +24,13 @@
     <Reference Include="WzComparerR2" Condition="'$(ComparerPath)' != ''">
       <HintPath>$(ComparerPath)</HintPath>
     </Reference>
+    <!-- 파티클 시뮬레이션 오라클: MapRender 플러그인 + MonoGame 수학 타입. -->
+    <Reference Include="WzComparerR2.MapRender" Condition="'$(MapRenderPath)' != ''">
+      <HintPath>$(MapRenderPath)</HintPath>
+    </Reference>
+    <Reference Include="MonoGame.Framework" Condition="'$(MonoGamePath)' != ''">
+      <HintPath>$(MonoGamePath)</HintPath>
+    </Reference>
     <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />

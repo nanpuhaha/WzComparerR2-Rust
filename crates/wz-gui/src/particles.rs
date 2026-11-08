@@ -206,6 +206,113 @@ pub fn sample_layer(
     out
 }
 
+/// 실제 시뮬레이션을 쓰는 맵 파티클 런타임.
+///
+/// 원본 `PreloadResource` 는 서브아이템(점)마다 `ParticleGroup` 을 만들고
+/// `Update` 로 상태를 전진시킨 뒤 `DrawGroup` 으로 그린다. 여기서는 레이어
+/// 하나가 곧 `ParticleSystem` 하나이며, `points` 가 그룹 위치가 된다.
+///
+/// 시드는 원본의 공유 `IRandom` 대신 레이어 인덱스에서 결정적으로 만든다
+/// (스크린샷/리플레이 재현성). 소비 순서는 [`wz_db::particle_sim`] 이 원본과
+/// 같다.
+#[derive(Debug, Clone)]
+pub struct MapParticleSim {
+    pub system: wz_db::particle_sim::ParticleSystem,
+    pub elapsed: f64,
+}
+
+/// 레이어 인덱스별 고정 시드.
+pub fn sim_seed(index: usize) -> i32 {
+    0x0BAD_5EEDi32 ^ (index as i32).wrapping_mul(7919)
+}
+
+impl MapParticleSim {
+    /// 설명으로 시스템을 만들고 그룹을 활성화한다.
+    pub fn new(layer: &MapParticleLayer, seed: i32) -> Self {
+        use wz_db::particle_sim::ParticleSystem;
+        let mut system = ParticleSystem::new(seed);
+        system.load_description(&layer.desc);
+        if layer.points.is_empty() {
+            let mut group = system.create_group(None);
+            group.activate();
+            system.groups.push(group);
+        } else {
+            for (i, (x, y)) in layer.points.iter().enumerate() {
+                let mut group = system.create_group(Some(i.to_string()));
+                group.position = [*x as f32, *y as f32];
+                group.activate();
+                system.groups.push(group);
+            }
+        }
+        Self {
+            system,
+            elapsed: 0.0,
+        }
+    }
+
+    /// 한 프레임 전진. `dt` 는 초 단위(TimeSpan.TotalSeconds 와 같은 의미).
+    pub fn update(&mut self, dt: f64) {
+        if dt <= 0.0 {
+            return;
+        }
+        self.elapsed += dt;
+        self.system.update(dt);
+    }
+
+    /// 현재 상태의 스프라이트. 원본 `DrawGroup` 의 색/크기/회전 계산을 쓴다.
+    pub fn sprites(
+        &self,
+        layer: &MapParticleLayer,
+        camera_center: [f32; 2],
+    ) -> Vec<ParticleSprite> {
+        if self.system.groups.is_empty() {
+            return Vec::new();
+        }
+        let base_pos = [
+            camera_center[0] * (100.0 + layer.rx as f32) / 100.0,
+            camera_center[1] * (100.0 + layer.ry as f32) / 100.0,
+        ];
+        let tex_len =
+            ((layer.texture.0 * layer.texture.0 + layer.texture.1 * layer.texture.1) as f32).sqrt()
+                / std::f32::consts::SQRT_2;
+        let tex_len = tex_len.max(1.0);
+        let mut out = Vec::new();
+        for group in &self.system.groups {
+            let offset = [
+                base_pos[0] + group.position[0],
+                base_pos[1] + group.position[1],
+            ];
+            for p in &group.particles {
+                let size = self.system.particle_size(p);
+                let scale = size / tex_len;
+                let rotation = self.system.particle_rotation(p);
+                let color = self.system.particle_color(p);
+                let origin_dx = (layer.texture.0 as f32 * 0.5 - layer.origin.0 as f32) * scale;
+                let origin_dy = (layer.texture.1 as f32 * 0.5 - layer.origin.1 as f32) * scale;
+                let (sin_r, cos_r) = rotation.sin_cos();
+                out.push(ParticleSprite {
+                    center: [
+                        offset[0] + p.pos[0] + origin_dx * cos_r - origin_dy * sin_r,
+                        offset[1] + p.pos[1] + origin_dx * sin_r + origin_dy * cos_r,
+                    ],
+                    half: [
+                        layer.texture.0 as f32 * scale * 0.5,
+                        layer.texture.1 as f32 * scale * 0.5,
+                    ],
+                    rotation,
+                    color: [
+                        color.r as f32 / 255.0,
+                        color.g as f32 / 255.0,
+                        color.b as f32 / 255.0,
+                        color.a as f32 / 255.0,
+                    ],
+                });
+            }
+        }
+        out
+    }
+}
+
 /// 파티클 정점 4개 + 인덱스 6개를 배치에 추가한다.
 pub fn append_sprite(
     batch: &mut wz_render::SpriteBatch,
@@ -315,5 +422,52 @@ mod tests {
         d.blend_func_src = 5;
         d.blend_func_dst = 6;
         assert_eq!(blend_mode(&d), wz_render::BlendMode::Alpha);
+    }
+
+    #[test]
+    fn simulation_emits_and_moves_like_the_original() {
+        let mut layer = layer();
+        layer.desc.life = 0.5;
+        layer.desc.life_var = 0.0;
+        layer.desc.gravity = Some(wz_db::particle::ParticleGravity {
+            y: 100.0,
+            speed: 50.0,
+            ..Default::default()
+        });
+        let mut sim = MapParticleSim::new(&layer, 1234);
+        assert_eq!(sim.system.groups.len(), 1);
+        let mut max = 0;
+        for _ in 0..60 {
+            sim.update(1.0 / 60.0);
+            max = max.max(sim.system.groups[0].particles.len());
+        }
+        assert!(max > 0);
+        let sprites = sim.sprites(&layer, [0.0, 0.0]);
+        assert_eq!(sprites.len(), sim.system.groups[0].particles.len());
+        assert!(sprites.iter().all(|s| s.half[0] > 0.0));
+    }
+
+    #[test]
+    fn simulation_uses_one_group_per_point() {
+        let mut layer = layer();
+        layer.points = vec![(0, 0), (100, 50)];
+        let sim = MapParticleSim::new(&layer, 7);
+        assert_eq!(sim.system.groups.len(), 2);
+        assert_eq!(sim.system.groups[1].position, [100.0, 50.0]);
+    }
+
+    #[test]
+    fn simulation_is_deterministic_for_a_seed() {
+        let layer = layer();
+        let mut a = MapParticleSim::new(&layer, 99);
+        let mut b = MapParticleSim::new(&layer, 99);
+        for _ in 0..30 {
+            a.update(1.0 / 60.0);
+            b.update(1.0 / 60.0);
+        }
+        assert_eq!(
+            a.sprites(&layer, [10.0, 20.0]),
+            b.sprites(&layer, [10.0, 20.0])
+        );
     }
 }

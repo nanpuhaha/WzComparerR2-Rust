@@ -480,10 +480,27 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if !state.map_particle_layers.is_empty() {
         let now = ui.input(|i| i.time);
+        let mut dt = 0.0;
         if state.map_particle_last > 0.0 {
-            state.map_particle_time += (now - state.map_particle_last).clamp(0.0, 0.1);
+            dt = (now - state.map_particle_last).clamp(0.0, 0.1);
+            state.map_particle_time += dt;
         }
         state.map_particle_last = now;
+        // 원본 `ParticleSystem.Update(elapsed)` 를 프레임마다 전진시킨다.
+        if state.map_particle_sims.len() != state.map_particle_layers.len() {
+            let sims = state
+                .map_particle_layers
+                .iter()
+                .enumerate()
+                .map(|(i, layer)| {
+                    crate::particles::MapParticleSim::new(layer, crate::particles::sim_seed(i))
+                })
+                .collect();
+            state.map_particle_sims = sims;
+        }
+        for sim in &mut state.map_particle_sims {
+            sim.update(dt);
+        }
         state.viewport_dirty = true;
         ui.ctx().request_repaint();
     }
@@ -821,14 +838,22 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         draw_illuminants(&mut batch, state);
         draw_skill(&mut batch, state);
         draw_reactors(&mut batch, state);
-        // map particles: 원본 ParticleSystem.Draw 와 같은 정적 샘플링.
+        // map particles: 원본 ParticleSystem.Draw 와 같은 계산.
+        // 시뮬레이션 상태가 준비되면 실제 적분 결과를, 아니면 기존 정적
+        // 샘플링으로 폴백한다.
         if !state.map_particle_layers.is_empty() {
             let center = [state.camera.center.x, state.camera.center.y];
             let time = state.map_particle_time;
+            let use_sim = state.map_particle_sims.len() == state.map_particle_layers.len();
             for (i, layer) in state.map_particle_layers.iter().enumerate() {
                 let blend = crate::particles::blend_mode(&layer.desc);
                 let z = 100.0 + layer.z as f32;
-                for sprite in crate::particles::sample_layer(layer, time, center) {
+                let sprites = if use_sim {
+                    state.map_particle_sims[i].sprites(layer, center)
+                } else {
+                    crate::particles::sample_layer(layer, time, center)
+                };
+                for sprite in sprites {
                     crate::particles::append_sprite(
                         &mut batch,
                         GpuKey(600 + i as u32),

@@ -189,6 +189,8 @@ pub struct AppState {
     pub map_reactor_time: f64,
     pub map_reactor_last: f64,
     pub map_particle_layers: Vec<crate::particles::MapParticleLayer>,
+    /// 레이어별 실제 시뮬레이션 상태(`ParticleSystem.Update`).
+    pub map_particle_sims: Vec<crate::particles::MapParticleSim>,
     pub map_lifes: Vec<crate::life::LifeView>,
     pub map_life_time: f64,
     pub map_life_last: f64,
@@ -390,6 +392,7 @@ impl Default for AppState {
             map_reactor_time: 0.0,
             map_reactor_last: 0.0,
             map_particle_layers: Vec::new(),
+            map_particle_sims: Vec::new(),
             map_lifes: Vec::new(),
             map_life_time: 0.0,
             map_life_last: 0.0,

@@ -2015,6 +2015,7 @@ pub fn load_map_by_path(state: &mut AppState) {
     state.map_background_time = 0.0;
     state.map_background_last = 0.0;
     state.map_particle_layers.clear();
+    state.map_particle_sims.clear();
     state.map_particle_time = 0.0;
     state.map_particle_last = 0.0;
     state.map_status = format!(
