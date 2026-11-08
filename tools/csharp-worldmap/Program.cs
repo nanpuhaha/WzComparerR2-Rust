@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using WzComparerR2.WzLib;
 using WzComparerR2.Common;
@@ -226,6 +227,278 @@ class Program
         Add("null_str", null, "x");
 
         Console.WriteLine(JsonSerializer.Serialize(cases));
+    }
+
+    sealed class CanvasInfo
+    {
+        public string Image;
+        public long ImageOffset;
+        public string IndexPath;
+        public Wz_Png Png;
+        public byte[] Raw;
+        public string Meta => $"{Png.Width},{Png.Height},{(int)Png.Format},{Png.Scale}";
+    }
+
+    sealed class MemMapleFile : IMapleStoryFile
+    {
+        public Wz_Structure WzStructure => null;
+        public Stream FileStream { get; }
+        public object ReadLock { get; } = new object();
+        public MemMapleFile(byte[] data) => FileStream = new MemoryStream(data, false);
+        public void Dispose() => FileStream.Dispose();
+    }
+
+    // 같은 입력 길이 → 같은 zlib(stored) 길이. data_len 충돌 케이스를
+    // 결정적으로 만들기 위해 NoCompression 을 쓴다.
+    static byte[] ZlibStored(byte[] raw)
+    {
+        using var ms = new MemoryStream();
+        using (var z = new ZLibStream(ms, CompressionLevel.NoCompression, true))
+            z.Write(raw, 0, raw.Length);
+        var data = ms.ToArray();
+        // 원본 `Wz_Png.UnsafeOpenRead` 는 **정확히 78 9C** 일 때만 평문 zlib
+        // 경로를 탄다. FLEVEL 비트만 다르므로 헤더 2바이트를 78 9C 로 맞춘다.
+        data[0] = 0x78;
+        data[1] = 0x9C;
+        return data;
+    }
+
+    // 실제 바이트가 아닌 합성 캔버스. Wz_Png 가 WzImage 를 통해 페이로드를
+    // 읽는 경로를 그대로 타도록 메모리 파일 위에 이미지를 만든다.
+    static Wz_Png CraftedPng(byte[] zlib, int w, int h, int fmt, int scale, int pages = 1)
+    {
+        const int pad = 16;
+        // Wz_Png.Offset 은 **플래그 바이트**를 가리키고, 그 다음부터 zlib 다.
+        var bytes = new byte[pad + 1 + zlib.Length];
+        Array.Copy(zlib, 0, bytes, pad + 1, zlib.Length);
+        var file = new MemMapleFile(bytes);
+        var img = new Wz_Image("crafted", bytes.Length, 0, 0, 0, file) { Offset = 0 };
+        return new Wz_Png(w, h, 1 + zlib.Length, (Wz_TextureFormat)fmt, scale, pages, 0, pad, img);
+    }
+
+    static object CanvasDesc(CanvasInfo c) => new
+    {
+        image = c.Image,
+        image_offset = c.ImageOffset,
+        index_path = c.IndexPath,
+        width = c.Png.Width,
+        height = c.Png.Height,
+        format = (int)c.Png.Format,
+        scale = c.Png.Scale,
+        pages = c.Png.Pages,
+        data_len = c.Png.DataLength,
+    };
+
+    static void DiffDataPixel(string path)
+    {
+        var st = new Wz_Structure();
+        st.Load(path);
+        var canvases = new List<CanvasInfo>();
+
+        const int CanvasCap = 2000;
+        // 한 이미지에 작은 캔버스가 수천 개인 경우가 있어, 이미지별로도
+        // 표본을 제한해 여러 이미지의 다양한 크기를 모은다.
+        const int PerImageCap = 250;
+        int imageCount = 0;
+        void WalkImage(Wz_Node node, string prefix, Wz_Image img)
+        {
+            for (int i = 0; i < node.Nodes.Count
+                && canvases.Count < CanvasCap && imageCount < PerImageCap; i++)
+            {
+                var child = node.Nodes[i];
+                string p = prefix.Length == 0 ? i.ToString() : prefix + "/" + i.ToString();
+                if (child.Value is Wz_Png png)
+                {
+                    try
+                    {
+                        var raw = png.GetRawData();
+                        canvases.Add(new CanvasInfo
+                        {
+                            Image = img.Name,
+                            ImageOffset = img.Offset,
+                            IndexPath = p,
+                            Png = png,
+                            Raw = raw,
+                        });
+                        imageCount++;
+                    }
+                    catch
+                    {
+                        // 청크 암호화 등 이식되지 않은 페이로드는 건너뛴다.
+                    }
+                }
+                WalkImage(child, p, img);
+            }
+        }
+
+        void Collect(Wz_Node node)
+        {
+            if (canvases.Count >= CanvasCap) return;
+            if (node.Value is Wz_Image img)
+            {
+                if (!img.TryExtract()) return;
+                imageCount = 0;
+                WalkImage(img.Node, "", img);
+                return;
+            }
+            foreach (Wz_Node c in node.Nodes) Collect(c);
+        }
+        Collect(st.WzNode);
+
+        var cases = new List<object>();
+        void AddPair(string name, CanvasInfo a, CanvasInfo b, object oldDesc = null, object newDesc = null)
+        {
+            var results = new Dictionary<string, object>();
+            foreach (var mode in new[]
+            {
+                WzComparerR2.Comparer.WzPngComparison.SizeOnly,
+                WzComparerR2.Comparer.WzPngComparison.SizeAndDataLength,
+                WzComparerR2.Comparer.WzPngComparison.Pixel,
+            })
+            {
+                var comparer = new WzComparerR2.Comparer.WzFileComparer { PngComparison = mode };
+                try { results[mode.ToString()] = comparer.CompareData(a.Png, b.Png); }
+                catch { results[mode.ToString()] = null; }
+            }
+            cases.Add(new
+            {
+                name,
+                old = oldDesc ?? CanvasDesc(a),
+                @new = newDesc ?? CanvasDesc(b),
+                results,
+            });
+        }
+
+        if (canvases.Count == 0)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { error = "no canvases", path }));
+            return;
+        }
+
+        // 1) 같은 캔버스 vs 자기 자신.
+        AddPair("real_pixel_self", canvases[0], canvases[0]);
+
+        // 크기(width/height) 가 다른 쌍.
+        var sizeDiff = canvases.FirstOrDefault(a =>
+            a.Png.Width != canvases[0].Png.Width || a.Png.Height != canvases[0].Png.Height);
+        if (sizeDiff != null) AddPair("real_pixel_size_diff", canvases[0], sizeDiff);
+
+        var groups = canvases.GroupBy(c => c.Meta).ToList();
+
+        // 2) 메타데이터 동일 + 픽셀 다름.
+        foreach (var g in groups)
+        {
+            var list = g.ToList();
+            bool found = false;
+            for (int i = 0; i < list.Count && !found; i++)
+                for (int j = i + 1; j < list.Count && !found; j++)
+                    if (!list[i].Raw.AsSpan().SequenceEqual(list[j].Raw))
+                    {
+                        AddPair("real_pixel_diff", list[i], list[j]);
+                        found = true;
+                    }
+            if (found) break;
+        }
+
+        // 3) 메타데이터 동일 + data_len 동일 + 픽셀 다름.
+        bool haveDataLenSame = false;
+        foreach (var g in groups)
+        {
+            var list = g.ToList();
+            bool found = false;
+            for (int i = 0; i < list.Count && !found; i++)
+                for (int j = i + 1; j < list.Count && !found; j++)
+                    if (list[i].Png.DataLength == list[j].Png.DataLength
+                        && !list[i].Raw.AsSpan().SequenceEqual(list[j].Raw))
+                    {
+                        AddPair("real_pixel_data_len_same", list[i], list[j]);
+                        found = true;
+                        haveDataLenSame = true;
+                    }
+            if (found) break;
+        }
+
+        // 4) 메타데이터 동일 + 픽셀 동일(중복 스프라이트) → true.
+        foreach (var g in groups)
+        {
+            var list = g.ToList();
+            bool found = false;
+            for (int i = 0; i < list.Count && !found; i++)
+                for (int j = i + 1; j < list.Count && !found; j++)
+                    if (list[i].Raw.AsSpan().SequenceEqual(list[j].Raw)
+                        && list[i].Png.Offset != list[j].Png.Offset)
+                    {
+                        AddPair("real_pixel_duplicate_equal", list[i], list[j]);
+                        found = true;
+                    }
+            if (found) break;
+        }
+
+        // 5) 자연 쌍이 없으면 합성으로 data_len 동일/픽셀 다름을 보장한다.
+        if (!haveDataLenSame)
+        {
+            // 2x2 ARGB8888 = 16바이트.
+            var rawA = new byte[16];
+            var rawB = new byte[16];
+            rawA[0] = 0x11;
+            rawB[0] = 0x22;
+            var payA = ZlibStored(rawA);
+            var payB = ZlibStored(rawB);
+            if (payA.Length != payB.Length)
+                throw new Exception($"합성 payload 길이 불일치: {payA.Length} vs {payB.Length}");
+            var a = CraftedPng(payA, 2, 2, 2, 0);
+            var b = CraftedPng(payB, 2, 2, 2, 0);
+            var results = new Dictionary<string, object>();
+            foreach (var mode in new[]
+            {
+                WzComparerR2.Comparer.WzPngComparison.SizeOnly,
+                WzComparerR2.Comparer.WzPngComparison.SizeAndDataLength,
+                WzComparerR2.Comparer.WzPngComparison.Pixel,
+            })
+            {
+                var comparer = new WzComparerR2.Comparer.WzFileComparer { PngComparison = mode };
+                try { results[mode.ToString()] = comparer.CompareData(a, b); }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[synthetic/{mode}] {ex.Message}");
+                    results[mode.ToString()] = null;
+                }
+            }
+            cases.Add(new
+            {
+                name = "synthetic_pixel_data_len_same",
+                old = new
+                {
+                    synthetic = true,
+                    width = 2,
+                    height = 2,
+                    format = 2,
+                    scale = 0,
+                    pages = 1,
+                    data_len = payA.Length,
+                    payload_hex = Convert.ToHexString(payA),
+                },
+                @new = new
+                {
+                    synthetic = true,
+                    width = 2,
+                    height = 2,
+                    format = 2,
+                    scale = 0,
+                    pages = 1,
+                    data_len = payB.Length,
+                    payload_hex = Convert.ToHexString(payB),
+                },
+                results,
+            });
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            path,
+            canvas_count = canvases.Count,
+            cases,
+        }));
     }
 
     static void Commodities(string etcPath)
@@ -5147,6 +5420,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "pluginmodel") PluginModel(args[1]);
         else if (args[0] == "expr") CalcExpr(args[1], args.Length > 2 ? args[2] : "");
         else if (args[0] == "diffdata") DiffData();
+        else if (args[0] == "diffdata-pixel") DiffDataPixel(args[1]);
         else if (args[0] == "commodities") Commodities(args[1]);
         else if (args[0] == "exclusiveequips") ExclusiveEquips(args[1]);
         else if (args[0] == "cashpackages") CashPackages(args[1], args[2]);

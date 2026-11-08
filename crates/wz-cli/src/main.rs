@@ -134,11 +134,13 @@ enum Command {
         #[arg(long)]
         json: bool,
 
-        /// PNG 비교 정책 (size | size-and-data, 기본값: size-and-data)
+        /// PNG 비교 정책 (size | size-and-data | pixel, 기본값: size-and-data)
         ///
         /// 원본 `WzFileComparer.PngComparison` 과 같다. `size` 는 width/height 만,
-        /// `size-and-data` 는 width/height/DataLength 를 본다. 어느 쪽이든
-        /// offset/format/scale/pages 는 무시한다.
+        /// `size-and-data` 는 width/height/DataLength 를 본다. `pixel` 은
+        /// width/height/format/scale 이 같을 때 zlib 압축을 푼 **원시 픽셀
+        /// 바이트**까지 비교한다 (pages 는 무시). `pixel` 은 이미지를 펼치는
+        /// 아카이브 경로에서만 실제로 동작한다.
         #[arg(long, value_name = "MODE")]
         png_comparison: Option<String>,
     },

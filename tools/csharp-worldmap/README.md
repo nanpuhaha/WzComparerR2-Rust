@@ -50,6 +50,15 @@ Commands:
   `SummaryParser.GetSkillSummary` on every skill `desc` and `h/h1..hn`.
 - `itemtooltip <item.wz> <image.img> <id> <String_000.wz>` — runs
   `ItemTooltipRender2.GetItemAttributeString` + StringLinker name/desc.
+- `diffdata` — emits `WzFileComparer.CompareData` results for 26 synthetic
+  cases under `SizeOnly` / `SizeAndDataLength` / `Pixel`
+  (`crates/wz-diff/tests/fixtures/diffdata_cases.json`).
+- `diffdata-pixel <wz>` — scans real canvases (up to 2,000, `GetRawData()`
+  required) and emits `Pixel` pairs: self, size diff, pixel diff,
+  same-`data_len`/different-pixel, duplicate-equal. If no natural
+  same-`data_len` pair exists it appends a crafted stored-zlib case. Use
+  `Data/UI/UI_000.wz` for the committed fixture
+  (`crates/wz-diff/tests/fixtures/diffdata_pixel_cases.json`).
 
 Verified output (macOS, .NET 10):
 - fixture output matches `crates/wz-gui/tests/fixtures/worldmap_quest_fog.expected.json`.
