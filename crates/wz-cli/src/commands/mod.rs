@@ -1,7 +1,9 @@
 mod avatar;
 pub use avatar::*;
 mod chara_etc;
+mod config;
 pub use chara_etc::*;
+pub use config::*;
 mod corpus;
 pub use corpus::*;
 mod db2;

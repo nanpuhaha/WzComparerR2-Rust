@@ -1,0 +1,20 @@
+[package]
+name = "wz-config"
+description = "WzComparerR2 Setting.config (System.Configuration) 읽기/쓰기 — macOS 파리티"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+# 설정 XML 은 System.Configuration 이 만든 제한된 형태지만, 엔티티/주석/
+# CDATA/DOCTYPE 처리와 UTF-8 안전성을 위해 검증된 파서를 쓴다.
+quick-xml = "0.42"
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

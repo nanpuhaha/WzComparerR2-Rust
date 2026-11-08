@@ -5438,6 +5438,7 @@ return tostring(ok) .. '|' .. tostring(acc)
                 Console.WriteLine(text + " => " + WzComparerR2.CharaSim.SummaryParser.GetSkillSummary(
                     text, 1, r, WzComparerR2.CharaSim.SummaryParams.Default));
         }
+        else if (args[0] == "config") ConfigHarness.Run(args);
         else if (args[0] == "set") SetTooltip(args[1], int.Parse(args[2]));
         else if (args[0] == "potential") PotentialTooltip(args[1], int.Parse(args[2]), int.Parse(args[3]));
         else Real(args[1]);

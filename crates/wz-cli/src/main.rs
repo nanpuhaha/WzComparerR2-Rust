@@ -919,6 +919,61 @@ enum Command {
         #[command(subcommand)]
         action: OracleAction,
     },
+
+    /// WzComparerR2 Setting.config 조회/설정
+    ///
+    /// 원본의 System.Configuration 직렬화 형태(섹션/ConfigItem/컬렉션)를 그대로
+    /// 읽고 쓴다. 파일이 없으면 기본값으로 만든다.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ConfigCommand {
+    /// 전체 설정 출력 (파일이 없으면 기본값으로 생성)
+    Show {
+        /// Setting.config 경로
+        file: PathBuf,
+
+        /// JSON 출력 (C# 하네스와 같은 표현)
+        #[arg(long)]
+        json: bool,
+
+        /// 알 수 없는 요소/속성을 무시
+        #[arg(long)]
+        lenient: bool,
+    },
+
+    /// 단일 항목 조회 (`섹션.항목` 또는 `섹션.요소.항목`)
+    Get {
+        /// Setting.config 경로
+        file: PathBuf,
+
+        /// 예: WcR2.sortWzOnOpened, WcR2.CharaSim.skill.showID
+        key: String,
+
+        /// 알 수 없는 요소/속성을 무시
+        #[arg(long)]
+        lenient: bool,
+    },
+
+    /// 단일 항목 설정 후 저장
+    Set {
+        /// Setting.config 경로
+        file: PathBuf,
+
+        /// 예: WcR2.sortWzOnOpened
+        key: String,
+
+        /// 새 값 (bool/enum/color/int/string 규칙은 원본과 동일)
+        value: String,
+
+        /// 알 수 없는 요소/속성을 무시
+        #[arg(long)]
+        lenient: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1094,6 +1149,22 @@ fn main() {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Version => cmd_version(),
+        Command::Config { command } => match command {
+            ConfigCommand::Show {
+                file,
+                json,
+                lenient,
+            } => commands::cmd_config_show(&file, json, lenient),
+            ConfigCommand::Get { file, key, lenient } => {
+                commands::cmd_config_get(&file, &key, lenient)
+            }
+            ConfigCommand::Set {
+                file,
+                key,
+                value,
+                lenient,
+            } => commands::cmd_config_set(&file, &key, &value, lenient),
+        },
         Command::Fmt { n } => cmd_fmt(n),
         Command::Probe { which, len, json } => cmd_probe(&which, len, json),
         Command::Corpus { out } => cmd_corpus(&out),

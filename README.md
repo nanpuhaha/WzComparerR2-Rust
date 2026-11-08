@@ -18,6 +18,7 @@ Rust 로 재구현하는 것을 목표로 합니다.
 | `wz-avatar` | 아바타 파트 로드, zmap, 프리즘, 프레임 합성 |
 | `wz-render` | wgpu 기반 스프라이트/맵 렌더러 |
 | `wz-diff` | 두 WZ 트리의 구조적 비교 |
+| `wz-config` | `Setting.config` (System.Configuration XML) 읽기/쓰기 |
 | `wz-cli` (`wz`) | 헤드리스 CLI — 모든 기능의 기준 구현 |
 | `wz-gui` | egui/eframe 데스크톱 GUI (PoC 단계) |
 | `tools/*` | 합성 코퍼스 빌더, C# 오라클 차분 하네스 |
