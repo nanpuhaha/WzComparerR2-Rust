@@ -28,7 +28,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
 | (root) WinForms 메인/비교 창 | 48 | 26,281 | `wz-gui` 최소 PoC | ⬜/🟡 |
-| CharaSimControl | 40 | 21,299 | gear tooltip(base/set/potential/starforce), `GetGearPropString`/`GetJobName`/`GetFifthJobName`/`GetItemCoreSpecString` 전수 비교, Skill `SummaryParser` 요약, ItemTooltip 6탭 32,843개 속성, AchievementTooltip 1,579개, WorldArchiveTooltip 1,845개(NPC 대사 767), NPC/Reactor 툴팁 12,629개, DamageSkin 모델 402개, Map 툴팁 87개, Quest 모델 18,964개, 레시피 827개, 캐시 태그 2,503개, desc_leftalign/pointCost/cant 1,242개, 성향/trade 49개, 레시피 제한 1,039개, 사용기간 449개, bitmap | 🟡 |
+| CharaSimControl | 40 | 21,299 | gear tooltip(base/set/potential/starforce), `GetGearPropString`/`GetJobName`/`GetFifthJobName`/`GetItemCoreSpecString` 전수 비교, Skill `SummaryParser` 요약, ItemTooltip 6탭 32,843개 속성, AchievementTooltip 1,579개, WorldArchiveTooltip 1,845개(NPC 대사 767), NPC/Reactor 툴팁 12,629개, DamageSkin 모델 402개, Map 툴팁 87개, Quest 모델 18,964개, 레시피 827개, 캐시 태그 2,503개, desc_leftalign/pointCost/cant 1,242개, 성향/trade 49개, 레시피 제한 1,039개, 사용기간 449개, 캐시패키지 텍스트 3,318건, Help 툴팁 2,741건, bitmap | 🟡 |
 | AvatarCommon | 12 | 4,086 | `wz-avatar` | ✅ |
 | Comparer | 6 | 3,080 | `wz-diff` + `virtual_node` + `easy_compare`(HTML/인덱스/CSS) | 🟡 |
 | Patcher | 16 | 2,547 | `wz-core::patch`, `wz patch` | ✅ core/CLI, UI ⬜ |
@@ -61,7 +61,7 @@ C# 하네스 `mapmath` 가 원본 본문을 그대로 실행한 값과 bit-exact
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
 | (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui`, `wz-db::map_camera`/`map_math`/`patch_visibility`/`render_animate`/`map_background` | 🟡 |
-| UI | 31 | 8,753 | minimap/worldmap 계산/데이터 ✅ (프레임/폰트는 Windows) | 🟡 |
+| UI | 31 | 8,753 | minimap/worldmap 계산/데이터, Camera/MathHelper2/PatchVisibility/RenderAnimate ✅ (프레임/폰트는 Windows) | 🟡 |
 | Patches2 | 20 | 1,573 | background/life/reactor/portal/particle(실제 시뮬레이션) | ✅ |
 | Patches | 10 | 855 | 대부분 Patches2로 대체 | 🟡 |
 | Effects | 3 | 685 | `water.rs`, `light.rs` | ✅/🟡 |
@@ -478,7 +478,7 @@ C# 하네스 `mapmath` 가 원본 본문을 그대로 실행한 값과 bit-exact
 
 ## 남은 작업
 
-- DB2/CharaSimControl/Comparer 툴팁 PNG 등 UI·리포팅 모듈.
+- DB2/CharaSimControl/Comparer 툴팁 PNG 등 GDI+ 기반 UI·리포팅 렌더.
 - Common Controls의 그래픽 장치/스프라이트/마우스 드래그(GDI·SharpDX),
   LuaConsole의 NLua CLR 브리지·콘솔 UI.
 - PluginBase의 메뉴 주입(`OnLoad` → WinForms RibbonBar).
