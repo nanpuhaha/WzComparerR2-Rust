@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- LuaConsole NLua CLR 브리지 검증용. osx-arm64 네이티브 Lua를 함께 배포한다. -->
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+    <DefineConstants Condition="'$(MapRenderPath)' != ''">$(DefineConstants);HAS_MAPRENDER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="WzComparerR2.WzLib">
@@ -28,8 +29,12 @@
     <Reference Include="WzComparerR2.MapRender" Condition="'$(MapRenderPath)' != ''">
       <HintPath>$(MapRenderPath)</HintPath>
     </Reference>
-    <Reference Include="MonoGame.Framework" Condition="'$(MonoGamePath)' != ''">
-      <HintPath>$(MonoGamePath)</HintPath>
+    <!-- `mapmath`: 원본 MathHelper2/Camera/PatchVisibility/RenderAnimate 는
+         Microsoft.Xna.Framework 타입을 쓴다. 원본도 같은 MonoGame DLL 을
+         참조하므로, 순수 수학 타입은 macOS 에서 그대로 실행 가능하다. -->
+    <Reference Include="MonoGame.Framework">
+      <HintPath>$(NuGetPackageRoot)monogame.framework.windowsdx/3.8.2.1105/lib/net8.0-windows7.0/MonoGame.Framework.dll</HintPath>
+
     </Reference>
     <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />

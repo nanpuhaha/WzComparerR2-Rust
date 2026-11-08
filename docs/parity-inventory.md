@@ -62,10 +62,45 @@
 | waterFront bg_tex 장면 캡처 | `render_bridge.rs` | ✅ | 현재 scene RGBA를 bg_tex로 바인딩 |
 | water 셰이더 상수 | `parse_water_back_params`/`front` | ✅ | min/max 4500/19500, aberration 0.005, godray 4754/5248 |
 | Camera pan/zoom/키보드 관성 | `wz-render/src/camera.rs`, `camera_input.rs` | ✅ | camera_input 2 tests |
+| `Camera.cs` ClipRect/ScaledClipRect/Origin/Scale/AdjustToWorldRect/CameraToWorld/MeasureDrawingRect | `wz-db/src/map_camera.rs` (`MapCamera`) | ✅ | `mapmath` 7 상태 × 스프라이트/포인트, bit-exact |
+| `MathHelper2.cs` Round/Transform/Max/Min/Lerp(Color[])/HSVtoColor | `wz-db/src/map_math.rs` | ✅ | `mapmath` 인자 그리드 356 케이스, bit-exact |
+| `PatchVisibility.cs` + `RenderObjectType.cs` | `wz-db/src/patch_visibility.rs` | ✅ | `mapmath` 10 op 시퀀스 (타입 13/태그/퀘스트/플래그) |
+| `RenderAnimate.cs` 타임라인 + `RenderPatch.UpdateCurrentFrameIndex` | `wz-db/src/render_animate.rs` | ✅ | `mapmath` 504 케이스 (delay 7종 × Repeat 4 × 시간 9 × 오프셋 2) |
+| `TileMode.cs` + `GetBackTileMode` + `GetMeshBack` 좌표/타일 | `wz-db/src/map_background.rs`, `wz-gui/src/background.rs` | ✅ | `mapmath` 3,912 케이스 (실맵 스모크 포함) |
 | Minimap UI | `panels/minimap_panel.rs` | ✅ | C# `canvasPosCache`/아이콘 사각형 `wz-db::map_ui` + `mapui` 하네스 |
 | WorldMap UI | `panels/worldmap_panel.rs` | ✅ | 실 WorldMap000/010, 퀘스트 상태/링크/줌 |
 | Skill summon preview | `wz-gui/src/skill.rs` | ✅ | 1001005 effect 11프레임 |
 | Weather | — | 🟡 | 클라이언트/원본 MapData에 weather 노드·자산 없음 |
+
+### 4.1 순수 계산 포팅 노트 (`mapmath`)
+
+`Camera.cs`/`MathHelper2.cs`/`PatchVisibility.cs`/`RenderAnimate.cs`/`TileMode.cs`
+는 XNA/SharpDX 비의존 순수 계산이라 원본 본문을 그대로 옮겼다. 원본
+`WzComparerR2.MapRender` 어셈블리는 `GraphicsDeviceManager` 와 XNA 타입이
+없으면 로드되지 않으므로, 하네스 `mapmath` 는
+
+- `MathHelper2.cs` — **원본 소스 그대로** 컴파일 (MonoGame 3.8.2.1105 의
+  `Vector2`/`Matrix`/`Color`/`MathHelper` 사용, 원본과 같은 DLL)
+- `Camera.cs` — `graphics.PreferredBackBufferWidth/Height` 만 `int` 로 치환
+- `PatchVisibility.cs`, `RenderAnimate.UpdateTimeLine`,
+  `RenderPatch.UpdateCurrentFrameIndex`, `BackItem.GetBackTileMode`,
+  `GetMeshBack` 좌표/타일 블록 — 본문 그대로
+
+로 구성한 참조 구현이다 (`tools/csharp-worldmap/MapMathHarness.cs`). 출력은
+`crates/wz-db/tests/fixtures/map_math.json` 로 고정했고 float 결과는
+**비트 패턴**(`*_bits`)으로 비교한다.
+
+원본 함정을 그대로 유지한 지점:
+
+- `ClipRect` 는 `(int)center.X - Width / 2` (버림 + 정수 나눗셈),
+  `ScaledClipRect` 는 그 정수 사각형을 다시 `Scale` 로 나눠 버린다.
+- `Camera.Scale` 은 `(float)Math.Pow(1.1, zoomLevel)` (1.1 은 double 상수).
+- `CameraToWorld` 는 `int / float` → 0 방향 버림.
+- WZ 배경 `type`(0~7)은 `TileMode` 비트와 다르다
+  (`type 4 → Horizontal|ScrollHorizontal`, `type 6 → BothTile|ScrollHorizontal`).
+- `GetBackScrollOffset` 의 기준 거리는 `w && |wx|` 일 때만 `|wx|`, 아니면 100.
+- `IsQuestVisible`(사전에 없으면 표시) 과 `IsQuestVisibleExact`(숨김) 는
+  **서로 다르다**.
 
 ## 5. Patcher / Sound / CLI
 
@@ -130,6 +165,7 @@ cargo run -q --manifest-path crates/wz-gui/Cargo.toml --no-default-features -- -
 | MapData 기본/배경/포털/라이프/미니맵 | `crates/wz-db/tests/fixtures/map_scene_000010000.expected.json` + `map_scene_matches_csharp_expected_fixture` | C# `MapData.Load*` 필드/의미 |
 | WorldMap Quest/Fog | `crates/wz-gui/tests/fixtures/worldmap_quest_fog.*.json` + `worldmap_quest_fog_fixture_matches_uiworldmap_behavior` | C# `UIWorldMap.LoadQuestLimit/LoadFog` |
 | 미니맵/월드맵 UI 기하 | `crates/wz-db/tests/fixtures/map_ui_math.json` + `map_ui_parity.rs` | C# `UIMinimap2`/`UIWorldMap` 계산 블록 전사 (`tools/csharp-worldmap mapui`) |
+| 카메라/수학/가시성/애니메이션/배경 타일 | `crates/wz-db/tests/fixtures/map_math.json` + `map_math_parity.rs` + `map_math_real_map.rs` | C# `Camera`/`MathHelper2`/`PatchVisibility`/`RenderAnimate`/`GetMeshBack` (`tools/csharp-worldmap mapmath`) + 실맵 `000010000` |
 | Water 상수/픽셀 | `loads_real_water_back_front_layers`, `water_shaders_produce_pixels` | C# `waterBack/waterFront` WZ 상수 + 렌더 출력 |
 | Life 상태 | `attack_state_runs_and_recovers`, `chase_moves_toward_target`, `fly_state_moves_vertically`, `loads_real_ambient_mob_attack_and_fly` | C# `BehaviorController` 상태 |
 
@@ -146,6 +182,7 @@ WorldMap 실제 클라이언트 데이터는 QuestLimit/Fog 노드가 없어, �
 | `worldmap_quest_fog.json` fixture | expected JSON과 MATCH | 동일 expected JSON 테스트 통과 |
 | `Data/Map/WorldMap/WorldMap_000.wz` | `{"images":85,"quest":0,"fog":0}` | `real_worldmap_has_no_quest_or_fog_nodes` 통과 (QuestLimit/Fog 0) |
 | `mapui` (합성 입력) | layouts 7 / offsets 7 / icons 6 / camera 3 / base 6 / item 4 / quest 5 / fog 5 / current 3 / jump 3 / hit 5 | `wz-db::map_ui` + `map_ui_parity` 12 tests 전부 일치 |
+| `mapmath` (합성 입력) | round 33 / transform 18 / max 5 / min 5 / lerp_color 40 / hsv 260 / camera 7 / anim 504 / visibility 10 / background 3,912 | `wz-db` `map_math`/`map_camera`/`patch_visibility`/`render_animate`/`map_background` + `map_math_parity` 9 tests bit-exact |
 | `Map0_000.wz / 000010000.img` | 4721 nodes | oracle `node_count=4722` = 4721 + outer Directory wrapper; per-node path diff 일치 |
 | `Weapon_000.wz / 01302000.img` gear tooltip | `["착용 레벨 : 0","공격력 : +15","업그레이드 가능 횟수 : 8"]` | Rust `gear_tooltip` 동일 + 비트맵 |
 | `Weapon_000.wz / 01302000.img` DB2 | 270 rows | Rust `wz db2` 270 rows path/type/value/children 완전 일치 |

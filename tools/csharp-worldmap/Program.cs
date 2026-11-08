@@ -6145,6 +6145,7 @@ return tostring(ok) .. '|' .. tostring(acc)
     static void Main(string[] args)
     {
         if (args[0] == "mapui") MapUi();
+        else if (args[0] == "mapmath") MapMathRef.MapMathHarness.Run();
         else if (args[0] == "fixture") Fixture(args[1]);
         else if (args[0] == "mapnodes") MapNodes(args[1], args[2]);
         else if (args[0] == "nodepaths") NodePaths(args[1], args[2]);
@@ -6245,7 +6246,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "gearprops") GearProps(args[1]);
         else if (args[0] == "controlsinput") ControlsInput();
         else if (args[0] == "luaclr") LuaClr();
+#if HAS_MAPRENDER
         else if (args[0] == "particlesim") ParticleSimHarness.Run(args);
+#endif
         else if (args[0] == "summaryprobe")
         {
             var r = new NoSkillResolver();

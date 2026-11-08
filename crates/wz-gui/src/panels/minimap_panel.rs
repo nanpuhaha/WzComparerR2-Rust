@@ -115,13 +115,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     painter.rect_filled(area_rect, 0.0, egui::Color32::from_black_alpha(160));
 
     // 카메라 월드 사각형 (`Camera.ScaledClipRect`).
-    let zoom = state.camera.zoom.max(0.01);
-    let camera_world = RectF::new(
-        state.camera.center.x - state.camera.viewport_size.x / (2.0 * zoom),
-        state.camera.center.y - state.camera.viewport_size.y / (2.0 * zoom),
-        state.camera.viewport_size.x / zoom,
-        state.camera.viewport_size.y / zoom,
-    );
+    // 카메라 월드 사각형 (`Camera.ScaledClipRect`).
+    let visible = state.camera.visible_world_rect();
+    let camera_world = RectF::new(visible[0], visible[1], visible[2], visible[3]);
     let camera = minimap_camera_rect(camera_world, region, canvas);
     let offset =
         minimap_canvas_offset(layout.area, canvas, camera, state.map_minimap_canvas_offset);

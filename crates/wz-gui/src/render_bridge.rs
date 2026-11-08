@@ -214,8 +214,12 @@ fn draw_water_layers(batch: &mut SpriteBatch, state: &AppState, front: bool) {
         } else {
             0
         };
-        let pos =
-            crate::background::background_position(&water.background, center, state.map_water_time);
+        let pos = crate::background::background_position(
+            &water.background,
+            [*w as i32, *h as i32],
+            center,
+            state.map_water_time,
+        );
         let tint = water.tint(state.map_water_time);
         let uv = if water.background.flip {
             [1.0, 0.0, 0.0, 1.0]
@@ -236,18 +240,33 @@ fn draw_background_layers(batch: &mut SpriteBatch, state: &AppState, front: bool
     let center = [state.camera.center.x, state.camera.center.y];
     let viewport = [state.viewport_size.0 as f32, state.viewport_size.1 as f32];
     let time = state.map_background_time;
+    let viewport_i = [state.viewport_size.0 as i32, state.viewport_size.1 as i32];
     for (i, layer) in state.map_background_images.iter().enumerate() {
-        if layer.front != front || layer.frames.is_empty() {
+        let kind = if layer.front {
+            wz_db::patch_visibility::RenderObjectType::Front
+        } else {
+            wz_db::patch_visibility::RenderObjectType::Back
+        };
+        if layer.front != front
+            || layer.frames.is_empty()
+            || !state.patch_visibility.is_visible(kind)
+            || !crate::background::is_back_visible(layer, 0, viewport_i)
+        {
             continue;
         }
         let frame = layer.frame_at(time);
         let Some((fw, fh, _)) = layer.frames.get(frame) else {
             continue;
         };
-        let position = crate::background::background_position(layer, center, time);
+        let sprite = layer.sprite_size(frame);
+        let position = crate::background::background_position(layer, sprite, center, time);
         let (cx, cy) = crate::background::effective_tile_size(layer);
-        let (l, t, r, b) =
-            crate::background::tile_range(layer, position, center, viewport, state.camera.zoom);
+        let camera_rect = crate::background::camera_world_rect(
+            center,
+            viewport,
+            state.camera.zoom,
+        );
+        let (l, t, r, b) = crate::background::tile_range(layer, position, camera_rect, sprite);
         let uv = if layer.flip {
             [1.0, 0.0, 0.0, 1.0]
         } else {
@@ -308,8 +327,18 @@ fn apply_water_shaders(
         } else {
             0
         };
-        let pos =
-            crate::background::background_position(&water.background, center, state.map_water_time);
+        let sprite = water
+            .background
+            .frames
+            .first()
+            .map(|(w, h, _)| [*w as i32, *h as i32])
+            .unwrap_or([0, 0]);
+        let pos = crate::background::background_position(
+            &water.background,
+            sprite,
+            center,
+            state.map_water_time,
+        );
         let mut keys: Vec<wz_render::GpuKey> = (0..frame.textures.len())
             .map(|t| water_key(i, frame_index, t))
             .collect();
@@ -368,7 +397,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     let animated_background = state
         .map_background_images
         .iter()
-        .any(|l| l.frames.len() > 1 || matches!(l.tile_mode, 4..=7));
+        .any(|l| l.frames.len() > 1 || l.tile_mode != 0);
     if animated_background {
         let now = ui.input(|i| i.time);
         if state.map_background_last > 0.0 {

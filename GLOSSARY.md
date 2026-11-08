@@ -98,6 +98,19 @@ _Avoid_: platform, floor
 An NPC or monster placement on a map.
 _Avoid_: entity, spawn
 
+**Clip rect**:
+The camera's world-space view rectangle. `ClipRect` is in zoomed coordinates and
+`ScaledClipRect` divides it back out by the zoom scale; both truncate to integers.
+_Avoid_: viewport, camera box
+
+**Patch visibility**:
+The per-object-type, per-tag, and per-quest show/hide state used when drawing a map scene.
+_Avoid_: layer toggles, filters
+
+**Tile mode**:
+The background tiling/scrolling flags derived from a background's WZ `type` value.
+_Avoid_: background type, scroll mode
+
 ### Verification
 
 **Oracle**:

@@ -176,7 +176,18 @@ pub struct BackItem {
     pub ry: i32,
     pub cx: i32,
     pub cy: i32,
+    /// 스크롤 기준 거리로 `wx`/`wy` 를 쓸지 여부 (`BackItem.W`).
+    pub w: bool,
+    pub wx: i32,
+    pub wy: i32,
+    /// `flowX`/`flowY` — 지정되면 타일 스크롤 대신 흐름 스크롤을 쓴다.
+    pub flow_x: Option<i32>,
+    pub flow_y: Option<i32>,
+    /// WZ `type` 원본 값 (0~7). `TileMode` 비트로 바꾸려면
+    /// [`crate::map_background::tile_mode_from_type`] 을 쓴다.
     pub tile_mode: i32,
+    /// `screenMode` — 배경 표시 조건 (`IsBackVisible`).
+    pub screen_mode: i32,
     pub flip: bool,
     pub front: bool,
     pub alpha: i32,
@@ -893,7 +904,13 @@ fn parse_back_arena(arena: &crate::Arena, back_root: crate::NodeId, map: &mut Ma
         let ry = get_arena_int(arena, child_id, "ry").unwrap_or(0);
         let cx = get_arena_int(arena, child_id, "cx").unwrap_or(0);
         let cy = get_arena_int(arena, child_id, "cy").unwrap_or(0);
+        let w = get_arena_bool(arena, child_id, "w");
+        let wx = get_arena_int(arena, child_id, "wx").unwrap_or(0);
+        let wy = get_arena_int(arena, child_id, "wy").unwrap_or(0);
+        let flow_x = get_arena_int(arena, child_id, "flowX");
+        let flow_y = get_arena_int(arena, child_id, "flowY");
         let tile_mode = get_arena_int(arena, child_id, "type").unwrap_or(0);
+        let screen_mode = get_arena_int(arena, child_id, "screenMode").unwrap_or(0);
         let flip = get_arena_bool(arena, child_id, "f");
         let front = get_arena_bool(arena, child_id, "front");
         let alpha = get_arena_int(arena, child_id, "a").unwrap_or(255);
@@ -909,7 +926,13 @@ fn parse_back_arena(arena: &crate::Arena, back_root: crate::NodeId, map: &mut Ma
             ry,
             cx,
             cy,
+            w,
+            wx,
+            wy,
+            flow_x,
+            flow_y,
             tile_mode,
+            screen_mode,
             flip,
             front,
             alpha,

@@ -1,3 +1,4 @@
+#if HAS_MAPRENDER
 // 원본 MapRender 파티클 시뮬레이션 오라클.
 //
 // 배포본 `WzComparerR2.MapRender.dll` 의 `Particles.ParticleSystem` /
@@ -412,3 +413,4 @@ static class ParticleSimHarness
         Console.WriteLine($"random={randomRows.Count} cases={caseRows.Count} -> {output}");
     }
 }
+#endif
