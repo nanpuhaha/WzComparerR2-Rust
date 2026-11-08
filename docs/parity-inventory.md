@@ -1140,6 +1140,19 @@ rows × columns:
 검증: 합성 노드 fixture 단위 테스트 2종
 (`info/MobID` 우선순위, FamiliarInfo 기본값, 이전 MobID 유지).
 
+### CharaSim `Familiar.CreateFromNode`
+
+DB2 그리드 행과 별개로 이미지 모델 자체도 옮겼다
+(`crates/wz-avatar/src/familiar.rs`). `stand/0` UOL 체인, `info` UOL,
+`FamiliarAttribute`/`FCategory`/`MobID`/`monsterCardID`/`range`/
+`skill{id,effectAfter}`/`portrait` 덮어쓰기, 잘못된 이름과 `Int32` 오버플로를
+합성 11개 루트로 검증하고 C# `familiarmodels` 와 전 필드를 비교한다
+(`familiar_models_parity`). 커버는 GDI 비트맵 대신 UOL 해석 후
+PNG 존재/크기/origin 만 담는다 (`BitmapOriginRef`).
+
+검증: 모델 6개 + null 5개, C# `Familiar.CreateFromNode` 일치
+(`crates/wz-avatar/tests/fixtures/familiar_{input,expected}.json`).
+
 ## ItemTooltip 텍스트 레이아웃 (`TextRenderer.DrawPlainText`)
 
 `GearGraphics.DrawString`은 `FormattedTextRenderer`(= `TextRenderer<Font>`의
@@ -2547,3 +2560,21 @@ CLI: `wz config show|get|set`. 파일이 없으면 기본값으로 생성.
 
 한계: 실제 WinForms 앱의 저장 경로를 end-to-end 로 실행할 수는 없다
 (macOS 에서 Config 타입 로딩 불가). XML/값 수준은 양방향으로 검증했다.
+
+## Updater 파일 로직 (`WzComparerR2.Updater`)
+
+원본 `Program.cs` 에서 Windows 전용 `KillProcess`/`MessageBox`/
+`Process.Start` 를 제외한 파일 로직만 옮겼다. 상세: `docs/updater.md`.
+
+| 원본 | Rust | 검증 |
+|---|---|---|
+| `GetTargetSubFolder` 4/6/8 | `wz-db::updater::target_sub_folder` | 3 매핑 + 미지원 2 |
+| `ZipFile.ExtractToDirectory` | `build_plan` 경로 검증 + `Extract` 단계 | 같은 zip 을 C# `ZipFile` 로 적용한 트리와 SHA-256 일치 |
+| `Lib`/`Plugin`/`runtimes` `*.dll`/`*.json` 삭제 | `deletions`/`Delete` | 7건 |
+| 루트 `WzComparerR2.*` 삭제 | `deletions`/`Delete` | 대소문자 무시 2건 포함 |
+| `<target>/` 파일/디렉터리 Move | `installs`/`Install` | 6건, 최종 10 파일 |
+| 백업/롤백 | `backups`/`rollback_steps` | 원본에는 없음. 삭제 7 + 덮어쓰기 2 = 9 |
+| `../evil.txt` | `UpdaterError::UnsafeEntry` | .NET `IOException` 과 동시 거부 |
+
+CLI: `wz updater-plan <zip> <dest> [--dotnet-version 4|6|8] [--json]`.
+계획만 출력하며 설치 루트를 변경하지 않는다.

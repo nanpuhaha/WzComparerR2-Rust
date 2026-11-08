@@ -6090,6 +6090,84 @@ return tostring(ok) .. '|' .. tostring(acc)
 
     // 합성 sealed 노드 (`{name, children}` JSON) — 아이콘이 없는 케이스만
     // 실제 `GearSealedInfo.CreateFromNode` 로 돌린다.
+    // ── Familiar 모델 (합성 노드) ─────────────────────────────────────
+    //
+    // `Familiar.CreateFromNode` 는 GDI `BitmapOrigin` 을 만들기 때문에
+    // Png 값을 잠시 null 로 바꿔 픽셀 생성을 건너뛰고, UOL 해석 후
+    // PNG 존재/크기/origin 만 따로 덤프한다 (Rust `BitmapOriginRef` 와 동일).
+    static void FamiliarModels(string path)
+    {
+        var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var results = new List<object>();
+        foreach (var elem in doc.RootElement.GetProperty("nodes").EnumerateArray())
+        {
+            var root = Build(elem);
+            var pngs = new Dictionary<Wz_Node, (int w, int h)>();
+            NeutralizePng(root, pngs);
+
+            var fam = WzComparerR2.CharaSim.Familiar.CreateFromNode(root, null, null);
+            if (fam == null)
+            {
+                results.Add(null);
+                continue;
+            }
+
+            var cover = FamiliarCoverNode(root);
+            (int w, int h) size = default;
+            if (cover != null) pngs.TryGetValue(cover, out size);
+            var origin = cover?.FindNodeByPath("origin")?.GetValue<Wz_Vector>();
+            results.Add(new
+            {
+                familiar_id = fam.FamiliarID,
+                mob_id = fam.MobID,
+                monster_card_id = fam.MonsterCardID,
+                familiar_category = fam.FamiliarCategory,
+                skill_id = fam.SkillID,
+                skill_effect_after = fam.SkillEffectAfter,
+                range = fam.Range,
+                familiar_attribute = fam.FamiliarAttribute,
+                cover = new
+                {
+                    has_png = cover != null && pngs.ContainsKey(cover),
+                    width = size.w,
+                    height = size.h,
+                    origin_x = origin?.X ?? 0,
+                    origin_y = origin?.Y ?? 0,
+                },
+            });
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(
+            new { nodes = results },
+            new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    static void NeutralizePng(Wz_Node node, Dictionary<Wz_Node, (int w, int h)> pngs)
+    {
+        if (node.Value is Wz_Png png)
+        {
+            pngs[node] = (png.Width, png.Height);
+            node.Value = null;
+        }
+        foreach (Wz_Node child in node.Nodes)
+            NeutralizePng(child, pngs);
+    }
+
+    static Wz_Node FamiliarCoverNode(Wz_Node root)
+    {
+        Wz_Node cover = root.FindNodeByPath("stand\\0")?.ResolveUol();
+        var info = root.FindNodeByPath("info")?.ResolveUol();
+        if (info != null)
+        {
+            foreach (Wz_Node sub in info.Nodes)
+            {
+                if (sub.Text == "portrait")
+                    cover = sub.ResolveUol();
+            }
+        }
+        return cover;
+    }
+
     static void SealedFixture(string fixturePath)
     {
         var root = Build(JsonDocument.Parse(File.ReadAllText(fixturePath)).RootElement);
@@ -6682,6 +6760,8 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "gearlevels") GearLevels(args.Skip(1).ToArray());
         else if (args[0] == "sealedinfo") SealedInfo(args.Skip(1).ToArray());
         else if (args[0] == "sealedfixture") SealedFixture(args[1]);
+        else if (args[0] == "familiarmodels") FamiliarModels(args[1]);
+        else if (args[0] == "updaterfixture") UpdaterReference.Run(args);
         else if (args[0] == "additions") Additions(args.Skip(1).ToArray());
         else if (args[0] == "morphmodels") MorphModels(args[1]);
         else if (args[0] == "itemenums") ItemEnums();

@@ -1034,6 +1034,27 @@ enum Command {
         info: bool,
     },
 
+    /// 업데이터 zip 을 적용하지 않고 계획/검증만 출력
+    ///
+    /// 원본 `WzComparerR2.Updater` 의 `GetTargetSubFolder`, zip 경로 탈출
+    /// 검사, `Lib`/`Plugin`/`runtimes` 삭제, `<target>/` 이동 순서를 계산한다.
+    /// Windows 전용 프로세스 종료/실행과 실제 파일 교체는 하지 않는다.
+    UpdaterPlan {
+        /// 업데이트 zip 경로
+        zip: PathBuf,
+
+        /// 현재 설치 디렉터리
+        dest: PathBuf,
+
+        /// .NET 버전 인자 (4 | 6 | 8)
+        #[arg(long, default_value = "8")]
+        dotnet_version: String,
+
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// C# Oracle 호환 검증용 표준 JSON 출력 하네스
     Oracle {
         #[command(subcommand)]
@@ -1635,6 +1656,12 @@ fn main() {
             out,
             info,
         } => cmd_patch(&patch, old.as_deref(), out.as_deref(), info),
+        Command::UpdaterPlan {
+            zip,
+            dest,
+            dotnet_version,
+            json,
+        } => commands::cmd_updater_plan(&zip, &dest, &dotnet_version, json),
         Command::Oracle { action } => cmd_oracle(action),
     };
 

@@ -1,0 +1,70 @@
+{
+  "version": "8",
+  "zip": "updater_fixture.zip",
+  "initial_files": [
+    {
+      "path": "Lib/old.dll",
+      "content": "old-dll\n"
+    },
+    {
+      "path": "Lib/old.json",
+      "content": "old-json\n"
+    },
+    {
+      "path": "Lib/keep.txt",
+      "content": "old-txt\n"
+    },
+    {
+      "path": "Lib/sub/old.json",
+      "content": "old-sub-json\n"
+    },
+    {
+      "path": "Plugin/p.dll",
+      "content": "old-plugin\n"
+    },
+    {
+      "path": "Plugin/keep.txt",
+      "content": "old-plugin-keep\n"
+    },
+    {
+      "path": "runtimes/osx/native.dylib",
+      "content": "native-old\n"
+    },
+    {
+      "path": "runtimes/osx/keep.txt",
+      "content": "runtime-keep\n"
+    },
+    {
+      "path": "WzComparerR2.exe",
+      "content": "old-exe\n"
+    },
+    {
+      "path": "WzComparerR2.deps.json",
+      "content": "old-deps\n"
+    },
+    {
+      "path": "wzcomparerr2.DLL",
+      "content": "old-case-dll\n"
+    },
+    {
+      "path": "extra/readme.txt",
+      "content": "old-readme\n"
+    },
+    {
+      "path": "unrelated.txt",
+      "content": "unrelated\n"
+    }
+  ],
+  "expected": {
+    "extra/readme.txt": "29454c9a8b7c0631e4fbc153d70cdcf6028ef621def4a4beb676167166d140e6",
+    "Lib/keep.txt": "71befec98bc9b5393ed312e01d53eb5f68041bb9b4e3f9ce85105cad75092040",
+    "Lib/new.dll": "c63fe9b949da1b246278bd00a4daabe938c173105be66329f3f122452578ad97",
+    "Lib/sub/keep.json": "e99a302ea45e1edf41b267c36bd24ff69f1688ba907307a12d391ade0ef4aa4c",
+    "Plugin/keep.txt": "be62b01cd7024926315998b11559faa94156025f2c252f8ed3fb965290c8b19c",
+    "Plugin/p.dll": "a2deb6a3c45fe0bc6194b9e95fb0c51d0102786f8e3c97771f384b83f1d87cef",
+    "runtimes/osx/keep.txt": "9da8109d54b3b59bd78a732b96acb10abcedae6bf9834be352dd4b362fa49590",
+    "runtimes/osx/native.dylib": "df77e248b0739fa822db839cfa87690b66cb9ca6f58a42732cf80719ca194362",
+    "unrelated.txt": "f641f022503420433a082e885647810297b74db84e34a743976893e73e7e20cc",
+    "WzComparerR2.exe": "b0e117e4b8b03fe5eef8605ae0b5ab46c96c87bf736811b9313d601ce6d147f0"
+  }
+}

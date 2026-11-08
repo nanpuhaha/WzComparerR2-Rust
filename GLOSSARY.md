@@ -84,6 +84,18 @@ _Avoid_: avatar model, character
 An HSV color transform applied to avatar canvas layers.
 _Avoid_: tint, color filter
 
+### CharaSim
+
+**Familiar**:
+A monster-collection image model (`Character/Familiar/<id>.img`): cover UOL plus
+`info` fields. Distinct from the DB2 familiar grid row.
+_Avoid_: pet, monster card
+
+**Updater plan**:
+The ordered file operations the Windows updater would perform (validate, extract,
+backup, delete, install, cleanup), computed without touching the install tree.
+_Avoid_: patch, install script
+
 ### Map
 
 **Map data**:

@@ -86,6 +86,7 @@ pub mod skill_summary;
 pub mod skill_tooltip;
 pub mod sprite_compose;
 pub mod text_layout;
+pub mod updater;
 pub mod world_archive;
 
 #[cfg(test)]
@@ -227,6 +228,12 @@ pub use skill_summary::parse_skill_summary;
 pub use skill_tooltip::SkillTooltip;
 pub use sprite_compose::{compose_sprite, extract_rect, ComposeError};
 pub use text_layout::{draw_plain_text, Align, LineRect};
+pub use updater::{
+    build_plan as build_updater_plan, target_sub_folder as updater_target_sub_folder,
+    ArchiveEntry as UpdaterArchiveEntry, FileDigest as UpdaterFileDigest,
+    PlanStep as UpdaterPlanStep, RollbackStep as UpdaterRollbackStep, UpdatePlan as UpdaterPlan,
+    UpdaterError,
+};
 pub use world_archive::{
     mob_lines as world_archive_mob_lines, npc_lines as world_archive_npc_lines,
     split_lines as world_archive_split_lines,
