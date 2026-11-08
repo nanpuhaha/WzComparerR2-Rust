@@ -12,6 +12,7 @@ mod compose;
 pub mod frame;
 pub mod frame_bake;
 mod frame_layers;
+pub mod gear;
 pub mod gear_level_info;
 pub mod gear_sealed_info;
 pub mod gear_tooltip;
@@ -40,6 +41,14 @@ pub use frame_bake::{apply_flip, apply_rotation, BakedFrame};
 pub use frame_layers::{
     avatar_z_priority, collect_frame_assembly, collect_frame_layers, decode_canvas_pixels,
     resolve_outlink, split_outlink, FrameAssembly, FrameLayer, ResolvedCanvas,
+};
+pub use gear::{
+    can_custom_illust, can_enhance_bonus_stat, can_prism, gear_compare, gear_diff, gear_model_json,
+    get_astra_index, get_prop_type_weight, is_accessory, is_armor, is_cash_weapon, is_cosmetic,
+    is_dragon_gear, is_emblem, is_enhanceable, is_epic_prop_type, is_face, is_hair,
+    is_mechanic_gear, is_taming_mob, is_v5_support_prop_type, load_astra_sub_weapons,
+    load_destiny_weapons, parse_gear_id, special_can_potential, AlienStone, AlienStoneGrade, Gear,
+    GearDeps, GearGrade, GearLimitedLabel, GearState, ASTRA_SUBWEAPON_TABLE, STAR_DATA,
 };
 pub use gear_level_info::{
     gear_level_json, level_fix_flag, parse_level_node, GearLevelInfo, GearLevelRange,
@@ -73,6 +82,7 @@ pub use set_item::{
     SetItemOptionToMob, SetProp,
 };
 pub use stats::{compute_character_stats, CharacterStats, SetStatus, StatOptions};
+pub use wz_db::{get_cosmetic_gender, get_gear_type, get_gender, is_sub_weapon};
 
 /// 29 predefined avatar equipment and component slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

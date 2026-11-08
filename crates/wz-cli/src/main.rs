@@ -666,6 +666,18 @@ enum Command {
         limit: usize,
     },
 
+    /// 장비 모델 전체 필드 (`Gear.CreateFromNode`) — 항상 JSON
+    GearModel {
+        /// Character/<Category>/<Category_NNN>.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 01000000.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 장비 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
     /// 장비 성장/레벨업 정보 (`info/level`)
     GearLevels {
         /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
@@ -1500,6 +1512,7 @@ fn main() {
             json,
         } => cmd_help_tooltip(&string_wz, path.as_deref(), json),
         Command::ItemsModel { wz, image, limit } => cmd_items_model(&wz, image.as_deref(), limit),
+        Command::GearModel { wz, image, limit } => cmd_gear_model(&wz, image.as_deref(), limit),
         Command::GearLevels {
             wz,
             image,
