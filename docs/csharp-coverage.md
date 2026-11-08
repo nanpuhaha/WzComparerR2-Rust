@@ -33,7 +33,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | Comparer | 6 | 3,080 | `wz-diff` + `virtual_node` | 🟡 |
 | Patcher | 16 | 2,547 | `wz-core::patch`, `wz patch` | ✅ core/CLI, UI ⬜ |
 | CharaSim | 5 | 1,957 | `wz-avatar::stats`, `gear_tooltip`, `skill_summary` | 🟡 |
-| Config | 16 | 1,086 | — | ⬜ |
+| Config | 16 | 1,086 | `wz-config` (7섹션/117속성), `wz config` | ✅ (Windows UI 값은 값 모델) |
 | SoundPlayer | 5 | 400 | `wz-gui::sound_player` | ✅ |
 
 ### WzComparerR2.Common
@@ -48,7 +48,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | OpenAPI | 4 | 2,086 | `wz-openapi` helpers + AvatarCodeStructure/Unpack + HTTP 계층(목 서버 + 실 엔드포인트 오류 경로 검증) | 🟡 |
 | Text | 4 | 707 | `wz-core::text` | ✅ |
 | Encoders | 6 | 534 | `wz-image` | ✅ (PNG/BC7) |
-| Config | 6 | 355 | — | ⬜ |
+| Config | 6 | 355 | `wz-config` (ConfigManager/ConfigItem/컬렉션/SectionName) | ✅ |
 
 ### WzComparerR2.MapRender
 

@@ -2189,3 +2189,39 @@ base offset/바이트 소스를 붙이면 같은 파일로 바로 검증할 수 
 
 CLI: `wz commodities <Etc_NNN.wz>`, `wz cash-packages <Special_NNN.wz> <Etc_NNN.wz>`,
 `wz exclusive-equips <Etc_NNN.wz>` (`--json`, `--limit`).
+
+## Config 계층 (`Setting.config`)
+
+원본 `System.Configuration` 직렬화를 `crates/wz-config` 로 옮겼다.
+상세: `docs/config-parity.md`.
+
+| 원본 | Rust | 상태 | 검증 |
+|---|---|---|---|
+| `Common/Config/ConfigManager.cs` | `wz-config` 문서 로더 | ✅ | 열기/저장/기본값 생성 |
+| `ConfigItem<T>` / `ConfigArrayList<T>` / `ConfigItemCollectionBase<T>` | `document.rs`, `schema.rs` | ✅ | C# fixture JSON 완전 일치 |
+| `ConfigSectionBase<T>` / `SectionNameAttribute` | `schema.rs` 섹션 메타데이터 | ✅ | 7섹션 이름/타입 |
+| `WcR2Config` (+`PatcherSetting`, `PatcherSettingCollection`) | `schema.rs` | ✅ | `recentDocuments`/`patcherSettings` 포함 |
+| CharaSim 10개 하위 설정 | `schema.rs` | ✅ | 47속성, `DefaultState` clamp |
+| `CustomCSSConfig` | `schema.rs` | ✅ | 섹션 속성 9색 |
+| `UIStateConfig` / `ImageHandlerConfig` / `MosaicInfo` | `schema.rs` | ✅ | WinForms 값은 값 모델 |
+| `MapRenderConfig` | `schema.rs` | ✅ | 속성 이름의 `.` 파싱 |
+| `LuaConsoleConfig` | `schema.rs` | ✅ | `recentDocuments` |
+
+검증(실제 C# `ConfigurationManager`):
+
+- macOS .NET 10 에서 `OpenMappedMachineConfiguration` 동작 확인.
+- 원본 DLL Config 타입은 DevComponents/WinForms 때문에 로드 불가 →
+  `tools/csharp-worldmap/ConfigReference.cs` 참조 구현 + `ConfigHarness.cs`.
+- `config defaults|write|read|roundtrip` 모드.
+- C#→Rust: `setting.default.config`, `setting.sample.config` + expected JSON
+  2건 완전 일치 (`crates/wz-config/tests/roundtrip.rs`).
+- Rust→C#: Rust 가 저장한 파일을 C# 이 읽은 JSON 이 Rust `to_json` 과 완전 일치
+  (기본값/샘플 양쪽).
+- 왕복 테스트 35개: 특수문자/탭/개행, 누락 섹션, 빈 컬렉션, 알 수 없는
+  요소(엄격/lenient), 폐기 항목 skip, 중복/필수 속성 오류, 잘못된
+  enum/bool/int/color, `int?` 생략, 색 이름/CSV 구분, hash 보존, get/set/clamp.
+
+CLI: `wz config show|get|set`. 파일이 없으면 기본값으로 생성.
+
+한계: 실제 WinForms 앱의 저장 경로를 end-to-end 로 실행할 수는 없다
+(macOS 에서 Config 타입 로딩 불가). XML/값 수준은 양방향으로 검증했다.

@@ -769,3 +769,20 @@ Verified set item model (`setitems <Etc_000.wz> <Item_000.wz>`):
 Dumps full structure (id parts, effects, Option potentials, OptionToMob,
 activeSkill, bonusByTime, Desc-combined weapon/subweapon/pocket/emblem parts);
 matches Rust `wz_avatar::set_item` exactly.
+
+- `config <defaults|write|read|roundtrip> <path> [out]` — WzComparerR2
+  `Setting.config` 검증. `ConfigReference.cs` 는 원본 Config 소스에서
+  WinForms/DevComponents 의존성만 제거한 참조 구현이고, `ConfigHarness.cs` 가
+  실제 `ConfigurationManager` 로 저장/재로드한다(macOS .NET 10 실측).
+
+  ```
+  ./bin/Release/net10.0/osx-arm64/WorldMapHarness config defaults /tmp/Setting.config
+  ./bin/Release/net10.0/osx-arm64/WorldMapHarness config write /tmp/Setting.sample.config
+  ./bin/Release/net10.0/osx-arm64/WorldMapHarness config read /tmp/Setting.config
+  ./bin/Release/net10.0/osx-arm64/WorldMapHarness config roundtrip in.config out.config
+  ```
+
+  `read` 는 실제 `WzComparerR2` 어셈블리 이름이 적힌 `configSections` 를
+  하네스 타입 이름으로 바꾼 임시 파일을 만들어 읽는다(구조/값 검증 목적).
+  JSON 은 Rust `wz-config::ConfigDocument::to_json()` 과 같은 표현이며
+  `crates/wz-config/tests/fixtures/*.expected.json` 으로 고정되어 있다.
