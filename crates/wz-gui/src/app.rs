@@ -38,6 +38,13 @@ impl eframe::App for PocApp {
                         async_io::poll_map_images(&mut self.state, ui.ctx());
                         waited += 1;
                     }
+                    // 첫 이미지에 미니맵이 없으면 미니맵이 있는 맵으로 바꾼다.
+                    crate::offscreen::ensure_smoke_minimap_map(&mut self.state);
+                    println!(
+                        "SMOKE OK: map loaded={} minimap={}",
+                        self.state.current_map.is_some(),
+                        self.state.map_minimap.is_some(),
+                    );
                     self.smoke_phase = 3;
                 }
                 3 => {
@@ -84,6 +91,15 @@ impl eframe::App for PocApp {
                                 "SMOKE OK: lua env output={}",
                                 sb.drain_output().trim_end()
                             );
+                            // 미니맵/월드맵 순수 기하 검증 (실데이터).
+                            match crate::offscreen::map_ui_smoke(&mut self.state) {
+                                Ok(lines) => {
+                                    for line in lines {
+                                        println!("{line}");
+                                    }
+                                }
+                                Err(error) => println!("SMOKE FAIL: map ui {error}"),
+                            }
                         }
                         // 오프스크린 wgpu 업로드/샘플링/블렌드 해시.
                         let sprite = crate::offscreen::test_sprite();

@@ -27,21 +27,70 @@ pub struct MapTooltipView {
 }
 
 /// 미니맵 아이콘 egui 텍스처.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct MinimapIconTextures {
     pub portal: Option<egui::TextureHandle>,
-    pub npc: Option<egui::TextureHandle>,
-    pub mob: Option<egui::TextureHandle>,
+    pub enchant_portal: Option<egui::TextureHandle>,
     pub hidden_portal: Option<egui::TextureHandle>,
+    pub transport: Option<egui::TextureHandle>,
+    pub npc: Option<egui::TextureHandle>,
+    pub event_npc: Option<egui::TextureHandle>,
+    pub shop: Option<egui::TextureHandle>,
+    pub trunk: Option<egui::TextureHandle>,
+    pub arrow_up: Option<egui::TextureHandle>,
+    pub another: Option<egui::TextureHandle>,
+    /// 몹 아이콘 타입별 텍스처 (인덱스 = `info/minimap`).
+    pub mob: Vec<Option<egui::TextureHandle>>,
+}
+
+impl MinimapIconTextures {
+    pub fn for_kind(&self, kind: crate::minimap::MinimapIconKind) -> Option<&egui::TextureHandle> {
+        match kind {
+            crate::minimap::MinimapIconKind::Portal => self.portal.as_ref(),
+            crate::minimap::MinimapIconKind::EnchantPortal => self.enchant_portal.as_ref(),
+            crate::minimap::MinimapIconKind::HiddenPortal => self.hidden_portal.as_ref(),
+            crate::minimap::MinimapIconKind::Transport => self.transport.as_ref(),
+            crate::minimap::MinimapIconKind::Npc => self.npc.as_ref(),
+            crate::minimap::MinimapIconKind::EventNpc => self.event_npc.as_ref(),
+            crate::minimap::MinimapIconKind::Shop => self.shop.as_ref(),
+            crate::minimap::MinimapIconKind::Trunk => self.trunk.as_ref(),
+            crate::minimap::MinimapIconKind::ArrowUp => self.arrow_up.as_ref(),
+            crate::minimap::MinimapIconKind::Another => self.another.as_ref(),
+            crate::minimap::MinimapIconKind::Mob(icon_type) => self
+                .mob
+                .get(icon_type.max(0) as usize)
+                .and_then(|slot| slot.as_ref()),
+        }
+    }
 }
 
 /// 미니맵 아이콘 원본 캔버스.
 #[derive(Debug, Clone, Default)]
 pub struct MinimapIcons {
     pub portal: Option<(u32, u32, Vec<u8>)>,
-    pub npc: Option<(u32, u32, Vec<u8>)>,
-    pub mob: Option<(u32, u32, Vec<u8>)>,
+    pub enchant_portal: Option<(u32, u32, Vec<u8>)>,
     pub hidden_portal: Option<(u32, u32, Vec<u8>)>,
+    pub transport: Option<(u32, u32, Vec<u8>)>,
+    pub npc: Option<(u32, u32, Vec<u8>)>,
+    pub event_npc: Option<(u32, u32, Vec<u8>)>,
+    pub shop: Option<(u32, u32, Vec<u8>)>,
+    pub trunk: Option<(u32, u32, Vec<u8>)>,
+    pub arrow_up: Option<(u32, u32, Vec<u8>)>,
+    pub another: Option<(u32, u32, Vec<u8>)>,
+    /// 몹 아이콘 타입별 원본 캔버스.
+    pub mob: Vec<Option<(u32, u32, Vec<u8>)>>,
+}
+
+/// 월드맵 표시용 egui 텍스처 캐시.
+#[derive(Default)]
+pub struct WorldMapTextures {
+    pub base: Option<egui::TextureHandle>,
+    pub map_images: std::collections::HashMap<i32, egui::TextureHandle>,
+    pub links: Vec<Option<egui::TextureHandle>>,
+    pub paths: Vec<Option<egui::TextureHandle>>,
+    pub cur_pos: Option<egui::TextureHandle>,
+    pub quest_bases: Vec<Option<egui::TextureHandle>>,
+    pub fogs: Vec<Option<egui::TextureHandle>>,
 }
 
 pub struct MapImages {
@@ -150,15 +199,28 @@ pub struct AppState {
     pub map_portal_time: f64,
     pub map_portal_last: f64,
     pub map_minimap_icons: Option<MinimapIcons>,
+    /// 맵 데이터에서 분류한 미니맵 아이콘 (포탈/조명/NPC/몹).
+    pub map_minimap_markers: Vec<crate::minimap::MinimapIcon>,
+    /// 미니맵 캔버스 스크롤 오프셋 캐시 (`canvasPosCache`, 히스테리시스).
+    pub map_minimap_canvas_offset: (f32, f32),
+    /// 마지막으로 그린 맵 영역 크기 (스모크/디버그 표시용).
+    pub map_minimap_area: (f32, f32),
+    /// 미니맵 카메라 영역 사각형 표시 (`UIOptions.Minimap_CameraRegionVisible`).
+    pub minimap_camera_region: bool,
     pub map_tooltips: Vec<MapTooltipView>,
     pub worldmap_list: Vec<String>,
     pub worldmap_selected: String,
     pub worldmap_view: Option<crate::worldmap::WorldMapView>,
-    pub worldmap_texture: Option<egui::TextureHandle>,
+    pub worldmap_textures: Option<WorldMapTextures>,
     pub worldmap_quest_selected: i32,
     pub worldmap_fog_selected: i32,
-    pub worldmap_quest_texture: Option<egui::TextureHandle>,
-    pub worldmap_fog_texture: Option<egui::TextureHandle>,
+    /// 월드맵 확대/이동 상태 (기본값 = C# 고정 뷰).
+    pub worldmap_view_state: wz_db::WorldMapViewState,
+    /// 마지막 월드맵 영역 크기 (줌/팬 클램프).
+    pub worldmap_area: (f32, f32),
+    pub worldmap_status: String,
+    /// 현재 맵 ID (월드맵 `curPos` 마커).
+    pub worldmap_current_map: Option<i32>,
     pub camera_key_velocity: glam::Vec2,
     pub map_minimap_icon_textures: Option<MinimapIconTextures>,
     pub skill_view: Option<crate::skill::SkillView>,
@@ -338,15 +400,21 @@ impl Default for AppState {
             map_portal_time: 0.0,
             map_portal_last: 0.0,
             map_minimap_icons: None,
+            map_minimap_markers: Vec::new(),
+            map_minimap_canvas_offset: (0.0, 0.0),
+            map_minimap_area: (0.0, 0.0),
+            minimap_camera_region: true,
             map_tooltips: Vec::new(),
             worldmap_list: Vec::new(),
             worldmap_selected: String::new(),
             worldmap_view: None,
-            worldmap_texture: None,
+            worldmap_textures: None,
             worldmap_quest_selected: -1,
             worldmap_fog_selected: -1,
-            worldmap_quest_texture: None,
-            worldmap_fog_texture: None,
+            worldmap_view_state: wz_db::WorldMapViewState::default(),
+            worldmap_area: (640.0, 480.0),
+            worldmap_status: "월드맵을 불러오세요".into(),
+            worldmap_current_map: None,
             camera_key_velocity: glam::Vec2::ZERO,
             map_minimap_icon_textures: None,
             skill_view: None,

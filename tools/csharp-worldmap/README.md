@@ -13,6 +13,12 @@ dotnet run -c Release \
 Commands:
 - `fixture <json>` — builds a `Wz_Node` tree and runs the C# `UIWorldMap`
   `LoadQuestLimit`/`LoadFog`/MapList field extraction; prints JSON.
+- `mapui` — runs the verbatim `UIMinimap2.CalcControlSize`/`MapArea.OnDraw`
+  and `UIWorldMap.WorldMapArea.OnDraw` calculation blocks (layouts, canvas
+  scroll offsets, icon rects, camera rects, base/spot origins, QuestLimit
+  state machine, fog count, jump target, hit order) and prints JSON.
+  EmptyKeys/SharpDX controls cannot be instantiated on macOS, so only the
+  pure math blocks are executed with real .NET `Math.Round`/`Min`/`Max`.
 - `real <wz>` — loads a real WZ and counts images / QuestLimit / Fog nodes.
 - `mapnodes <wz> <image.img>` — recursively counts parsed image nodes.
 - `gear <wz> <image.img>` — emits CharaSim gear tooltip lines for the item
@@ -52,7 +58,12 @@ Commands:
   `ItemTooltipRender2.GetItemAttributeString` + StringLinker name/desc.
 
 Verified output (macOS, .NET 10):
-- fixture output matches `crates/wz-gui/tests/fixtures/worldmap_quest_fog.expected.json`.
+- `fixture` output matches `crates/wz-gui/tests/fixtures/worldmap_quest_fog.expected.json`.
+- `mapui` output is committed as `crates/wz-db/tests/fixtures/map_ui_math.json`
+  and compared by `crates/wz-db/tests/map_ui_parity.rs` (12 tests):
+  layouts 7, canvas offsets 7, icon rects 6, camera rects 3, base origins 6,
+  item origins 4, quest states 5, fog counts 5, current spots 3, jump targets 3,
+  hit orders 5.
 - `Data/Map/WorldMap/WorldMap_000.wz` → `{"images":85,"quest":0,"fog":0}`.
 - `Data/Map/Map/Map0/Map0_000.wz 000010000.img` → C# 4721 nodes.
   Rust oracle reports 4722 because it counts the outer Directory wrapper.

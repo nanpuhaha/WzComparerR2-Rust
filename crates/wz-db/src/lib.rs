@@ -58,6 +58,7 @@ pub mod linker;
 pub mod main_window;
 pub mod map;
 pub mod map_tooltip;
+pub mod map_ui;
 pub mod node;
 pub mod npc_quote;
 pub mod particle;
@@ -166,6 +167,16 @@ pub use map::{
     MapTooltip, MapVirtualRect, MiniMapInfo, ObjItem, SkyWhale, TileItem,
 };
 pub use map_tooltip::{MapTooltipFields, MapTooltipText};
+pub use map_ui::{
+    alpha_hit, canvas_to_view, canvas_to_world, hit_test_topmost, minimap_camera_rect,
+    minimap_canvas_offset, minimap_clamp_canvas, minimap_icon_rect, minimap_layout,
+    minimap_map_region, minimap_scale, view_to_canvas, view_to_canvas_clamped, view_to_world,
+    world_to_canvas, worldmap_base_origin, worldmap_base_override, worldmap_current_spot,
+    worldmap_draw_pos, worldmap_fog_draw_count, worldmap_item_origin, worldmap_item_rect,
+    worldmap_jump_target, worldmap_resolved_spot_type, worldmap_spot_states, FrameInsets,
+    MiniMapLayout, QuestLimitRule, RectF, RectI, SpotState, WorldMapViewState,
+    MINIMAP_FRAME_INSETS, MINIMAP_MAX_SIZE, MINIMAP_MIN_SIZE, WORLDMAP_OVERFLOW_THRESHOLD,
+};
 pub use node::{NodeId, NodeValue, RawDataRef};
 pub use npc_quote::{message as npc_quote_message, parse as npc_quote_parse, NpcQuote};
 pub use particle::{parse_particle_desc, ParticleDesc, ParticleTexture};

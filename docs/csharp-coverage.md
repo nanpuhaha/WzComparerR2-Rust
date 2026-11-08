@@ -55,7 +55,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
 | (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui` | 🟡 |
-| UI | 31 | 8,753 | minimap/worldmap 패널 일부 | 🟡 |
+| UI | 31 | 8,753 | minimap/worldmap 계산/데이터 ✅ (프레임/폰트는 Windows) | 🟡 |
 | Patches2 | 20 | 1,573 | background/life/reactor/portal/particle | ✅ |
 | Patches | 10 | 855 | 대부분 Patches2로 대체 | 🟡 |
 | Effects | 3 | 685 | `water.rs`, `light.rs` | ✅/🟡 |
@@ -75,7 +75,9 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 1. `WzComparerR2` root WinForms UI (26,281 LOC) — Rust egui PoC만 존재.
 2. `CharaSimControl` (21,299 LOC) — 비트맵 툴팁 일부만.
 3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Set/Potential/MaxStar만.
-4. `MapRender/UI` (8,753 LOC) — Minimap/WorldMap 일부.
+4. `MapRender/UI` (8,753 LOC) — Minimap/WorldMap 계산·데이터·상태 기계 포팅
+   (`wz-db::map_ui`, `minimap_panel`, `worldmap_panel`). 9-patch 프레임/GDI+
+   비트맵 폰트 렌더만 Windows 의존으로 남음 (`docs/map-ui.md`).
 5. `WzComparerR2.DB2` (6,292 LOC) — node table + icon/image viewer + Item/Map/
    Mob/Skill/NPC/Reactor/Music/DamageSkin/Morph/TamingMob/Character grid 구현
    (`wz db2`, `wz db2-icons`, `wz db2-items`, `wz db2-maps`, `wz db2-mobs`,

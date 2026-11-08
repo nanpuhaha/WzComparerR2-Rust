@@ -42,9 +42,9 @@
 | `SkyWhaleItem` | `map.rs` + GUI overlay | ✅ | 합성 파서 테스트 |
 | `IlluminantClusterItem` 시작/끝 스프라이트 | `wz-gui/src/illuminant.rs` | ✅ | sellas cluster 0/1 실데이터 |
 | `ToolTip` 맵 오브젝트 | `map.rs` + `String/ToolTipHelp.img` | ✅ | 실제 000050000 |
-| MiniMap canvas/icons/names | `map.rs` + GUI panel | ✅ | 2313x1592, 아이콘 4종, String 이름 |
-| `WorldMap` BaseImg/MapList | `wz-gui/src/worldmap.rs` | ✅ | 실제 WorldMap000 7 spots |
-| WorldMap `QuestLimit`/`Fog` | `worldmap.rs` + GUI | ✅ | WZ-node JSON fixture + expected UIWorldMap JSON/selector labels + `real_worldmap_has_no_quest_or_fog_nodes` (85+ 이미지 0개) |
+| MiniMap canvas/icons/names | `map.rs` + `wz-db::map_ui` + GUI `minimap_panel` | ✅ | 2313x1592, 캔버스 144x99, 아이콘 11종, String 이름, 스크롤/클램프 C# 하네스 |
+| `WorldMap` BaseImg/MapList/MapLink | `wz-gui/src/worldmap.rs` + `worldmap_panel` | ✅ | 실제 WorldMap000 7 spots/50 mapImage, WorldMap010 MapLink |
+| WorldMap `QuestLimit`/`Fog` | `worldmap.rs` + `wz-db::map_ui` 상태 기계 | ✅ | WZ-node JSON fixture + C# `mapui` 상태/베이스 오버라이드 fixture |
 
 ## 4. MapRender 렌더링
 
@@ -57,8 +57,8 @@
 | waterFront bg_tex 장면 캡처 | `render_bridge.rs` | ✅ | 현재 scene RGBA를 bg_tex로 바인딩 |
 | water 셰이더 상수 | `parse_water_back_params`/`front` | ✅ | min/max 4500/19500, aberration 0.005, godray 4754/5248 |
 | Camera pan/zoom/키보드 관성 | `wz-render/src/camera.rs`, `camera_input.rs` | ✅ | camera_input 2 tests |
-| Minimap UI | `panels/inspector.rs` | ✅ | GUI tests |
-| WorldMap UI | `panels/inspector.rs` | ✅ | 실 WorldMap000 |
+| Minimap UI | `panels/minimap_panel.rs` | ✅ | C# `canvasPosCache`/아이콘 사각형 `wz-db::map_ui` + `mapui` 하네스 |
+| WorldMap UI | `panels/worldmap_panel.rs` | ✅ | 실 WorldMap000/010, 퀘스트 상태/링크/줌 |
 | Skill summon preview | `wz-gui/src/skill.rs` | ✅ | 1001005 effect 11프레임 |
 | Weather | — | 🟡 | 클라이언트/원본 MapData에 weather 노드·자산 없음 |
 
@@ -101,6 +101,7 @@ cargo run -q --manifest-path crates/wz-gui/Cargo.toml --no-default-features -- -
 |---|---|---|
 | MapData 기본/배경/포털/라이프/미니맵 | `crates/wz-db/tests/fixtures/map_scene_000010000.expected.json` + `map_scene_matches_csharp_expected_fixture` | C# `MapData.Load*` 필드/의미 |
 | WorldMap Quest/Fog | `crates/wz-gui/tests/fixtures/worldmap_quest_fog.*.json` + `worldmap_quest_fog_fixture_matches_uiworldmap_behavior` | C# `UIWorldMap.LoadQuestLimit/LoadFog` |
+| 미니맵/월드맵 UI 기하 | `crates/wz-db/tests/fixtures/map_ui_math.json` + `map_ui_parity.rs` | C# `UIMinimap2`/`UIWorldMap` 계산 블록 전사 (`tools/csharp-worldmap mapui`) |
 | Water 상수/픽셀 | `loads_real_water_back_front_layers`, `water_shaders_produce_pixels` | C# `waterBack/waterFront` WZ 상수 + 렌더 출력 |
 | Life 상태 | `attack_state_runs_and_recovers`, `chase_moves_toward_target`, `fly_state_moves_vertically`, `loads_real_ambient_mob_attack_and_fly` | C# `BehaviorController` 상태 |
 
@@ -116,6 +117,7 @@ WorldMap 실제 클라이언트 데이터는 QuestLimit/Fog 노드가 없어, �
 |---|---|---|
 | `worldmap_quest_fog.json` fixture | expected JSON과 MATCH | 동일 expected JSON 테스트 통과 |
 | `Data/Map/WorldMap/WorldMap_000.wz` | `{"images":85,"quest":0,"fog":0}` | `real_worldmap_has_no_quest_or_fog_nodes` 통과 (QuestLimit/Fog 0) |
+| `mapui` (합성 입력) | layouts 7 / offsets 7 / icons 6 / camera 3 / base 6 / item 4 / quest 5 / fog 5 / current 3 / jump 3 / hit 5 | `wz-db::map_ui` + `map_ui_parity` 12 tests 전부 일치 |
 | `Map0_000.wz / 000010000.img` | 4721 nodes | oracle `node_count=4722` = 4721 + outer Directory wrapper; per-node path diff 일치 |
 | `Weapon_000.wz / 01302000.img` gear tooltip | `["착용 레벨 : 0","공격력 : +15","업그레이드 가능 횟수 : 8"]` | Rust `gear_tooltip` 동일 + 비트맵 |
 | `Weapon_000.wz / 01302000.img` DB2 | 270 rows | Rust `wz db2` 270 rows path/type/value/children 완전 일치 |
