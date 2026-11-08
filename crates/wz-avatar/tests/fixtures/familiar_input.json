@@ -1,0 +1,382 @@
+{
+  "nodes": [
+    {
+      "name": "9990001.img",
+      "children": [
+        {
+          "name": "stand",
+          "children": [
+            {
+              "name": "0",
+              "value": {
+                "Uol": "../source/icon"
+              }
+            }
+          ]
+        },
+        {
+          "name": "info",
+          "children": [
+            {
+              "name": "FAttribute",
+              "value": {
+                "Str": "B"
+              }
+            },
+            {
+              "name": "FCategory",
+              "value": {
+                "Int": 2
+              }
+            },
+            {
+              "name": "MobID",
+              "value": {
+                "Int": 100100
+              }
+            },
+            {
+              "name": "monsterCardID",
+              "value": {
+                "Int": 2870001
+              }
+            },
+            {
+              "name": "range",
+              "value": {
+                "Int": 300
+              }
+            },
+            {
+              "name": "skill",
+              "children": [
+                {
+                  "name": "id",
+                  "value": {
+                    "Int": 80000001
+                  }
+                },
+                {
+                  "name": "effectAfter",
+                  "value": {
+                    "Int": 1500
+                  }
+                }
+              ]
+            },
+            {
+              "name": "portrait",
+              "value": {
+                "Png": [
+                  40,
+                  40
+                ]
+              },
+              "children": [
+                {
+                  "name": "origin",
+                  "value": {
+                    "Vector": [
+                      1,
+                      -2
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "source",
+          "children": [
+            {
+              "name": "icon",
+              "value": {
+                "Png": [
+                  32,
+                  24
+                ]
+              },
+              "children": [
+                {
+                  "name": "origin",
+                  "value": {
+                    "Vector": [
+                      -5,
+                      3
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "9990002.img",
+      "children": [
+        {
+          "name": "stand",
+          "children": [
+            {
+              "name": "0",
+              "value": {
+                "Uol": "../source/icon"
+              }
+            }
+          ]
+        },
+        {
+          "name": "info",
+          "value": {
+            "Uol": "infoData"
+          }
+        },
+        {
+          "name": "infoData",
+          "children": [
+            {
+              "name": "FAttribute",
+              "value": {
+                "Str": "A"
+              }
+            },
+            {
+              "name": "MobID",
+              "value": {
+                "Int": 200200
+              }
+            },
+            {
+              "name": "range",
+              "value": {
+                "Float": 12.5
+              }
+            },
+            {
+              "name": "FCategory",
+              "value": {
+                "Float": 2.5
+              }
+            },
+            {
+              "name": "skill",
+              "children": [
+                {
+                  "name": "id",
+                  "value": {
+                    "Int": 80000002
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "source",
+          "children": [
+            {
+              "name": "icon",
+              "value": {
+                "Png": [
+                  8,
+                  9
+                ]
+              },
+              "children": [
+                {
+                  "name": "origin",
+                  "value": {
+                    "Vector": [
+                      2,
+                      3
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "9990003.img",
+      "children": []
+    },
+    {
+      "name": "9990004.img",
+      "children": [
+        {
+          "name": "info",
+          "children": [
+            {
+              "name": "FAttribute"
+            },
+            {
+              "name": "MobID",
+              "value": {
+                "Int": 300300
+              }
+            },
+            {
+              "name": "MobID",
+              "value": {
+                "Int": 400400
+              }
+            },
+            {
+              "name": "FCategory",
+              "value": {
+                "Str": "3"
+              }
+            },
+            {
+              "name": "skill",
+              "value": {
+                "Uol": "../skillData"
+              }
+            },
+            {
+              "name": "portrait",
+              "value": {
+                "Uol": "../cover"
+              }
+            }
+          ]
+        },
+        {
+          "name": "skillData",
+          "children": [
+            {
+              "name": "effectAfter",
+              "value": {
+                "Int": 99
+              }
+            }
+          ]
+        },
+        {
+          "name": "cover",
+          "value": {
+            "Png": [
+              12,
+              13
+            ]
+          },
+          "children": [
+            {
+              "name": "origin",
+              "value": {
+                "Vector": [
+                  -1,
+                  2
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "abc.img",
+      "children": []
+    },
+    {
+      "name": "9990006.img",
+      "children": [
+        {
+          "name": "info",
+          "children": [
+            {
+              "name": "FAttribute",
+              "value": {
+                "Uol": "attr"
+              }
+            },
+            {
+              "name": "MobID",
+              "value": {
+                "Uol": "123"
+              }
+            }
+          ]
+        },
+        {
+          "name": "attr",
+          "value": {
+            "Str": "X"
+          }
+        }
+      ]
+    },
+    {
+      "name": "123.png",
+      "children": []
+    },
+    {
+      "name": "9990005",
+      "children": []
+    },
+    {
+      "name": "99999999999.img",
+      "children": []
+    },
+    {
+      "name": "-1.img",
+      "children": []
+    },
+    {
+      "name": "0001234.img",
+      "children": [
+        {
+          "name": "stand",
+          "children": [
+            {
+              "name": "0",
+              "value": {
+                "Uol": "../alias/icon"
+              }
+            }
+          ]
+        },
+        {
+          "name": "alias",
+          "children": [
+            {
+              "name": "icon",
+              "value": {
+                "Uol": "../source/icon"
+              }
+            }
+          ]
+        },
+        {
+          "name": "source",
+          "children": [
+            {
+              "name": "icon",
+              "value": {
+                "Png": [
+                  16,
+                  16
+                ]
+              },
+              "children": [
+                {
+                  "name": "origin",
+                  "value": {
+                    "Vector": [
+                      4,
+                      -4
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

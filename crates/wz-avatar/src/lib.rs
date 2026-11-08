@@ -9,6 +9,7 @@ pub mod addition;
 pub mod astra_job_req;
 pub mod chara_node;
 mod compose;
+pub mod familiar;
 pub mod frame;
 pub mod frame_bake;
 mod frame_layers;
@@ -36,6 +37,7 @@ pub use astra_job_req::{
 };
 pub use chara_node::BitmapOriginRef;
 pub use compose::{bounding_box, compose, ComposeError, ComposedFrame, LayerSource};
+pub use familiar::Familiar;
 pub use frame::FrameTiming;
 pub use frame_bake::{apply_flip, apply_rotation, BakedFrame};
 pub use frame_layers::{

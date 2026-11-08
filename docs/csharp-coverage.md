@@ -19,7 +19,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | WzComparerR2.Network | 28 | 1,954 | `wz-network` RC4/프레임/계약 JSON/TCP 로그인 루프백 | 🟡 |
 | WzComparerR2.LuaConsole | 10 | 1,451 | `wz-lua` 샌드박스 + NLua CLR 브리지 실행 대조 | 🟡 |
 | WzComparerR2.PluginBase | 10 | 693 | `wz find-wz`, `wz plugin-files`, PE 메타데이터, `LoadPlugin` 인스턴스화 | 🟡 |
-| WzComparerR2.Updater | 3 | 276 | `wz patch` (부분) | 🟡 |
+| WzComparerR2.Updater | 3 | 276 | `wz-db::updater` + `wz updater-plan` (파일 로직 계획/검증) | 🟡 (Windows 프로세스/UI 제외) |
 
 ## 디렉터리별
 
@@ -114,8 +114,9 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
    미니맵 2차 패스를 구현해 **17,469행**(4,382 / 1,946 / 11,141)을 C#과
    비교했고, Mob 탭 3분할(선행 숫자 8/9 제외·8·9)로 **3,487행**
    (742 / 1,160 / 1,585)을 비교했다.
-   Familiar는 `Character/Familiar`가 0개라 행 규칙만 구현하고 합성
-   fixture로 검증했고, BIN 그리드 컨테이너(`SaveBin`/`LoadBin`)는 C#
+   Familiar는 `Character/Familiar`가 0개라 DB2 행 규칙과 CharaSim
+   `Familiar.CreateFromNode`(커버 UOL/portrait/필드)를 합성 fixture로
+   검증했고, BIN 그리드 컨테이너(`SaveBin`/`LoadBin`)는 C#
    `BinaryWriter`/`BinaryReader`와 **바이트 단위로 일치**한다(`.BIN` 파일은
    0개).
 6. `WzComparerR2.Common/Controls` (2,138 LOC) — GDI/SharpDX 비의존 순수 로직을

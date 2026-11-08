@@ -45,6 +45,42 @@ weather: 원본 C# 소스에 weather 구현 없음
 이 항목들은 구현 누락이 아니라 검증 대상 데이터가 없는 경우이며, 데이터가
 추가되면 `wz parity-scan` 수치가 바뀌므로 즉시 드러난다.
 
+## 2026-11-09 Familiar 모델
+
+`Familiar.CreateFromNode`(`WzComparerR2.Common/CharaSim/Familiar.cs`)를
+`wz-avatar::Familiar` 로 옮겼다. 실데이터는 여전히 0건이다.
+
+```
+Data/Character/Familiar/*      0
+Data/Etc/FamiliarInfo.img      0
+wz parity-scan                 Familiar files: 0
+```
+
+따라서 검증은 합성 fixture 로만 한다.
+
+| 항목 | 근거 | 상태 |
+|---|---|---|
+| `Familiar.CreateFromNode` | `Character/Familiar`·`Etc/FamiliarInfo.img` **0개** | 🟡 합성 `familiar_input.json` 11개 루트 (모델 6, null 5) |
+| 커버 `stand/0` UOL 체인, `info` UOL, `portrait` 덮어쓰기, 기본값, `Int32` 오버플로 | C# `familiarmodels` 전 필드 | 구현·C# 비교 완료 (`familiar_models_parity`) |
+| DB2 Familiar 그리드 행 | 같은 데이터 0건 | 기존 `db2_familiar` 합성 단위 테스트 |
+
+`Etc/FamiliarInfo.img` 는 DB2 그리드의 `mob`/`consume` 폴백에만 쓰이고,
+`Familiar` 모델은 `Character/Familiar/<id>.img` 하나만 본다. 데이터가
+추가되면 `wz parity-scan` 과 위 표가 즉시 바뀐다.
+
+## 2026-11-09 Updater
+
+`WzComparerR2.Updater` 는 Windows 프로세스 종료/실행과 WinForms 가 섞여 있어
+파일 로직만 추출했다 (`docs/updater.md`). 이 항목은 게임 데이터 부재와
+무관하며, 합성 zip fixture 로 C# `ZipFile` 참조 구현과 대조한다.
+
+| 항목 | 값 |
+|---|---:|
+| zip 파일 엔트리 | 8 (설치 6, 무시 2) |
+| 삭제 / 백업 | 7 / 9 |
+| 최종 트리 | 10 파일, SHA-256 C# 일치 |
+| `../evil.txt` zip | 양쪽 모두 거부 |
+
 ## 2026-11-06 범위 확대 재스캔
 
 ```

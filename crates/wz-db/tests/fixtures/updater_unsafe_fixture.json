@@ -1,0 +1,7 @@
+{
+  "version": "8",
+  "zip": "updater_unsafe.zip",
+  "initial_files": [
+    { "path": "unrelated.txt", "content": "unrelated\n" }
+  ]
+}

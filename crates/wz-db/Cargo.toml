@@ -12,6 +12,7 @@ authors.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 
 [dependencies]
 wz-error.workspace = true
@@ -20,6 +21,8 @@ wz-pool.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rust_decimal.workspace = true
+sha2.workspace = true
+zip.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"
