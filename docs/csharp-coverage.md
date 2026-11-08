@@ -40,7 +40,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear 모델/helper + Set/Potential/MaxStar + Level/Sealed/Addition/Morph/Item) |
+| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear 모델/helper + `Upgrade`/`CombineProperties`/`Clone` + Set/Potential/MaxStar + Level/Sealed/Addition/Morph/Item) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
 | Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |
@@ -465,6 +465,11 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   `Enum.Parse(ignoreCase)`/숫자 문자열 동작을 재현했다.
 - CLI `wz gear-levels` / `wz additions` / `wz morphs`,
   `wz parity-scan`의 `CharaModels` 요약 추가.
+- `Gear.Upgrade`/`Gear.CombineProperties`/`Gear.Clone`: 실제 스크롤 12종 ×
+  장비 41,120개 × count 1/2/5 = 1,480,320 케이스 해시, 합성 조합 34케이스,
+  Clone 프로브 5장비를 C# 실행과 대조했다. `Clone` 은 원본의 참조 공유
+  (`VariableStat`/`StandardProps`/`Levels` 등)를 Rust 값 모델에서 값 복제로
+  두는 의도된 차이가 있다. CLI `wz gear-upgrade`.
 - 파티클 실제 시뮬레이션: `ParticleSystem`/`ParticleEmitter`/`ParticleRandom`/
   `Particle`의 생성·방출·적분·풀 회수·반경 모드를 `wz-db::particle_sim`으로
   옮기고, 시드 지정 .NET `Random`을 `wz-db::dotnet_random`으로 재현했다.

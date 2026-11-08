@@ -857,6 +857,23 @@ Rust `wz_avatar::Item` / `wz_db::ITEM_PROP_*` exactly. CLI:
 `wz items-model <wz> [--image NAME] [--limit N]` (JSON, distinct from
 `wz item-tooltip`).
 
+Verified gear model and methods (`gearfx`, `gearmodels`, `gearhelpers`,
+`gearupgrade`, `gearcombine`, `gearclone`):
+```
+41,120 gears across 24 Character WZ files -> per-file SHA-256 + 22+46 rows
+GetGearType/GetGender/GetCosmeticGender for 0..2,000,000 -> SHA-256
+12 real scrolls x 41,120 gears x count 1/2/5 = 1,480,320 Upgrade cases
+41,120 real Props/PropsV5 CombineProperties results -> per-file SHA-256
+34 synthetic CombineProperties cases (all combined keys, int/float, errors)
+5 Clone probes (Props/Additions/Options/Star/Levels/VariableStat/StandardProps)
+```
+`Gear.CreateFromNode` runs for real with icon nodes neutralized so the GDI
+decode is skipped; PNG existence/size/origin comes from a UOL walk, matching
+Rust `BitmapOriginRef`. `gearupgrade` walks `Gear.Upgrade`, `gearcombine`
+walks both `CombineProperties` overloads, and `gearclone` records which
+fields C# shares between an original and its `Clone()`. Rust comparison:
+`crates/wz-avatar/tests/gear_ops_parity.rs`. CLI: `wz gear-upgrade`.
+
 
 - `config <defaults|write|read|roundtrip> <path> [out]` — WzComparerR2
   `Setting.config` 검증. `ConfigReference.cs` 는 원본 Config 소스에서

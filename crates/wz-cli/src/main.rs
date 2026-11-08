@@ -678,6 +678,30 @@ enum Command {
         limit: usize,
     },
 
+    /// 실제 스크롤 적용 (`Gear.Upgrade`) 과 툴팁 속성 병합 (`Gear.CombineProperties`)
+    GearUpgrade {
+        /// Character/<Category>/<Category_NNN>.wz
+        wz: PathBuf,
+        /// 스크롤이 들어 있는 Item/Consume/<...>.wz
+        scroll_wz: PathBuf,
+        /// 스크롤 이미지 (예: 0204.img)
+        scroll_image: String,
+        /// 스크롤 아이템 ID (예: 2040000)
+        scroll_id: i32,
+        /// 장비 이미지 이름 (생략하면 아카이브 전체)
+        #[arg(long)]
+        gear_image: Option<String>,
+        /// 스크롤 적용 횟수
+        #[arg(long, default_value_t = 1)]
+        count: i32,
+        /// `CombineProperties` 결과도 함께 출력
+        #[arg(long)]
+        combine: bool,
+        /// 최대 장비 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
     /// 장비 성장/레벨업 정보 (`info/level`)
     GearLevels {
         /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
@@ -1513,6 +1537,25 @@ fn main() {
         } => cmd_help_tooltip(&string_wz, path.as_deref(), json),
         Command::ItemsModel { wz, image, limit } => cmd_items_model(&wz, image.as_deref(), limit),
         Command::GearModel { wz, image, limit } => cmd_gear_model(&wz, image.as_deref(), limit),
+        Command::GearUpgrade {
+            wz,
+            scroll_wz,
+            scroll_image,
+            scroll_id,
+            gear_image,
+            count,
+            combine,
+            limit,
+        } => cmd_gear_upgrade(
+            &wz,
+            &scroll_wz,
+            &scroll_image,
+            scroll_id,
+            gear_image.as_deref(),
+            count,
+            combine,
+            limit,
+        ),
         Command::GearLevels {
             wz,
             image,
