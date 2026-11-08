@@ -6245,6 +6245,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "gearprops") GearProps(args[1]);
         else if (args[0] == "controlsinput") ControlsInput();
         else if (args[0] == "luaclr") LuaClr();
+        else if (args[0] == "particlesim") ParticleSimHarness.Run(args);
         else if (args[0] == "summaryprobe")
         {
             var r = new NoSkillResolver();

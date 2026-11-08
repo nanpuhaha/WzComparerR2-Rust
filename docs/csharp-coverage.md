@@ -56,7 +56,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 |---|---:|---:|---|---|
 | (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui` | 🟡 |
 | UI | 31 | 8,753 | minimap/worldmap 계산/데이터 ✅ (프레임/폰트는 Windows) | 🟡 |
-| Patches2 | 20 | 1,573 | background/life/reactor/portal/particle | ✅ |
+| Patches2 | 20 | 1,573 | background/life/reactor/portal/particle(실제 시뮬레이션) | ✅ |
 | Patches | 10 | 855 | 대부분 Patches2로 대체 | 🟡 |
 | Effects | 3 | 685 | `water.rs`, `light.rs` | ✅/🟡 |
 | Animation | 4 | 410 | `wz-avatar`/frame | 🟡 |
@@ -435,6 +435,18 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   `Enum.Parse(ignoreCase)`/숫자 문자열 동작을 재현했다.
 - CLI `wz gear-levels` / `wz additions` / `wz morphs`,
   `wz parity-scan`의 `CharaModels` 요약 추가.
+- 파티클 실제 시뮬레이션: `ParticleSystem`/`ParticleEmitter`/`ParticleRandom`/
+  `Particle`의 생성·방출·적분·풀 회수·반경 모드를 `wz-db::particle_sim`으로
+  옮기고, 시드 지정 .NET `Random`을 `wz-db::dotnet_random`으로 재현했다.
+  C# 하네스 `particlesim` 모드는 배포본 `WzComparerR2.MapRender.dll`의 실제
+  `Particles.ParticleSystem`을 macOS에서 직접 인스턴스화해(그리기 경로 제외)
+  프레임별 상태를 덤프한다. 4개 desc(중력/rotationIsDir+유한 duration/반경/
+  음수 반경 회전) × 시드 4종 × 60~120프레임의 위치/속도/색/크기/회전/수명과
+  DrawGroup 파생 색·크기·회전이 **비트 단위로 일치**한다. `Random(seed)`의
+  `NextDouble`/`Next(max)`/`Next(min,max)`(대구간 포함) 수열과
+  `ParticleRandom.NextVar`(0-var 단락 포함)도 시드 5종에서 일치한다.
+  GUI는 레이어별 `MapParticleSim`을 추가해 실제 적분 결과를 그리며, 기존 정적
+  `sample_layer` API는 폴백/테스트용으로 유지한다.
 
 ## 남은 작업
 

@@ -71,6 +71,14 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
             state.map_background_images = imgs.backgrounds;
             state.map_waters = imgs.waters;
             state.map_particle_layers = imgs.particles;
+            state.map_particle_sims = state
+                .map_particle_layers
+                .iter()
+                .enumerate()
+                .map(|(i, layer)| {
+                    crate::particles::MapParticleSim::new(layer, crate::particles::sim_seed(i))
+                })
+                .collect();
             state.map_lifes = imgs.lifes;
             state.map_portals = imgs.portals;
             state.map_illuminants = imgs.illuminants;

@@ -11,6 +11,17 @@ dotnet run -c Release \
 ```
 
 Commands:
+- `particlesim <cases.json> <out.json>` — 파티클 시뮬레이션 오라클.
+  배포본 `WzComparerR2.MapRender.dll` 의 실제 `Particles.ParticleSystem`/
+  `ParticleEmitter` 를 macOS 에서 **직접 인스턴스화**한다(XNA `Vector2`/`Color`
+  만 쓰고 `SpriteBatch` 는 `Draw` 에서만 필요). `IRandom` 구현은 internal 인
+  원본 `ParticleRandom` 을 그대로 옮긴 것이다. 입력의 desc/시드/dt/프레임으로
+  `Update(TimeSpan)` 을 돌리고, 프레임별 파티클 상태와 `DrawGroup` 파생
+  색/크기/회전, 시드별 `Random.NextDouble`/`Next`/`NextVar` 수열을 JSON 으로
+  덤프한다. 모든 float 는 IEEE 비트(hex)다. 빌드에
+  `-p:MapRenderPath=.../WzComparerR2.MapRender.dll
+  -p:MonoGamePath=.../Lib/MonoGame.Framework.dll` 이 필요하다.
+  Rust 대조: `crates/wz-db/tests/particle_sim_parity.rs`.
 - `easycompare <cases.json> <out_dir>` — `EasyComparer` HTML 생성 참조
   구현(`EasyCompareReference.cs`). 원본 `EasyCompareWzStructures`/`OutputFile`
   본문을 옮겼고, `Wz_File`/`Wz_Image`는 동등 메타 타입으로 대체했다. 원본
@@ -827,3 +838,17 @@ changed/added/removed/not-changed, zero diffs, 1/2/3 files per type,
 tags (`<img>`/`<audio>`, `_Canvas`), and Windows long-filename MD5.
 Bitmap composition and tooltip PNG output remain GDI-bound and are not ported.
 
+
+Verified particle simulation (`particlesim`):
+```
+4 desc (gravity / rotationIsDir+duration / radius / negative radius)
+x seeds 12345, 987654321, 42, 7 x 60..120 frames
+```
+All per-frame particle pos/dir/angle/colors/sizes/spins/life/radius and the
+`DrawGroup` color/size/rotation match Rust `wz_db::particle_sim` bit-for-bit.
+`Random(seed)` `NextDouble`/`Next(max)`/`Next(min,max)` (including the
+`int.MinValue` seed and large-range path) and `ParticleRandom.NextVar`
+(including `varRange == 0` short-circuit) match
+`wz_db::dotnet_random`/`ParticleRandom` for 5 seeds.
+Fixture: `crates/wz-db/tests/fixtures/particle_sim_cases.json` (input) +
+`particle_sim.json` (C# output). Test: `crates/wz-db/tests/particle_sim_parity.rs`.

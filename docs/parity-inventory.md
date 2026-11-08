@@ -40,7 +40,7 @@
 | `BackItem` + `GetMeshBack` | `crates/wz-gui/src/background.rs` | ✅ | 4 background tests, 실제 000010000 |
 | `ObjItem`/`TileItem` | `map.rs` + GUI loader | ✅ | GUI smoke, oracle |
 | `MapLight`/`Light2D` | `map.rs` + `wz-render::SpotLight` | ✅ | spot mesh tests, 실맵 파싱 |
-| `ParticleItem`/`ParticleSystem` | `crates/wz-db/src/particle.rs` + `wz-gui/src/particles.rs` | ✅ | 실제 000110000 13개, Fog desc |
+| `ParticleItem`/`ParticleSystem`/`ParticleEmitter`/`ParticleRandom` | `crates/wz-db/src/particle.rs`(설명) + `particle_sim.rs`·`dotnet_random.rs`(시뮬레이션) + `wz-gui/src/particles.rs` | ✅ | 배포본 C# `ParticleSystem` 직접 실행 오라클과 **비트 단위 일치**(4 desc × 시드 2+ × 60~120프레임), .NET `Random(seed)` 수열 일치 |
 | `MapEvent` effect | `map.rs` | ✅ | 실제 100000000 effect 01 |
 | `ReactorItem` stage/hit | `crates/wz-gui/src/reactor.rs` | ✅ | 1002009/100000 실데이터 |
 | `LifeItem` + `BehaviorController` 이동/전투/비행 | `crates/wz-gui/src/life.rs` | ✅ | 순찰/hit/die/attack/chase/fly, 실 mob 9833307 attack/fly |
@@ -199,7 +199,7 @@ dotnet run -c Release -p:WzLibPath=<WzComparerR2.WzLib.dll> -- mapnodes ../../Da
 | `MapRender/Patches2/BackItem.cs`, `GetMeshBack` | `wz-gui/src/background.rs` |
 | `MapRender/Patches2/LifeItem.cs`, `BehaviorController.cs`, `LifeInfo.cs` | `wz-gui/src/life.rs` |
 | `MapRender/Patches2/ReactorItem.cs` | `wz-gui/src/reactor.rs` |
-| `MapRender/Patches2/ParticleItem.cs`, `ParticleSystem.cs`, `ResourceLoader.cs` | `wz-db/src/particle.rs`, `wz-gui/src/particles.rs` |
+| `MapRender/Patches2/ParticleItem.cs`, `ParticleSystem.cs`, `ParticleEmitter.cs`, `ParticleRandom.cs`, `ResourceLoader.cs` | `wz-db/src/particle.rs`, `wz-db/src/particle_sim.rs`, `wz-db/src/dotnet_random.rs`, `wz-gui/src/particles.rs` |
 | `MapRender/Patches2/PortalItem.cs` | `wz-gui/src/portal.rs` |
 | `MapRender/Patches2/TooltipItem.cs` | `wz-gui/src/state.rs` + `String/ToolTipHelp.img` |
 | `MapRender/UI/UIMiniMap.cs`, `UIWorldMap.cs` | `wz-gui/src/panels/inspector.rs`, `worldmap.rs` |
