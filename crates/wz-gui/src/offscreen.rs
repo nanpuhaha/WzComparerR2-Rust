@@ -316,6 +316,318 @@ pub fn test_sprite() -> GpuSprite {
     }
 }
 
+// ── 미니맵 / 월드맵 스모크 검증 ────────────────────────────────────────
+//
+// 실제 맵/월드맵 데이터로 `wz_db::map_ui` 계산을 실행하고, 좌표 왕복/경계/
+// 상태 값이 유한하고 일관적인지 확인한다. GPU/창 없이 동작한다.
+
+/// 스모크용: 열린 아카이브에서 **미니맵이 있는** 이미지 중 라이프(포탈/NPC)가
+/// 가장 많은 맵을 로드한다.
+///
+/// `--smoke Map0_000.wz` 의 자동 로드는 첫 이미지(`000000000.img`, 미니맵 없음)
+/// 이므로, 미니맵/아이콘 검증을 위해 앞쪽 64개에서 후보를 고른다.
+pub fn ensure_smoke_minimap_map(state: &mut crate::state::AppState) {
+    if state
+        .current_map
+        .as_ref()
+        .map(|map| map.mini_map.is_some() && !map.portals.is_empty())
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let Some(archive) = state.shared_archive.lock().unwrap().clone() else {
+        return;
+    };
+    let Some(tree) = state.tree.as_ref() else {
+        return;
+    };
+    let mut best: Option<(String, usize)> = None;
+    for entry in tree.root.entries.iter().take(64) {
+        if entry.node_type != 4 {
+            continue;
+        }
+        let (Some(name), Some(offset)) = (entry.name.clone(), entry.offset) else {
+            continue;
+        };
+        let Ok(node) = archive.parse_image_at(offset) else {
+            continue;
+        };
+        let has_minimap = node
+            .object_children()
+            .iter()
+            .any(|child| child.name.as_ref() == "miniMap");
+        if !has_minimap {
+            continue;
+        }
+        let npc_life = node
+            .object_children()
+            .iter()
+            .find(|child| child.name.as_ref() == "life")
+            .map(|life| {
+                life.object_children()
+                    .iter()
+                    .filter(|item| {
+                        item.object_children().iter().any(|child| {
+                            child.name.as_ref() == "type"
+                                && matches!(
+                                    &child.value,
+                                    Some(wz_core::image::ImageValue::Str(value))
+                                        if value.as_ref() == "n" || value.as_ref() == "N"
+                                )
+                        })
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        if best
+            .as_ref()
+            .map(|(_, count)| npc_life > *count)
+            .unwrap_or(true)
+        {
+            best = Some((name.to_string(), npc_life));
+        }
+    }
+    let Some((name, _)) = best else {
+        return;
+    };
+    state.map_path = name;
+    crate::async_io::load_map_by_path(state);
+    // 스모크는 이미지 워커를 기다리지 않는다 (미니맵/마커는 동기 로드).
+    state.map_images_rx = None;
+}
+
+/// 미니맵/월드맵 스모크 결과. 실패하면 `Err(사유)`.
+pub fn map_ui_smoke(state: &mut crate::state::AppState) -> Result<Vec<String>, String> {
+    use wz_db::map_ui::{
+        canvas_to_world, minimap_camera_rect, minimap_canvas_offset, minimap_icon_rect,
+        minimap_layout, minimap_map_region, world_to_canvas, worldmap_base_origin,
+        worldmap_current_spot, worldmap_item_origin, worldmap_resolved_spot_type,
+        worldmap_spot_states, RectF, RectI, MINIMAP_FRAME_INSETS, MINIMAP_MAX_SIZE,
+        MINIMAP_MIN_SIZE,
+    };
+
+    let mut lines = Vec::new();
+
+    // 스모크에서 월드맵을 아직 안 불러왔다면 실데이터로 한 번 로드한다.
+    if state.worldmap_view.is_none() {
+        if let Some(root) = state.data_root.clone() {
+            if state.worldmap_list.is_empty() {
+                state.worldmap_list = crate::worldmap::list_worldmaps(&root);
+            }
+            let name = state
+                .worldmap_list
+                .iter()
+                .find(|name| name.as_str() == "WorldMap000")
+                .cloned()
+                .or_else(|| state.worldmap_list.first().cloned())
+                .unwrap_or_else(|| "WorldMap000".into());
+            state.worldmap_selected = name.clone();
+            state.worldmap_view = crate::async_io::map_loader::load_worldmap_view(&root, &name);
+            if let Some(view) = &state.worldmap_view {
+                state.worldmap_quest_selected = if view.quests.is_empty() { -1 } else { 0 };
+                state.worldmap_fog_selected = if view.fogs.is_empty() { -1 } else { 0 };
+            }
+        }
+    }
+
+    // ── 미니맵 ──
+    if let (Some(map), Some((canvas_w, canvas_h, _, _))) =
+        (state.current_map.as_ref(), state.map_minimap.as_ref())
+    {
+        let mini = map.mini_map.as_ref();
+        let vrect = map
+            .info
+            .vrect
+            .map(|vr| (vr.left, vr.top, vr.right, vr.bottom));
+        let region = minimap_map_region(
+            mini.map(|m| (m.width, m.height, m.center_x, m.center_y))
+                .unwrap_or((0, 0, 0, 0)),
+            vrect,
+        );
+        if region.width <= 0.0 || region.height <= 0.0 {
+            return Err("minimap region is empty".into());
+        }
+        let canvas = (*canvas_w, *canvas_h);
+        let layout = minimap_layout(
+            canvas,
+            &[],
+            MINIMAP_FRAME_INSETS,
+            MINIMAP_MIN_SIZE,
+            MINIMAP_MAX_SIZE,
+        );
+        let zoom = state.camera.zoom.max(0.01);
+        let camera_world = RectF::new(
+            state.camera.center.x - state.camera.viewport_size.x / (2.0 * zoom),
+            state.camera.center.y - state.camera.viewport_size.y / (2.0 * zoom),
+            state.camera.viewport_size.x / zoom,
+            state.camera.viewport_size.y / zoom,
+        );
+        let camera = minimap_camera_rect(camera_world, region, canvas);
+        let offset =
+            minimap_canvas_offset(layout.area, canvas, camera, state.map_minimap_canvas_offset);
+        // 월드 → 캔버스 → 월드 왕복.
+        let probe = (camera_world.x + camera_world.width * 0.5, camera_world.y);
+        let roundtrip = canvas_to_world(world_to_canvas(probe, region, canvas), region, canvas);
+        let error = ((roundtrip.0 - probe.0).abs()).max((roundtrip.1 - probe.1).abs());
+        if !error.is_finite() || error > 1e-3 {
+            return Err(format!("minimap roundtrip error {error}"));
+        }
+        // 아이콘 가시 개수 (실제 아이콘 크기 사용).
+        let area = RectI::new(
+            0,
+            0,
+            layout.area.0.round() as i32,
+            layout.area.1.round() as i32,
+        );
+        let mut portals = 0usize;
+        let mut npcs = 0usize;
+        let mut mobs = 0usize;
+        let mut other = 0usize;
+        let mut visible = 0usize;
+        let mut untextured = 0usize;
+        for marker in &state.map_minimap_markers {
+            match marker.kind {
+                crate::minimap::MinimapIconKind::Portal
+                | crate::minimap::MinimapIconKind::EnchantPortal
+                | crate::minimap::MinimapIconKind::HiddenPortal
+                | crate::minimap::MinimapIconKind::ArrowUp => portals += 1,
+                crate::minimap::MinimapIconKind::Npc
+                | crate::minimap::MinimapIconKind::EventNpc
+                | crate::minimap::MinimapIconKind::Shop
+                | crate::minimap::MinimapIconKind::Trunk
+                | crate::minimap::MinimapIconKind::Transport => npcs += 1,
+                crate::minimap::MinimapIconKind::Mob(_) => mobs += 1,
+                crate::minimap::MinimapIconKind::Another => other += 1,
+            }
+            let Some(size) = raw_icon_size(state.map_minimap_icons.as_ref(), marker.kind) else {
+                untextured += 1;
+                continue;
+            };
+            let icon_canvas = world_to_canvas((marker.x as f32, marker.y as f32), region, canvas);
+            let rect = minimap_icon_rect(offset, icon_canvas, size);
+            if rect.intersects(&area) {
+                visible += 1;
+            }
+        }
+        lines.push(format!(
+            "SMOKE OK: minimap region={:.0}x{:.0} canvas={}x{} area={:.0}x{:.0} camera=({:.0},{:.0}) {:.0}x{:.0} offset=({:.0},{:.0}) markers={} portal={} npc={} mob={} other={} visible={} untextured={} roundtrip={:.6}",
+            region.width,
+            region.height,
+            canvas.0,
+            canvas.1,
+            layout.area.0,
+            layout.area.1,
+            camera.x,
+            camera.y,
+            camera.width,
+            camera.height,
+            offset.0,
+            offset.1,
+            state.map_minimap_markers.len(),
+            portals,
+            npcs,
+            mobs,
+            other,
+            visible,
+            untextured,
+            error,
+        ));
+    }
+
+    // ── 월드맵 ──
+    if let Some(view) = state.worldmap_view.as_ref() {
+        let Some(base) = view.base.as_ref() else {
+            return Err("worldmap base image missing".into());
+        };
+        let base_origin = worldmap_base_origin(
+            super::panels::worldmap_panel::WORLDMAP_AREA,
+            (base.origin.0 as f32, base.origin.1 as f32),
+            base.size(),
+        );
+        if !base_origin.0.is_finite() || !base_origin.1.is_finite() {
+            return Err("worldmap base origin is not finite".into());
+        }
+        let rules = view.quest_rules();
+        let selected = Some(state.worldmap_quest_selected)
+            .filter(|index| *index >= 0)
+            .map(|index| index as usize);
+        let states = worldmap_spot_states(view.spots.len(), &rules, selected);
+        let mut drawn = 0usize;
+        let mut first_pos = None;
+        for (index, spot) in view.spots.iter().enumerate() {
+            let Some(spot_type) = worldmap_resolved_spot_type(spot.spot_type, &states[index])
+            else {
+                continue;
+            };
+            drawn += 1;
+            if first_pos.is_none() {
+                if let Some(texture) = view.map_images.get(&spot_type) {
+                    let origin = worldmap_item_origin(
+                        (spot.x, spot.y),
+                        (texture.origin.0 as f32, texture.origin.1 as f32),
+                        spot.is_prebb,
+                        (base.origin.0 as f32, base.origin.1 as f32),
+                    );
+                    let pos = (base_origin.0 - origin.0, base_origin.1 - origin.1);
+                    if !pos.0.is_finite() || !pos.1.is_finite() {
+                        return Err("worldmap spot position is not finite".into());
+                    }
+                    first_pos = Some(pos);
+                }
+            }
+        }
+        let current_spot = state
+            .worldmap_current_map
+            .and_then(|map_id| worldmap_current_spot(&view.spot_map_nos(), map_id));
+        lines.push(format!(
+            "SMOKE OK: worldmap name={} base={}x{} origin=({},{}) base_origin=({:.0},{:.0}) spots={} drawn={} links={} map_images={} curpos={} current_spot={:?} spot0_pos={:?} identity={}",
+            view.name,
+            base.width,
+            base.height,
+            base.origin.0,
+            base.origin.1,
+            base_origin.0,
+            base_origin.1,
+            view.spots.len(),
+            drawn,
+            view.links.len(),
+            view.map_images.len(),
+            view.cur_pos.is_some(),
+            current_spot,
+            first_pos,
+            state.worldmap_view_state.is_identity(),
+        ));
+    }
+
+    if lines.is_empty() {
+        return Err("no minimap/worldmap data to verify".into());
+    }
+    Ok(lines)
+}
+
+/// 아이콘 종류별 원본 캔버스 크기.
+fn raw_icon_size(
+    icons: Option<&crate::state::MinimapIcons>,
+    kind: crate::minimap::MinimapIconKind,
+) -> Option<(u32, u32)> {
+    use crate::minimap::MinimapIconKind;
+    let icons = icons?;
+    let raw = match kind {
+        MinimapIconKind::Portal => icons.portal.as_ref(),
+        MinimapIconKind::EnchantPortal => icons.enchant_portal.as_ref(),
+        MinimapIconKind::HiddenPortal => icons.hidden_portal.as_ref(),
+        MinimapIconKind::Transport => icons.transport.as_ref(),
+        MinimapIconKind::Npc => icons.npc.as_ref(),
+        MinimapIconKind::EventNpc => icons.event_npc.as_ref(),
+        MinimapIconKind::Shop => icons.shop.as_ref(),
+        MinimapIconKind::Trunk => icons.trunk.as_ref(),
+        MinimapIconKind::ArrowUp => icons.arrow_up.as_ref(),
+        MinimapIconKind::Another => icons.another.as_ref(),
+        MinimapIconKind::Mob(index) => icons.mob.get(index.max(0) as usize)?.as_ref(),
+    }?;
+    Some((raw.0, raw.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

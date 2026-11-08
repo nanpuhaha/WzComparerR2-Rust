@@ -135,32 +135,221 @@ pub fn load_worldmap_view(
     let image_name = format!("{name}.img");
     let dir = root.join("Map").join("WorldMap");
     let (node, source) = find_image_in_dir(&dir, &image_name)?;
-    Some(parse_worldmap_node(root, name, &node, &source))
+    let resources = load_worldmap_resources(root);
+    Some(parse_worldmap_node_with(
+        root, name, &node, &source, &resources,
+    ))
 }
 
+/// 현재 맵을 담은 월드맵 이름 (`UIWorldMap.JumpToCurrentMap`).
+///
+/// 85개 이미지의 `MapList`/`parentMap` 만 파싱해 가장 깊은 parent 체인의
+/// 월드맵을 고른다. 어느 월드맵에도 없으면 `None`.
+pub fn find_worldmap_for_map(root: &std::path::Path, map_id: i32) -> Option<String> {
+    let names = crate::worldmap::list_worldmaps(root);
+    if names.is_empty() {
+        return None;
+    }
+    let dir = root.join("Map").join("WorldMap");
+    let mut parents = Vec::with_capacity(names.len());
+    let mut contains = Vec::with_capacity(names.len());
+    for name in &names {
+        let summary = find_image_in_dir(&dir, &format!("{name}.img")).map(|(node, _)| {
+            let parent = helper_path(&node, &["info", "parentMap"]).and_then(|n| match &n.value {
+                Some(wz_core::image::ImageValue::Str(s)) => Some(s.to_string()),
+                _ => None,
+            });
+            let mut map_nos = Vec::new();
+            if let Some(list) = helper_path(&node, &["MapList"]) {
+                for spot in list.object_children() {
+                    let Some(map_no) = spot
+                        .object_children()
+                        .iter()
+                        .find(|c| c.name.as_ref() == "mapNo")
+                    else {
+                        continue;
+                    };
+                    for child in map_no.object_children() {
+                        if let Some(wz_core::image::ImageValue::Int(value)) = &child.value {
+                            map_nos.push(*value);
+                        }
+                    }
+                }
+            }
+            (parent, map_nos)
+        });
+        match summary {
+            Some((parent, map_nos)) => {
+                parents.push(parent);
+                contains.push(map_nos.contains(&map_id));
+            }
+            None => {
+                parents.push(None);
+                contains.push(false);
+            }
+        }
+    }
+    if !contains.iter().any(|hit| *hit) {
+        return None;
+    }
+    wz_db::map_ui::worldmap_jump_target(&names, &parents, &contains)
+        .and_then(|index| names.get(index).cloned())
+}
+
+/// 월드맵 공용 리소스 (`Map/MapHelper.img/worldMap/*`) 와 표시 이름 사전.
+#[derive(Default)]
+struct WorldMapResources {
+    map_images: std::collections::BTreeMap<i32, crate::worldmap::WorldMapTexture>,
+    cur_pos: Option<crate::worldmap::WorldMapTexture>,
+    display_names: std::collections::HashMap<String, String>,
+}
+
+fn load_worldmap_resources(root: &std::path::Path) -> WorldMapResources {
+    let mut resources = WorldMapResources::default();
+    if let Some((helper, source)) = find_map_helper(root) {
+        if let Some(map_image) = helper_path(&helper, &["worldMap", "mapImage"]) {
+            for child in map_image.object_children() {
+                let Ok(spot_type) = child.name.as_ref().parse::<i32>() else {
+                    continue;
+                };
+                if let Some(texture) = worldmap_texture(root, child, &source) {
+                    resources.map_images.insert(spot_type, texture);
+                }
+            }
+        }
+        if let Some(cur_pos) = helper_path(&helper, &["worldMap", "curPos", "0"]) {
+            resources.cur_pos = worldmap_texture(root, cur_pos, &source);
+        }
+    }
+    resources.display_names = load_worldmap_display_names(root);
+    resources
+}
+
+/// `UIWorldMap.LoadWzResource` 의 `combo:worldSearch`/`regionSearch*` 이름 사전.
+fn load_worldmap_display_names(
+    root: &std::path::Path,
+) -> std::collections::HashMap<String, String> {
+    let mut names = std::collections::HashMap::new();
+    let Some((ui, _)) = find_image_in_dir(&root.join("UI"), "UIWindow2.img") else {
+        return names;
+    };
+    // `WorldMap` 이름이 여러 번 나올 수 있으므로 `combo:worldSearch` 를 가진
+    // 노드를 고른다 (원본 `FindNodeByPath` 와 동일한 대상).
+    let Some(world_map) = ui
+        .object_children()
+        .iter()
+        .filter(|child| child.name.as_ref() == "WorldMap")
+        .find(|child| helper_path(child, &["combo:worldSearch", "contents"]).is_some())
+    else {
+        return names;
+    };
+    for search in [
+        "combo:worldSearch",
+        "combo:regionSearch1",
+        "combo:regionSearch2",
+        "combo:regionSearch3",
+    ] {
+        let Some(contents) = helper_path(world_map, &[search, "contents"]) else {
+            continue;
+        };
+        for unit in contents
+            .object_children()
+            .iter()
+            .flat_map(|n| n.object_children())
+        {
+            let data = node_text(unit, "data");
+            let string = node_text(unit, "string");
+            if let (Some(data), Some(string)) = (data, string) {
+                names.insert(data, string);
+            }
+        }
+    }
+    names
+}
+
+/// `String/WorldMap.img/<접미사>/name`. 이 클라이언트에는 없을 수 있다.
+fn load_worldmap_string_name(root: &std::path::Path, map_name: &str) -> Option<String> {
+    let suffix = map_name.strip_prefix("WorldMap")?;
+    let (image, _) = find_image_in_dir(&root.join("String"), "WorldMap.img")?;
+    let node = helper_path(&image, &[suffix])?;
+    node_text(node, "name")
+}
+
+/// 텍스처 + `origin`/`z` (`UIWorldMap.LoadTextureItem`).
+///
+/// 캔버스 노드의 `origin`/`z` 는 노드 자식이 아니라 PNG sub-property 에 있을
+/// 수 있으므로 둘 다 확인한다.
+fn canvas_sub_property(
+    node: &wz_core::image::Node,
+) -> Option<std::sync::Arc<wz_core::image::Node>> {
+    node.first_canvas()?.sub_property.clone()
+}
+
+fn canvas_int(node: &wz_core::image::Node, key: &str) -> Option<i32> {
+    node_scalar_int(node, key)
+        .or_else(|| canvas_sub_property(node).and_then(|sub| node_scalar_int(&sub, key)))
+}
+
+fn canvas_vector(node: &wz_core::image::Node, key: &str) -> Option<(i32, i32)> {
+    node_vector(node, key)
+        .or_else(|| canvas_sub_property(node).and_then(|sub| node_vector(&sub, key)))
+}
+
+fn worldmap_texture(
+    root: &std::path::Path,
+    node: &wz_core::image::Node,
+    source: &std::sync::Arc<dyn wz_pool::ByteSource>,
+) -> Option<crate::worldmap::WorldMapTexture> {
+    let (width, height, rgba) = decode_canvas_node(root, node, source)?;
+    Some(crate::worldmap::WorldMapTexture {
+        width,
+        height,
+        rgba,
+        origin: canvas_vector(node, "origin").unwrap_or((0, 0)),
+        z: canvas_int(node, "z").unwrap_or(0),
+    })
+}
+
+#[cfg(test)]
 fn parse_worldmap_node(
     root: &std::path::Path,
     name: &str,
     node: &wz_core::image::Node,
     source: &std::sync::Arc<dyn wz_pool::ByteSource>,
 ) -> crate::worldmap::WorldMapView {
-    let display_name = helper_path(node, &["info", "WorldMap"])
-        .and_then(|n| match &n.value {
-            Some(wz_core::image::ImageValue::Str(s)) => Some(s.to_string()),
-            _ => None,
-        })
-        .unwrap_or_else(|| name.to_string());
-    let base_node = helper_path(node, &["BaseImg", "0"]);
-    let base = base_node.and_then(|n| decode_canvas_node(root, n, source));
-    let base_origin = base_node
-        .and_then(|n| node_vector(n, "origin"))
-        .unwrap_or((0, 0));
-    let base_spot = base_node
-        .and_then(|n| node_vector(n, "spot"))
-        .unwrap_or((0, 0));
+    parse_worldmap_node_with(root, name, node, source, &WorldMapResources::default())
+}
+
+fn parse_worldmap_node_with(
+    root: &std::path::Path,
+    name: &str,
+    node: &wz_core::image::Node,
+    source: &std::sync::Arc<dyn wz_pool::ByteSource>,
+    resources: &WorldMapResources,
+) -> crate::worldmap::WorldMapView {
+    // C#: `UseImageNameAsInfoName=false` 면 `info/WorldMap`, 비면 이미지 이름.
+    let info_name = helper_path(node, &["info", "WorldMap"]).and_then(|n| match &n.value {
+        Some(wz_core::image::ImageValue::Str(s)) => Some(s.to_string()),
+        _ => None,
+    });
+    let map_name = info_name.unwrap_or_else(|| name.to_string());
+    // C#: `String/WorldMap.img/<WorldMap 접미사>/name` → 사전이 있으면 덮어쓴다.
+    let string_display = load_worldmap_string_name(root, &map_name);
+    let display_name = resources
+        .display_names
+        .get(&map_name)
+        .cloned()
+        .or(string_display)
+        .unwrap_or_else(|| map_name.clone());
+    let parent_map = helper_path(node, &["info", "parentMap"]).and_then(|n| match &n.value {
+        Some(wz_core::image::ImageValue::Str(s)) => Some(s.to_string()),
+        _ => None,
+    });
+    let base = helper_path(node, &["BaseImg", "0"]).and_then(|n| worldmap_texture(root, n, source));
 
     let mut spots = Vec::new();
     if let Some(list) = helper_path(node, &["MapList"]) {
+        // KMST 1125: 스팟 인덱스가 연속이 아닐 수 있다.
         let mut children: Vec<&wz_core::image::Node> = list
             .object_children()
             .iter()
@@ -168,14 +357,14 @@ fn parse_worldmap_node(
             .collect();
         children.sort_by_key(|c| c.name.as_ref().parse::<i32>().unwrap_or(0));
         for spot_node in children {
-            let spot = node_vector(spot_node, "spot")
-                .or_else(|| {
-                    Some((
-                        node_scalar_int(spot_node, "x").unwrap_or(0),
-                        node_scalar_int(spot_node, "y").unwrap_or(0),
-                    ))
-                })
-                .unwrap_or((0, 0));
+            let vector = node_vector(spot_node, "spot");
+            let is_prebb = vector.is_none();
+            let spot = vector.unwrap_or_else(|| {
+                (
+                    node_scalar_int(spot_node, "x").unwrap_or(0),
+                    node_scalar_int(spot_node, "y").unwrap_or(0),
+                )
+            });
             let mut map_nos = Vec::new();
             if let Some(map_no) = spot_node
                 .object_children()
@@ -195,10 +384,39 @@ fn parse_worldmap_node(
             spots.push(crate::worldmap::WorldMapSpot {
                 x: spot.0 as f32,
                 y: spot.1 as f32,
+                is_prebb,
                 spot_type: node_scalar_int(spot_node, "type").unwrap_or(0),
                 title: node_text(spot_node, "title"),
                 desc: node_text(spot_node, "desc"),
+                no_tooltip: node_scalar_int(spot_node, "noToolTip").unwrap_or(0) != 0,
                 map_nos,
+                path: spot_node
+                    .object_children()
+                    .iter()
+                    .find(|c| c.name.as_ref() == "path")
+                    .and_then(|n| worldmap_texture(root, n, source)),
+            });
+        }
+    }
+
+    let mut links = Vec::new();
+    if let Some(link_root) = helper_path(node, &["MapLink"]) {
+        let mut children: Vec<&wz_core::image::Node> = link_root
+            .object_children()
+            .iter()
+            .filter(|c| c.name.as_ref().parse::<i32>().is_ok())
+            .collect();
+        children.sort_by_key(|c| c.name.as_ref().parse::<i32>().unwrap_or(0));
+        for link_node in children {
+            let link = helper_path(link_node, &["link"]);
+            links.push(crate::worldmap::WorldMapLink {
+                index: link_node.name.as_ref().parse().unwrap_or(0),
+                tooltip: node_text(link_node, "toolTip"),
+                desc: node_text(link_node, "desc"),
+                link_map: link.and_then(|n| node_text(n, "linkMap")),
+                link_img: link
+                    .and_then(|n| helper_path(n, &["linkImg"]))
+                    .and_then(|n| worldmap_texture(root, n, source)),
             });
         }
     }
@@ -242,12 +460,20 @@ fn parse_worldmap_node(
                     .object_children()
                     .iter()
                     .find(|c| c.name.as_ref() == "0")
-                    .and_then(|n| decode_canvas_node(root, n, source)),
+                    .and_then(|n| worldmap_texture(root, n, source)),
                 open_maps: list("openMap"),
                 close_maps: list("closeMap"),
                 is_default: node_scalar_int(q, "default").unwrap_or(0) != 0,
                 quest: node_scalar_int(q, "quest").unwrap_or(0),
                 state: node_scalar_int(q, "state").unwrap_or(0),
+                close_map_image_type: q
+                    .object_children()
+                    .iter()
+                    .find(|c| c.name.as_ref() == "closeMapImageType")
+                    .and_then(|c| match &c.value {
+                        Some(wz_core::image::ImageValue::Int(v)) => Some(*v),
+                        _ => None,
+                    }),
             });
         }
     }
@@ -260,13 +486,19 @@ fn parse_worldmap_node(
             .collect();
         fnodes.sort_by_key(|c| c.name.as_ref().parse::<i32>().unwrap_or(0));
         for f in fnodes {
+            let mut image = f
+                .object_children()
+                .iter()
+                .find(|c| c.name.as_ref() == "0")
+                .and_then(|n| worldmap_texture(root, n, source));
+            if let Some(image) = &mut image {
+                // C#: `fog.Img.Origin.Y -= 20; fog.Img.Z = 255;`
+                image.origin.1 -= 20;
+                image.z = 255;
+            }
             fogs.push(crate::worldmap::WorldMapFog {
                 name: f.name.to_string(),
-                image: f
-                    .object_children()
-                    .iter()
-                    .find(|c| c.name.as_ref() == "0")
-                    .and_then(|n| decode_canvas_node(root, n, source)),
+                image,
                 quest: node_scalar_int(f, "quest").unwrap_or(0),
                 state: node_scalar_int(f, "qState").unwrap_or(0),
             });
@@ -276,12 +508,14 @@ fn parse_worldmap_node(
     crate::worldmap::WorldMapView {
         name: name.to_string(),
         display_name,
+        parent_map,
         base,
-        base_origin,
-        base_spot,
         spots,
+        links,
         quests,
         fogs,
+        map_images: resources.map_images.clone(),
+        cur_pos: resources.cur_pos.clone(),
     }
 }
 
@@ -557,11 +791,104 @@ fn load_minimap_icons(
         helper_path(helper, &["minimap", name])
             .and_then(|node| decode_canvas_node(root, node, source))
     };
+    let mut mob = Vec::new();
+    if let Some(node) = helper_path(helper, &["minimap", "mob"]) {
+        let mut entries: Vec<(i32, &wz_core::image::Node)> = node
+            .object_children()
+            .iter()
+            .filter_map(|child| {
+                child
+                    .name
+                    .as_ref()
+                    .parse::<i32>()
+                    .ok()
+                    .map(|index| (index, child))
+            })
+            .collect();
+        entries.sort_by_key(|(index, _)| *index);
+        let max_index = entries.iter().map(|(index, _)| *index).max().unwrap_or(-1);
+        if max_index >= 0 {
+            mob.resize(max_index as usize + 1, None);
+        }
+        for (index, child) in entries {
+            mob[index as usize] = decode_canvas_node(root, child, source);
+        }
+    }
     Some(crate::state::MinimapIcons {
         portal: load("portal"),
-        npc: load("npc"),
-        mob: load("mob"),
+        enchant_portal: load("enchantportal"),
         hidden_portal: load("hiddenportal"),
+        transport: load("transport"),
+        npc: load("npc"),
+        event_npc: load("eventnpc"),
+        shop: load("shop"),
+        trunk: load("trunk"),
+        arrow_up: load("arrowup"),
+        another: load("another"),
+        mob,
+    })
+}
+
+/// `Npc/<id>.img/info` 의 미니맵 아이콘 분류 필드.
+fn load_npc_icon_info(root: &std::path::Path, id: i32) -> Option<crate::minimap::NpcIconInfo> {
+    let (node, _) = find_life_image(root, true, id)?;
+    let info = helper_path(&node, &["info"])?;
+    Some(crate::minimap::NpcIconInfo {
+        hide: node_scalar_int(info, "hide").unwrap_or(0) != 0,
+        shop: node_scalar_int(info, "shop").unwrap_or(0) != 0,
+        mini_map_type: node_scalar_int(info, "miniMapType").unwrap_or(0),
+        trunk_put: info
+            .object_children()
+            .iter()
+            .find(|c| c.name.as_ref() == "trunkPut")
+            .and_then(|c| match &c.value {
+                Some(wz_core::image::ImageValue::Int(v)) => Some(*v),
+                _ => None,
+            }),
+    })
+}
+
+/// `Mob/<id>.img/info/minimap`.
+fn load_mob_minimap_type(root: &std::path::Path, id: i32) -> Option<i32> {
+    let (node, _) = find_life_image(root, false, id)?;
+    let info = helper_path(&node, &["info"])?;
+    node_scalar_int(info, "minimap")
+}
+
+/// 맵 데이터의 포탈/조명/NPC/몹을 미니맵 아이콘으로 분류한다.
+fn build_minimap_markers(
+    root: &std::path::Path,
+    map: &MapData,
+) -> Vec<crate::minimap::MinimapIcon> {
+    let mut npc_ids = std::collections::BTreeSet::new();
+    let mut mob_ids = std::collections::BTreeSet::new();
+    for life in &map.life {
+        if life.hide {
+            continue;
+        }
+        let Ok(id) = life.id.parse::<i32>() else {
+            continue;
+        };
+        match life.life_type.as_str() {
+            "n" | "N" => {
+                npc_ids.insert(id);
+            }
+            "m" | "M" => {
+                mob_ids.insert(id);
+            }
+            _ => {}
+        }
+    }
+    let npc_cache: std::collections::HashMap<i32, Option<crate::minimap::NpcIconInfo>> = npc_ids
+        .into_iter()
+        .map(|id| (id, load_npc_icon_info(root, id)))
+        .collect();
+    let mob_cache: std::collections::HashMap<i32, Option<i32>> = mob_ids
+        .into_iter()
+        .map(|id| (id, load_mob_minimap_type(root, id)))
+        .collect();
+    crate::minimap::build_icons(map, &|id| npc_cache.get(&id).copied().flatten(), &|id| {
+        mob_cache.get(&id).copied().flatten()
     })
 }
 
@@ -1567,6 +1894,12 @@ pub fn load_map_by_path(state: &mut AppState) {
         load_minimap_icons(root, &helper, &source)
     });
     state.map_minimap_icon_textures = None;
+    state.map_minimap_markers = data_root
+        .as_deref()
+        .map(|root| build_minimap_markers(root, &map))
+        .unwrap_or_default();
+    state.map_minimap_canvas_offset = (0.0, 0.0);
+    state.worldmap_current_map = map.info.map_id;
 
     let back_img = if let (Some(root), Some(first)) = (data_root.as_ref(), map.backgrounds.first())
     {
@@ -1997,6 +2330,110 @@ mod tests {
     }
 
     #[test]
+    fn loads_real_worldmap_resources_links_and_names() {
+        let Some(root) = std::env::var_os("WZ_DATA_ROOT").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let view = load_worldmap_view(&root, "WorldMap000").expect("WorldMap000");
+        let base = view.base.as_ref().expect("base");
+        assert!(base.width > 100 && base.height > 100, "{base:?}");
+        assert_eq!(base.origin, (320, 235));
+        // WorldMap000 은 MapList 인덱스가 0,1,3,4,5,6,7 (KMST 1125 비연속).
+        assert_eq!(view.spots.len(), 7);
+        assert!(view.cur_pos.is_some(), "curPos resource");
+        // `Map/MapHelper.img/worldMap/mapImage` 50종.
+        assert!(view.map_images.len() >= 40, "{}", view.map_images.len());
+        assert!(view.map_images[&0].width > 1);
+
+        // WorldMap010 은 MapLink 를 가진다 (링크 이미지/대상 포함).
+        let view = load_worldmap_view(&root, "WorldMap010").expect("WorldMap010");
+        assert!(!view.links.is_empty(), "WorldMap010 links");
+        assert!(
+            view.links
+                .iter()
+                .any(|link| link.link_map.is_some() && link.link_img.is_some()),
+            "link with image"
+        );
+        let link = view
+            .links
+            .iter()
+            .find(|link| link.link_map.is_some())
+            .expect("link map");
+        assert!(view
+            .links
+            .iter()
+            .any(|candidate| candidate.link_map == link.link_map));
+
+        // `UIWindow2.img/WorldMap/combo:*` 표시 이름 사전.
+        let resources = load_worldmap_resources(&root);
+        assert!(
+            resources.display_names.len() >= 20,
+            "display names: {}",
+            resources.display_names.len()
+        );
+        assert_eq!(
+            resources
+                .display_names
+                .get("WorldMap082")
+                .map(String::as_str),
+            Some("아케인리버")
+        );
+    }
+
+    #[test]
+    fn finds_worldmap_containing_real_map() {
+        let Some(root) = std::env::var_os("WZ_DATA_ROOT").map(std::path::PathBuf::from) else {
+            return;
+        };
+        // 100000000 은 WorldMap000 MapList 에 있다.
+        let name = find_worldmap_for_map(&root, 100_000_000);
+        assert!(name.is_some(), "100000000 worldmap");
+        // 존재하지 않는 맵 ID 는 어느 월드맵에도 없다.
+        assert_eq!(find_worldmap_for_map(&root, 123_456_789), None);
+    }
+
+    #[test]
+    fn builds_real_minimap_markers() {
+        let Some(root) = std::env::var_os("WZ_DATA_ROOT").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let dir = root.join("Map").join("Map").join("Map0");
+        let Some((node, _)) = find_image_in_dir(&dir, "000030001.img") else {
+            return;
+        };
+        let map = MapData::parse_from_node(&node);
+        let markers = build_minimap_markers(&root, &map);
+        assert!(!markers.is_empty(), "markers");
+        // 포탈 아이콘 (마을 입구).
+        assert!(
+            markers.iter().any(|marker| matches!(
+                marker.kind,
+                crate::minimap::MinimapIconKind::Portal
+                    | crate::minimap::MinimapIconKind::EnchantPortal
+                    | crate::minimap::MinimapIconKind::ArrowUp
+                    | crate::minimap::MinimapIconKind::HiddenPortal
+            )),
+            "{markers:?}"
+        );
+        // NPC 아이콘 (`Npc/0002001.img/info` 에 hide 가 없다).
+        assert!(
+            markers.iter().any(|marker| matches!(
+                marker.kind,
+                crate::minimap::MinimapIconKind::Npc
+                    | crate::minimap::MinimapIconKind::Shop
+                    | crate::minimap::MinimapIconKind::EventNpc
+                    | crate::minimap::MinimapIconKind::Trunk
+                    | crate::minimap::MinimapIconKind::Transport
+            )),
+            "{markers:?}"
+        );
+        // 좌표는 맵 데이터의 포탈/NPC 좌표 그대로다.
+        for marker in &markers {
+            assert!(marker.x.abs() < 1_000_000 && marker.y.abs() < 1_000_000);
+        }
+    }
+
+    #[test]
     fn loads_real_skill_animation() {
         let Some(root) = std::env::var_os("WZ_DATA_ROOT").map(std::path::PathBuf::from) else {
             return;
@@ -2207,13 +2644,23 @@ mod tests {
         for (name, icon) in [
             ("portal", &icons.portal),
             ("npc", &icons.npc),
-            ("mob", &icons.mob),
             ("hidden", &icons.hidden_portal),
+            ("transport", &icons.transport),
+            ("shop", &icons.shop),
+            ("trunk", &icons.trunk),
+            ("arrowup", &icons.arrow_up),
+            ("enchantportal", &icons.enchant_portal),
+            ("eventnpc", &icons.event_npc),
         ] {
             let (w, h, rgba) = icon.as_ref().unwrap_or_else(|| panic!("{name} icon"));
             assert!(*w > 1 && *h > 1, "{name}: {w}x{h}");
             assert_eq!(rgba.len(), (*w * *h * 4) as usize);
         }
+        // 몹 아이콘은 `minimap/mob/<type>` 13종.
+        assert!(icons.mob.len() >= 10, "mob icons: {}", icons.mob.len());
+        let (w, h, rgba) = icons.mob[1].as_ref().expect("mob icon 1");
+        assert!(*w > 1 && *h > 1, "mob icon 1: {w}x{h}");
+        assert_eq!(rgba.len(), (*w * *h * 4) as usize);
     }
 
     #[test]

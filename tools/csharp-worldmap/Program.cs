@@ -5346,9 +5346,377 @@ return tostring(ok) .. '|' .. tostring(acc)
         Console.WriteLine(JsonSerializer.Serialize(new { cases = manifest }));
     }
 
+    // ── Minimap / WorldMap UI 기하 (`UIMinimap2.cs`, `UIWorldMap.cs`) ──
+    //
+    // EmptyKeys.Windows(SharpDX) 컨트롤은 macOS에서 인스턴스화할 수 없으므로
+    // 원본 `OnDraw`/`CalcControlSize` 의 계산 블록을 그대로 옮겨 실행한다.
+    static void MapUi()
+    {
+        const int INSET_TOP = 61, INSET_BOTTOM = 9, INSET_LEFT = 9, INSET_RIGHT = 9;
+        const double MIN_W = 128, MIN_H = 94, MAX_W = 1000, MAX_H = 1000;
+
+        static double Clamp(double value, double min, double max)
+            => value > max ? max : (value < min ? min : value);
+
+        // `UIMinimap2.CalcControlSize`
+        static (double w, double h, double aw, double ah) Layout(
+            int cw, int ch, double[] labels)
+        {
+            double desireW = cw + INSET_LEFT + INSET_RIGHT;
+            double desireH = ch + INSET_TOP + INSET_BOTTOM;
+            foreach (var label in labels)
+            {
+                desireW = Math.Max(desireW, 48 + label);
+            }
+            double width = Clamp(desireW, MIN_W, MAX_W);
+            double height = Clamp(desireH, MIN_H, MAX_H);
+            double areaW = Math.Max(0, width - INSET_LEFT - INSET_RIGHT);
+            double areaH = Math.Max(0, height - INSET_TOP - INSET_BOTTOM);
+            return (width, height, areaW, areaH);
+        }
+
+        var layouts = new List<object>();
+        foreach (var (cw, ch, labels) in new (int, int, double[])[]
+        {
+            (0, 0, new double[0]),
+            (200, 150, new double[0]),
+            (200, 150, new[] { 10.0, 40.0 }),
+            (100, 100, new[] { 200.0 }),
+            (2313, 1592, new[] { 55.0, 120.0 }),
+            (3000, 2000, new double[0]),
+            (61, 61, new[] { 300.0 }),
+        })
+        {
+            var (w, h, aw, ah) = Layout(cw, ch, labels);
+            layouts.Add(new { canvas = new[] { cw, ch }, labels, size = new[] { w, h }, area = new[] { aw, ah } });
+        }
+
+        // `MapArea.OnDraw` canvasPosCache 계산
+        static (double x, double y) CanvasOffset(
+            double viewW, double viewH, int cw, int ch,
+            double camX, double camY, double camW, double camH,
+            double prevX, double prevY)
+        {
+            // C# `canvasPos = new PointF(-this.canvasPosCache.X, -this.canvasPosCache.Y)`.
+            double x = -prevX, y = -prevY;
+            if (viewW >= cw) x = (viewW - cw) / 2;
+            else
+            {
+                if (camX < x) x = camX;
+                else if (camX + camW > x + viewW) x = camX + camW - viewW;
+                x = -Clamp(x, 0, cw - viewW);
+            }
+            if (viewH >= ch) y = (viewH - ch) / 2;
+            else
+            {
+                if (camY < y) y = camY;
+                else if (camY + camH > y + viewH) y = camY + camH - viewH;
+                y = -Clamp(y, 0, ch - viewH);
+            }
+            return (x, y);
+        }
+
+        var offsets = new List<object>();
+        foreach (var (vw, vh, cw, ch, cx, cy, cwid, chgt, px, py) in new (double, double, int, int, double, double, double, double, double, double)[]
+        {
+            (230, 100, 200, 100, 0, 0, 50, 50, -50, -50),
+            (300, 300, 1000, 1000, 100, 120, 100, 100, 200, 200),
+            (300, 300, 1000, 1000, 100, 120, 100, 100, -150, -150),
+            (300, 300, 1000, 1000, 400, 400, 100, 100, -500, -500),
+            (300, 300, 1000, 1000, -20, -20, 100, 100, 100, 100),
+            (300, 300, 1000, 1000, 900, 900, 50, 50, 0, 0),
+            (300, 300, 1000, 1000, 5000, 5000, 50, 50, 0, 0),
+            (982, 930, 2313, 1592, 1156, 796, 1000, 800, 0, 0),
+            (982, 930, 2313, 1592, 0, 0, 1024, 768, 500, 500),
+        })
+        {
+            var (x, y) = CanvasOffset(vw, vh, cw, ch, cx, cy, cwid, chgt, px, py);
+            offsets.Add(new
+            {
+                view = new[] { vw, vh },
+                canvas = new[] { cw, ch },
+                camera = new[] { cx, cy, cwid, chgt },
+                prev = new[] { px, py },
+                offset = new[] { x, y },
+            });
+        }
+
+        // 아이콘: `Round(iconPos.X - texture.Width / 2)`, Y 는 `-5` 추가.
+        var icons = new List<object>();
+        foreach (var (ox, oy, ix, iy, tw, th) in new (double, double, double, double, int, int)[]
+        {
+            (10, 20, 100, 100, 9, 7),
+            (0, 0, 4.5, 6.5, 10, 10),
+            (0, 0, 6.5, 8.5, 10, 10),
+            (-5.5, 3.25, 12.5, 40.75, 15, 15),
+            (100, 200, 150, 260, 10, 10),
+            (-1000, -1000, -1000, -1000, 6, 6),
+        })
+        {
+            int x = (int)Math.Round(ox + ix - tw / 2);
+            int y = (int)Math.Round(oy + iy - th / 2 - 5);
+            icons.Add(new { offset = new[] { ox, oy }, canvas_pos = new[] { ix, iy }, tex = new[] { tw, th }, rect = new[] { x, y, tw, th } });
+        }
+
+        // 카메라 월드 사각형 → 캔버스 사각형
+        var cameraRects = new List<object>();
+        foreach (var (rx, ry, rw, rh, cw, ch, camx, camy, camw, camh) in new (double, double, double, double, int, int, double, double, double, double)[]
+        {
+            (-1000, -500, 2000, 1000, 1000, 500, -100, -50, 200, 100),
+            (-500, -300, 2000, 1200, 400, 240, 0, 0, 400, 240),
+            (-10, -20, 100, 50, 2313, 1592, 0, 0, 800, 600),
+        })
+        {
+            double sx = cw / rw, sy = ch / rh;
+            cameraRects.Add(new
+            {
+                region = new[] { rx, ry, rw, rh },
+                canvas = new[] { cw, ch },
+                camera = new[] { camx, camy, camw, camh },
+                rect = new[] { (camx - rx) * sx, (camy - ry) * sy, camw * sx, camh * sy },
+            });
+        }
+
+        // `UIWorldMap`: baseOrigin (CMS WorldMap177 보정 포함)
+        static (double x, double y) BaseOrigin(double aw, double ah, double ox, double oy, int tw, int th)
+        {
+            var baseOrigin = (x: aw / 2, y: ah / 2);
+            if (tw != 0 && th != 0)
+            {
+                var rect = (left: baseOrigin.x - ox, top: baseOrigin.y - oy, right: baseOrigin.x - ox + tw, bottom: baseOrigin.y - oy + th);
+                const int threshold = 10;
+                if (rect.left < -threshold || rect.right > aw + threshold || rect.top < -threshold || rect.bottom > ah + threshold)
+                {
+                    var newOrigin = (x: tw / 2, y: th / 2);
+                    var diff = (x: newOrigin.x - ox, y: newOrigin.y - oy);
+                    baseOrigin = (baseOrigin.x - diff.x, baseOrigin.y - diff.y);
+                }
+            }
+            return baseOrigin;
+        }
+
+        var baseOrigins = new List<object>();
+        foreach (var (aw, ah, ox, oy, tw, th) in new (double, double, double, double, int, int)[]
+        {
+            (640, 480, 320, 235, 640, 470),
+            (640, 480, 0, 0, 700, 500),
+            (640, 480, 10, 10, 0, 0),
+            (640, 480, 320, 240, 640, 480),
+            (640, 480, 320, 240, 641, 481),
+            (640, 480, 100, 100, 500, 400),
+        })
+        {
+            var (x, y) = BaseOrigin(aw, ah, ox, oy, tw, th);
+            baseOrigins.Add(new { area = new[] { aw, ah }, origin = new[] { ox, oy }, size = new[] { tw, th }, base_origin = new[] { x, y } });
+        }
+
+        static (double x, double y) ItemOrigin(double sx, double sy, double ox, double oy, bool prebb, double bx, double by)
+        {
+            double x = -sx + ox, y = -sy + oy;
+            if (prebb) { x += bx; y += by; }
+            return (x, y);
+        }
+
+        var itemOrigins = new List<object>();
+        foreach (var (sx, sy, ox, oy, prebb, bx, by, baseOx, baseOy) in new (double, double, double, double, bool, double, double, double, double)[]
+        {
+            (10, 20, 9, 9, false, 320, 235, 320, 240),
+            (10, 20, 9, 9, true, 320, 235, 320, 240),
+            (-113, -29, 6, 6, false, 320, 235, 320, 240),
+            (125, 82, 9, 9, false, 320, 235, 320, 240),
+        })
+        {
+            var (x, y) = ItemOrigin(sx, sy, ox, oy, prebb, bx, by);
+            itemOrigins.Add(new
+            {
+                spot = new[] { sx, sy },
+                tex_origin = new[] { ox, oy },
+                prebb,
+                base_img_origin = new[] { bx, by },
+                origin = new[] { x, y },
+                base_origin = new[] { baseOx, baseOy },
+                pos = new[] { baseOx - x, baseOy - y },
+            });
+        }
+
+        // `QuestLimitInfo` → `SpotState[]` 누적 적용
+        static (bool ov, bool vis, bool open, int img)[] SpotStates(
+            int count, (int[] open, int[] close, bool isDefault, int? closeType, bool hasBase)[] rules, int? selected)
+        {
+            var states = new (bool ov, bool vis, bool open, int img)[count];
+            if (selected == null) return states;
+            for (int i = 0; i <= selected.Value && i < rules.Length; i++)
+            {
+                var rule = rules[i];
+                if (rule.isDefault)
+                {
+                    for (int j = 0; j < count; j++) { states[j].ov = true; states[j].vis = false; }
+                }
+                foreach (var index in rule.close)
+                {
+                    if (index >= 0 && index < count)
+                    {
+                        states[index].ov = true; states[index].vis = true; states[index].open = false;
+                        states[index].img = rule.closeType ?? -1;
+                    }
+                }
+                foreach (var index in rule.open)
+                {
+                    if (index >= 0 && index < count)
+                    {
+                        states[index].ov = true; states[index].vis = true; states[index].open = true;
+                        states[index].img = -1;
+                    }
+                }
+            }
+            return states;
+        }
+
+        static int? BaseOverride((int[] open, int[] close, bool isDefault, int? closeType, bool hasBase)[] rules, int? selected)
+        {
+            if (selected == null) return null;
+            int? source = null;
+            for (int i = 0; i <= selected.Value && i < rules.Length; i++)
+            {
+                if (rules[i].hasBase) source = i;
+                else if (rules[i].isDefault) source = null;
+            }
+            return source;
+        }
+
+        var ruleSets = new (int count, (int[] open, int[] close, bool isDefault, int? closeType, bool hasBase)[] rules, int?[] selections)[]
+        {
+            (10, new[]
+            {
+                (new[] { 3, 5 }, new[] { 9 }, true, (int?)null, false),
+                (new[] { 3 }, new[] { 7 }, false, (int?)4, true),
+            }, new int?[] { null, 0, 1 }),
+            (3, new[] { (new[] { 99 }, new[] { 100 }, false, (int?)null, false) }, new int?[] { 0 }),
+            (5, new[] { (new int[0], new int[0], true, (int?)2, false) }, new int?[] { 0 }),
+        };
+        var quests = new List<object>();
+        foreach (var (count, rules, selections) in ruleSets)
+        {
+            foreach (var selected in selections)
+            {
+                var states = SpotStates(count, rules, selected);
+                quests.Add(new
+                {
+                    count,
+                    rules = rules.Select(r => new
+                    {
+                        open_maps = r.open,
+                        close_maps = r.close,
+                        is_default = r.isDefault,
+                        close_map_image_type = r.closeType,
+                        has_base_img = r.hasBase,
+                    }).ToArray(),
+                    selected,
+                    states = states.Select(s => new { is_override = s.ov, is_visible = s.vis, is_open = s.open, img_type = s.img }).ToArray(),
+                    base_override = BaseOverride(rules, selected),
+                });
+            }
+        }
+
+        var fogs = new List<object>();
+        foreach (var (count, selected) in new (int, int)[] { (3, 0), (3, 2), (3, 3), (3, -1), (0, 0) })
+        {
+            int draw = (selected > -1 && selected < count) ? selected + 1 : 0;
+            fogs.Add(new { count, selected, draw });
+        }
+
+        var currents = new List<object>();
+        foreach (var (mapNos, current) in new (int[][], int)[]
+        {
+            (new[] { new[] { 1, 2 }, new[] { 3 }, new[] { 2, 5 } }, 3),
+            (new[] { new[] { 1, 2 }, new[] { 3 }, new[] { 2, 5 } }, 2),
+            (new[] { new[] { 1, 2 }, new[] { 3 }, new[] { 2, 5 } }, 9),
+        })
+        {
+            int? index = null;
+            for (int i = 0; i < mapNos.Length; i++)
+            {
+                if (Array.IndexOf(mapNos[i], current) >= 0) index = i;
+            }
+            currents.Add(new { map_nos = mapNos, current, index });
+        }
+
+        static int Level(string[] names, string[] parents, int index)
+        {
+            var visited = new HashSet<int>();
+            int level = 0;
+            int? current = index;
+            while (current != null)
+            {
+                if (!visited.Add(current.Value)) break;
+                level++;
+                var parent = parents[current.Value];
+                current = parent == null ? (int?)null : Array.IndexOf(names, parent);
+                if (current == -1) current = null;
+            }
+            return level;
+        }
+
+        var jumps = new List<object>();
+        foreach (var (names, parents, contains) in new (string[], string[], bool[])[]
+        {
+            (new[] { "WorldMap", "WorldMap010", "WorldMap0103" },
+             new[] { null, "WorldMap", "WorldMap010" },
+             new[] { true, true, true }),
+            (new[] { "WorldMap", "WorldMap010", "WorldMap0103" },
+             new[] { null, "WorldMap", "WorldMap010" },
+             new[] { false, false, false }),
+            (new[] { "A", "B" }, new[] { "B", "A" }, new[] { true, false }),
+        })
+        {
+            int? best = null; int bestLevel = -1;
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (!contains[i]) continue;
+                int level = Level(names, parents, i);
+                if (level > bestLevel) { best = i; bestLevel = level; }
+            }
+            jumps.Add(new { names, parents, contains, index = best ?? 0 });
+        }
+
+        var hits = new List<object>();
+        var hitRects = new (double x, double y, double w, double h)[]
+        {
+            (0, 0, 10, 10), (5, 5, 10, 10), (-5, -5, 4, 4),
+        };
+        foreach (var (px, py) in new[] { (6.0, 6.0), (1.0, 1.0), (20.0, 20.0), (5.0, 5.0), (-5.0, -5.0) })
+        {
+            int? index = null;
+            for (int i = hitRects.Length - 1; i >= 0; i--)
+            {
+                var r = hitRects[i];
+                bool contains = px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+                if (contains) { index = i; break; }
+            }
+            hits.Add(new { rects = hitRects.Select(r => new[] { r.x, r.y, r.w, r.h }).ToArray(), probe = new[] { px, py }, index });
+        }
+
+        var payload = new
+        {
+            layouts,
+            offsets,
+            icons,
+            camera_rects = cameraRects,
+            base_origins = baseOrigins,
+            item_origins = itemOrigins,
+            quests,
+            fogs,
+            currents,
+            jumps,
+            hits,
+        };
+        Console.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
     static void Main(string[] args)
     {
-        if (args[0] == "fixture") Fixture(args[1]);
+        if (args[0] == "mapui") MapUi();
+        else if (args[0] == "fixture") Fixture(args[1]);
         else if (args[0] == "mapnodes") MapNodes(args[1], args[2]);
         else if (args[0] == "nodepaths") NodePaths(args[1], args[2]);
         else if (args[0] == "gear") GearTooltip(args[1], args[2]);

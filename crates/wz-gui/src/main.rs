@@ -14,6 +14,7 @@ mod camera_input;
 mod compose;
 mod illuminant;
 mod life;
+mod minimap;
 mod offscreen;
 mod offscreen_hash_tests;
 mod panels;

@@ -3,5 +3,7 @@ pub mod catalog;
 pub mod inspector;
 pub mod lua_console;
 pub mod lua_editor;
+pub mod minimap_panel;
 pub mod tree_panel;
 pub mod viewport;
+pub mod worldmap_panel;
