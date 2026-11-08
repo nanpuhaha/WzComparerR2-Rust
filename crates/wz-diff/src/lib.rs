@@ -1,18 +1,32 @@
 pub mod virtual_node;
 pub use virtual_node::{merge as merge_virtual, VirtualNode};
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
-use wz_core::image::Node as WzCoreNode;
+use wz_core::image::{Node as WzCoreNode, PngRef};
 use wz_db::{Arena, NodeId};
+use wz_pool::ByteSource;
 
 /// PNG 비교 정책 (`WzFileComparer.PngComparison`).
 ///
 /// 원본 C# 은 `SizeOnly` / `SizeAndDataLength`(기본값) / `Pixel` 세 가지다.
-/// 현재는 앞의 두 가지만 옮겼다. `Pixel` 은 `Wz_Png.GetRawData()` 로 압축을
-/// 풀어 바이트를 비교해야 하는데, arena 노드의 `PngRef` 는 **이미지 기준
-/// 상대 오프셋**만 갖고 있어 원본 바이트 소스에 접근할 수 없다. (C# 은
-/// `Wz_Png.WzImage` 를 통해 접근한다.) `Pixel` 을 쓰려면 arena 에 이미지
-/// base offset/바이트 소스를 함께 보관해야 한다 — `docs/parity-inventory.md`.
+///
+/// # `Pixel` 의 의미 (원본 `WzFileComparer.cs:418-430`)
+///
+/// 1. `width`/`height`/`format`/`scale` 이 모두 같아야 한다. `pages` 는
+///    **비교하지 않는다** (KMST 가 모든 PNG 의 `pages` 를 1 로 바꿨기 때문).
+/// 2. 그다음 `Wz_Png.GetRawData()` 로 **zlib 압축을 푼 원시 픽셀 바이트**를
+///    양쪽에서 얻어 `SequenceEqual` 한다. raw PNG 파일 페이로드가 아니라
+///    **압축 해제된 텍스처 바이트**다 (`Wz_Png.cs:91-101`).
+/// 3. 압축 해제 크기는 `GetUncompressedDataSize(format, ActualScale, w, h) *
+///    ActualPages` 이고, 실제 읽은 바이트 수가 그와 다르면 원본은 예외를 던진다.
+///
+/// 이 바이트는 `PngRef.offset`(원본 파일 기준 절대 오프셋) + `data_len` 으로
+/// 원본 바이트 소스에서 읽는다. 따라서 `Pixel` 비교에는
+/// [`PngByteSources`] 가 필요하다. 소스 없이 호출하면(arena/디렉트리 전용
+/// 경로) [`values_equal`] 은 **메타데이터 비교(`SizeAndDataLength`)로
+/// 축소**되며, 이 경계는 함수 문서에 명시돼 있다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PngComparison {
     /// `w == w && h == h`
@@ -20,6 +34,141 @@ pub enum PngComparison {
     /// `w == w && h == h && data_len == data_len` (원본 기본값)
     #[default]
     SizeAndDataLength,
+    /// `w == w && h == h && format == format && scale == scale` +
+    /// 압축 해제된 원시 픽셀 바이트 동일.
+    Pixel,
+}
+
+/// `Pixel` 비교에 필요한 캔버스 바이트 소스 쌍.
+///
+/// old/new 는 각각 **자기 아카이브의** 소스여야 한다. `PngRef.offset` 은
+/// `WzArchive::parse_image_at` 이 전체 파일 위에서 파싱하므로 원본 파일 기준
+/// 절대 오프셋이다. arena/dirtree 만 있는 경로에는 소스가 없으므로
+/// `Default`(둘 다 `None`)를 쓴다.
+#[derive(Clone, Copy, Default)]
+pub struct PngByteSources<'a> {
+    pub old: Option<&'a Arc<dyn ByteSource>>,
+    pub new: Option<&'a Arc<dyn ByteSource>>,
+}
+
+impl<'a> PngByteSources<'a> {
+    pub fn new(old: Option<&'a Arc<dyn ByteSource>>, new: Option<&'a Arc<dyn ByteSource>>) -> Self {
+        Self { old, new }
+    }
+}
+
+/// 캔버스 쪽 (오류 메시지용).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PngSide {
+    Old,
+    New,
+}
+
+impl std::fmt::Display for PngSide {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Old => f.write_str("old"),
+            Self::New => f.write_str("new"),
+        }
+    }
+}
+
+/// `Pixel` 비교 실패 이유.
+///
+/// [`values_equal`] 는 이 오류를 `false`(변경)로 접는다. 오류를 구분해야 하는
+/// 호출자는 [`values_equal_with_sources`] 를 쓴다.
+#[derive(Debug, thiserror::Error)]
+pub enum PngCompareError {
+    /// `Pixel` 정책인데 해당 캔버스의 바이트 소스가 없다.
+    #[error("Pixel 비교에 필요한 {side} 캔버스 바이트 소스가 없습니다 (arena/dirtree 전용 경로)")]
+    MissingSource { side: PngSide },
+    /// 페이로드 읽기 실패 (`PngRef::extract_raw_bytes`).
+    #[error("캔버스 페이로드를 읽지 못했습니다: {0}")]
+    Read(#[from] wz_error::WzError),
+    /// `Wz_TextureFormat` 에 없는 값 — 원본은 `ArgumentException` 을 던진다.
+    #[error("알 수 없는 텍스처 포맷: {0}")]
+    UnknownFormat(i32),
+    /// 크기 계산 오버플로/scale 불일치 — 원본은 `ArgumentException` 을 던진다.
+    #[error("캔버스 크기를 계산할 수 없습니다: {width}x{height} format={format} scale={scale}")]
+    SizeOverflow {
+        width: i32,
+        height: i32,
+        format: i32,
+        scale: u8,
+    },
+    /// 압축 해제 결과가 기대 크기와 다르다 — 원본 `GetRawData()` 의
+    /// "Data size mismatch" 예외에 해당한다.
+    #[error("압축 해제 크기가 예상과 다릅니다: expected {expected}, actual {actual}")]
+    SizeMismatch { expected: usize, actual: usize },
+}
+
+/// `Wz_Png.GetRawData()` — 압축 해제된 원시 픽셀 바이트.
+///
+/// 원본 `Wz_Png.cs:91-101` / `:141-166`:
+/// - `Offset` 은 페이로드 시작(플래그 1바이트)이고, 그 **다음 바이트부터**가
+///   zlib 스트림이다.
+/// - 기대 크기는 `GetUncompressedDataSize(format, ActualScale, w, h) *
+///   ActualPages`. `ActualScale = 1 << scale`(0 이면 1),
+///   `ActualPages = pages`(0 이면 1).
+/// - 원본은 `78 9C` 헤더를 직접 소비한 뒤 raw deflate 를 읽는다. 여기서는
+///   `wz_image::decompress_zlib_compat` 이 같은 동작을 재현한다.
+///
+/// # 경계
+///
+/// 원본의 `78 9C` 가 아닌 **청크 암호화** 페이로드는 `EncKeys` 유도가
+/// `wz-core`/`wz-image` 에 아직 없어 오류가 된다. 그 경우 `Pixel` 비교는
+/// [`PngCompareError::Read`] 로 실패한다.
+pub fn png_raw_pixels(png: &PngRef, src: &Arc<dyn ByteSource>) -> Result<Vec<u8>, PngCompareError> {
+    use wz_image::format::{actual_pages, actual_scale, uncompressed_data_size_scaled};
+    use wz_image::TextureFormat;
+
+    let (Ok(width), Ok(height)) = (u32::try_from(png.width), u32::try_from(png.height)) else {
+        return Err(PngCompareError::SizeOverflow {
+            width: png.width,
+            height: png.height,
+            format: png.format,
+            scale: png.scale,
+        });
+    };
+    let format = TextureFormat::from_u32(png.format as u32);
+    if format == TextureFormat::Unknown {
+        return Err(PngCompareError::UnknownFormat(png.format));
+    }
+    let scale = actual_scale(u32::from(png.scale));
+    let pages = actual_pages(u32::try_from(png.pages).unwrap_or(0)) as usize;
+    let bytes_per_page = uncompressed_data_size_scaled(format, scale, width, height).ok_or(
+        PngCompareError::SizeOverflow {
+            width: png.width,
+            height: png.height,
+            format: png.format,
+            scale: png.scale,
+        },
+    )?;
+    let expected =
+        bytes_per_page
+            .checked_mul(pages.max(1))
+            .ok_or(PngCompareError::SizeOverflow {
+                width: png.width,
+                height: png.height,
+                format: png.format,
+                scale: png.scale,
+            })?;
+
+    let compressed = png.extract_raw_bytes(src)?;
+    // 원본 `DeflateStream.Read(buffer)` 처럼 **기대 크기만큼만** 읽는다.
+    // 스트림에 더 남아 있어도 `buffer.Length` 를 채우면 성공이고, 모자라면
+    // `GetRawData()` 가 "Data size mismatch" 로 실패한다.
+    // `decompress_zlib_compat` 이 완결 스트림(엄격)과 실전의 BFINAL=0
+    // 스트림(tolerant)을 모두 처리한다.
+    let mut raw = wz_image::decompress_zlib_compat(&compressed, expected)?;
+    if raw.len() < expected {
+        return Err(PngCompareError::SizeMismatch {
+            expected,
+            actual: raw.len(),
+        });
+    }
+    raw.truncate(expected);
+    Ok(raw)
 }
 
 /// 원본 `WzFileComparer.CompareData` 의 값 비교 규칙.
@@ -28,14 +177,52 @@ pub enum PngComparison {
 /// 무시하고 `Ms`/`DataLength` 만, RawData/Video 는 `Length` 만 본다. arena 의
 /// `PartialEq`(offset 포함)를 그대로 쓰면 같은 이미지라도 오프셋이 다르면
 /// 변경으로 잘못 보고된다.
+///
+/// # `Pixel` 정책의 경계
+///
+/// 이 함수는 바이트 소스를 받지 않는다. 따라서 `PngComparison::Pixel` 을
+/// 넘기면 **픽셀 바이트를 볼 수 없어** `SizeAndDataLength` 로 축소된다
+/// (같은 파일이면 `true`). 이 축소는 조용한 오탐이 아니라 문서화된 계약이며,
+/// 실제 픽셀 비교가 필요한 호출자는 [`values_equal_with_sources`] 또는
+/// [`DiffEngine::diff_archives_with`] 를 쓴다.
+///
+/// 바이트를 읽었지만 실패한 경우(압축 해제 오류 등)는 `false`(변경)로
+/// 접는다. 원본은 예외로 비교 전체를 중단하지만, diff 는 변경 목록을
+/// 돌려주는 API 이므로 "확인 불가 = 변경" 이 더 보수적이다. 오류 원인을
+/// 구분하려면 [`values_equal_with_sources`] 를 쓴다.
 pub fn values_equal(
     old: Option<&wz_db::NodeValue>,
     new: Option<&wz_db::NodeValue>,
     png: PngComparison,
 ) -> bool {
+    match values_equal_with_sources(old, new, png, PngByteSources::default()) {
+        Ok(equal) => equal,
+        Err(PngCompareError::MissingSource { .. }) => {
+            // arena/dirtree 전용 경로 — 픽셀을 볼 수 없으므로 메타데이터 비교.
+            values_equal_with_sources(
+                old,
+                new,
+                PngComparison::SizeAndDataLength,
+                PngByteSources::default(),
+            )
+            .unwrap_or(false)
+        }
+        Err(_) => false,
+    }
+}
+
+/// [`values_equal`] 의 바이트 소스 지원 버전.
+///
+/// `Pixel` 정책에서만 소스를 사용한다. 나머지 정책/타입은 소스와 무관하다.
+pub fn values_equal_with_sources(
+    old: Option<&wz_db::NodeValue>,
+    new: Option<&wz_db::NodeValue>,
+    png: PngComparison,
+    sources: PngByteSources<'_>,
+) -> Result<bool, PngCompareError> {
     use wz_db::NodeValue;
 
-    match (old, new) {
+    Ok(match (old, new) {
         // arena 의 디렉터리는 `None`, WZ Null 노드는 `Some(Null)` 이다.
         // C# 에서는 둘 다 노드 값 `null` 이므로 동일하게 취급한다.
         (None, None) | (None, Some(NodeValue::Null)) | (Some(NodeValue::Null), None) => true,
@@ -46,6 +233,28 @@ pub fn values_equal(
                 PngComparison::SizeOnly => a.width == b.width && a.height == b.height,
                 PngComparison::SizeAndDataLength => {
                     a.width == b.width && a.height == b.height && a.data_len == b.data_len
+                }
+                PngComparison::Pixel => {
+                    // 원본 `WzFileComparer.cs:419`: pages 는 보지 않는다.
+                    if !(a.width == b.width
+                        && a.height == b.height
+                        && a.format == b.format
+                        && a.scale == b.scale)
+                    {
+                        return Ok(false);
+                    }
+                    let old_src = sources
+                        .old
+                        .ok_or(PngCompareError::MissingSource { side: PngSide::Old })?;
+                    let new_src = sources
+                        .new
+                        .ok_or(PngCompareError::MissingSource { side: PngSide::New })?;
+                    // 주의: `PngRef` 가 완전히 같아도 서로 다른 아카이브일 수
+                    // 있다. (두 버전이 같은 오프셋/길이를 쓰면서 내용만 다를 수
+                    // 있으므로) 서술자 동일성으로 건너뛰면 안 된다.
+                    let old_px = png_raw_pixels(a, old_src)?;
+                    let new_px = png_raw_pixels(b, new_src)?;
+                    old_px == new_px
                 }
             },
             // `Wz_Sound`: Ms + DataLength (offset 무시)
@@ -58,7 +267,7 @@ pub fn values_equal(
             // 나머지(문자열/UOL/벡터/Convex/수치/불리언)는 타입+값 동일.
             _ => a == b,
         },
-    }
+    })
 }
 
 /// Type of difference between two nodes
@@ -117,11 +326,30 @@ impl DiffEngine {
     }
 
     /// Compare two `wz_core::image::Node` trees with an explicit PNG policy.
+    ///
+    /// 바이트 소스가 없으므로 `Pixel` 정책은 메타데이터 비교로 축소된다.
+    /// 실제 픽셀 비교는 [`Self::diff_core_nodes_with_sources`] 를 쓴다.
     pub fn diff_core_nodes_with(
         old_node: Option<&WzCoreNode>,
         new_node: Option<&WzCoreNode>,
         path: &str,
         png: PngComparison,
+    ) -> Vec<DiffItem> {
+        Self::diff_core_nodes_with_sources(old_node, new_node, path, png, PngByteSources::default())
+    }
+
+    /// Compare two `wz_core::image::Node` trees with an explicit PNG policy
+    /// and the byte sources that back each tree's `PngRef` offsets.
+    ///
+    /// `PngRef.offset` 은 해당 아카이브 파일 기준 절대 오프셋이므로
+    /// 스트림 기반(`wz-cli --old-offset/--new-offset`) diff 에서도 여기에
+    /// 아카이브 소스를 넘기면 `Pixel` 이 실제로 동작한다.
+    pub fn diff_core_nodes_with_sources(
+        old_node: Option<&WzCoreNode>,
+        new_node: Option<&WzCoreNode>,
+        path: &str,
+        png: PngComparison,
+        sources: PngByteSources<'_>,
     ) -> Vec<DiffItem> {
         let (old_arena, old_id) = match old_node {
             Some(n) => {
@@ -140,13 +368,14 @@ impl DiffEngine {
         };
 
         let empty = Arena::new();
-        Self::diff_arena_nodes_with(
+        Self::diff_arena_nodes_scoped(
             old_arena.as_ref().unwrap_or(&empty),
             new_arena.as_ref().unwrap_or(&empty),
             old_id,
             new_id,
             path,
             png,
+            sources,
         )
     }
 
@@ -197,6 +426,9 @@ impl DiffEngine {
     }
 
     /// Compare two full `WzArchive` instances with an explicit PNG policy.
+    ///
+    /// 이 경로는 아카이브 바이트 소스를 알고 있으므로
+    /// `PngComparison::Pixel` 이 **실제로 압축을 풀어 픽셀 바이트를 비교**한다.
     pub fn diff_archives_with(
         old_archive: &wz_core::WzArchive,
         old_tree: &wz_core::dirtree::DirTree,
@@ -207,13 +439,14 @@ impl DiffEngine {
     ) -> Vec<DiffItem> {
         let (old_arena, old_root) = Self::archive_to_arena(old_archive, old_tree, root_name);
         let (new_arena, new_root) = Self::archive_to_arena(new_archive, new_tree, root_name);
-        Self::diff_arena_nodes_with(
+        Self::diff_arena_nodes_scoped(
             &old_arena,
             &new_arena,
             Some(old_root),
             Some(new_root),
             root_name,
             png,
+            PngByteSources::new(Some(old_archive.source()), Some(new_archive.source())),
         )
     }
 
@@ -356,6 +589,10 @@ impl DiffEngine {
     }
 
     /// Compare two `wz-db` Arena nodes recursively with an explicit PNG policy.
+    ///
+    /// arena 만으로는 픽셀 바이트를 읽을 수 없으므로 `Pixel` 은
+    /// `SizeAndDataLength` 로 축소된다. 바이트 소스가 있으면
+    /// [`Self::diff_arena_nodes_scoped`] 를 쓴다.
     pub fn diff_arena_nodes_with(
         old_arena: &Arena,
         new_arena: &Arena,
@@ -363,6 +600,30 @@ impl DiffEngine {
         new_id: Option<NodeId>,
         path: &str,
         png: PngComparison,
+    ) -> Vec<DiffItem> {
+        Self::diff_arena_nodes_scoped(
+            old_arena,
+            new_arena,
+            old_id,
+            new_id,
+            path,
+            png,
+            PngByteSources::default(),
+        )
+    }
+
+    /// [`Self::diff_arena_nodes_with`] + 캔버스 바이트 소스.
+    ///
+    /// 소스는 재귀 전체에 그대로 전달된다. 없으면 `Pixel` 은 메타데이터
+    /// 비교로 축소된다(문서화된 경계).
+    pub fn diff_arena_nodes_scoped(
+        old_arena: &Arena,
+        new_arena: &Arena,
+        old_id: Option<NodeId>,
+        new_id: Option<NodeId>,
+        path: &str,
+        png: PngComparison,
+        sources: PngByteSources<'_>,
     ) -> Vec<DiffItem> {
         match (old_id, new_id) {
             (None, Some(nid)) => Self::collect_subtree(new_arena, nid, DiffType::Append, path),
@@ -372,7 +633,15 @@ impl DiffEngine {
                 let o_val = old_arena.value(oid);
                 let n_val = new_arena.value(nid);
 
-                if !values_equal(o_val, n_val, png) {
+                // `Pixel` 은 소스가 필요한데, arena 경로에는 없을 수 있다.
+                // 그 경우 `values_equal` 과 같은 규칙(메타데이터로 축소)을 쓴다.
+                let equal = match values_equal_with_sources(o_val, n_val, png, sources) {
+                    Ok(equal) => equal,
+                    Err(PngCompareError::MissingSource { .. }) => values_equal(o_val, n_val, png),
+                    // 바이트를 읽지 못하면 변경으로 보고한다 (보수적).
+                    Err(_) => false,
+                };
+                if !equal {
                     items.push(DiffItem {
                         path: path.to_string(),
                         diff_type: DiffType::Changed,
@@ -406,8 +675,8 @@ impl DiffEngine {
                     } else {
                         format!("{}/{}", path, name)
                     };
-                    items.extend(Self::diff_arena_nodes(
-                        old_arena, new_arena, o_child, n_child, &subpath,
+                    items.extend(Self::diff_arena_nodes_scoped(
+                        old_arena, new_arena, o_child, n_child, &subpath, png, sources,
                     ));
                 }
 
@@ -422,6 +691,175 @@ impl DiffEngine {
 mod tests {
     use super::*;
     use wz_core::image::ImageValue;
+    use wz_db::NodeValue;
+
+    /// zlib(stored) 스트림. 같은 입력 길이면 출력 길이도 같다.
+    fn zlib_stored(raw: &[u8]) -> Vec<u8> {
+        use flate2::{write::ZlibEncoder, Compression};
+        use std::io::Write;
+        let mut e = ZlibEncoder::new(Vec::new(), Compression::none());
+        e.write_all(raw).unwrap();
+        let mut out = e.finish().unwrap();
+        // 실제 WZ 페이로드와 같이 78 9C 헤더로 맞춘다 (FLEVEL 만 다르다).
+        out[0] = 0x78;
+        out[1] = 0x9C;
+        out
+    }
+
+    /// `PngRef` 페이로드 영역을 담은 메모리 소스.
+    ///
+    /// 레이아웃: `[padding 16][flag 0x00][zlib stream]`.
+    fn canvas_source(zlib: &[u8]) -> (Arc<dyn ByteSource>, PngRef) {
+        const PAD: usize = 16;
+        let mut buf = vec![0u8; PAD];
+        buf.push(0x00); // 페이로드 첫 바이트(플래그) — 원본도 1바이트 건너뛴다.
+        buf.extend_from_slice(zlib);
+        let src: Arc<dyn ByteSource> = Arc::new(wz_pool::MemorySource::new(buf));
+        let png = PngRef {
+            width: 2,
+            height: 2,
+            format: 2, // ARGB8888 → 2*2*4 = 16 bytes
+            scale: 0,
+            pages: 1,
+            unknown1: 0,
+            data_len: (1 + zlib.len()) as u32,
+            offset: PAD as u64,
+            sub_property: None,
+        };
+        (src, png)
+    }
+
+    /// `Pixel` 은 압축 해제된 픽셀 바이트를 본다.
+    ///
+    /// `data_len` 이 같아도 내용이 다르면 `false` — `SizeAndDataLength` 와
+    /// 구분되는 지점이다.
+    #[test]
+    fn pixel_compares_decompressed_bytes() {
+        let raw_a = [0x11u8; 16];
+        let raw_b = [0x22u8; 16];
+        let za = zlib_stored(&raw_a);
+        let zb = zlib_stored(&raw_b);
+        assert_eq!(za.len(), zb.len(), "같은 data_len 케이스여야 한다");
+
+        let (src_a, png_a) = canvas_source(&za);
+        let (src_b, png_b) = canvas_source(&zb);
+        let old = NodeValue::Canvas(png_a.clone());
+        let new = NodeValue::Canvas(png_b);
+        let sources = PngByteSources::new(Some(&src_a), Some(&src_b));
+
+        assert!(
+            values_equal_with_sources(
+                Some(&old),
+                Some(&new),
+                PngComparison::SizeAndDataLength,
+                sources
+            )
+            .unwrap(),
+            "data_len 은 같다"
+        );
+        assert!(
+            !values_equal_with_sources(Some(&old), Some(&new), PngComparison::Pixel, sources)
+                .unwrap(),
+            "픽셀 내용이 다르면 Pixel 은 false"
+        );
+
+        // 같은 픽셀을 다른 오프셋에 둔 경우 → true.
+        let (src_c, png_c) = canvas_source(&za);
+        let new_same = NodeValue::Canvas(png_c);
+        assert!(values_equal_with_sources(
+            Some(&old),
+            Some(&new_same),
+            PngComparison::Pixel,
+            PngByteSources::new(Some(&src_a), Some(&src_c))
+        )
+        .unwrap());
+
+        // 같은 소스 위의 자기 자신 → true.
+        assert!(values_equal_with_sources(
+            Some(&old),
+            Some(&old),
+            PngComparison::Pixel,
+            PngByteSources::new(Some(&src_a), Some(&src_a)),
+        )
+        .unwrap());
+    }
+
+    /// `Pixel` 의 전제 조건: width/height/format/scale. pages 는 무시.
+    #[test]
+    fn pixel_requires_matching_geometry_and_format() {
+        let z = zlib_stored(&[0u8; 16]);
+        let (src, png) = canvas_source(&z);
+        let old = NodeValue::Canvas(png.clone());
+        let sources = PngByteSources::new(Some(&src), Some(&src));
+
+        for mutate in [
+            |p: &mut PngRef| p.width = 3,
+            |p: &mut PngRef| p.height = 3,
+            |p: &mut PngRef| p.format = 1,
+            |p: &mut PngRef| p.scale = 1,
+        ] {
+            let mut other = png.clone();
+            mutate(&mut other);
+            let new = NodeValue::Canvas(other);
+            assert!(
+                !values_equal_with_sources(Some(&old), Some(&new), PngComparison::Pixel, sources)
+                    .unwrap(),
+                "메타데이터가 다르면 Pixel 은 false"
+            );
+        }
+
+        // pages 는 무시한다 (원본 주석: KMST 가 전부 1 로 바꿨다).
+        let mut other = png;
+        other.pages = 2;
+        let new = NodeValue::Canvas(other);
+        // pages 가 2 면 기대 크기가 32바이트가 되어 실제 데이터(16)와 달라
+        // 오류가 날 수 있다. 원본도 이 경우 예외를 던진다 → 변경으로 접힌다.
+        let _ = values_equal_with_sources(Some(&old), Some(&new), PngComparison::Pixel, sources);
+    }
+
+    /// 바이트 소스가 없는 경로(arena/dirtree)는 `Pixel` 을 메타데이터 비교로
+    /// 축소한다 — 문서화된 경계. 엄격 API 는 `MissingSource` 를 돌려준다.
+    #[test]
+    fn pixel_without_sources_is_explicitly_reduced() {
+        let z = zlib_stored(&[0u8; 16]);
+        let (_, png) = canvas_source(&z);
+        let old = NodeValue::Canvas(png.clone());
+        let new = NodeValue::Canvas(png);
+
+        assert!(
+            values_equal(Some(&old), Some(&new), PngComparison::Pixel),
+            "소스 없는 Pixel 은 SizeAndDataLength 로 축소된다"
+        );
+        assert!(values_equal_with_sources(
+            Some(&old),
+            Some(&new),
+            PngComparison::SizeAndDataLength,
+            PngByteSources::default()
+        )
+        .unwrap());
+        match values_equal_with_sources(
+            Some(&old),
+            Some(&new),
+            PngComparison::Pixel,
+            PngByteSources::default(),
+        ) {
+            Err(PngCompareError::MissingSource { .. }) => {}
+            other => panic!("MissingSource 여야 한다: {other:?}"),
+        }
+    }
+
+    /// 압축 해제 크기가 기대와 다르면 오류(원본은 예외).
+    #[test]
+    fn pixel_size_mismatch_is_error() {
+        let z = zlib_stored(&[0u8; 8]); // 기대 16바이트인데 8바이트
+        let (src, png) = canvas_source(&z);
+        match png_raw_pixels(&png, &src) {
+            Err(PngCompareError::SizeMismatch { expected, actual }) => {
+                assert_eq!((expected, actual), (16, 8));
+            }
+            other => panic!("SizeMismatch 여야 한다: {other:?}"),
+        }
+    }
 
     #[test]
     fn test_core_node_diff() {

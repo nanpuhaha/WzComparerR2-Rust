@@ -75,7 +75,12 @@ pub struct PngRef {
     pub unknown1: i32,
     /// 페이로드 길이. **플래그 바이트를 포함한 전체** (`Wz_Png.DataLength`).
     pub data_len: u32,
-    /// 페이로드 시작 오프셋 (이미지 기준 상대 오프셋).
+    /// 페이로드 시작 오프셋 (**원본 파일 기준 절대 오프셋**).
+    ///
+    /// `WzArchive::parse_image_at` 이 전체 파일 소스 위에서 커서를 이미지
+    /// 오프셋으로 옮긴 뒤 파싱하므로, 여기에는 이미지 내부 상대 위치가 아니라
+    /// 파일 절대 위치가 들어간다. 따라서 페이로드를 읽을 때도 **같은
+    /// 아카이브의** `source()` 를 써야 한다 ([`Self::extract_raw_bytes`]).
     pub offset: u64,
     /// `Canvas` 바로 앞에 붙어 있던 mini property (`0x01` 이었을 때).
     pub sub_property: Option<Arc<Node>>,

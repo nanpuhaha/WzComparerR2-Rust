@@ -2122,7 +2122,7 @@ CLI: `wz oracle expr --expr "1/3"` 는 이제 decimal 로 평가한 뒤 기존 J
 
 | 값 | 원본 비교 필드 | 무시하는 필드 |
 |---|---|---|
-| PNG (`Canvas`) | `SizeOnly`: width/height<br>`SizeAndDataLength`(기본): width/height/`DataLength` | offset, format, scale, pages |
+| PNG (`Canvas`) | `SizeOnly`: width/height<br>`SizeAndDataLength`(기본): width/height/`DataLength`<br>`Pixel`: width/height/format/scale + 압축 해제된 픽셀 바이트 | offset, pages (`SizeAndDataLength` 이하) |
 | `Sound` | `Ms` + `DataLength` | offset |
 | `RawData` / `Video` | `Length` | offset |
 | `Convex` | 점 개수 + 좌표 | — |
@@ -2148,11 +2148,47 @@ API: `DiffEngine::diff_core_nodes_with` / `diff_dirtree_with` /
 `diff_archives_with` 가 `PngComparison` 을 받는다. 기존 함수는 원본 기본값인
 `SizeAndDataLength` 를 유지한다. CLI: `wz diff --png-comparison size|size-and-data`.
 
-한계: `Pixel` 모드는 아직 옮기지 않았다. 원본은 `Wz_Png.GetRawData()` 로
-압축을 풀어 바이트를 비교하는데, arena 의 `PngRef` 는 **이미지 기준 상대
-오프셋**만 갖고 있어 원본 바이트 소스에 접근할 수 없다(C# 은 `Wz_Png.WzImage`
-를 통해 접근). fixture 에 `Pixel` 결과를 기록해 두었으므로 arena 에 이미지
-base offset/바이트 소스를 붙이면 같은 파일로 바로 검증할 수 있다.
+`Pixel` 정책도 이식했다. 원본 `Wz_Png.GetRawData()` 와 같은 의미다:
+
+1. `width`/`height`/`format`/`scale` 이 모두 같아야 한다 (`pages` 는 무시 —
+   KMST 가 전부 1 로 바꿨다).
+2. `PngRef.offset + 1` 부터 `data_len - 1` 바이트의 zlib 스트림을 풀어
+   **압축 해제된 원시 픽셀 바이트**를 양쪽에서 비교한다. raw PNG 파일
+   페이로드가 아니다.
+3. 기대 크기는 `GetUncompressedDataSize(format, ActualScale, w, h) *
+   ActualPages`. 모자라면 원본은 예외, 여기서는 `SizeMismatch` 오류다.
+
+`PngRef.offset` 은 `WzArchive::parse_image_at` 이 전체 파일 위에서 파싱하므로
+**파일 기준 절대 오프셋**이다. 따라서 `DiffEngine::diff_archives_with` 는 두
+아카이브의 `source()` 를 `PngByteSources` 로 넘겨 실제 픽셀을 비교한다.
+단일 이미지 CLI 경로도 `diff_core_nodes_with_sources` 로 같은 소스를 넘긴다.
+
+경계(문서화된 동작):
+
+- arena/dirtree 전용 경로(`diff_arena_nodes_with`, `diff_dirtree_with`,
+  `diff_core_nodes_with`)에는 바이트 소스가 없다. 이때 `PngComparison::Pixel`
+  은 `SizeAndDataLength` 로 **축소**된다. 엄격하게 구분하려면
+  `values_equal_with_sources` 가 `PngCompareError::MissingSource` 를 돌려준다.
+- `78 9C` 가 아닌 청크 암호화 페이로드는 `EncKeys` 유도가 아직 없어 읽기
+  오류가 된다. diff 는 이를 "변경" 으로 접는다(원본은 예외로 비교 중단).
+- 바이트를 읽지 못한 캔버스는 보수적으로 변경으로 보고한다.
+
+검증(실제 C# 실행):
+
+- `diffdata` 모드의 26케이스는 그대로 유지하고, PNG 가 아닌 케이스에
+  `Pixel` 정책까지 전수 대조한다. 합성 `Wz_Png`(WzImage 없음)의 Pixel 은
+  전제 조건이 맞을 때만 `null` 이 된다.
+- `tools/csharp-worldmap diffdata-pixel <WZ>` 모드로 실제 `UI/UI_000.wz`
+  캔버스 **2,000개**를 스캔해 5케이스를 캡처
+  (`crates/wz-diff/tests/fixtures/diffdata_pixel_cases.json`):
+  - `real_pixel_self` — 같은 캔버스 → `true`
+  - `real_pixel_size_diff` — 크기 다름 → `false`
+  - `real_pixel_diff` — 메타데이터 같고 픽셀 다름 → `false`
+  - `real_pixel_data_len_same` — `data_len` 까지 같고 픽셀 다름
+    (`AllianceUI.img` 1x1 vs `CashShop.img` 1x1, 둘 다 11바이트) → `false`
+  - `real_pixel_duplicate_equal` — 서로 다른 오프셋의 동일 픽셀 → `true`
+- `crates/wz-diff/tests/diffdata_parity.rs` 는 `WZ_DATA_ROOT` 가 있을 때만
+  실제 파일 대조를 수행하고, 없으면 skip 한다.
 
 ## 캐시샵/패키지/배타장비 모델 (`Commodity`, `CashPackage`, `ExclusiveEquip`)
 

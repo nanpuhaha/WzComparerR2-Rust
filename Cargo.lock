@@ -2187,12 +2187,15 @@ dependencies = [
 name = "wz-diff"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "wz-core",
  "wz-db",
  "wz-error",
  "wz-image",
+ "wz-pool",
 ]
 
 [[package]]

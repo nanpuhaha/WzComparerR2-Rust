@@ -20,13 +20,17 @@ pub fn cmd_diff(
     json: bool,
     png_comparison: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use wz_diff::{DiffEngine, PngComparison};
+    use wz_diff::{DiffEngine, PngByteSources, PngComparison};
 
     let png = match png_comparison.unwrap_or("size-and-data") {
         "size" => PngComparison::SizeOnly,
         "size-and-data" | "size_and_data" => PngComparison::SizeAndDataLength,
+        // 원본 `WzFileComparer.PngComparison.Pixel` — 압축 해제된 픽셀 바이트 비교.
+        "pixel" => PngComparison::Pixel,
         other => {
-            return Err(format!("알 수 없는 PNG 비교 정책: {other} (size | size-and-data)").into())
+            return Err(
+                format!("알 수 없는 PNG 비교 정책: {other} (size | size-and-data | pixel)").into(),
+            )
         }
     };
 
@@ -43,7 +47,14 @@ pub fn cmd_diff(
             let a2 = wz_core::WzArchive::open(new_wz)?;
             let n1 = a1.parse_image_at(o1)?;
             let n2 = a2.parse_image_at(o2)?;
-            let diffs = DiffEngine::diff_core_nodes_with(Some(&n1), Some(&n2), "root", png);
+            // 단일 이미지 경로도 아카이브 소스를 넘겨야 `Pixel` 이 동작한다.
+            let diffs = DiffEngine::diff_core_nodes_with_sources(
+                Some(&n1),
+                Some(&n2),
+                "root",
+                png,
+                PngByteSources::new(Some(a1.source()), Some(a2.source())),
+            );
             if json {
                 println!("{}", serde_json::to_string_pretty(&diffs)?);
             } else {
@@ -55,7 +66,10 @@ pub fn cmd_diff(
             let a2 = wz_core::WzArchive::open(new_wz)?;
             let t1 = a1.read_tree()?;
             let t2 = a2.read_tree()?;
-            let diffs = DiffEngine::diff_dirtree_with(&t1, &t2, "root", png);
+            // 디렉터리 트리 비교는 `.img` 내부를 펼치지 않으므로 `Pixel`
+            // 정책을 쓸 수 없다. 아카이브 경로는 이미지를 펼치면서 각
+            // `PngRef` 의 바이트 소스도 함께 넘긴다.
+            let diffs = DiffEngine::diff_archives_with(&a1, &t1, &a2, &t2, "root", png);
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&diffs)?);

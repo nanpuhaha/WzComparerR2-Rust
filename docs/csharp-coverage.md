@@ -398,14 +398,20 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
   `1)`/`(1`/`(1))` vs `1))`, `log10(1000)=2`(f64 오차 floor) 같은 원본
   특이점까지 포함한다. 단위 테스트 7종 + CLI `wz oracle expr` decimal 전환.
 - WZ 비교 값 규칙: `WzFileComparer.CompareData`의 타입별 비교 필드를
-  `wz-diff::values_equal`로 옮겼다. PNG는 `SizeOnly`(width/height)와
-  `SizeAndDataLength`(기본값, +DataLength) 두 정책, Sound는 `Ms`+`DataLength`,
-  RawData/Video는 `Length`만, Convex는 점 개수+좌표, null은 null과 동일.
-  offset/format/scale/pages를 무시하는 원본 동작 때문에 `NodeValue: PartialEq`를
-  그대로 쓰면 오탐이 난다. C# 하네스 `diffdata` 모드로 **26케이스**를 캡처해
-  `crates/wz-diff/tests/diffdata_parity.rs`에서 전수 대조했다. `diff_core_nodes_with`
-  /`diff_dirtree_with`/`diff_archives_with`와 CLI `wz diff --png-comparison`을
-  추가했다. `Pixel` 모드는 arena 노드에 이미지 바이트 소스가 없어 미이식.
+  `wz-diff::values_equal`로 옮겼다. PNG는 `SizeOnly`(width/height),
+  `SizeAndDataLength`(기본값, +DataLength), `Pixel`(width/height/format/scale
+  + zlib 압축 해제된 원시 픽셀 바이트, pages 무시) 세 정책, Sound는
+  `Ms`+`DataLength`, RawData/Video는 `Length`만, Convex는 점 개수+좌표,
+  null은 null과 동일. offset/format/scale/pages를 무시하는 원본 동작 때문에
+  `NodeValue: PartialEq`를 그대로 쓰면 오탐이 난다. C# 하네스 `diffdata`
+  모드로 **26케이스**를 캡처해 `crates/wz-diff/tests/diffdata_parity.rs`에서
+  전수 대조했다. `diff_core_nodes_with`/`diff_dirtree_with`/
+  `diff_archives_with`와 CLI `wz diff --png-comparison`을 추가했다.
+  `Pixel`은 `diff_archives_with`/`diff_core_nodes_with_sources`처럼 아카이브
+  바이트 소스가 있는 경로에서 실제로 동작하며, arena/dirtree 전용 경로에서는
+  `SizeAndDataLength`로 축소된다(엄격 API는 `MissingSource` 오류). 실제
+  `UI/UI_000.wz` 캔버스로 `diffdata-pixel` **5케이스**(자기 동일, 크기 다름,
+  픽셀 다름, `data_len` 동일·픽셀 다름, 중복 동일)를 C#과 대조했다.
 - 캐시샵/패키지/배타장비 모델: `Commodity`(가격/기간/세계/한도),
   `CashPackage`(+`SN` 목록/UOL 아이콘 해석), `ExclusiveEquip`을
   `wz-db::commodity`로 옮겼다. 실제 데이터로 `Commodity.img` **19,585행**,
