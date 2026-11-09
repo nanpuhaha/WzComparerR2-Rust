@@ -27,9 +27,11 @@ pub mod calc;
 pub mod cash_package_tooltip;
 pub mod chara_prop;
 pub mod chara_tooltip;
+pub mod command_parser;
 pub mod commodity;
 pub mod common_controls;
 pub mod controls_input;
+pub mod coroutine;
 pub mod cosmetic_eulo;
 pub mod damage_skin;
 pub mod db2;
@@ -49,8 +51,10 @@ pub mod db2_skills;
 pub mod db2_taming_mobs;
 pub mod dotnet_metadata;
 pub mod dotnet_random;
+pub mod dotnet_text;
 pub mod draw_math;
 pub mod format_parser;
+pub mod fps_counter;
 pub mod gear_prop;
 pub mod gear_stats;
 pub mod gear_type_names;
@@ -65,6 +69,7 @@ pub mod main_window;
 pub mod map;
 pub mod map_background;
 pub mod map_camera;
+pub mod map_event;
 pub mod map_math;
 pub mod map_tooltip;
 pub mod map_ui;
@@ -82,9 +87,11 @@ pub mod query;
 pub mod quest_tooltip;
 pub mod render_animate;
 pub mod resolve;
+pub mod scene_node;
 pub mod skill_summary;
 pub mod skill_tooltip;
 pub mod sprite_compose;
+pub mod summon_preset;
 pub mod text_layout;
 pub mod world_archive;
 
@@ -104,6 +111,10 @@ pub use cash_package_tooltip::{
 };
 pub use chara_prop::CharaProp;
 pub use chara_tooltip::{npc_lines, npc_locations, reactor_from_node, NpcTooltip, ReactorTooltip};
+pub use command_parser::{
+    is_command_line, split_command_line, ArgSpec, ArgType, CommandParser, ANI_SPECS, SKILL_SPECS,
+    SUMMON_SPECS,
+};
 pub use commodity::{
     cash_packages_from_images, commodities_from_image, exclusive_equips_from_image, CashPackage,
     Commodity, CommodityPriceInfo, ExclusiveEquip,
@@ -115,6 +126,10 @@ pub use common_controls::{
 pub use controls_input::{
     drag_position, hit_items, item_rect, outside_drag_box, rect_contains, round_half_even,
     wheel_scale, HitItem,
+};
+pub use coroutine::{
+    post, wait_frames, wait_until, CoroutineScheduler, Frame, JobId, Post, Step, WaitFrames,
+    WaitUntil,
 };
 pub use cosmetic_eulo::{
     cosmetic_eulo_text, get_cosmetic_gender, get_gear_type, get_gender, is_sub_weapon,
@@ -151,6 +166,7 @@ pub use db2_taming_mobs::{taming_mob_grid_rows as db2_taming_mob_grid_rows, Db2T
 pub use dotnet_metadata::{
     plugin_entries, plugin_types, read_assembly, DotnetAssembly, PluginEntryInfo, PublicType,
 };
+pub use dotnet_text::{csharp_is_whitespace, int_try_parse, split_whitespace_csharp};
 pub use draw_math::{
     border_path, flipped_origin, frame_sprite_call, gear_detail_number_glyphs, icon_border_path,
     multiply_rgb, non_premultiplied_hidef, opaque_blend, path_rects, rotation_bound,
@@ -158,6 +174,7 @@ pub use draw_math::{
     BlendFactor, BlendFactors, BlendFunction, GlyphDraw, SpriteCall,
 };
 pub use format_parser::{parse as parse_format, DocElement, Span};
+pub use fps_counter::{ticks_from_millis, FpsCounter, TICKS_PER_SECOND};
 pub use gear_prop::{GearPropType, ALL as GEAR_PROP_TYPES};
 pub use gear_stats::extract_gear_props;
 pub use gear_type_names::gear_type_string;
@@ -194,6 +211,7 @@ pub use map::{
     MapData, MapEvent, MapInfo, MapLife, MapLight, MapLight2D, MapParticle, MapPortal, MapReactor,
     MapTooltip, MapVirtualRect, MiniMapInfo, ObjItem, SkyWhale, TileItem,
 };
+pub use map_event::{parse_map_event_type, try_parse_map_event_type, MapEventRecord, MapEventType};
 pub use map_tooltip::{MapTooltipFields, MapTooltipText};
 pub use map_ui::{
     alpha_hit, canvas_to_view, canvas_to_world, hit_test_topmost, minimap_camera_rect,
@@ -223,9 +241,14 @@ pub use query::{
 };
 pub use quest_tooltip::{QuestReward, QuestTooltip};
 pub use resolve::{find_path, handle_uol, resolve_uol, resolve_uol_lossy, ResolveError};
+pub use scene_node::{SceneNodeId, SceneTree, SceneTreeError};
 pub use skill_summary::parse_skill_summary;
 pub use skill_tooltip::SkillTooltip;
 pub use sprite_compose::{compose_sprite, extract_rect, ComposeError};
+pub use summon_preset::{
+    all_presets, map_presets, preset_by_index, referenced_mob_ids, resolve_preset_command,
+    PresetCommand, SummonInfo, ALL_PRESETS, MAP_PRESETS,
+};
 pub use text_layout::{draw_plain_text, Align, LineRect};
 pub use world_archive::{
     mob_lines as world_archive_mob_lines, npc_lines as world_archive_npc_lines,

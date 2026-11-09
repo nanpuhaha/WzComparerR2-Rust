@@ -1,0 +1,309 @@
+{
+  "map_event_types": [
+    null,
+    "",
+    "   ",
+    "Unknown",
+    "unknown",
+    "UNKNOWN",
+    "SetAnimationOnceAndReturn",
+    "setanimationonceandreturn",
+    " SetAnimationOnceAndReturn ",
+    "0",
+    "1",
+    "01",
+    "+1",
+    "-1",
+    " 1 ",
+    "3",
+    "2147483647",
+    "2147483648",
+    "1.0",
+    "0x1",
+    "0,1",
+    "1,2",
+    "Unknown,SetAnimationOnceAndReturn",
+    "SetAnimationOnceAndReturn , 0",
+    "Unknown,2",
+    "1,",
+    ",1",
+    "1,,2",
+    "Unknown,Nope",
+    "Un known",
+    "Unknown 1",
+    "SetAnimationOnceAndReturn,SetAnimationOnceAndReturn"
+  ],
+  "int_strings": [
+    "0",
+    "-0",
+    "+15",
+    "-15",
+    "  42  ",
+    "\t7\n",
+    "007",
+    "2147483647",
+    "-2147483648",
+    "2147483648",
+    "-2147483649",
+    "0000000000000000000001",
+    "1,000",
+    "1_000",
+    "1.0",
+    "1e3",
+    "0x10",
+    "",
+    "   ",
+    "+",
+    "-",
+    "5-",
+    "--1",
+    "+-1",
+    " 1 2",
+    "삼",
+    "１２"
+  ],
+  "split_lines": [
+    "/summon   preset \t 1",
+    "",
+    "   ",
+    "/bgm \"a b\"",
+    "/x a\\ b",
+    "/summon\ta\nb",
+    "/소환 프리셋 1",
+    "/소환프리셋 1",
+    "a\u00a0b",
+    "a\u001cb"
+  ],
+  "summon_commands": [
+    { "map_id": 220080100, "arg": "list" },
+    { "map_id": 220080100, "arg": "LIST" },
+    { "map_id": 220080100, "arg": "1" },
+    { "map_id": 220080100, "arg": "2" },
+    { "map_id": 220080100, "arg": "3" },
+    { "map_id": 220080100, "arg": " 02 " },
+    { "map_id": 220080100, "arg": "+1" },
+    { "map_id": 220080100, "arg": "0" },
+    { "map_id": 220080100, "arg": "4" },
+    { "map_id": 220080100, "arg": "-1" },
+    { "map_id": 220080100, "arg": "2.0" },
+    { "map_id": 220080100, "arg": "" },
+    { "map_id": 220080100, "arg": "preset" },
+    { "map_id": 410007300, "arg": "1" },
+    { "map_id": 410007300, "arg": "2" },
+    { "map_id": 410008800, "arg": "list" },
+    { "map_id": 1, "arg": "list" },
+    { "map_id": 1, "arg": "1" },
+    { "map_id": 999999999, "arg": "1" }
+  ],
+  "command_lines": [
+    { "line": "", "specs": "summon" },
+    { "line": "/summon", "specs": "summon" },
+    { "line": "/summon 8880830 100 -200 -f --regen", "specs": "summon" },
+    { "line": "/summon -x1 --nope - +5", "specs": "summon" },
+    { "line": "/summon 1 -x 10 20", "specs": "summon" },
+    { "line": "/summon 1 -x 10", "specs": "summon" },
+    { "line": "/summon 1 -x", "specs": "summon" },
+    { "line": "/summon -x -f 10 20", "specs": "summon" },
+    { "line": "/summon -F --Flip", "specs": "summon" },
+    { "line": "/summon preset 2 -f -x 10 20", "specs": "summon" },
+    { "line": "/summon -x 1 2 -x 3 4", "specs": "summon" },
+    { "line": "/summon -x -5 -6", "specs": "summon" },
+    { "line": "/summon 1 -x 2147483648 2147483647", "specs": "summon" },
+    { "line": "/summon 1 -x +1 -2", "specs": "summon" },
+    { "line": "/summon -f -f -r -r", "specs": "summon" },
+    { "line": "/skill janus -r -10 -20 300 400 extra", "specs": "skill" },
+    { "line": "/skill janus 1 -p 5 6 -f", "specs": "skill" },
+    { "line": "/skill janus -p 5 -r 1 2 3", "specs": "skill" },
+    { "line": "/ani a -p 1 2 -p 3 4", "specs": "ani" },
+    { "line": "/ani -z a b c d e", "specs": "custom" },
+    { "line": "/custom -t 1 2 3 4", "specs": "custom" },
+    { "line": "/custom --triple 1 --pair-flag 9", "specs": "custom" },
+    { "line": "/custom -p 1 -t 2 3", "specs": "custom" },
+    { "line": "/custom -t -t 2 3", "specs": "custom" },
+    { "line": "/custom --pair-flag -t a b c", "specs": "custom" }
+  ],
+  "fps": [
+    {
+      "mode": "game",
+      "interval_ms": 1000,
+      "updates": [
+        { "game": 1000000, "sw": 0 },
+        { "game": 2000000, "sw": 0 },
+        { "game": 3000000, "sw": 0 },
+        { "game": 4000000, "sw": 0 },
+        { "game": 5000000, "sw": 0 },
+        { "game": 6000000, "sw": 0 },
+        { "game": 7000000, "sw": 0 },
+        { "game": 8000000, "sw": 0 },
+        { "game": 9000000, "sw": 0 },
+        { "game": 10000000, "sw": 0 },
+        { "game": 10500000, "sw": 0 },
+        { "game": 11000000, "sw": 0 }
+      ],
+      "draws": [
+        { "game": 10000000, "sw": 0 },
+        { "game": 20000000, "sw": 0 }
+      ]
+    },
+    {
+      "mode": "game",
+      "interval_ms": 2000,
+      "updates": [
+        { "game": 10000000, "sw": 0 },
+        { "game": 20000000, "sw": 0 },
+        { "game": 30000000, "sw": 0 }
+      ],
+      "draws": []
+    },
+    {
+      "mode": "game",
+      "interval_ms": 0,
+      "updates": [
+        { "game": 0, "sw": 0 },
+        { "game": 5, "sw": 0 }
+      ],
+      "draws": [{ "game": 0, "sw": 0 }]
+    },
+    {
+      "mode": "stopwatch",
+      "interval_ms": 1000,
+      "updates": [
+        { "game": 0, "sw": 0 },
+        { "game": 0, "sw": 1000000 },
+        { "game": 0, "sw": 2000000 },
+        { "game": 0, "sw": 9000000 },
+        { "game": 0, "sw": 10000000 },
+        { "game": 0, "sw": 0 },
+        { "game": 0, "sw": 5000000 },
+        { "game": 0, "sw": 10000000 }
+      ],
+      "draws": [
+        { "game": 0, "sw": 0 },
+        { "game": 0, "sw": 10500000 }
+      ]
+    }
+  ],
+  "coroutine": [
+    {
+      "name": "empty",
+      "updates": 3,
+      "script": { "steps": [] }
+    },
+    {
+      "name": "wait_do",
+      "updates": 5,
+      "script": {
+        "steps": [
+          { "kind": "wait" },
+          { "kind": "do", "label": "a" },
+          { "kind": "do", "label": "b" }
+        ]
+      }
+    },
+    {
+      "name": "push_child",
+      "updates": 6,
+      "script": {
+        "steps": [
+          { "kind": "do", "label": "r0" },
+          {
+            "kind": "push",
+            "script": {
+              "steps": [
+                { "kind": "do", "label": "c0" },
+                { "kind": "wait" }
+              ]
+            }
+          },
+          { "kind": "doend", "label": "r1" }
+        ]
+      }
+    },
+    {
+      "name": "nested_chain",
+      "updates": 8,
+      "script": {
+        "steps": [
+          { "kind": "wait" },
+          {
+            "kind": "push",
+            "script": {
+              "steps": [
+                { "kind": "wait" },
+                {
+                  "kind": "push",
+                  "script": { "steps": [] }
+                },
+                { "kind": "doend", "label": "mid-done" }
+              ]
+            }
+          },
+          { "kind": "doend", "label": "root-done" }
+        ]
+      }
+    },
+    {
+      "name": "start_during_update",
+      "updates": 3,
+      "script": {
+        "steps": [
+          {
+            "kind": "start",
+            "script": { "steps": [{ "kind": "doend", "label": "child" }] }
+          }
+        ]
+      }
+    },
+    {
+      "name": "start_then_stop",
+      "updates": 4,
+      "script": {
+        "steps": [
+          {
+            "kind": "start",
+            "script": { "steps": [{ "kind": "do", "label": "victim" }] }
+          },
+          { "kind": "wait" },
+          { "kind": "stop", "index": 0 },
+          { "kind": "wait" }
+        ]
+      }
+    },
+    {
+      "name": "two_jobs",
+      "updates": 2,
+      "script": {
+        "steps": [
+          {
+            "kind": "start",
+            "script": { "steps": [{ "kind": "doend", "label": "a" }] }
+          },
+          {
+            "kind": "start",
+            "script": { "steps": [{ "kind": "doend", "label": "b" }] }
+          }
+        ]
+      }
+    },
+    {
+      "name": "push_then_child_waits",
+      "updates": 8,
+      "script": {
+        "steps": [
+          {
+            "kind": "push",
+            "script": {
+              "steps": [
+                { "kind": "wait" },
+                { "kind": "wait" },
+                { "kind": "doend", "label": "child-end" }
+              ]
+            }
+          },
+          { "kind": "do", "label": "parent-resume" },
+          { "kind": "doend", "label": "parent-end" }
+        ]
+      }
+    }
+  ]
+}

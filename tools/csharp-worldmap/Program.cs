@@ -6757,6 +6757,7 @@ return tostring(ok) .. '|' .. tostring(acc)
 #if HAS_MAPRENDER
         else if (args[0] == "particlesim") ParticleSimHarness.Run(args);
         else if (args[0] == "behavior") BehaviorHarness.Run(args);
+        else if (args[0] == "mapmisc") MapMiscRef.MapMiscHarness.Run(args[1], args[2]);
 #endif
         else if (args[0] == "summaryprobe")
         {

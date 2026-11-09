@@ -70,9 +70,19 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 애니메이션 재생/사운드/스프라이트 그리기/리스폰 수명주기는 여전히
 `wz-gui`(기존 `life.rs` 단순 AI)에 남는다.
 
+`SummonPreset.cs`/`MapEvent.cs`/`CommandParser.cs`/`SceneNode.cs`/
+`FpsCounter.cs`/`Coroutine.cs` 는 XNA/SharpDX 와 무관한 부분만 포팅했다.
+`tools/csharp-worldmap mapmisc` 가 `SummonPreset`/`MapEvent`/`CommandParser`/
+`SceneNode` 는 **실제 배포본 타입**으로, `FpsCounter`/`CoroutineManager` 는
+`Game`/internal 제약 때문에 본문 전사(코루틴은 실제 C# 제너레이터 스크립트)
+로 실행하고 `crates/wz-db/tests/maprender_misc_parity.rs`(8 tests)가 대조한다.
+`Chat.cs` 는 파일 전체가 주석인 죽은 코드(N/A), `TextureAtlas.cs` 는
+`Texture2D`+`Rectangle?` 값뿐이라 `wz-render::GpuSlot`/`AtlasRect` 로 이미
+충분하다(N/A).
+
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui`, `wz-db::map_camera`/`map_math`/`patch_visibility`/`render_animate`/`map_background` | 🟡 |
+| (root) MapData/Mesh/Scene | 53 | 16,268 | `map.rs`, `wz-gui`, `wz-db::map_camera`/`map_math`/`patch_visibility`/`render_animate`/`map_background`/`summon_preset`/`map_event`/`command_parser`/`dotnet_text`/`scene_node`/`fps_counter`/`coroutine` | 🟡 |
 | UI | 31 | 8,753 | minimap/worldmap 계산/데이터, Camera/MathHelper2/PatchVisibility/RenderAnimate ✅ (프레임/폰트는 Windows) | 🟡 |
 | Patches2 | 20 | 1,573 | background/life/reactor/portal/particle(실제 시뮬레이션), `BehaviorController` 순수 상태 머신(`wz-db::behavior`) | ✅ |
 | Patches | 10 | 855 | 대부분 Patches2로 대체 | 🟡 |

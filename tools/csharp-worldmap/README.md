@@ -53,6 +53,18 @@ Commands:
   background cases with float results as bit patterns. Committed as
   `crates/wz-db/tests/fixtures/map_math.json` and compared by
   `crates/wz-db/tests/map_math_parity.rs`.
+- `mapmisc <cases.json> <out.json>` — MapRender 의 나머지 순수 로직 오라클.
+  `SummonPreset`/`MapEvent`/`CommandParser`/`SceneNode` 는 배포본
+  `WzComparerR2.MapRender.dll` 의 **실제 타입**을 호출한다. `FpsCounter` 는
+  `DrawableGameComponent` 가 `Game` 을 요구해 `Update`/`Draw` 본문을 전사했고,
+  `CoroutineManager` 는 `GameComponent` + internal `Coroutine` 때문에 `Update`
+  루프를 전사하되 스크립트는 실제 C# 제너레이터(`yield return`)로 만든다.
+  또한 `String.Split(null, RemoveEmptyEntries)`/`int.TryParse`/
+  `char.IsWhiteSpace` 의 .NET 규칙을 그대로 덤프한다. 입력은
+  `crates/wz-db/tests/fixtures/maprender_misc_cases.json`, 출력은
+  `crates/wz-db/tests/fixtures/maprender_misc.json`, 대조는
+  `crates/wz-db/tests/maprender_misc_parity.rs` (8 tests).
+  빌드에 `-p:MapRenderPath=...` 가 필요하다.
 - `real <wz>` — loads a real WZ and counts images / QuestLimit / Fog nodes.
 - `mapnodes <wz> <image.img>` — recursively counts parsed image nodes.
 - `gear <wz> <image.img>` — emits CharaSim gear tooltip lines for the item
@@ -122,6 +134,12 @@ Verified output (macOS, .NET 10):
   anim 504, visibility 10, background 3912. Real-map smoke
   (`map_math_real_map.rs`) checks `000010000` vrect clamping, background
   tiling and `PatchVisibility` defaults.
+- `mapmisc` output is committed as
+  `crates/wz-db/tests/fixtures/maprender_misc.json` (cases in
+  `maprender_misc_cases.json`) and compared by `maprender_misc_parity.rs`
+  (8 tests): map_event 32, summon tables 23+9, summon resolved 19,
+  command_parser 25, scene_node 9 ops, fps 4 cases / 25 calls (bit patterns),
+  coroutine 8 scripts / 38 updates, int 27, split 10, whitespace 22.
 - `Data/Map/WorldMap/WorldMap_000.wz` → `{"images":85,"quest":0,"fog":0}`.
 - `Data/Map/Map/Map0/Map0_000.wz 000010000.img` → C# 4721 nodes.
   Rust oracle reports 4722 because it counts the outer Directory wrapper.
