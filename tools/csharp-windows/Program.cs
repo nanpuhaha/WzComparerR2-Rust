@@ -23,8 +23,11 @@ using TextFormatFlags = System.Windows.Forms.TextFormatFlags;
 /// 구현됨:
 ///   measuretext — GDI+ MeasureString / MeasureCharacterRanges /
 ///                 WinForms TextRenderer.MeasureText(NoPadding | NoPrefix) 기준값.
+///   luaeditor    — ICSharpCode.TextEditor 단어별 강조 세그먼트 +
+///                 캐럿/선택/스크롤 + FrmConsole 레이아웃/폰트/색 +
+///                 NLua RegisterLuaDelegateType 실제 실행 (#17 항목 06).
 /// 나중에 추가 예정:
-///   gdiptooltip, winformdump, controlbitmap, pluginribbonlive, luaeditor
+///   gdiptooltip, winformdump, controlbitmap, pluginribbonlive
 ///   (자세한 항목 목록은 docs/windows-capture.md 참조).
 /// </summary>
 internal static class Program
@@ -37,8 +40,9 @@ internal static class Program
         {
             Console.WriteLine("usage: WindowsCapture <mode> [out.json]");
             Console.WriteLine("  measuretext [out.json]  GDI+/WinForms 텍스트 측정 기준값");
+            Console.WriteLine("  luaeditor [out.json]    LuaConsole TextEditor 강조 세그먼트/캐럿/선택/스크롤 + NLua 델리게이트");
             Console.WriteLine("  (gdiptooltip, winformdump, controlbitmap,");
-            Console.WriteLine("   pluginribbonlive, luaeditor 는 #17 후속 항목)");
+            Console.WriteLine("   pluginribbonlive 는 #17 후속 항목)");
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -51,11 +55,12 @@ internal static class Program
             {
                 case "measuretext":
                     return Emit("measuretext", MeasureTextCapture.Run(), outArg);
+                case "luaeditor":
+                    return Emit("luaeditor", LuaEditorCapture.Run(), outArg);
                 case "gdiptooltip":
                 case "winformdump":
                 case "controlbitmap":
                 case "pluginribbonlive":
-                case "luaeditor":
                     Console.Error.WriteLine(
                         $"WindowsCapture: mode '{mode}' is not implemented yet " +
                         "(see docs/windows-capture.md, GitHub #17).");

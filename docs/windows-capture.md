@@ -1,8 +1,9 @@
 # Windows capture harness (`tools/csharp-windows`)
 
 GitHub #17 (Windows host parity campaign) 의 공통 하네스 인프라 + 첫 검증
-항목(`measuretext`) 구현. macOS에서는 GDI+ 결과를 만들 수 없으므로,
-이 하네스는 Windows .NET 8 (`net8.0-windows`) 으로만 실행된다.
+항목(`measuretext`)과 `luaeditor`(항목 06) 구현. macOS에서는 GDI+ 결과를
+만들 수 없으므로, 이 하네스는 Windows .NET 8 (`net8.0-windows`) 으로만
+실행된다.
 
 | 모드 | 상태 | 항목 |
 |---|---|---|
@@ -11,14 +12,19 @@ GitHub #17 (Windows host parity campaign) 의 공통 하네스 인프라 + 첫 �
 | `winformdump` | ⬜ 예정 | 03 WinForms 컨트롤 인스턴스화/이벤트 |
 | `controlbitmap` | ⬜ 예정 | 04 WinForms 결합 텍스처 (`DrawToBitmap`) |
 | `pluginribbonlive` | ⬜ 예정 | 05 플러그인 메뉴/RibbonBar 실제 주입 |
-| `luaeditor` | ⬜ 예정 | 06 `LuaConsole` UI/문법 강조 렌더 |
+| `luaeditor` | ✅ 구현 | 06 `LuaConsole` UI/문법 강조 렌더 |
 | 메인/비교 창 파리티 | ⬜ 목표 결정 필요 | 07 (A/B/C/D 중 선택) |
 
 ## 실행
 
 ```
 dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- measuretext crates/wz-db/tests/fixtures/measuretext_windows.json
+dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- luaeditor crates/wz-db/tests/fixtures/luaeditor_windows.json
 ```
+
+`luaeditor` 는 원본 `WzComparerR2.LuaConsole` 체크아웃이 필요하다
+(`WZ_LUA_CONSOLE_DIR` / `WZ_LUA_EXAMPLES_DIR` 환경변수; 없으면 `script`
+케이스는 `error`, `layout` 는 `unavailable` 로 남긴다).
 
 출력은 항상 `{ "mode", "host", "cases": [...] }` JSON 으로 파일을 쓰거나
 stdout 으로 낸다. 미구현 모드는 종료 코드 7 로 종료된다.
@@ -58,10 +64,39 @@ stdout 으로 낸다. 미구현 모드는 종료 코드 7 로 종료된다.
    매핑: `宋体` → `SimSun` 은 한국어 Windows 의 정식 해석이며,
    프레임 `font_is_fallback=true` 는 이 매핑에 대한 기록이다.
 
+### `luaeditor` (#17 항목 06)
+
+`LuaConsole` 에디터 캡처. fixture: `crates/wz-db/tests/fixtures/luaeditor_windows.json`
+(8 케이스):
+
+- `xshd_rules` : `Resources/Lua.xshd` 의 파싱 규칙 덤프
+  (Digits/Spans/MarkPrevious/KeyWords/Delimiters + strategy 이름/확장자/기본색).
+- `script` 6종 : 원본 예제 5종(`DumpAnimations`/`DumpImages`/`DumpSounds`/
+  `DumpXml`/`Helper`) + `Lua/CLRPackage.lua` 를 실제 `TextEditorControl`
+  (STA, `ICSharpCode.TextEditor` 3.2.1.6466 = 원본 `LuaConsole.csproj` 와
+  동일한 NuGet 버전), `SetHighlighting("Lua")` → `MarkTokens` →
+  `LineSegment.Words` 의 단어별 세그먼트 `(start, length, color, style)`
+  덤프. 스크립트 원문은 넣지 않고 파일명 + raw bytes SHA-256 만 기록한다.
+  오프셋은 UTF-16 코드 단위이며 공백(Space/Tab) 더미 워드는 제외한다.
+  색은 `Lua.xshd` 팔레트로 제한된다 (주석 Green, 문자열 Red, 숫자 DarkBlue,
+  구두점 DarkGreen, 키워드 Blue, 호출 앞 토큰 MidnightBlue+Bold).
+  캐럿/선택/스크롤 좌표와 `FrmConsole`/`FrmLuaEditor` Designer 레이아웃/
+  폰트/색(디자인 원문값 verbatim)도 함께 잡는다. 자동완성 좌표는 원본이
+  데이터 프로바이더를 주입하지 않는 구조라 `unavailable` 로 기록한다.
+- `delegate_probe` : NLua 1.7.3 win-x64 네이티브로
+  `RegisterLuaDelegateType` 실제 실행 (`LuaFindProbe("zones/000010000")` →
+  `"probe:zones/000010000"`, `each` 계약). 네이티브가 없으면
+  케이스 `error` 로 남긴다.
+
+Rust 차원에서 고정하는 계약은 토큰/세그먼트 스키마, 팔레트/스타일 허용집합,
+단조+겹침금지+범위, 좌표 양수, 레이아웃 상수, 프로브 결과값이다.
+라스터/픽셀 동일(gradient 포함) 주장은 하지 않는다.
+
 ## 검증
 
 ```
 cargo test -p wz-db --test measuretext_parity
+cargo test -p wz-db --test luaeditor_parity
 ```
 
 - schema/id 유일성/UTF-16 길이/SHA-256 정준값 회귀
