@@ -41,6 +41,10 @@
 | UOL/`_outlink` 데이터 루트 조회 | `crates/wz-avatar/src/chara_node.rs` (`DataRootLookup`) | ✅ | NPC 12,188 `_outlink` 프레임, 분할 WZ 이미지 인덱스, 이미지 LRU 캐시 |
 | 비트맵 툴팁 | `render_tooltip_bitmap` | ✅ | `tooltip_bitmap_renders_title_and_lines` |
 | CharaSim gear tooltip | `wz-avatar/src/gear_tooltip.rs` | ✅ | C# `gear`/`set`/`potential` 출력과 라인 일치 + 비트맵 |
+| Skill `forceCon` 오버레이 경로/존재 | `wz-avatar/src/skill_force.rs` | ✅ | 합성 Skill 8케이스 + 실제 `UIWindow2.img` 존재 확인, C# `skillforce` |
+| FamiliarTooltip 텍스트/`Crop` 배치 | `wz-avatar/src/familiar_tooltip.rs` | 🟡 | 합성 5케이스 (실데이터 0건), C# `familiartooltip` |
+| MobTooltip 텍스트 블록 | `wz-avatar/src/mob_tooltip.rs` | 🟡 | 실제 이름/등장위치 + 합성 `info` 5케이스, C# `mobtooltip` |
+| RecipeTooltip 텍스트 | `wz-avatar/src/recipe_tooltip.rs` | 🟡 | 합성 4케이스 + 실제 아이템 이름, C# `recipetooltip` |
 | Skill description summary | `wz-db/src/skill_summary.rs` | ✅ | C# `SummaryParser.GetSkillSummary` 20629행과 완전 일치 |
 | ItemTooltip 속성 태그/이름/설명 | `wz-db/src/item_tooltip.rs` | ✅ | C# `GetItemAttributeString` + StringLinker `02000012` 완전 일치 |
 | Ring/Android 일부 UI 값 | GUI `avatar_panel` | 🟡 | 일부 입력/표시만 |

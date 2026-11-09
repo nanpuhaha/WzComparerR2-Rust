@@ -815,6 +815,36 @@ enum Command {
         limit: usize,
     },
 
+    /// 스킬 `forceCon` 오버레이 경로/존재 여부 (`Skill.CreateFromNode` 블록)
+    ///
+    /// 이 클라이언트는 `Skill` 7,055개 중 `common` 0건이라 대부분
+    /// `NotApplicable` 이다. 경로 계산/예외 분기는 합성 fixture 로 검증한다.
+    SkillForce {
+        /// Skill/_Canvas/_Canvas_NNN.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 100.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 스킬 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+        /// 데이터 루트 (UIWindow2.img 존재 확인). 생략하면 WZ 경로에서 추론.
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
+
+    /// 몬스터 툴팁 텍스트 (`MobTooltipRenderer` 의 문자열/등장 위치)
+    MobTooltip {
+        /// Mob/_Canvas/_Canvas_NNN.wz
+        wz: PathBuf,
+        /// 몬스터 ID (예: 100100)
+        #[arg(long)]
+        id: i32,
+        /// 데이터 루트 (StringLinker/MobLocation). 생략하면 WZ 경로에서 추론.
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
+
     /// 장비 성장/레벨업 정보 (`info/level`)
     GearLevels {
         /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
@@ -1722,6 +1752,13 @@ fn main() {
         Command::NpcModel { wz, image, limit } => cmd_npc_model(&wz, image.as_deref(), limit),
         Command::SkillModel { wz, image, limit } => cmd_skill_model(&wz, image.as_deref(), limit),
         Command::RecipeModel { wz, image, limit } => cmd_recipe_model(&wz, image.as_deref(), limit),
+        Command::SkillForce {
+            wz,
+            image,
+            limit,
+            data,
+        } => commands::cmd_skill_force(&wz, image.as_deref(), limit, data.as_deref()),
+        Command::MobTooltip { wz, id, data } => commands::cmd_mob_tooltip(&wz, id, data.as_deref()),
         Command::QuestModel { wz, image, limit } => cmd_quest_model(&wz, image.as_deref(), limit),
         Command::MapModel { wz, image, limit } => cmd_map_model(&wz, image.as_deref(), limit),
         Command::GearLevels {

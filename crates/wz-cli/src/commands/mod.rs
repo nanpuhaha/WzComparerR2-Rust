@@ -31,5 +31,7 @@ mod query;
 pub use query::*;
 mod tree;
 pub use tree::*;
+mod tooltip_text;
+pub use tooltip_text::*;
 mod updater;
 pub use updater::*;

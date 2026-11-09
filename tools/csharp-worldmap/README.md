@@ -53,6 +53,17 @@ Commands:
   background cases with float results as bit patterns. Committed as
   `crates/wz-db/tests/fixtures/map_math.json` and compared by
   `crates/wz-db/tests/map_math_parity.rs`.
+- `skillforce <Data> <fixture.json>` — `Skill.CreateFromNode` 의 `forceCon`
+  블록을 **실제 C# 메서드로** 실행한다. `FindNode` 를 감싸 `UIWindow2.img`의
+  Force 경로만 가로채고(존재 여부는 실제 데이터), 경로/예외
+  (`KeyNotFoundException`/`FormatException`)를 덤프한다.
+  입력 `crates/wz-avatar/tests/fixtures/skill_force_cases.json`.
+- `familiartooltip <Data> <fixture.json>` / `mobtooltip <Data> <fixture.json>` /
+  `recipetooltip <Data> <fixture.json>` — `FamiliarTooltipRender`/
+  `MobTooltipRenderer`/`RecipeTooltipRender` 의 **문자열/정수 배치** 참조
+  구현(`TooltipTextReference.cs`). 원본은 GDI `Bitmap`/`Graphics` 를 요구해
+  macOS 에서 직접 호출할 수 없으므로 `Render` 본문에서 문자열 구간과 `Crop`
+  정수 블록만 옮겼다(파일 머리말에 명시). `Measure` 는 fixture 입력이다.
 - `mapmisc <cases.json> <out.json>` — MapRender 의 나머지 순수 로직 오라클.
   `SummonPreset`/`MapEvent`/`CommandParser`/`SceneNode` 는 배포본
   `WzComparerR2.MapRender.dll` 의 **실제 타입**을 호출한다. `FpsCounter` 는
