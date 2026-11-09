@@ -15,7 +15,7 @@ dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- me
 | `gdiptooltip` | planned (#17 item 01) | `ItemTooltipRender22` GDI+ raster, 300×235 canvas `(w,h,sha256)`. |
 | `winformdump` | planned (#17 item 03) | Control `Location/Size/Parent/Controls` order, `Invalidate→Paint` regions/counts, `SuspendLayout`/`Dock`/`Anchor`. |
 | `controlbitmap` | planned (#17 item 04) | `DrawToBitmap` composite textures for 5+ control kinds. |
-| `pluginribbonlive` | planned (#17 item 05) | Live RibbonBar injection (`AddRibbonBar`, event→`Invalidate` order). |
+| `pluginribbonlive` | implemented | Live RibbonBar injection (real DevComponents + `PluginContext.AddRibbonBar`): tab/panel/bar order, 6 fixture calls, click→event→`Invalidate` order, `OnLoad` exception partial state. See below. |
 | `luaeditor` | planned (#17 item 06) | `ICSharpCode.TextEditor` highlight segments. |
 
 Unimplemented modes exit 7 with a pointer to `docs/windows-capture.md`.
@@ -64,6 +64,44 @@ cargo test -p wz-db --test measuretext_parity
 This locks schema + a 280-case SHA regression, the banker's-rounding contract,
 the ink-box-vs-line-box relationship, and the CJK advance rule
 (fullwidth = font size).
+
+## `pluginribbonlive` notes
+
+`PluginRibbonLiveCapture.cs` runs the real `PluginContext.AddRibbonBar` and
+real plugin `OnLoad` code paths against a live `DevComponents.DotNetBar2`
+`RibbonControl` hosted in an `Office2007RibbonForm` named `ribbonControl1`
+(STA thread, `CreateControl` + `Application.DoEvents` before snapshots).
+The 6 calls and 3 panels mirror `crates/wz-db/tests/fixtures/plugin_ribbon_input.json`
+(the Rust `plugin_ribbon` model fixture).
+
+Key facts the fixture locks:
+
+- Injected bars land at `panel.Controls[0]` (newest first) with
+  `x = prevBar.X + prevBar.Width`; a brand-new `RibbonBar` has default
+  size 0×0, so injected bars are `max(1, 0) = 1` px wide
+  (the Rust model takes width as a parameter — same rule, different number).
+- Tab lookup is `OrdinalIgnoreCase` ("plugin" finds "Plugin");
+  a missing tab throws the original `无法找到RibbonPanel。`;
+  an empty panel throws `ArgumentOutOfRangeException` from `Controls[0]`
+  (the Rust model's `"empty panel (...)"` string is model-only).
+- A plugin throwing from `OnLoad` leaves its already-added bar in place
+  (no rollback) and does not stop later plugins, matching
+  `PluginManager.PluginOnLoad`'s per-plugin try/catch isolation.
+  The real `PluginOnLoad` also shows a modal `MessageBoxEx`; the harness
+  invokes `OnLoad` directly to avoid that modal (recorded in the fixture).
+- Click propagation order is `click → context-event → invalidate`
+  (button `Click` → `PluginContext.SelectedNode1Changed` → `Invalidate`).
+
+Requires the original repo on this machine: `References\DevComponents.DotNetBar2.dll`
+plus `WzComparerR2.PluginBase`/`WzComparerR2.Common` build outputs
+(`net8.0-windows`). The csproj references are conditional on those paths,
+so on machines without them (e.g. CI) the build still succeeds and
+`pluginribbonlive` reports itself unavailable via
+`PLUGINRIBBONLIVE_AVAILABLE`. No pixel-equality claim is made anywhere.
+
+```
+dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- pluginribbonlive crates/wz-db/tests/fixtures/pluginribbonlive_windows.json
+```
 
 ## Notes
 
