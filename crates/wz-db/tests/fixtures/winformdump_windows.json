@@ -1,0 +1,563 @@
+{
+  "mode": "winformdump",
+  "host": {
+    "os": "Microsoft Windows NT 10.0.26200.0",
+    "framework": ".NET 8.0.33",
+    "dap_x": 96,
+    "dpi_y": 96,
+    "culture": "ko-KR",
+    "fonts_present": [
+      "굴림",
+      "돋움",
+      "SimSun",
+      "Tahoma",
+      "맑은 고딕",
+      "바탕"
+    ]
+  },
+  "cases": [
+    {
+      "id": 0,
+      "kind": "tree",
+      "title": "Form>Panel>{Button,Label,TextBox,TabControl+TabPage,ListBox}",
+      "control_types": [
+        "Form",
+        "Panel",
+        "Button",
+        "Label",
+        "TextBox",
+        "TabControl",
+        "TabPage",
+        "ListBox"
+      ],
+      "control_type_count": 8,
+      "nodes": [
+        {
+          "type": "Form",
+          "name": "dumpForm",
+          "parent": null,
+          "children": [
+            "panelMain"
+          ],
+          "index_in_parent": -1,
+          "location_set": {
+            "x": 0,
+            "y": 0
+          },
+          "location_current": {
+            "x": 0,
+            "y": 0
+          },
+          "size_set": {
+            "width": 496,
+            "height": 399
+          },
+          "size_current": {
+            "width": 496,
+            "height": 399
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": "Inherit",
+          "auto_size": null,
+          "text": "dumpForm",
+          "text_len": 8,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 0
+        },
+        {
+          "type": "Panel",
+          "name": "panelMain",
+          "parent": "dumpForm",
+          "children": [
+            "btnOk",
+            "lblTitle",
+            "txtName",
+            "tabMain",
+            "lstItems"
+          ],
+          "index_in_parent": 0,
+          "location_set": {
+            "x": 10,
+            "y": 10
+          },
+          "location_current": {
+            "x": 10,
+            "y": 10
+          },
+          "size_set": {
+            "width": 200,
+            "height": 150
+          },
+          "size_current": {
+            "width": 200,
+            "height": 150
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": null,
+          "text": "",
+          "text_len": 0,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 0
+        },
+        {
+          "type": "Button",
+          "name": "btnOk",
+          "parent": "panelMain",
+          "children": [],
+          "index_in_parent": 0,
+          "location_set": {
+            "x": 10,
+            "y": 10
+          },
+          "location_current": {
+            "x": 10,
+            "y": 10
+          },
+          "size_set": {
+            "width": 100,
+            "height": 30
+          },
+          "size_current": {
+            "width": 100,
+            "height": 30
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": false,
+          "text": "OK",
+          "text_len": 2,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 0
+        },
+        {
+          "type": "Label",
+          "name": "lblTitle",
+          "parent": "panelMain",
+          "children": [],
+          "index_in_parent": 1,
+          "location_set": {
+            "x": 10,
+            "y": 45
+          },
+          "location_current": {
+            "x": 10,
+            "y": 45
+          },
+          "size_set": {
+            "width": 150,
+            "height": 20
+          },
+          "size_current": {
+            "width": 150,
+            "height": 20
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": false,
+          "text": "Hello",
+          "text_len": 5,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 1
+        },
+        {
+          "type": "TextBox",
+          "name": "txtName",
+          "parent": "panelMain",
+          "children": [],
+          "index_in_parent": 2,
+          "location_set": {
+            "x": 10,
+            "y": 70
+          },
+          "location_current": {
+            "x": 10,
+            "y": 70
+          },
+          "size_set": {
+            "width": 170,
+            "height": 23
+          },
+          "size_current": {
+            "width": 170,
+            "height": 23
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": null,
+          "text": "abc",
+          "text_len": 3,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 2
+        },
+        {
+          "type": "TabControl",
+          "name": "tabMain",
+          "parent": "panelMain",
+          "children": [
+            "pageOne"
+          ],
+          "index_in_parent": 3,
+          "location_set": {
+            "x": 10,
+            "y": 100
+          },
+          "location_current": {
+            "x": 10,
+            "y": 100
+          },
+          "size_set": {
+            "width": 180,
+            "height": 40
+          },
+          "size_current": {
+            "width": 180,
+            "height": 40
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": null,
+          "text": "",
+          "text_len": 0,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 3
+        },
+        {
+          "type": "TabPage",
+          "name": "pageOne",
+          "parent": "tabMain",
+          "children": [],
+          "index_in_parent": 0,
+          "location_set": {
+            "x": 0,
+            "y": 0
+          },
+          "location_current": {
+            "x": 0,
+            "y": 0
+          },
+          "size_set": {
+            "width": 200,
+            "height": 100
+          },
+          "size_current": {
+            "width": 200,
+            "height": 100
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": null,
+          "text": "Page1",
+          "text_len": 5,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 0
+        },
+        {
+          "type": "ListBox",
+          "name": "lstItems",
+          "parent": "panelMain",
+          "children": [],
+          "index_in_parent": 4,
+          "location_set": {
+            "x": 10,
+            "y": 120
+          },
+          "location_current": {
+            "x": 10,
+            "y": 120
+          },
+          "size_set": {
+            "width": 170,
+            "height": 25
+          },
+          "size_current": {
+            "width": 170,
+            "height": 25
+          },
+          "dock": "None",
+          "anchor": "Top, Left",
+          "auto_scale_mode": null,
+          "auto_size": null,
+          "text": "",
+          "text_len": 0,
+          "visible": false,
+          "enabled": true,
+          "tab_index": 4
+        }
+      ],
+      "panel_child_order": [
+        "btnOk",
+        "lblTitle",
+        "txtName",
+        "tabMain",
+        "lstItems"
+      ],
+      "form_child_order": [
+        "panelMain"
+      ],
+      "tab_page_order": [
+        "pageOne"
+      ]
+    },
+    {
+      "id": 1,
+      "kind": "layout",
+      "title": "SuspendLayout/ResumeLayout toggles Dock.Fill layout",
+      "outer_before": {
+        "width": 200,
+        "height": 150
+      },
+      "inner_before": {
+        "width": 200,
+        "height": 150
+      },
+      "inner_during_suspend": {
+        "width": 200,
+        "height": 150
+      },
+      "inner_after_resume": {
+        "width": 300,
+        "height": 200
+      },
+      "layout_count_initial": 0,
+      "layout_count_during_suspend": 0,
+      "layout_count_after_resume": 2,
+      "suspend_defers_layout": true,
+      "resume_applies_layout": true
+    },
+    {
+      "id": 2,
+      "kind": "layout",
+      "title": "Dock.Fill panel + Anchor Top|Right / Bottom|Left on resize",
+      "form_before": {
+        "width": 400,
+        "height": 300
+      },
+      "form_after": {
+        "width": 500,
+        "height": 350
+      },
+      "panel_before": {
+        "width": 400,
+        "height": 300
+      },
+      "panel_after": {
+        "width": 500,
+        "height": 350
+      },
+      "button_anchor": "Top, Right",
+      "button_before": {
+        "x": 300,
+        "y": 10
+      },
+      "button_after": {
+        "x": 400,
+        "y": 10
+      },
+      "button_dx": 100,
+      "button_dy": 0,
+      "label_anchor": "Bottom, Left",
+      "label_before": {
+        "x": 10,
+        "y": 250
+      },
+      "label_after": {
+        "x": 10,
+        "y": 300
+      },
+      "label_dx": 0,
+      "label_dy": 50,
+      "dock_fill_follows_form": true
+    },
+    {
+      "id": 3,
+      "kind": "layout",
+      "title": "AutoSize Label grows with text",
+      "auto_size": true,
+      "short_text": "A",
+      "short_size": {
+        "width": 13,
+        "height": 21
+      },
+      "mid_text": "Hello World",
+      "mid_size": {
+        "width": 72,
+        "height": 21
+      },
+      "long_text": "Hello World, longer text for autosize width check",
+      "long_size": {
+        "width": 282,
+        "height": 21
+      },
+      "width_grows": true
+    },
+    {
+      "id": 4,
+      "kind": "invalidate",
+      "title": "Invalidate(rect)",
+      "invalidate_rect": {
+        "x": 5,
+        "y": 5,
+        "width": 50,
+        "height": 50
+      },
+      "paint_count": 1,
+      "clip_rects": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 200,
+          "height": 150
+        }
+      ],
+      "first_clip": {
+        "x": 0,
+        "y": 0,
+        "width": 200,
+        "height": 150
+      },
+      "paint_fired": true
+    },
+    {
+      "id": 5,
+      "kind": "invalidate",
+      "title": "Invalidate() full",
+      "invalidate_rect": null,
+      "paint_count": 1,
+      "clip_rects": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 200,
+          "height": 150
+        }
+      ],
+      "first_clip": {
+        "x": 0,
+        "y": 0,
+        "width": 200,
+        "height": 150
+      },
+      "paint_fired": true
+    },
+    {
+      "id": 6,
+      "kind": "order",
+      "title": "Load/Shown/Resize/Layout/Paint handler order",
+      "order": [
+        "Load",
+        "Layout",
+        "Shown",
+        "Paint",
+        "Paint",
+        "Layout",
+        "Resize",
+        "Paint",
+        "Paint",
+        "Layout",
+        "Paint"
+      ],
+      "has_load": true,
+      "has_shown": true,
+      "has_resize": true,
+      "has_layout": true,
+      "has_paint": true
+    },
+    {
+      "id": 7,
+      "kind": "dpi",
+      "title": "AutoScaleMode inherit layout keys (96 DPI baseline)",
+      "auto_scale_mode": "Inherit",
+      "auto_scale_dimensions": {
+        "w": 8,
+        "h": 16
+      },
+      "device_dpi": 96,
+      "dpi_x": 96,
+      "dpi_y": 96,
+      "dpi_note": "96 DPI baseline; DeviceDpi/DpiX/DpiY recorded on host",
+      "panel_size": {
+        "width": 200,
+        "height": 150
+      },
+      "panel_location": {
+        "x": 10,
+        "y": 10
+      },
+      "button_location": {
+        "x": 20,
+        "y": 20
+      },
+      "button_size": {
+        "width": 100,
+        "height": 30
+      },
+      "label_location": {
+        "x": 20,
+        "y": 60
+      },
+      "label_size": {
+        "width": 150,
+        "height": 20
+      },
+      "gap_button_left": 10,
+      "gap_button_top": 10,
+      "gap_label_top": 40
+    },
+    {
+      "id": 8,
+      "kind": "dpi",
+      "title": "AutoScaleMode font layout keys (96 DPI baseline)",
+      "auto_scale_mode": "Font",
+      "auto_scale_dimensions": {
+        "w": 7,
+        "h": 15
+      },
+      "device_dpi": 96,
+      "dpi_x": 96,
+      "dpi_y": 96,
+      "dpi_note": "96 DPI baseline; DeviceDpi/DpiX/DpiY recorded on host",
+      "panel_size": {
+        "width": 200,
+        "height": 150
+      },
+      "panel_location": {
+        "x": 10,
+        "y": 10
+      },
+      "button_location": {
+        "x": 20,
+        "y": 20
+      },
+      "button_size": {
+        "width": 100,
+        "height": 30
+      },
+      "label_location": {
+        "x": 20,
+        "y": 60
+      },
+      "label_size": {
+        "width": 150,
+        "height": 20
+      },
+      "gap_button_left": 10,
+      "gap_button_top": 10,
+      "gap_label_top": 40
+    }
+  ]
+}
