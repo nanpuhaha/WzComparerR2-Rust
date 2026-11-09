@@ -26,8 +26,9 @@ using TextFormatFlags = System.Windows.Forms.TextFormatFlags;
 ///   gdiptooltip — ItemTooltip GDI+ 래스터 (300x235 canvas, premultiplied SHA).
 ///   winformdump — WinForms 컨트롤 인스턴스화/이벤트/Invalidate/Paint 덤프
 ///                 (#17 검증 항목 03).
+///   controlbitmap — WinForms DrawToBitmap 결합 텍스처 (320x240, 6종 컨트롤).
 /// 나중에 추가 예정:
-///   controlbitmap, pluginribbonlive, luaeditor
+///   pluginribbonlive, luaeditor
 ///   (자세한 항목 목록은 docs/windows-capture.md 참조).
 /// </summary>
 internal static class Program
@@ -42,8 +43,8 @@ internal static class Program
             Console.WriteLine("  measuretext [out.json]  GDI+/WinForms 텍스트 측정 기준값");
             Console.WriteLine("  gdiptooltip [out.json] GDI+ ItemTooltip 래스터 기준값 (300x235 canvas)");
             Console.WriteLine("  winformdump [out.json]  WinForms 컨트롤 트리/이벤트/Invalidate 덤프");
-            Console.WriteLine("  (controlbitmap,");
-            Console.WriteLine("   pluginribbonlive, luaeditor 는 #17 후속 항목)");
+            Console.WriteLine("  controlbitmap [out.json]  WinForms DrawToBitmap 결합 텍스처 (320x240)");
+            Console.WriteLine("  (pluginribbonlive, luaeditor 는 #17 후속 항목)");
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -61,6 +62,7 @@ internal static class Program
                 case "winformdump":
                     return Emit("winformdump", WinformDumpCapture.Run(), outArg);
                 case "controlbitmap":
+                    return Emit("controlbitmap", ControlBitmapCapture.Run(), outArg);
                 case "pluginribbonlive":
                 case "luaeditor":
                     Console.Error.WriteLine(

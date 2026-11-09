@@ -1,0 +1,224 @@
+{
+  "mode": "controlbitmap",
+  "host": {
+    "os": "Microsoft Windows NT 10.0.26200.0",
+    "framework": ".NET 8.0.33",
+    "dap_x": 96,
+    "dpi_y": 96,
+    "culture": "ko-KR",
+    "fonts_present": [
+      "굴림",
+      "돋움",
+      "SimSun",
+      "Tahoma",
+      "맑은 고딕",
+      "바탕"
+    ]
+  },
+  "cases": [
+    {
+      "id": 0,
+      "kind": "panel",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "ff69a0271e2aec8fdd0a280ffbe8a17075a3acea4f49346995bf4a0f1dcb71b4",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 173.06923177083334,
+        "g_mean": 192.578515625,
+        "b_mean": 217.94959635416666,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 1,
+      "kind": "button",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "1e0dabf0a675b40d78badcd8e96701bd699b6be3f5a21ad75d53e0c825a04809",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 236.7945703125,
+        "g_mean": 236.79317708333335,
+        "b_mean": 231.8012890625,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 2,
+      "kind": "button",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "cbbe196ef9617ade468ec26e492e0754cbedbc7d17b2b15af7188e81be5eb745",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 234.90205729166667,
+        "g_mean": 234.9006640625,
+        "b_mean": 232.7683203125,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 3,
+      "kind": "tabcontrol",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "0e71d40b749a7f9dc70b8372c3df3d934c994d7dd0164a890cc50277f7c1a4ac",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 237.03266927083334,
+        "g_mean": 237.04270833333334,
+        "b_mean": 236.46231770833333,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 4,
+      "kind": "listbox",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "b62dba2f80406f90b0c51ef853701276fcbeeb64b4b33442f3d2dcca548fd950",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 231.9026171875,
+        "g_mean": 237.39998697916667,
+        "b_mean": 240.9133203125,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 5,
+      "kind": "animationview",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "cbea24b83d9defce92163ab35188b75d5bf88749ddd6387d1a0d99cbef34d8b7",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 239.08177083333334,
+        "g_mean": 234.24322916666668,
+        "b_mean": 230.34095052083333,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 6,
+      "kind": "animationview",
+      "condition": "opaque_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "e09897364ff0d680233f24edcb4d1577c52a655c0002cd113e31d2c7eb2f2a63",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 238.22333333333333,
+        "g_mean": 237.01369791666667,
+        "b_mean": 229.16774739583335,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 7,
+      "kind": "panel",
+      "condition": "transparent_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "299249e8b6d0a3b08ed528eb826fe16e2c7c59330b2fc3c1c7b0624f12567c3b",
+      "alpha_stats": {
+        "transparent_ratio": 0.9262630208333333,
+        "r_mean": 15.690625,
+        "g_mean": 15.690625,
+        "b_mean": 15.690625,
+        "a_mean": 18.8029296875
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 8,
+      "kind": "label",
+      "condition": "transparent_background",
+      "width": 320,
+      "height": 240,
+      "sha256": "f3257c255ec8e3d227e4bf7a57916cc721954626d83d64750713b958eebad85b",
+      "alpha_stats": {
+        "transparent_ratio": 0.9965755208333333,
+        "r_mean": 0,
+        "g_mean": 0,
+        "b_mean": 0,
+        "a_mean": 0.8732421875
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 9,
+      "kind": "animationview",
+      "condition": "double_buffered",
+      "width": 320,
+      "height": 240,
+      "sha256": "308b38bb9b834b6fd9bdfcbef997a52ca6ac6f5dd8a4be02d959377d384a842e",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 233.796875,
+        "g_mean": 236.89354166666666,
+        "b_mean": 232.0227734375,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 10,
+      "kind": "panel",
+      "condition": "double_buffered",
+      "width": 320,
+      "height": 240,
+      "sha256": "ca5e946d48ce325f7bc5cd578f4d6a772e5329427cdd7f0f23c3d0ec3cdb3af4",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 234.65565104166666,
+        "g_mean": 249.55671875,
+        "b_mean": 234.65359375,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": null
+    },
+    {
+      "id": 11,
+      "kind": "button",
+      "condition": "highcontrast_proxy",
+      "width": 320,
+      "height": 240,
+      "sha256": "bbffeb89215b5e5dd4ffc7caa35d4a20b60691b8bd62b0165b8d336d5d7dd4c6",
+      "alpha_stats": {
+        "transparent_ratio": 0,
+        "r_mean": 3.9198828125,
+        "g_mean": 122.05578125,
+        "b_mean": 215.60799479166667,
+        "a_mean": 255
+      },
+      "error": null,
+      "note": "highcontrast_proxy: system HighContrast theme cannot be toggled in-process; uses SystemColors.HighContrast* proxy colors. Limitation: not a real theme capture."
+    }
+  ]
+}
