@@ -383,6 +383,15 @@ pub struct MapEvent {
     pub tags: Option<String>,
 }
 
+impl MapEvent {
+    /// `new MapEvent(...)` 가 `Enum.TryParse<MapEventType>` 로 해석한 값.
+    ///
+    /// 파싱은 [`crate::map_event`] 가 담당한다 (C# `Enum.TryParse` 의미론).
+    pub fn resolved_type(&self) -> crate::map_event::MapEventType {
+        crate::map_event::parse_map_event_type(self.event_type.as_deref())
+    }
+}
+
 /// 맵 리액터 (`ReactorItem.cs`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapReactor {

@@ -45,7 +45,7 @@
 | `ObjItem`/`TileItem` | `map.rs` + GUI loader | ✅ | GUI smoke, oracle |
 | `MapLight`/`Light2D` | `map.rs` + `wz-render::SpotLight` | ✅ | spot mesh tests, 실맵 파싱 |
 | `ParticleItem`/`ParticleSystem`/`ParticleEmitter`/`ParticleRandom` | `crates/wz-db/src/particle.rs`(설명) + `particle_sim.rs`·`dotnet_random.rs`(시뮬레이션) + `wz-gui/src/particles.rs` | ✅ | 배포본 C# `ParticleSystem` 직접 실행 오라클과 **비트 단위 일치**(4 desc × 시드 2+ × 60~120프레임), .NET `Random(seed)` 수열 일치 |
-| `MapEvent` effect | `map.rs` | ✅ | 실제 100000000 effect 01 |
+| `MapEvent` effect | `map.rs` + `map_event.rs` | ✅ | 실제 100000000 effect 01 + `Enum.TryParse` 32케이스 C# 일치 |
 | `ReactorItem` stage/hit | `crates/wz-gui/src/reactor.rs` | ✅ | 1002009/100000 실데이터 |
 | `LifeItem` + `BehaviorController` 이동/전투/비행 | `crates/wz-db/src/behavior.rs`(순수 상태 머신) + `crates/wz-gui/src/life.rs`(렌더용 단순 AI) | 🟢 | 배포본 **실제 `BehaviorController`** 오라클(`behavior`)과 6 케이스/42 스텝/2,340 프레임/11 프로브 비트 단위 일치 + 실맵 `000020000` 스모크 |
 | `SkyWhaleItem` | `map.rs` + GUI overlay | ✅ | 합성 파서 테스트 |
@@ -54,6 +54,9 @@
 | MiniMap canvas/icons/names | `map.rs` + `wz-db::map_ui` + GUI `minimap_panel` | ✅ | 2313x1592, 캔버스 144x99, 아이콘 11종, String 이름, 스크롤/클램프 C# 하네스 |
 | `WorldMap` BaseImg/MapList/MapLink | `wz-gui/src/worldmap.rs` + `worldmap_panel` | ✅ | 실제 WorldMap000 7 spots/50 mapImage, WorldMap010 MapLink |
 | WorldMap `QuestLimit`/`Fog` | `worldmap.rs` + `wz-db::map_ui` 상태 기계 | ✅ | WZ-node JSON fixture + C# `mapui` 상태/베이스 오버라이드 fixture |
+| `/summon preset` 프리셋 테이블/선택 | `wz-db/src/summon_preset.rs` | ✅ | C# `SummonPreset.MapPresets`/`AllPresets` 23+9행 + `/summon preset` 19케이스 일치, 실데이터 맵 23/23·몹 9/11 |
+| `/summon`·`/skill`·`/ani` 명령 파싱 | `wz-db/src/command_parser.rs` | ✅ | C# `CommandParser` 25케이스(플래그/옵션 패딩/별칭 중단/unknown flag/음수 positional) |
+| 채팅 명령 분해(`Split`/`StartsWith("/")`) | `wz-db/src/dotnet_text.rs` | ✅ | C# `String.Split(null, RemoveEmptyEntries)`/`int.TryParse`/`char.IsWhiteSpace` 10+27+22케이스 |
 
 ## 4. MapRender 렌더링
 
@@ -166,6 +169,56 @@
 - GUI `crates/wz-gui/src/life.rs`는 기존 단순 AI를 그대로 두었다(최소 침습).
   순수 모듈은 `LifeSeed::from_map_life`로 GUI/CLI에서 바로 쓸 수 있다.
 
+### 4.3 MapRender 잡다 순수 로직 (`mapmisc`)
+
+우선순위 목록의 남은 파일을 분류한 결과다.
+
+| C# | 판정 | Rust | 검증 |
+|---|---|---|---|
+| `SummonPreset.cs` (104) | 순수 — 정적 테이블 + 1-based 선택 | `wz-db/src/summon_preset.rs` | C# `SummonPreset.MapPresets`(23)/`AllPresets`(9) 전 필드 + `/summon preset` 19케이스, 실데이터 맵 23/23·몹 9/11 (`summon_preset_real_data.rs`) |
+| `MapEvent.cs` (36) | 순수 — `Enum.TryParse<MapEventType>` | `wz-db/src/map_event.rs` (+`map.rs::MapEvent::resolved_type`) | C# `new MapEvent(...)`/`Enum.TryParse` 32케이스 |
+| `Chat.cs` (117) | **N/A** — 파일 전체가 주석 처리된 죽은 SignalR 클라이언트 | — | `docs/known-bugs.md` #13 (원본 기능 아님) |
+| `CommandParser.cs` (134) | 순수 — 토큰→플래그/옵션/포지셔널 | `wz-db/src/command_parser.rs` | C# `CommandParser` 25케이스 (3개 내장 스펙 + 커스텀 스펙) |
+| 채팅 입력 분해 (`FrmMapRender2.cs:692`/`ChatBox_TextSubmit`) | 순수 — `Split(null, RemoveEmptyEntries)`/`StartsWith("/")` | `wz-db/src/dotnet_text.rs`, `command_parser::split_command_line`/`is_command_line` | C# `String.Split`/`int.TryParse`/`char.IsWhiteSpace` 59케이스 |
+| `SceneNode.cs` (80) | 순수 — 부모/자식 컬렉션 | `wz-db/src/scene_node.rs` | C# `SceneNode` 9 op 시퀀스(추가/중복 부모/Set/Remove/Clear/Insert/범위) |
+| `TextureAtlas.cs` (27) | **N/A** — `Texture2D`+`Rectangle?` 값 뿐. Rust 에는 `wz-render::GpuSlot`/`AtlasRect` 와 `atlas::AtlasShelfPacker` 가 이미 있음 | `wz-render` | `atlas` 단위 테스트 |
+| `FpsCounter.cs` (93) | 순수(기반 클래스만 XNA) — 시간 기반 카운터 | `wz-db/src/fps_counter.rs` | C# `Update`/`Draw` 본문 전사, 4케이스 25콜 float 비트 일치 |
+| `Coroutine.cs` (228) | 순수(스케줄링만) — `GameComponent`/`Task` 제외 | `wz-db/src/coroutine.rs` | C# `Update` 루프 전사 + **실제 C# 제너레이터** 8스크립트/38 update |
+
+원본 함정을 그대로 유지한 지점:
+
+- `Enum.TryParse<MapEventType>` 는 대소문자 구분이고, **첫 글자가 숫자/부호면
+  정수 경로**라 `"0,1"`/`"1,2"` 는 실패한다. 이름 경로의 쉼표 조각은 이름만
+  허용하므로 `"Unknown,2"` 도 실패한다. `"3"` 처럼 열거형에 없는 값은 그대로
+  받는다 (`MapEvent.Type` 은 `int`).
+- `CommandParser` 의 별칭 사전은 ordinal 대소문자 구분(`-F` ≠ `-f`)이고,
+  옵션 값이 **어떤 별칭과 같으면** 소비를 멈추며, 모자란 값은 빈 문자열로
+  채운다. `-` 로 시작해도 정수면 unknown flag 가 아니라 positional.
+- 채팅 명령은 **따옴표/이스케이프가 없다**. `"a b"` → `"a`/`b"`.
+  `ChatBox_TextSubmit` 은 `Trim` 하지 않으므로 앞 공백이 있으면 명령이 아니다.
+  공백 판정은 현대 .NET 과 같은 `char.IsWhiteSpace` (U+001C..U+001F 제외).
+- `FpsCounter` 는 game-time 경로에서 `lastUpdate`/`lastDraw` 가 `TimeSpan.Zero`
+  에서 시작하고 간격을 넘길 때만 갱신된다. stopwatch 경로는 첫 호출에서
+  스톱워치만 켜고 **return** 한다(그 프레임도 카운트에는 들어간다).
+- `CoroutineManager` 는 자식이 끝나면 **같은 update 안에서** 부모를 이어서
+  진행시키고, update 중 추가된 항목은 runList 끝에 붙어 같은 update 에서
+  실행될 수 있다. `SceneNode` 는 자식 컬렉션에서 제거해도 자기 자식을 유지한다.
+- `SummonPreset` 에는 랜덤 선택도 `Summon.img` 파싱도 없다 — 1부터 시작하는
+  인덱스 선택뿐이다(무작위 소환은 `BehaviorController`/`IRandom` 쪽).
+
+문서화한 차이:
+
+- `SceneNode` 의 원본 `InsertItem` 은 사이클을 막지 않아 `Descendants()` 가
+  무한 재귀한다. Rust 는 `Cycle` 오류로 거부한다. 인덱스 오류도
+  `ArgumentOutOfRangeException` 대신 타입 있는 오류다.
+- `CoroutineManager` 에서 진행 중인 코루틴을 자기 자신에 대해 정지하면 원본은
+  이중 제거로 예외가 난다. Rust 는 두 번째 제거를 무시한다.
+- `string.ToLower()`(현재 문화권) 대신 문화권 무관 소문자화를 쓴다 (터키어 `I`).
+- `TextureAtlas`/`Chat` 은 위 표대로 N/A.
+
+GUI 연결은 하지 않았다(최소 침습). `CommandParser`/프리셋은 채팅창이 없는
+현재 GUI 에서 호출할 곳이 없고, 순수 모듈은 `wz-db` 공개 API 로 바로 쓸 수 있다.
+
 ## 5. Patcher / Sound / CLI
 
 | C# | Rust | 상태 | 검증 |
@@ -233,6 +286,8 @@ cargo run -q --manifest-path crates/wz-gui/Cargo.toml --no-default-features -- -
 | WorldMap Quest/Fog | `crates/wz-gui/tests/fixtures/worldmap_quest_fog.*.json` + `worldmap_quest_fog_fixture_matches_uiworldmap_behavior` | C# `UIWorldMap.LoadQuestLimit/LoadFog` |
 | 미니맵/월드맵 UI 기하 | `crates/wz-db/tests/fixtures/map_ui_math.json` + `map_ui_parity.rs` | C# `UIMinimap2`/`UIWorldMap` 계산 블록 전사 (`tools/csharp-worldmap mapui`) |
 | 카메라/수학/가시성/애니메이션/배경 타일 | `crates/wz-db/tests/fixtures/map_math.json` + `map_math_parity.rs` + `map_math_real_map.rs` | C# `Camera`/`MathHelper2`/`PatchVisibility`/`RenderAnimate`/`GetMeshBack` (`tools/csharp-worldmap mapmath`) + 실맵 `000010000` |
+| 프리셋/이벤트/명령 파싱/씬 트리/FPS/코루틴 | `crates/wz-db/tests/fixtures/maprender_misc{,_cases}.json` + `maprender_misc_parity.rs` | C# `SummonPreset`/`MapEvent`/`CommandParser`/`SceneNode` 실제 타입 + `FpsCounter`/`CoroutineManager` 본문 전사 (`tools/csharp-worldmap mapmisc`) |
+| 프리셋 맵/몹 실데이터 존재 | `summon_preset_real_data.rs` | `Map2_000.wz`/`Map4_000.wz` 23맵, `Mob/_Canvas` 9/11몹 |
 | Water 상수/픽셀 | `loads_real_water_back_front_layers`, `water_shaders_produce_pixels` | C# `waterBack/waterFront` WZ 상수 + 렌더 출력 |
 | Life 상태 | `attack_state_runs_and_recovers`, `chase_moves_toward_target`, `fly_state_moves_vertically`, `loads_real_ambient_mob_attack_and_fly` | C# `BehaviorController` 상태 |
 
@@ -250,6 +305,7 @@ WorldMap 실제 클라이언트 데이터는 QuestLimit/Fog 노드가 없어, �
 | `Data/Map/WorldMap/WorldMap_000.wz` | `{"images":85,"quest":0,"fog":0}` | `real_worldmap_has_no_quest_or_fog_nodes` 통과 (QuestLimit/Fog 0) |
 | `mapui` (합성 입력) | layouts 7 / offsets 7 / icons 6 / camera 3 / base 6 / item 4 / quest 5 / fog 5 / current 3 / jump 3 / hit 5 | `wz-db::map_ui` + `map_ui_parity` 12 tests 전부 일치 |
 | `mapmath` (합성 입력) | round 33 / transform 18 / max 5 / min 5 / lerp_color 40 / hsv 260 / camera 7 / anim 504 / visibility 10 / background 3,912 | `wz-db` `map_math`/`map_camera`/`patch_visibility`/`render_animate`/`map_background` + `map_math_parity` 9 tests bit-exact |
+| `mapmisc` (합성 입력) | map_event 32 / summon resolved 19 / command 25 / scene_node 9 / fps 4케이스 25콜 / coroutine 8스크립트 38 update / int 27 / split 10 / whitespace 22 | `wz-db` `summon_preset`/`map_event`/`command_parser`/`dotnet_text`/`scene_node`/`fps_counter`/`coroutine` + `maprender_misc_parity` 8 tests |
 | `Map0_000.wz / 000010000.img` | 4721 nodes | oracle `node_count=4722` = 4721 + outer Directory wrapper; per-node path diff 일치 |
 | `Weapon_000.wz / 01302000.img` gear tooltip | `["착용 레벨 : 0","공격력 : +15","업그레이드 가능 횟수 : 8"]` | Rust `gear_tooltip` 동일 + 비트맵 |
 | `Weapon_000.wz / 01302000.img` DB2 | 270 rows | Rust `wz db2` 270 rows path/type/value/children 완전 일치 |
