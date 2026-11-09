@@ -47,13 +47,8 @@ on:
       - '.github/workflows/windows-capture.yml'
   workflow_dispatch:
     inputs:
-      runs_on:
-        description: 'Runner for byte-repro (e.g. self-hosted, Windows)'
-        required: false
-        default: 'windows-latest'
-        type: string
       byte_repro:
-        description: 'Regenerate all 6 capture fixtures and upload as artifacts'
+        description: 'Regenerate capture fixtures on a self-hosted Windows runner'
         required: false
         default: false
         type: boolean
@@ -67,7 +62,7 @@ env:
 jobs:
   measuretext-capture:
     name: Windows capture — measuretext
-    runs-on: ${{ inputs.runs_on || 'windows-latest' }}
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -143,8 +138,28 @@ jobs:
       - name: Rust fixture test (luaeditor, committed fixture)
         run: cargo test -p wz-db --test luaeditor_parity
 
-      - name: Byte-repro (self-hosted): regenerate all 6 fixtures
-        if: ${{ inputs.byte_repro == true }}
+  # 바이트 재현: self-hosted Windows runner 에서만
+  # (굴림/돋움/宋体 폰트 + 원본 WzComparerR2 체크아웃 필요).
+  #   dispatch 에서 byte_repro=true + self-hosted 라벨로 쏘면 실행된다.
+  byte-repro:
+    name: Byte-repro (self-hosted)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.byte_repro == true }}
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: .NET SDK (8.0)
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build harness
+        run: dotnet build tools/csharp-windows/WindowsCapture.csproj -c Release --nologo -v q
+
+      - name: Regenerate all 6 fixtures (byte-repro)
         shell: bash
         run: |
           set -euo pipefail
@@ -154,7 +169,6 @@ jobs:
           done
 
       - name: Upload regenerated fixtures (byte-repro)
-        if: ${{ inputs.byte_repro == true }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: capture-fixtures-${{ github.run_id }}
