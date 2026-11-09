@@ -3027,12 +3027,12 @@ pub fn cmd_map_tooltips(
             continue;
         };
         node.name = std::sync::Arc::from(name);
-        let Some(map) = wz_db::MapTooltipFields::from_node(&node) else {
+        let Some(map) = wz_avatar::MapModel::create_from_node(&node, &[], &node, None) else {
             continue;
         };
         let sr = linker
             .string_map
-            .get(&map.id)
+            .get(&map.map_id)
             .or_else(|| map.link.and_then(|link| linker.string_map.get(&link)));
         let street = sr.and_then(|sr| sr.street_name.clone());
         let map_name = sr.and_then(|sr| sr.map_name.clone());
@@ -3047,7 +3047,7 @@ pub fn cmd_map_tooltips(
             &|id| linker.string_npc.get(&id).map(|sr| sr.name.clone()),
         );
         rows.push(serde_json::json!({
-            "id": map.id,
+            "id": map.map_id,
             "link": map.link,
             "barrier": map.barrier,
             "barrier_arc": map.barrier_arc,
@@ -3117,12 +3117,12 @@ mod map_tooltip_tests {
                 continue;
             };
             node.name = std::sync::Arc::from(name);
-            let Some(map) = wz_db::MapTooltipFields::from_node(&node) else {
+            let Some(map) = wz_avatar::MapModel::create_from_node(&node, &[], &node, None) else {
                 continue;
             };
             let sr = linker
                 .string_map
-                .get(&map.id)
+                .get(&map.map_id)
                 .or_else(|| map.link.and_then(|l| linker.string_map.get(&l)));
             let text = map.text(
                 sr.and_then(|s| s.street_name.clone()),
@@ -3146,7 +3146,7 @@ mod map_tooltip_tests {
                 .join("|");
             rows.push(
                 [
-                    map.id.to_string(),
+                    map.map_id.to_string(),
                     map.link.map(|v| v.to_string()).unwrap_or_default(),
                     map.barrier.to_string(),
                     map.barrier_arc.to_string(),
@@ -3202,7 +3202,7 @@ pub fn cmd_quest_tooltips(
             continue;
         };
         node.name = std::sync::Arc::from(name);
-        if let Some(quest) = wz_db::QuestTooltip::from_node(&node) {
+        if let Some(quest) = wz_avatar::Quest::create_from_node(&node, &[], &node, None, None) {
             rows.push(quest);
         }
     }
@@ -3223,7 +3223,7 @@ pub fn cmd_quest_tooltips(
                     "lv_limit": q.lv_limit,
                     "recommend_except": q.recommend_except,
                     "demand_base": q.demand_base,
-                    "check1_npc": q.check1_npc,
+                    "check1_npc": q.check1_npc_id,
                     "check1_items": q.check1_items,
                     "check1_infoex": q.check1_infoex,
                     "act1_reward": q.act1_reward,
@@ -3273,7 +3273,7 @@ mod quest_tooltip_tests {
                 continue;
             };
             node.name = std::sync::Arc::from(name);
-            if let Some(q) = wz_db::QuestTooltip::from_node(&node) {
+            if let Some(q) = wz_avatar::Quest::create_from_node(&node, &[], &node, None, None) {
                 quests.push(q);
             }
         }
@@ -3354,7 +3354,7 @@ mod quest_tooltip_tests {
                         "0".to_string()
                     },
                     q.demand_base.clone().unwrap_or_default(),
-                    q.check1_npc.to_string(),
+                    q.check1_npc_id.to_string(),
                     q.check1_items
                         .iter()
                         .map(|i| format!("{}:{}:{}", i.key, i.id, i.count))

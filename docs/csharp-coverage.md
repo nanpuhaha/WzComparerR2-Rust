@@ -40,7 +40,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`/`mob`/`npc`/`skill`/`recipe`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Item/Mob/Npc/Skill/Recipe 모델 + `Upgrade`/`CombineProperties`/`Clone` + Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
+| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`/`mob`/`npc`/`skill`/`recipe`/`quest`/`map_model`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Item/Mob/Npc/Skill/Recipe/Quest/Map 모델 + `Upgrade`/`CombineProperties`/`Clone` + Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
 | Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |
@@ -261,13 +261,18 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 - ItemTooltip 추가 텍스트: `spec/recipeValidDay`·`recipeUseCount` 라인을
   Consume **827개**에서 C#과 일치. `exp_minLev`와 펫 `interact` 명령어는
   규칙을 구현했지만 클라이언트에 데이터가 0개다(`wz parity-scan`).
-- `QuestTooltipRenderer` 모델: 이름/설명 0~2/차단/추천 레벨/수요/Check1
-  몹·아이템·infoex/Act1 보상(exp·meso·pop·친밀도·성향·아이템·SP)을
-  `Quest.CreateFromNode`·`QuestReward.CreateFromAct1Node`에서 아이콘만 제외해
-  옮겼고, `QuestData_000.wz` **18,964개**가 C#과 일치.
-- `MapTooltipRenderer` 텍스트: 마을/맵 이름, `ID:`, 설명, BGM, 몹/NPC
-  이름 목록을 `Map.CreateFromNode` 필드와 `StringMap`으로 구성해
-  `Map0_000.wz` **87개**가 C#과 일치.
+- `Quest.CreateFromNode`/`QuestReward` 전 필드: `QuestInfo`(이름/설명 0~2/
+  차단/보상/카테고리/메달/4개 요약문/추천/수요), `Check/0`(NPC 모델+lvmin/
+  lvmax), `Check/1`(몹·아이템·infoex), `Act/1` 보상(exp·meso·pop·친밀도·
+  성향·아이템·SP), `state` 클램프를 옮겼다. `recommend`는 Check/Act **이후**
+  적용된다. `QuestData_000.wz` **18,964개**가 C#과 필드별 SHA-256 일치.
+  `wz-db::quest_tooltip`의 텍스트 부분집합은 이 모델로 대체했다.
+- `Map.CreateFromNode` 전 필드: `info`(mapMark/link/barrier·Arc·Aut/bgm/
+  flyingMob), 링크 대상 이미지, `miniMap` 4값, `Etc/MapObjectInfo` 몹·NPC,
+  `life`(미니맵 아이콘 type·hide·fly→y/cy), `portal`(pt 2/7/8/10/11),
+  `illuminantCluster`를 옮겼다. Map 분할 WZ 10개 **17,469개**가 C#과
+  필드별 SHA-256 일치. `wz-db::map_tooltip`의 텍스트 부분집합은 이 모델로
+  대체했고, `Map0_000.wz` 87개 툴팁 텍스트도 C#과 일치.
 - `DamageSkinTooltipRenderer`는 텍스트 라인이 없고 ID/샘플만 그린다. 대신
   `DamageSkin.CreateFromNode`의 비트맵 제외 모델(ID/desc/extractID/customType/
   섹션 키·spacing·bottomFix·dotSpace)을 옮겨 **402개 스킨**이 C#과 일치.
@@ -517,8 +522,22 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   - 실제 데이터에 없는 분기(Mob `info` 전 필드, Skill `common`/`level`/
     `attackInfo`/`lt`/`rb`/`req`/`action`/`relationSkill`/`hyper`/`vSkill`)는
     합성 fixture 로 C# 과 대조했다.
+- 퀘스트/맵 모델: `Quest`(+`QuestReward`/`Check1Item`)와 `Map`
+  (`MapModel`)을 `wz-avatar::quest`/`map_model`로 옮겼다. `Quest` 는
+  `Check/0/npc` 를 `Npc` 모델로(아이콘 제외), `Map` 은 링크 대상 이미지와
+  `Etc/MapObjectInfo`/NPC `info`/Mob `fly` 를 `DataRootLookup` 으로 해석한다.
+  기존 `wz-db::quest_tooltip`/`map_tooltip` 의 텍스트 전용 부분집합은
+  중복 파싱을 없애기 위해 이 모델로 대체했고(`Quest::summary_lines`,
+  `MapModel::text`), CLI `wz quest-tooltips`/`wz map-tooltips` 와 fixture 는
+  그대로 유지한다.
+  - 실데이터: **Quest 18,964 개**(`QuestData_000.wz`), **Map 17,469 개**
+    (Map0~Map9 10개 분할 WZ; `Map_000.wz` 의 AreaCode/FieldGenerator/Graph 와
+    `_Canvas` 는 제외). 파일별 SHA-256 과 기능 샘플이 C# 하네스와 일치한다.
+  - `DataRootLookup` 에 아카이브 재사용 + 파싱 이미지 LRU(64장)를 넣어
+    17,469 맵 대조 시간을 24분 → 46초로 줄였다(값은 동일).
 - CLI `wz gear-levels` / `wz additions` / `wz morphs` / `wz items-model` /
-  `wz mob-model` / `wz npc-model` / `wz skill-model` / `wz recipe-model`,
+  `wz mob-model` / `wz npc-model` / `wz skill-model` / `wz recipe-model` /
+  `wz quest-model` / `wz map-model`,
   `wz parity-scan`의 `CharaModels`/`ItemModels` 요약 추가.
 
 ## 남은 작업

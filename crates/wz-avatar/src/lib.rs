@@ -23,11 +23,13 @@ pub mod item;
 pub mod item_tooltip_canvas;
 pub mod job_name;
 mod loader;
+pub mod map_model;
 pub mod mix;
 pub mod mob;
 pub mod morph;
 pub mod npc;
 pub mod prism;
+pub mod quest;
 pub mod recipe;
 pub mod scene;
 pub mod set_item;
@@ -82,11 +84,16 @@ pub use loader::{
     ChairInfo, ChairUserData, CustomChairInfo, CustomChairType, EffectFrames, LoadedAvatar,
     MixOptions,
 };
+pub use map_model::{map_model_json, parse_map_id, MapModel, MapTooltipText, MiniMapIcon};
 pub use mix::mix_rgba8;
 pub use mob::{mob_model_json, parse_mob_id, ElemResistance, Mob, MobElemAttr};
 pub use morph::{morph_id, Morph};
 pub use npc::{npc_model_json, parse_npc_id, Npc, NpcIllustration};
 pub use prism::{apply_prism_rgba8, PrismData};
+pub use quest::{
+    parse_quest_id, quest_from_info_node, quest_model_json, Check1Item, Quest, QuestItem,
+    QuestReward, QuestSp,
+};
 pub use recipe::{recipe_model_json, Recipe, RecipeItemInfo, RecipePropType};
 pub use scene::{AvatarBatch, AvatarScene, AvatarVertex};
 pub use set_item::{

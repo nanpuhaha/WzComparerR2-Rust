@@ -33,7 +33,9 @@
 | `Npc.cs` (`illustration2` 합성 좌표 포함) | `crates/wz-avatar/src/npc.rs` | ✅ | `Npc_000.wz` 12,188 NPC 해시 + 샘플/기능 행, C# `npcmodels` |
 | `Skill.cs` + `HyperSkillType.cs` | `crates/wz-avatar/src/skill.rs` | ✅ | `Skill` 7,055 스킬 해시 + 샘플/기능 행, C# `skillmodels`/`skillfixture` |
 | `Recipe.cs` + `RecipeItemInfo.cs`/`RecipePropType.cs` | `crates/wz-avatar/src/recipe.rs` | 🟡 | 실데이터 0건 → 합성 5케이스, C# `recipemodels` |
-| UOL/`_outlink` 데이터 루트 조회 | `crates/wz-avatar/src/chara_node.rs` (`DataRootLookup`) | ✅ | NPC 12,188 `_outlink` 프레임, 분할 WZ 이미지 인덱스 |
+| `Quest.cs` + `QuestReward.cs` (`QuestInfo`/`Check`/`Act`/`recommend`/`demand`) | `crates/wz-avatar/src/quest.rs` | ✅ | `QuestData_000.wz` 18,964 퀘스트 전 필드 SHA-256 + 샘플/기능 행, C# `questmodels` |
+| `Map.cs` (link/miniMap/life/portal/illuminantCluster) | `crates/wz-avatar/src/map_model.rs` | ✅ | Map 10개 분할 WZ/17,469 맵 전 필드 SHA-256 + 샘플/기능 행, C# `mapmodels` |
+| UOL/`_outlink` 데이터 루트 조회 | `crates/wz-avatar/src/chara_node.rs` (`DataRootLookup`) | ✅ | NPC 12,188 `_outlink` 프레임, 분할 WZ 이미지 인덱스, 이미지 LRU 캐시 |
 | 비트맵 툴팁 | `render_tooltip_bitmap` | ✅ | `tooltip_bitmap_renders_title_and_lines` |
 | CharaSim gear tooltip | `wz-avatar/src/gear_tooltip.rs` | ✅ | C# `gear`/`set`/`potential` 출력과 라인 일치 + 비트맵 |
 | Skill description summary | `wz-db/src/skill_summary.rs` | ✅ | C# `SummaryParser.GetSkillSummary` 20629행과 완전 일치 |
@@ -311,6 +313,8 @@ WorldMap 실제 클라이언트 데이터는 QuestLimit/Fog 노드가 없어, �
 | `mapui` (합성 입력) | layouts 7 / offsets 7 / icons 6 / camera 3 / base 6 / item 4 / quest 5 / fog 5 / current 3 / jump 3 / hit 5 | `wz-db::map_ui` + `map_ui_parity` 12 tests 전부 일치 |
 | `mapmath` (합성 입력) | round 33 / transform 18 / max 5 / min 5 / lerp_color 40 / hsv 260 / camera 7 / anim 504 / visibility 10 / background 3,912 | `wz-db` `map_math`/`map_camera`/`patch_visibility`/`render_animate`/`map_background` + `map_math_parity` 9 tests bit-exact |
 | `mapmisc` (합성 입력) | map_event 32 / summon resolved 19 / command 25 / scene_node 9 / fps 4케이스 25콜 / coroutine 8스크립트 38 update / int 27 / split 10 / whitespace 22 | `wz-db` `summon_preset`/`map_event`/`command_parser`/`dotnet_text`/`scene_node`/`fps_counter`/`coroutine` + `maprender_misc_parity` 8 tests |
+| `QuestData_000.wz` 전체 | 18,964 퀘스트, 0 오류, SHA-256 | `questmodels` ↔ `quest_models_parity` 전 필드 일치 |
+| Map0~Map9 분할 WZ 전체 | 17,469 맵, 0 오류, SHA-256 | `mapmodels` ↔ `map_models_parity` 전 필드 일치 |
 | `Map0_000.wz / 000010000.img` | 4721 nodes | oracle `node_count=4722` = 4721 + outer Directory wrapper; per-node path diff 일치 |
 | `Weapon_000.wz / 01302000.img` gear tooltip | `["착용 레벨 : 0","공격력 : +15","업그레이드 가능 횟수 : 8"]` | Rust `gear_tooltip` 동일 + 비트맵 |
 | `Weapon_000.wz / 01302000.img` DB2 | 270 rows | Rust `wz db2` 270 rows path/type/value/children 완전 일치 |
@@ -722,11 +726,36 @@ OK: login flow complete
 fixture: `crates/wz-openapi/tests/avatar_vectors.json`,
 테스트: `avatar_csharp_parity.rs`, CLI: `wz avatar-unpack <version> <packhex>`.
 
-## Map 툴팁 텍스트 (`MapTooltipRenderer`)
+## `Map` 모델 (`Map.cs`, CharaSim)
 
-- `Map.CreateFromNode`(findNode=null 경로)와 같은 필드: `link`, `barrier`,
-  `barrierArc`, `barrierAut`, `mapMark`, `bgm`, `AFKmob/flyingMob` + `life`의
-  몹/ NPC ID(중복 제거)
+`Map.CreateFromNode`의 전 필드를 `crates/wz-avatar/src/map_model.rs`로 옮겼다.
+`wz-db`의 툴팁 전용 부분집합(`MapTooltipFields`)은 이 모델로 **대체**했고,
+렌더러 문자열은 `MapModel::text`가 낸다.
+
+- ID: `^(\d{9})\.img$`
+- `info`: `mapMark`, `link`, `barrier`, `barrierArc`, `barrierAut`, `bgm`,
+  `AFKmob/flyingMob`(몹 목록 선두)
+- `link` 대상 이미지(`Map/Map/Map{link/1e8}/{link:d9}.img`, `findNode` 있을 때)
+  — 없으면 자기 자신에서 `miniMap`/`life`/`portal`/`illuminantCluster`를 읽는다
+- `miniMap`: `width`/`height`/`centerX`/`centerY` (+ 존재 여부)
+- `Etc/MapObjectInfo.img/<id>`: `mob`/`npc` 목록 — 읽으면 `life`의 중복 추가를
+  막는다(원본 그대로)
+- `life`: `n`/`m` 목록과 미니맵 아이콘
+  - NPC: `info/shop`/`miniMapType`(1/2/3)/`trunkPut`으로 type 1~4,
+    `hide`(life 또는 NPC info)면 제외
+  - 몹: `Mob/<id>.img/fly` 존재 시 `y`, 아니면 `cy`
+- `portal`: `pt` 2/7(type 0/1), 10(type 2 = 자기 맵 또는 `tm=999999999`+`tn`,
+  아니면 3), 8/11(type 3, `shownAtMinimap`일 때만)
+- `illuminantCluster`: `start` 벡터
+
+**전체** Map 이미지(10개 분할 WZ, **17,469개**)가 C# 하네스와 필드별 SHA-256
+일치. `Map0_000.wz` 87개도 포함된다.
+fixture: `crates/wz-avatar/tests/fixtures/map_models_expected.json`,
+테스트: `crates/wz-avatar/tests/quest_map_models_parity.rs::map_models_match_csharp`,
+C# 하네스: `mapmodels <Data> [<file> <image>]`, CLI: `wz map-model`.
+
+### 툴팁 텍스트 (`MapTooltipRenderer`)
+
 - `GetMapName`/`GetMapDesc`: `StringMap[id]`, 없으면 `StringMap[link]`
   - street/mapName은 없으면 `(null)`, 설명은 `mapDesc`
 - 몹/NPC 이름: `StringMob`/`StringNpc`, 없으면 `(null)`
@@ -737,20 +766,33 @@ fixture: `crates/wz-openapi/tests/avatar_vectors.json`,
 fixture: `crates/wz-cli/tests/fixtures/map_tooltips.expected.json`,
 테스트: `map_tooltips_match_csharp`, CLI: `wz map-tooltips`.
 
-## Quest 툴팁 모델 (`QuestTooltipRenderer`)
+## `Quest` 모델 (`Quest.cs` + `QuestReward.cs`, CharaSim)
 
-- `Quest.CreateFromNode`의 비트맵 제외 필드
-  - `QuestInfo`: name, desc 0/1/2, blocked, demand/base, recommend
-  - `Check/0`: lvmin/lvmax
-  - `Check/1`: npc, mob/item(`key=id:count`), infoex(`exVariable`:cond>0)
-  - `Act/1`: `QuestReward.CreateFromAct1Node`(exp/money/pop/pettameness,
-    성향 6종, item(id/count/prop/job/gender), sp)
-- 원본과 같이 recommend는 check0/act1 **이후** 적용해 lvmin/lvmax를 덮어쓰고
-  lvmax가 있으면 `LvLimit`을 세운다.
+`Quest.CreateFromNode`/`QuestReward.CreateFromNode`/`CreateFromAct1Node`를
+`crates/wz-avatar/src/quest.rs`로 옮겼다. `wz-db::quest_tooltip`의 텍스트
+전용 부분집합(`QuestTooltip`)은 이 모델로 **대체**했고, 렌더러 줄 묶음은
+`Quest::summary_lines`가 낸다.
 
-`QuestData_000.wz` **18,964개**가 C# 하네스와 완전 일치.
-fixture: `crates/wz-cli/tests/fixtures/quest_tooltips.expected.json`,
-테스트: `quest_tooltips_match_csharp`, CLI: `wz quest-tooltips`.
+- ID: `fromInfoNode` 또는 `^(\d+)\.img$`
+- `QuestInfo`(UOL 해석): `name`, `0/1/2`, `blocked`, `reward`
+  (`QuestReward.CreateFromNode` — exp/meso/item), `category`(`0|0` 기본,
+  `|` 분해), `medalCategory`, `demandSummary`/`placeSummary`/`rewardSummary`/
+  `summary`, `recommend`, `demand`
+- `Check/0`: `npc`(→ `Npc` 모델), `lvmin`, `lvmax`
+- `Check/1`: `mob`/`item`(`key = {mob|item}{tag}`, id/count), `npc`, `infoex`
+  (`exVariable` 중복 제거, `cond > 0`)
+- `Act/1`: `QuestReward.CreateFromAct1Node`(exp/money/pop/pettameness,
+  성향 6종, item(id/count/prop/job/gender), sp)
+- `recommend` → `demand`는 **Check/Act 이후**에 적용된다. `recommend/lvmin`
+  노드가 없으면 Check/0 값을 유지하고, `lvmax`가 있으면 `LvLimit`을 세운다.
+- `State`는 `0..=2` 클램프 (`Quest::set_state`).
+
+`QuestData_000.wz` **18,964개**, 오류 0건이 C# 하네스와 필드별 SHA-256 일치.
+fixture: `crates/wz-avatar/tests/fixtures/quest_models_expected.json`,
+테스트: `quest_map_models_parity.rs::quest_models_match_csharp`,
+C# 하네스: `questmodels <Data> [<file> <image>]`, CLI: `wz quest-model`.
+`wz quest-tooltips` 회귀 fixture는 같은 모델에서 다시 캡처했다
+(`questtooltipcanon`, `quest_tooltips.expected.json`).
 렌더러의 태그 치환/줄바꿈/GDI 레이아웃은 범위 밖이다.
 
 ## PluginBase 파일 탐색/메타데이터

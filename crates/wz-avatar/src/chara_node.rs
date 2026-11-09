@@ -253,6 +253,17 @@ pub trait WzLookup {
         let _ = path;
         None
     }
+
+    /// `findNode(path)` — 임의 WZ 경로의 노드 사본.
+    ///
+    /// `Map.CreateFromNode`(`Etc/MapObjectInfo.img/<id>`,
+    /// `Npc/<id>.img/info`) 와 `Quest.CreateFromNode`
+    /// (`Quest/Check.img/<id>/0`) 가 이미지 **안쪽** 노드를 요구한다.
+    /// 기본 구현은 지원하지 않음이다.
+    fn find_node(&self, path: &str) -> Option<Node> {
+        let _ = path;
+        None
+    }
 }
 
 /// `BitmapOrigin.CreateFromNode` 의 픽셀 없는 버전.
@@ -326,10 +337,28 @@ pub fn bitmap_origin_with(
 /// 한 번만 만들고, 이미지 본문은 매번 mmap 위에서 파싱한다.
 type ImageIndex = HashMap<String, (PathBuf, u64)>;
 type GroupIndex = HashMap<String, ImageIndex>;
+type ImageKey = (PathBuf, u64);
+
+/// 파싱된 이미지 LRU 캐시 크기.
+///
+/// `Etc/MapObjectInfo.img` 는 482KB 를 매번 다시 파싱하면 50ms 가 걸린다.
+/// 맵 1만 7천 개를 훑으면 그것만 15분이다. 최근 사용 순으로 64장만
+/// 유지하면 MapObjectInfo 처럼 연속으로 쓰이는 큰 이미지는 항상 적중하고,
+/// 한 번만 쓰는 이미지는 밀려나도 비용이 작다.
+const IMAGE_CACHE_CAPACITY: usize = 64;
+
+struct CachedImage {
+    node: std::sync::Arc<Node>,
+    used: u64,
+}
 
 pub struct DataRootLookup {
     root: PathBuf,
     indexes: RefCell<GroupIndex>,
+    /// WZ 파일 → 열린 아카이브. `open` 자체가 3ms 라 재사용한다.
+    archives: RefCell<HashMap<PathBuf, std::rc::Rc<WzArchive>>>,
+    images: RefCell<HashMap<ImageKey, CachedImage>>,
+    clock: std::cell::Cell<u64>,
 }
 
 impl DataRootLookup {
@@ -337,7 +366,56 @@ impl DataRootLookup {
         Self {
             root: root.as_ref().to_path_buf(),
             indexes: RefCell::new(HashMap::new()),
+            archives: RefCell::new(HashMap::new()),
+            images: RefCell::new(HashMap::new()),
+            clock: std::cell::Cell::new(0),
         }
+    }
+
+    fn archive(&self, path: &Path) -> Option<std::rc::Rc<WzArchive>> {
+        if let Some(archive) = self.archives.borrow().get(path) {
+            return Some(archive.clone());
+        }
+        let archive = std::rc::Rc::new(WzArchive::open(path).ok()?);
+        self.archives
+            .borrow_mut()
+            .insert(path.to_path_buf(), archive.clone());
+        Some(archive)
+    }
+
+    /// `(file, offset)` 의 이미지를 LRU 캐시에서 가져오거나 파싱한다.
+    fn image_at(&self, file: &Path, offset: u64, name: &str) -> Option<std::sync::Arc<Node>> {
+        let key = (file.to_path_buf(), offset);
+        let now = self.clock.get() + 1;
+        self.clock.set(now);
+        if let Some(cached) = self.images.borrow_mut().get_mut(&key) {
+            cached.used = now;
+            return Some(cached.node.clone());
+        }
+
+        let archive = self.archive(file)?;
+        let mut image = archive.parse_image_at(offset).ok()?;
+        image.name = std::sync::Arc::from(name);
+        let node = std::sync::Arc::new(image);
+
+        let mut images = self.images.borrow_mut();
+        if images.len() >= IMAGE_CACHE_CAPACITY {
+            if let Some(oldest) = images
+                .iter()
+                .min_by_key(|(_, cached)| cached.used)
+                .map(|(key, _)| key.clone())
+            {
+                images.remove(&oldest);
+            }
+        }
+        images.insert(
+            key,
+            CachedImage {
+                node: node.clone(),
+                used: now,
+            },
+        );
+        Some(node)
     }
 
     fn index(&self, group: &str) -> std::cell::Ref<'_, ImageIndex> {
@@ -391,20 +469,18 @@ impl DataRootLookup {
         let index = self.index(&group);
         let (file, offset) = index.get(&image_name)?.clone();
         drop(index);
-        let archive = WzArchive::open(&file).ok()?;
-        let mut image = archive.parse_image_at(offset).ok()?;
-        image.name = std::sync::Arc::from(image_name.as_str());
+        let image = self.image_at(&file, offset, &image_name)?;
         let image_root = if rest.is_empty() {
-            Some(image.clone())
+            Some((*image).clone())
         } else {
             None
         };
-        let mut node = &image;
+        let mut node: &Node = &image;
         for part in &rest {
             node = child(node, part)?;
         }
         if rest.is_empty() {
-            return Some((image.clone(), Vec::new(), image_root));
+            return Some(((*image).clone(), Vec::new(), image_root));
         }
         Some((node.clone(), rest[..rest.len() - 1].to_vec(), image_root))
     }
@@ -454,10 +530,8 @@ impl DataRootLookup {
         let index = self.index(&group);
         let (file, offset) = index.get(&image_name)?.clone();
         drop(index);
-        let archive = WzArchive::open(&file).ok()?;
-        let mut image = archive.parse_image_at(offset).ok()?;
-        image.name = std::sync::Arc::from(image_name.as_str());
-        let mut node = &image;
+        let image = self.image_at(&file, offset, &image_name)?;
+        let mut node: &Node = &image;
         for part in &rest {
             node = child(node, part)?;
         }
@@ -477,6 +551,10 @@ impl WzLookup for DataRootLookup {
             return None;
         }
         self.load_node(path).map(|(_, _, image)| image)?
+    }
+
+    fn find_node(&self, path: &str) -> Option<Node> {
+        self.load_node(path).map(|(node, _, _)| node)
     }
 }
 
