@@ -1,9 +1,9 @@
 pub mod easy_compare;
 pub mod virtual_node;
 pub use easy_compare::{
-    easy_compare_files, easy_compare_structures, Clock, EasyDiff, EasyDiffType, EasyError,
-    EasyFile, EasyNode, EasyOptions, EasyReport, EasyStructure, EasyValue, FileMeta, FixedClock,
-    PageReport, SystemClock,
+    easy_compare_files, easy_compare_structures, load_easy_file, Clock, EasyDiff, EasyDiffType,
+    EasyError, EasyFile, EasyNode, EasyOptions, EasyReport, EasyStructure, EasyValue, FileMeta,
+    FixedClock, PageReport, SystemClock,
 };
 pub use virtual_node::{merge as merge_virtual, VirtualNode};
 

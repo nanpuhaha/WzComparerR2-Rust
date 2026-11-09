@@ -206,11 +206,14 @@ cargo test -p wz-db --test luaeditor_parity
 
 ## 남은 작업(#17)
 
-- 메인/비교 창 파리티 — 목표는 (B) 워크플로 동등으로 결정되었다.
-  (A) 기능 동등/(C) 픽셀·레이아웃 동일/(D) 원본 UI 래핑 중 (B)는
-  egui에서 실제 워크플로(파일 열기/비교/내보내기)가 동일하게 열림을
-  뜻한다. 참조는 위 winformdump/controlbitmap 케이스가 된다.
-  (C)는 02/08 선행 + 별도 캡처 캠페인이 필요해 이번 슬라이스에서 채택하지 않는다.
+- ~~메인/비교 창 파리티 — 목표는 (B) 워크플로 동등으로 결정·구현됨~~
+  `wz-gui` 에 “비교 (Easy Compare)” 패널을 추가해 원본 워크플로
+  (열린 WZ 2개 → 폴더 선택 → 옵션 → HTML 산출)를 egui 에서 동일하게 열릴 수
+  있다. 비교 박스는 CLI 와 동일한 `wz-diff` 액티션을 사용하므로 워크플로
+  동등(픽셀 동일 아님)을 달성한다. (A) 기능 동등/(C) 픽셀·레이아웃
+  동일/(D) 원본 UI 래핑 중 (C)는 02/08 선행 + 별도 캡처 캠페인이 필요해
+  채택하지 않았다. GUI `--smoke` 는 GPU 어댑터가 없는 호스트에서는
+  실행할 수 없으며(egress),self-compare 로직은 단위 테스트로 검증한다.
 - self-hosted Windows runner 에서 fixture 바이트 단위 재현 CI
   (windows-latest 는 형태(shape) 검증만; GDI+ 수치 diff 는 하지 않는다).
 - `cargo deny check`, GUI 테스트/`--smoke` 는 Rust 워크스페이스 게이트로
@@ -223,6 +226,13 @@ cargo test -p wz-db --test luaeditor_parity
 커밋된 숫자를 CI 에서 재생성해 바이트 단위로 비교하지 않는다 —
 GDI+ 메트릭은 호스트/폰트에 따라 다르므로 self-hosted Windows runner
 권장(Wine 제외. 이슈 전제 참조).
+
+바이트 단위 재현(self-hosted): Actions → Windows capture → Run workflow 에서
+`runs_on: self-hosted, Windows` 와 `byte_repro: true` 로 실행하면 6모드 전부
+재생성해 `capture-fixtures-*` artifact 로 올린다. runner 측은 굴림/돋움/宋体
+폰트 + 원본 `WzComparerR2` 체크아웃(DevComponents/PluginBase/LuaConsole) 을
+준비하고 `WZ_LUA_CONSOLE_DIR` 을 원본 `LuaConsole` 디렉터리로 설정한다.
+비교는 사람이 설치된 폰트/원본 DLL 환경에서 수행한다 (바이트 동일 보장 없음).
 
 ## 원본 앵커
 

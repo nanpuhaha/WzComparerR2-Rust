@@ -38,6 +38,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use wz_core::dirtree::{node_type, DirBlock};
 use wz_core::image::{ImageValue, PngRef};
 use wz_db::NodeValue;
 
@@ -1856,6 +1857,73 @@ where
     }
 }
 
+/// 아카이브를 [`EasyFile`] 로 옮긴다 (CLI/GUI 공유).
+///
+/// `blocks` 는 하위 디렉터리 블록의 선형 목록이고, 전위 순회로 소비한다.
+/// `.img` 내부 트리 파싱 실패는 원본 `TryExtract` 실패와 같이 메타만 남긴다.
+pub fn load_easy_file(path: &Path) -> Result<(EasyFile, i32), String> {
+    let archive = wz_core::WzArchive::open(path).map_err(|e| e.to_string())?;
+    let tree = archive.read_tree().map_err(|e| e.to_string())?;
+    let root_name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "root".to_string());
+    let mut cursor = 0;
+    let children = build_children(&tree.root, &tree.blocks, &mut cursor, &archive);
+    let child_names: Vec<String> = children.iter().map(|c| c.name.clone()).collect();
+    let kind = detect_wz_type(&root_name, &child_names);
+    let version = archive.detection().profile.wz_version as i32;
+    let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| root_name.clone());
+
+    let mut node = EasyNode::new(root_name);
+    node.children = children;
+    Ok((
+        EasyFile {
+            kind,
+            file_name,
+            file_size,
+            version,
+            merged: Vec::new(),
+            sub_files: Vec::new(),
+            node,
+        },
+        version,
+    ))
+}
+
+fn build_children(
+    block: &DirBlock,
+    blocks: &[DirBlock],
+    cursor: &mut usize,
+    archive: &wz_core::WzArchive,
+) -> Vec<EasyNode> {
+    let mut out = Vec::new();
+    for entry in &block.entries {
+        let name = entry
+            .name
+            .clone()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "<unnamed>".to_string());
+        if entry.node_type == node_type::DIRECTORY {
+            let mut node = EasyNode::new(name);
+            if let Some(sub) = blocks.get(*cursor) {
+                *cursor += 1;
+                node.children = build_children(sub, blocks, cursor, archive);
+            }
+            out.push(node);
+        } else {
+            out.push(easy_node_from_dir_entry(entry, &|offset| {
+                archive.parse_image_at(offset).ok()
+            }));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1899,23 +1967,37 @@ mod tests {
     #[test]
     fn style_sheet_is_exact() {
         let css = style_sheet(&opts());
-        let expected = concat!(
-            "\u{feff}",
-            "body { font-size:12px; background-color:#FFFFFF; color:#000000; }\n",
-            "a { color:#0000FF; }\n",
-            "p.wzf { }\n",
-            "table, tr, th, td { border:1px solid #ff8000; border-collapse:collapse; }\n",
-            "table { margin-bottom:16px; }\n",
-            "th { text-align:left; }\n",
-            "table.lst0 { }\n",
-            "table.lst1 { }\n",
-            "table.lst2 { }\n",
-            "table.img { }\n",
-            "table.img tr.r0 { background-color:#FFF4C4; color:#000000; }\n",
-            "table.img tr.r1 { background-color:#EBF2F8; color:#000000; }\n",
-            "table.img tr.r2 { background-color:#FFFFFF; color:#000000; }\n",
-            "table.img.noChange { display:none; }\n",
-        );
+        // NL은 플랫폼 종속(StreamWriter.WriteLine 동일)이라 expected도 NL 기준이다.
+        let mut expected = String::from("\u{feff}");
+        expected.push_str("body { font-size:12px; background-color:#FFFFFF; color:#000000; }");
+        expected.push_str(NL);
+        expected.push_str("a { color:#0000FF; }");
+        expected.push_str(NL);
+        expected.push_str("p.wzf { }");
+        expected.push_str(NL);
+        expected
+            .push_str("table, tr, th, td { border:1px solid #ff8000; border-collapse:collapse; }");
+        expected.push_str(NL);
+        expected.push_str("table { margin-bottom:16px; }");
+        expected.push_str(NL);
+        expected.push_str("th { text-align:left; }");
+        expected.push_str(NL);
+        expected.push_str("table.lst0 { }");
+        expected.push_str(NL);
+        expected.push_str("table.lst1 { }");
+        expected.push_str(NL);
+        expected.push_str("table.lst2 { }");
+        expected.push_str(NL);
+        expected.push_str("table.img { }");
+        expected.push_str(NL);
+        expected.push_str("table.img tr.r0 { background-color:#FFF4C4; color:#000000; }");
+        expected.push_str(NL);
+        expected.push_str("table.img tr.r1 { background-color:#EBF2F8; color:#000000; }");
+        expected.push_str(NL);
+        expected.push_str("table.img tr.r2 { background-color:#FFFFFF; color:#000000; }");
+        expected.push_str(NL);
+        expected.push_str("table.img.noChange { display:none; }");
+        expected.push_str(NL);
         assert_eq!(css, expected);
     }
 

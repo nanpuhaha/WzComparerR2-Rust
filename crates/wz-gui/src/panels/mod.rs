@@ -1,5 +1,6 @@
 pub mod avatar_panel;
 pub mod catalog;
+pub mod compare;
 pub mod inspector;
 pub mod lua_console;
 pub mod lua_editor;

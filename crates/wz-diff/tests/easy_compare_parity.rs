@@ -329,8 +329,21 @@ fn easy_compare_html_matches_csharp_reference() {
             actual.insert(rel, bytes);
         }
 
+        // 플랫폼 종속 표현 정규화: 크로스플랫폼 byte-for-byte 비교는
+        // 1) 줄바꿈(CRLF vs LF) — 모듈 문서 "줄바꿈은 실행 플랫폼을 따른다"
+        // 2) 경로 구분자(src 속성의 `\` vs `/`) — C# Path.Combine 와 동일하게
+        //    MAIN_SEPARATOR 방식을 쓰는 구현을 픽스처(macOS 생성)와 대조할 때.
+        // 양쪽 모두 LF + `/` 로 정규화한다.
+        fn normalize(b: &[u8]) -> Vec<u8> {
+            String::from_utf8_lossy(b)
+                .replace("\r\n", "\n")
+                .replace('\\', "/")
+                .into_bytes()
+        }
+
         for (rel, want) in &expected {
             match actual.get(rel) {
+                Some(got) if normalize(got) == normalize(want) => {}
                 Some(got) if got == want => {}
                 Some(got) => failures.push(format!(
                     "{} / {rel}: 불일치 (expected {}B, got {}B)\n{}\n--- got ---\n{}",

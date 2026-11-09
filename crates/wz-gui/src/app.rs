@@ -1,10 +1,11 @@
 use crate::async_io;
-use crate::panels::{catalog, inspector, lua_console, lua_editor, tree_panel, viewport};
+use crate::panels::{catalog, compare, inspector, lua_console, lua_editor, tree_panel, viewport};
 use crate::state::AppState;
 
 #[derive(Default)]
 pub struct PocApp {
     state: AppState,
+    compare: compare::ComparePanelState,
     pub smoke: Option<crate::SmokeConfig>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
     smoke_wait_frames: u32,
@@ -87,10 +88,7 @@ impl eframe::App for PocApp {
                                 }
                             }
                             lua_console::execute(&mut sb, "env:WriteLine('hi {0}', 'lua')");
-                            println!(
-                                "SMOKE OK: lua env output={}",
-                                sb.drain_output().trim_end()
-                            );
+                            println!("SMOKE OK: lua env output={}", sb.drain_output().trim_end());
                             // 미니맵/월드맵 순수 기하 검증 (실데이터).
                             match crate::offscreen::map_ui_smoke(&mut self.state) {
                                 Ok(lines) => {
@@ -108,10 +106,39 @@ impl eframe::App for PocApp {
                             (crate::offscreen::SampleMode::Linear, "linear"),
                         ] {
                             match crate::offscreen::render_sprite_sha256(&sprite, 8, 8, mode) {
-                                Some(hash) => println!(
-                                    "SMOKE OK: gpu sprite {name} 8x8 sha256={hash}"
-                                ),
+                                Some(hash) => {
+                                    println!("SMOKE OK: gpu sprite {name} 8x8 sha256={hash}")
+                                }
                                 None => println!("SMOKE SKIP: no wgpu adapter ({name})"),
+                            }
+                        }
+
+                        // EasyCompare: 자신을 비교해 HTML 0건 출력 스모크.
+                        // (스모크 모드에서는 패널을 그리지 않으므로 blocking 경로로 검증한다.)
+                        {
+                            let out = std::env::temp_dir().join(format!(
+                                "wz_easy_gui_smoke_{}_{}",
+                                std::process::id(),
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap()
+                                    .as_nanos()
+                            ));
+                            match compare::run_compare_blocking(
+                                &cfg.wz_path,
+                                &cfg.wz_path,
+                                &out,
+                                &wz_diff::easy_compare::EasyOptions::default(),
+                            ) {
+                                Ok((pages, root)) if root.join("index.html").exists() => {
+                                    println!(
+                                        "SMOKE OK: easy compare pages={} changed={}",
+                                        pages.len(),
+                                        pages.first().map(|p| p.changed).unwrap_or(0)
+                                    );
+                                }
+                                Ok(_) => println!("SMOKE FAIL: easy compare index missing"),
+                                Err(e) => println!("SMOKE FAIL: easy compare {e}"),
                             }
                         }
                         self.smoke_phase = 4;
@@ -152,6 +179,13 @@ impl eframe::App for PocApp {
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            egui::CollapsingHeader::new("비교 (Easy Compare)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    let ctx = ui.ctx().clone();
+                    compare::show(ui, &mut self.compare, &ctx);
+                });
+            ui.separator();
             inspector::show(ui, &mut self.state);
             ui.separator();
             catalog::show(ui, &mut self.state);

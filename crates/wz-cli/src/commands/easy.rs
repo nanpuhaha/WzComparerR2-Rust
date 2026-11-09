@@ -1,79 +1,8 @@
 use std::path::Path;
 
-use wz_core::dirtree::{node_type, DirBlock};
 use wz_diff::easy_compare::{
-    detect_wz_type, easy_compare_files, easy_node_from_dir_entry, EasyFile, EasyNode, EasyOptions,
-    EasyReport, SystemClock,
+    easy_compare_files, load_easy_file, EasyOptions, EasyReport, SystemClock,
 };
-
-/// [`DirTree`] 를 [`EasyNode`] 로 옮긴다.
-///
-/// `blocks` 는 하위 디렉터리 블록의 선형 목록이고, `cursor` 는 원본
-/// `Wz_File.GetDirTree` 가 블록을 소비하는 순서(전위 순회)를 따른다.
-fn build_children(
-    block: &DirBlock,
-    blocks: &[DirBlock],
-    cursor: &mut usize,
-    archive: &wz_core::WzArchive,
-) -> Vec<EasyNode> {
-    let mut out = Vec::new();
-    for entry in &block.entries {
-        let name = entry
-            .name
-            .clone()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "<unnamed>".to_string());
-        if entry.node_type == node_type::DIRECTORY {
-            let mut node = EasyNode::new(name);
-            if let Some(sub) = blocks.get(*cursor) {
-                *cursor += 1;
-                node.children = build_children(sub, blocks, cursor, archive);
-            }
-            out.push(node);
-        } else {
-            // `.img` 엔트리. 내부 트리 파싱에 실패하면 원본 `TryExtract` 실패와
-            // 같이 메타만 남는다.
-            out.push(easy_node_from_dir_entry(entry, &|offset| {
-                archive.parse_image_at(offset).ok()
-            }));
-        }
-    }
-    out
-}
-
-fn load_archive_file(path: &Path) -> Result<(EasyFile, i32), Box<dyn std::error::Error>> {
-    let archive = wz_core::WzArchive::open(path)?;
-    let tree = archive.read_tree()?;
-    let root_name = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "root".to_string());
-    let mut cursor = 0;
-    let children = build_children(&tree.root, &tree.blocks, &mut cursor, &archive);
-    let child_names: Vec<String> = children.iter().map(|c| c.name.clone()).collect();
-    let kind = detect_wz_type(&root_name, &child_names);
-    let version = archive.detection().profile.wz_version as i32;
-    let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let file_name = path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| root_name.clone());
-
-    let mut node = EasyNode::new(root_name);
-    node.children = children;
-    Ok((
-        EasyFile {
-            kind,
-            file_name,
-            file_size,
-            version,
-            merged: Vec::new(),
-            sub_files: Vec::new(),
-            node,
-        },
-        version,
-    ))
-}
 
 /// `wz easy-compare <old_wz> <new_wz> --out <dir>`.
 ///
@@ -83,8 +12,10 @@ pub fn cmd_easy_compare(
     new_wz: &Path,
     out: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (old_file, old_version) = load_archive_file(old_wz)?;
-    let (new_file, new_version) = load_archive_file(new_wz)?;
+    let (old_file, old_version) =
+        load_easy_file(old_wz).map_err(Box::<dyn std::error::Error>::from)?;
+    let (new_file, new_version) =
+        load_easy_file(new_wz).map_err(Box::<dyn std::error::Error>::from)?;
 
     if new_file.kind == "Base" || old_file.kind == "Base" {
         return Err("Base WZ 의 하위 파일 분할 비교는 아직 미이식입니다. \

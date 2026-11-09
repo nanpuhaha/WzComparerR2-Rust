@@ -242,7 +242,7 @@ GUI 연결은 하지 않았다(최소 침습). `CommandParser`/프리셋은 채�
 | `Wz_Sound.ExtractSound` | `wz sound` | ✅ | Bgm00 1,261,192B MP3, afplay exit 0 |
 | GUI 사운드 재생 | `wz-gui/src/sound_player.rs` | ✅ | 실제 BGM, UOL 리액터 사운드 |
 | oracle diff/tree/image/map-scene | `wz-cli/src/commands/oracle` | ✅ | JSON 스키마/실데이터 |
-| `EasyComparer` HTML/인덱스/`style.css` | `wz-diff::easy_compare`, `wz easy-compare` | ✅ (이미지 산출 제외) | C# 참조 구현과 10케이스 byte-for-byte 대조 |
+| `EasyComparer` HTML/인덱스/`style.css` | `wz-diff::easy_compare`, `wz easy-compare`, GUI “비교 (Easy Compare)” 패널 | ✅ (이미지 산출 제외) | C# 참조 구현과 10케이스 byte-for-byte 대조 + GUI 패널 self-compare 단위 테스트 |
 | `EasyComparer` PNG/툴팁 비트맵 | — | ⬜ | GDI+ `Bitmap`/`Graphics` 의존 |
 
 ## 5.1 EasyComparer HTML
