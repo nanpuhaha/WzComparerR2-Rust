@@ -9,7 +9,7 @@ GitHub #17 (Windows host parity campaign) 의 공통 하네스 인프라 + 첫 �
 | `measuretext` | ✅ 구현 | #17 검증 항목 02 (`TextRenderer.MeasureText` 기준값) |
 | `gdiptooltip` | ⬜ 예정 | 01 `ItemTooltip` GDI+ 픽셀 파리티 |
 | `winformdump` | ⬜ 예정 | 03 WinForms 컨트롤 인스턴스화/이벤트 |
-| `controlbitmap` | ⬜ 예정 | 04 WinForms 결합 텍스처 (`DrawToBitmap`) |
+| `controlbitmap` | ✅ 구현 | 04 WinForms 결합 텍스처 (`DrawToBitmap`, 320×240 12케이스) |
 | `pluginribbonlive` | ⬜ 예정 | 05 플러그인 메뉴/RibbonBar 실제 주입 |
 | `luaeditor` | ⬜ 예정 | 06 `LuaConsole` UI/문법 강조 렌더 |
 | 메인/비교 창 파리티 | ⬜ 목표 결정 필요 | 07 (A/B/C/D 중 선택) |
@@ -18,6 +18,7 @@ GitHub #17 (Windows host parity campaign) 의 공통 하네스 인프라 + 첫 �
 
 ```
 dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- measuretext crates/wz-db/tests/fixtures/measuretext_windows.json
+dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- controlbitmap crates/wz-db/tests/fixtures/controlbitmap_windows.json
 ```
 
 출력은 항상 `{ "mode", "host", "cases": [...] }` JSON 으로 파일을 쓰거나
@@ -58,10 +59,49 @@ stdout 으로 낸다. 미구현 모드는 종료 코드 7 로 종료된다.
    매핑: `宋体` → `SimSun` 은 한국어 Windows 의 정식 해석이며,
    프레임 `font_is_fallback=true` 는 이 매핑에 대한 기록이다.
 
+### `controlbitmap` (항목 04)
+
+`crates/wz-db/tests/fixtures/controlbitmap_windows.json` (12 케이스):
+
+- 공통 프레임 320×240. PNG는 커밋하지 않고 메모리상의 32bppArgb
+  픽셀 행(Row-major, top-down, B,G,R,A)에 대해서만 SHA-256 +
+  채널 통계를 계산한다.
+- 컨트롤 6종: Panel(Button+Label 자식), Button(FlatStyle Standard/Flat),
+  TabControl(2 tabs, 선택 탭 자식 포함), ListBox(항목 20개, 스크롤/
+  선택), AnimationView(커스텀 `OnPaint`, 결정적 프레임 0/3/1),
+  Label(투명 배경).
+- 조건 분리 (a) `opaque_background`, (b) `transparent_background`,
+  (c) `double_buffered`(`OptimizedDoubleBuffer` — .NET Framework의
+  `DoubleBuffered`의 .NET 8 개명), (d) `highcontrast_proxy`
+  (`SystemColors.HighContrast*` 대리색, 테마 토글 불가 한계 note).
+- 각 케이스: `{id, kind, condition, width, height, sha256,
+  alpha_stats{transparent_ratio, r/g/b/a_mean}, error, note}`.
+  개별 케이스 실패는 `error` 필드로 기록되고 전체 하네스는
+  실패하지 않는다 (이번 캡처에서는 전 케이스 `error: null`).
+
+### `controlbitmap` 에서 잡은 WinForms 한계
+
+1. **`Visible=false` 에서는 자식이 그려지지 않는다.** 루트 컨트롤
+   자체(Panel 배경, Label 텍스트, AnimationView 타원)만 렌더링되고
+   Button/TabControl/ListBox 자식은 통째로 빠진다 (배경색 단일 sha로
+   동일해짐). 불투명 외 조건은 폼을 화면 밖(-10000,-10000)에 `Show()`
+   한 뒤 캡처한다.
+2. **투명 배경은 `Show()` 하면 사라진다.** 부모 폼의 불투명 배경이
+   합성되어 `a_mean=255`, `transparent_ratio=0` 이 된다. 투명 조건은
+   `Visible=false` 를 유지하고 루트 자체의 `OnPaint` 로만 그린다.
+3. **비트맵은 premultiplied 다.** 투명 픽셀 RGB=0 이라 투명 라벨은
+   `r_mean=g_mean=b_mean=0, a_mean>0`, 투명 패널 채널 평균은 불투명
+   패널의 1/4 미만이다. Rust `sprite_compose` 의 non-premultiplied
+   입력과 직접 비교하지 않고, premultiplied 차이로 문서화한다.
+   픽셀 동일은 주장하지 않는다.
+4. 애니메이션 프레임(0↔3), Button FlatStyle(Standard↔Flat)은
+   sha가 서로 다르다 — 조건/프레임이 실제로 픽셀에 반영된다.
+
 ## 검증
 
 ```
 cargo test -p wz-db --test measuretext_parity
+cargo test -p wz-db --test controlbitmap_parity
 ```
 
 - schema/id 유일성/UTF-16 길이/SHA-256 정준값 회귀
