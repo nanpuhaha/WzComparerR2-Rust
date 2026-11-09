@@ -22,6 +22,9 @@
 | CharaSim `Gear` 모델 (`Gear.cs` `CreateFromNode`/helper) | `crates/wz-avatar/src/gear.rs` | ✅ | Character 22 카테고리/41,120 장비 전 필드 SHA-256 + 22+46 행, C# `gearfx`/`gearmodels`/`gearhelpers` |
 | `Gear.Upgrade`/`CombineProperties`/`Clone` | `crates/wz-avatar/src/gear.rs` | ✅ | 실제 스크롤 12종 × 41,120 장비 × count 1/2/5 = 1,480,320 케이스 SHA-256, 합성 조합 34케이스, Clone 프로브 5장비, C# `gearupgrade`/`gearcombine`/`gearclone` |
 | `Gear` 스탯 집계/세트/잠재/최대별 | `crates/wz-avatar/src/stats.rs` | ✅ | 3 stats tests |
+| `CharacterStatus.cs` + `CharaProp.GetSum/GetGearReqSum` | `crates/wz-avatar/src/character_status.rs` (+ `wz-db::chara_prop`) | ✅ | 합성 12 시나리오 전 필드(25개 `CharaProp` × 12필드 + HP/MP/EXP/AP), C# `charstatus` |
+| `CharaEquip.cs` 슬롯 매핑/빈 슬롯/추가·교체 | `crates/wz-avatar/src/chara_equip.rs` | ✅ | 슬롯 18,387조합(타입 0..2000+enum 경계 × index -1..7) + 빈 슬롯 11 + 추가/교체 39, C# `charequip` |
+| `Character.cs` `UpdateProps`/`ChangeGear`/`CheckGearEnabled`/`CheckJobReq`/`CalcAttack`/`ExpToNextLevel` | `crates/wz-avatar/src/character.rs` | ✅ | `CalcAttack` 288케이스 double 비트, `ExpToNextLevel` 0..300, `CheckJobReq` 72케이스, 실제 WZ 장비 6 시나리오(세트 포함), C# `charstatus`/`character` |
 | `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
 | `Item.cs` + `ItemBase.cs` (`info`/`spec`/`corespec`) | `crates/wz-avatar/src/item.rs` | ✅ | 6개 그룹 이미지 455 + 기능 13 + 전체 33,334 해시, C# `itemmodels`/`itemhash` |
 | `ItemPropType.cs` / `ItemSpecType.cs` / `ItemCoreSpecType.cs` + `Enum.Parse` | `crates/wz-db/src/item_prop.rs` | ✅ | C# `itemenums` 55+8+17 완전 일치 |
@@ -1096,6 +1099,41 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
 - CLI: `wz gear-model <wz> [--image NAME] [--limit N]`
 - C#: `-- gearfx <Data>`, `-- gearmodels <Data> <file> <image>`,
   `-- gearhelpers <max>`
+
+## CharacterStatus / CharaEquip / Character
+
+- 원본: `WzComparerR2/CharaSim/CharacterStatus.cs`, `CharaEquip.cs`,
+  `Character.cs`, `CharaProp.cs`. GDI(BitmapOrigin) 의존은 없다.
+- Rust: `wz-avatar::character_status`, `chara_equip`, `character`.
+  `Character.Version`(static)은 인스턴스 필드로 바꿨고, 전역
+  `CharaSimLoader.LoadedSetItems` 대신 `&mut [SetItem]` 을 받는다.
+- `ItemSlots` 는 `ItemBase` 대신 `Gear` 만 담는다. 아이콘은 `Gear` 의
+  `BitmapOriginRef`(PNG 존재/크기/origin)로만 남는다.
+- C# 오라클은 **소스 복사본**을 쓴다. 배포 바이너리
+  (`release_seotbeo_m26102401`)의 `Character.UpdateProps` 는 소스보다
+  오래된 `addProp` 집합(incAllStat/incMHP/incPAD 등 누락)을 담고 있어
+  `tools/csharp-worldmap/CharaRef/*.cs` 로 원본 소스를 그대로 컴파일한다
+  (namespace 만 `CharaRef`).
+- 검증:
+  - `charstatus`: 합성 `Gear`/`SetItem` 12 시나리오(기본 생성자, Bigbang/Chaos
+    공식, 세트 효과, ChangeGear 체인, 요구치 실패/자동 비활성, onlyEquip,
+    캐시 슬롯, totalMax 클램프, Addition 8종, 리셋되지 않는 `CharaProp`) +
+    `CalcAttack` 288케이스(무기 24종 × 스탯 6조합 × 버전 2, **double 비트**) +
+    `ExpToNextLevel` 0..300 + `CheckJobReq` 72케이스.
+  - `charequip`: `GetGearSlot` 18,387조합(0..=2000 + enum 경계 41값 ×
+    index -1..7), `GetEmptySlotIndex` 11, `AddGear` 39.
+  - `character`: 실제 WZ 장비 6 시나리오 — 15부위 착용, 실제 세트 352
+    5부위 효과, 레벨 미달 비활성, coat/longcoat/pants 충돌, Option/Addition이
+    있는 실제 장비, Chaos 공식.
+  - fixture: `charstatus_cases/expected.json`, `charequip_cases/expected.json`,
+    `character_cases/expected.json`;
+    테스트: `crates/wz-avatar/tests/character_parity.rs`.
+  - CLI: `wz character <Data> --job J --level L --version bigbang|chaos --eq ID...`
+    (JSON은 `--json`), `wz chara-equip --gear-type 111 --index 3 [--range N]`.
+
+원본 버그/관측 차이는 `docs/known-bugs.md` 의 "CharaSim 패리티 고정" 절에
+정리했다. 특히 `shield` 슬롯 `-1`, 도달 불가능한 `pants` 분기, 충돌 장비를
+슬롯에서 지우지 않는 동작은 **C# 과의 대조를 위해 그대로 재현**했다.
 
 남는 것: GDI `Bitmap` 픽셀(의도된 차이)과 위에 적은 `findNode` 대체.
 

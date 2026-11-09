@@ -14,7 +14,7 @@ Rust 테스트로 고정한다.
 | 4 | `VpxVideoDecoder.cs:76-80` | `catch`에서 HGlobal 해제 후 `throw` 하지 않아 **해제된 포인터**를 남김 | libvpx 자체를 제거. Rust `image`/ffmpeg | Phase 6 |
 | 5 | `ConfigManager.cs:75-79` | `Assembly.GetCallingAssembly()` + tail-call 해저. **자체 주석이 경고**하고 있다 | 리플렉션 기반 섹션 등록을 제거. `serde` + 정적 스키마 | Phase 3 |
 | 6 | `Gear.cs:28-32` | `diff` 가 **no-op setter**. `MakeTimeLimitedPropAvailable:190` 이 여기에 쓰는데 조용히 값 버림 | `diff` 필드 제거 또는 실제 구현 | Phase 4 |
-| 7 | `CharaEquip.cs:219-226` | `else if (newGearType == GearType.pants)` 가 도달 불가 (앞 분기가 이미 처리) | 슬롯 충돌 매트릭스를 테이블로 재작성하면서 제거 | Phase 4 |
+| 7 | `CharaEquip.cs:219-226` | `else if (newGearType == GearType.pants)` 가 도달 불가 (앞 분기가 이미 처리) | **C# 패리티를 위해 유지** (아래 C2). 제거는 오라클 갱신과 함께 | ⏸ 패리티 고정 |
 | 8 | `Wz_Node.cs:549-558` | `ResolveUol` 무한 루프 — **사이클 감지가 없다.** 자기참조 UOL 이 멈추지 않는다 | `resolve()` 에 깊이 상한. `WzFormatError::UolDepthExceeded` | Phase 2 |
 | 9 | `Wz_Node.cs:432-439` vs `:366-370` | 문자열 인덱스는 **마지막** 중복을 유지, 선형 폴백은 **역방향** 스캔. 우연히 일치할 뿐 | 중복 이름을 전부 보관하는 `ChildrenIndex`. 경로 규칙 테스트 | ✅ `tests::duplicate_names_return_last`, `string_linker_resolves_duplicate_name_to_the_last_entry` |
 | 10 | `VpxVideoDecoder` `vpx_image` | `planes_0..3` 필드 + `fixed` 로 포인터 getter 위조. ABI 버전에 취약 | libvpx FFI 제거 | Phase 6 |
@@ -27,6 +27,29 @@ Rust 테스트로 고정한다.
 | 17 | `GearLevelInfo.BonusProps` | Min/Max 범위와 가중치 `prob` 테이블을 **파싱만 하고 굴리지 않는다** | **결정 필요**: 게임 규칙대로 구현할지, 주석만 유지할지 | ⏸ Phase 4 |
 | 18 | `Wz_Png.cs:151` | zlib 헤더로 `78 9C` **하나만** 인정. `78 01`/`78 DA` 같은 유효 헤더를 "암호화 경로"로 오인 | **원본 동작을 유지** (호환성). 주석으로 문서화 | ✅ `wz-image` 완료 |
 | 19 | `MapRender/Effects/Resources/Native/*` | 게임 클라이언트에서 **추출한 DXBC 셰이더 23개** (독점 자산) | ✅ **감사 완료 — 실제 사용 3개뿐.** `docs/shader-audit.md`. 미사용 20개 + 사용 3개 모두 **번들 제외**, WGSL 재작성. `EffectCompiler` 792 LOC 삭제 대상 |
+
+---
+
+## CharaSim `Character`/`CharaEquip` 패리티 고정
+
+`CharaEquip`/`Character` 는 "원본 버그를 고친다" 원칙과 **C# 오라클 대조**가
+충돌한다. 이번 포팅은 `docs/parity-inventory.md` 의 `charstatus`/`charequip`/
+`character` 대조를 우선해 아래 동작을 **그대로 재현**했고, 테스트로 고정했다.
+고치려면 C# 오라클 기대값을 함께 갱신해야 한다.
+
+| # | 위치 | 원본 동작 | Rust 대응 |
+|---|---|---|---|
+| C1 | `CharaEquip.GetGearSlot` | `GearType.shield`(109) 가 어떤 슬롯에도 매핑되지 않아 `-1`. `getPreRemoveGears` 가 두손 무기에서 `slotList[-1]` 을 읽어 `IndexOutOfRangeException` | 음수 슬롯은 "충돌 없음"으로 처리 (패닉 회피). `chara_equip::tests` |
+| C2 | `CharaEquip.getPreRemoveGears` | 두 번째 `else if (newGearType == GearType.pants)` 는 앞 분기와 조건이 같아 **도달 불가**. `longcoat` 착용 시 `pants` 가 제거되지 않는다 | 도달 불가 분기를 그대로 유지 (`clippy::ifs_same_cond` 예외). `pants_removes_longcoat_but_not_reverse` |
+| C3 | `CharaEquip.AddGear` | 충돌 장비를 `removedGears` 에 넣기만 하고 슬롯에서 지우지 않는다. `Character.ChangeGear` 가 그 장비를 인벤토리에도 넣어 **장비 슬롯과 인벤토리에 동시에 존재**한다 | `RemovedGear.conflict_slot` 으로 기록하고 같은 상태 공유를 재현. 실제 장비 시나리오 `real_conflicts` |
+| C4 | `Character.ChangeGear` | 인벤토리에서 장비를 **지우지 않는다**. 착용 후에도 같은 객체가 남아 상태 변경이 인벤토리에 비친다 | `gear_origins` 추적으로 같은 관측 상태를 만든다 |
+| C5 | `Character.UpdateProps` 세트 효과 | `SetItemEffect.Props` 의 `OptionToMob`/`activeSkill`/`bonusByTime`(리스트)에 `Convert.ToInt32` 를 호출해 `InvalidCastException` | 해당 항목은 건너뛴다 (활성화된 실데이터 세트에서 예외 없음) |
+| C6 | `Character.ChangeGear` | 실패 경로에서 새 장비를 인벤토리로 돌려보내지 않는다 (`newGear.State=itemList` 만 설정하고 덮어써짐) | 같은 관측 상태(장비 유실/슬롯 잔류)를 재현 |
+
+오라클: `tools/csharp-worldmap/CharaRef/` 는 `CharacterStatus.cs`,
+`CharaEquip.cs`, `Character.cs`, `CharaProp.cs`, `FormulaVersion.cs` 를
+namespace 만 바꿔 그대로 컴파일한다. 배포 바이너리의 `Character` 는 소스보다
+오래돼 `incAllStat`/`incMHP`/`incPAD` 등을 집계하지 않으므로 사용하지 않는다.
 
 ---
 

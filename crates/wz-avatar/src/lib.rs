@@ -9,7 +9,11 @@ use std::sync::Arc;
 
 pub mod addition;
 pub mod astra_job_req;
+pub mod chara_equip;
+pub mod chara_load;
 pub mod chara_node;
+pub mod character;
+pub mod character_status;
 mod compose;
 pub mod familiar;
 pub mod frame;
@@ -41,7 +45,15 @@ pub use addition::{
 pub use astra_job_req::{
     extra_job_req_string_for_gear, get_astra_extra_job_req_string, AstraSubWeaponInfo,
 };
+pub use chara_equip::{
+    AddGearOutcome, CharaEquip, RemovedGear, PENDANT_COUNT, RING_COUNT, SLOT_COUNT,
+};
+pub use chara_load::{load_gear_by_id, load_set_items};
 pub use chara_node::{BitmapOriginRef, DataRootLookup, WzLookup};
+pub use character::{
+    chara_prop_json, ChangeGearError, Character, FormulaVersion, TAB_COUNT, TAB_SIZE,
+};
+pub use character_status::CharacterStatus;
 pub use compose::{bounding_box, compose, ComposeError, ComposedFrame, LayerSource};
 pub use familiar::Familiar;
 pub use frame::FrameTiming;

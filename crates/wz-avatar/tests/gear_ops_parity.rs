@@ -558,6 +558,7 @@ fn gear_clone_matches_csharp() {
             req_level: 0,
             weight: 0,
             summary: None,
+            props: Default::default(),
         });
         let probe = probes.next().unwrap();
         assert_eq!(probe["name"], "clone_options_slot");

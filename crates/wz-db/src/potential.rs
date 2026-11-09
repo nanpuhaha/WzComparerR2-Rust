@@ -5,6 +5,8 @@
 use std::collections::BTreeMap;
 use wz_core::image::{ImageValue, Node};
 
+use crate::gear_prop::GearPropType;
+
 /// `(GearType 이름) -> enum 값`.
 pub fn gear_type_value(name: &str) -> Option<i32> {
     Some(match name {
@@ -279,6 +281,12 @@ pub struct PotentialOption {
     pub weight: i32,
     /// `ConvertSummary()` 결과(치환 후 문자열).
     pub summary: Option<String>,
+    /// `level/<pLevel>` 의 정수 속성 (`Potential.props`).
+    ///
+    /// `Character.UpdateProps` 가 잠재능력 기여분을 합산할 때 쓴다.
+    /// 원본은 `Dictionary<GearPropType, int>` 이며, 이름 파싱 실패/정수
+    /// 파싱 실패 항목은 `catch` 로 건너뛴다.
+    pub props: BTreeMap<GearPropType, i32>,
 }
 
 fn child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
@@ -320,6 +328,7 @@ pub fn from_node(node: &Node, level: i32) -> Option<PotentialOption> {
         req_level: 0,
         weight: 0,
         summary: None,
+        props: BTreeMap::new(),
     };
     let mut props: BTreeMap<String, i64> = BTreeMap::new();
     let mut props_f: BTreeMap<String, f64> = BTreeMap::new();
@@ -383,6 +392,15 @@ pub fn from_node(node: &Node, level: i32) -> Option<PotentialOption> {
     option.summary = summary_text
         .as_deref()
         .and_then(|text| convert_summary(text, &props, &props_f));
+    // `Potential.props` — 원본은 `(GearPropType)Enum.Parse` 성공 +
+    // `Int32.TryParse` 성공만 담는다. 실패는 `catch` 로 건너뛴다.
+    for (name, value) in &props {
+        if let Some(prop) = GearPropType::parse_exact(name) {
+            if let Ok(value) = i32::try_from(*value) {
+                option.props.insert(prop, value);
+            }
+        }
+    }
     Some(option)
 }
 

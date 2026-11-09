@@ -91,7 +91,8 @@ impl SetItemIDPart {
         part
     }
 
-    fn from_ids(ids: &[i32]) -> Self {
+    /// `SetItemIDPart(IEnumerable<int>)` — 여러 ID 를 한 파트로 묶는다.
+    pub fn from_ids(ids: &[i32]) -> Self {
         let mut part = Self::default();
         for id in ids {
             part.item_ids.insert(*id, false);
@@ -123,6 +124,8 @@ impl SetItemIDList {
 pub struct SetItem {
     pub set_item_id: i32,
     pub complete_count: i32,
+    /// `SetItem.currentCount` — `Character.checkSetItemEnabled` 가 갱신한다.
+    pub current_count: i32,
     pub parts: bool,
     pub expand_tool_tip: bool,
     pub item_ids: SetItemIDList,

@@ -678,6 +678,45 @@ enum Command {
         limit: usize,
     },
 
+    /// 캐릭터 스탯 집계 (`Character.UpdateProps`/`CalcAttack`)
+    ///
+    /// `Data` 루트에서 장비 ID를 읽어 인벤토리에 넣고 순서대로 착용한다.
+    Character {
+        /// WZ 데이터 루트 (예: ./Data)
+        data: PathBuf,
+        /// 직업 코드
+        #[arg(long, default_value_t = 0)]
+        job: i32,
+        /// 레벨
+        #[arg(long, default_value_t = 1)]
+        level: i32,
+        /// 공식 버전 (bigbang|chaos|0|1)
+        #[arg(long, default_value = "bigbang")]
+        version: String,
+        /// 착용할 장비 ID (반복)
+        #[arg(long = "eq", value_name = "ITEM_ID")]
+        equips: Vec<i32>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 장비 슬롯 규칙 (`CharaEquip.GetGearSlot`/`GetEmptySlotIndex`)
+    CharaEquip {
+        /// 장비 종류 숫자 값 (`GearType`, 예: 100=cap, 111=ring)
+        #[arg(long)]
+        gear_type: i32,
+        /// 반지/펜던트/토템 슬롯 인덱스
+        #[arg(long, default_value_t = 0)]
+        index: i32,
+        /// `-1..=7` × `0..=range` 전체 표 출력 (예: 2000)
+        #[arg(long)]
+        range: Option<i32>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 실제 스크롤 적용 (`Gear.Upgrade`) 과 툴팁 속성 병합 (`Gear.CombineProperties`)
     GearUpgrade {
         /// Character/<Category>/<Category_NNN>.wz
@@ -1606,6 +1645,20 @@ fn main() {
         } => cmd_help_tooltip(&string_wz, path.as_deref(), json),
         Command::ItemsModel { wz, image, limit } => cmd_items_model(&wz, image.as_deref(), limit),
         Command::GearModel { wz, image, limit } => cmd_gear_model(&wz, image.as_deref(), limit),
+        Command::Character {
+            data,
+            job,
+            level,
+            version,
+            equips,
+            json,
+        } => commands::cmd_character(&data, job, level, &version, &equips, json),
+        Command::CharaEquip {
+            gear_type,
+            index,
+            range,
+            json,
+        } => commands::cmd_chara_equip(gear_type, index, range, json),
         Command::GearUpgrade {
             wz,
             scroll_wz,
