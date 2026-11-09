@@ -7,7 +7,16 @@ GitHub #17 (Windows host parity campaign) as `{mode, host, cases}` JSON.
 
 ```
 dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- measuretext crates/wz-db/tests/fixtures/measuretext_windows.json
+set WZ_LUA_CONSOLE_DIR=C:\path\to\WzComparerR2\WzComparerR2.LuaConsole (defaults to the local checkout)
+dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- luaeditor crates/wz-db/tests/fixtures/luaeditor_windows.json
 ```
+
+`luaeditor` needs the original `WzComparerR2.LuaConsole` checkout (example
+`.lua` files + `FrmConsole.Designer.cs` / `FrmLuaEditor.Designer.cs`). Point
+`WZ_LUA_CONSOLE_DIR` (or `WZ_LUA_EXAMPLES_DIR`) at it; if it is missing, the
+`script` cases are emitted as `status: error` and `layout` as `unavailable`
+instead of crashing. `Lua.xshd` is embedded in the harness (verbatim copy of
+`Resources/Lua.xshd`).
 
 | Mode | Status | What it captures |
 |---|---|---|
@@ -16,7 +25,7 @@ dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- me
 | `winformdump` | implemented | STA WinForms tree (`Form>Panel>{Button,Label,TextBox,TabControl+TabPage,ListBox}` with `Location/Size/Parent/Controls` order), `SuspendLayout`/`Dock`/`Anchor`/`AutoSize` layout, `Invalidate(rect)→Paint` counts/clips (rect+full), `Load<Shown<Resize/Layout<Paint` handler order, DPI `AutoScaleMode` (Inherit vs Font) layout keys. |
 | `controlbitmap` | implemented | `DrawToBitmap` composite textures, 320×240, 6 kinds × 4 conditions = 12 cases. See below. |
 | `pluginribbonlive` | implemented | Live RibbonBar injection (real DevComponents + `PluginContext.AddRibbonBar`): tab/panel/bar order, 6 fixture calls, click→event→`Invalidate` order, `OnLoad` exception partial state. See below. |
-| `luaeditor` | planned (#17 item 06) | `ICSharpCode.TextEditor` highlight segments. |
+| `luaeditor` | implemented | `TextEditorControl` (STA) + `Lua.xshd` rules + word-level segments (start, length, color, style) for the 5 `Examples/` scripts + `Lua/CLRPackage.lua`, caret/selection/scroll coordinates, `FrmConsole`/`FrmLuaEditor` designer layout/fonts/colors, and a real `NLua RegisterLuaDelegateType` probe. 8 cases: `xshd_rules`, 6× `script`, `delegate_probe`. |
 
 Unimplemented modes exit 7 with a pointer to `docs/windows-capture.md`.
 
@@ -93,6 +102,20 @@ Rust assertions:
 
 `highcontrast_proxy` uses `SystemColors.HighContrast*` proxy colors; the
 system HighContrast theme cannot be toggled in-process.
+
+```
+cargo test -p wz-db --test luaeditor_parity
+```
+
+`luaeditor_parity` locks: `{mode, host, cases}` schema with 8 cases
+(xshd rules / 6 script segment dumps / delegate probe), segment ordering +
+non-overlap + bounds, color/style enumerations restricted to the `Lua.xshd`
+palette, coordinate non-negativity, layout ground truths (console editor
+font, form sizes), and the `RegisterLuaDelegateType` probe result
+(`probe:zones/000010000`, `each` contract with `1=a;2=b;`).
+It makes no pixel-identical (raster/gradient) claims: segment offsets are
+UTF-16 code units of the editor document, and on-screen coordinates are
+recorded headless (no visible window), which the fixture notes.
 
 This locks schema + a 280-case SHA regression, the banker's-rounding contract,
 the ink-box-vs-line-box relationship, and the CJK advance rule

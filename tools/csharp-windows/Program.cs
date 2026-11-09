@@ -30,8 +30,11 @@ using TextFormatFlags = System.Windows.Forms.TextFormatFlags;
 ///   pluginribbonlive — 실제 DevComponents RibbonBar + PluginContext.AddRibbonBar
 ///                      주입 (RibbonTabItem/RibbonPanelItem·ButtonItem 순서,
 ///                      OnLoad 예외 부분 상태, 클릭→이벤트→Invalidate 순서).
+///   luaeditor — ICSharpCode.TextEditor 단어별 강조 세그먼트 +
+///                 캐럿/선택/스크롤 + FrmConsole 레이아웃/폰트/색 +
+///                 NLua RegisterLuaDelegateType 실제 실행 (#17 항목 06).
 /// 나중에 추가 예정:
-///   luaeditor
+///   없음 (6모드 모두 구현 완료. 메인/비교 창 목표는 #17 항목 07, docs/windows-capture.md 참조)
 ///   (자세한 항목 목록은 docs/windows-capture.md 참조).
 /// </summary>
 internal static class Program
@@ -48,7 +51,7 @@ internal static class Program
             Console.WriteLine("  winformdump [out.json]  WinForms 컨트롤 트리/이벤트/Invalidate 덤프");
             Console.WriteLine("  controlbitmap [out.json]  WinForms DrawToBitmap 결합 텍스처 (320x240)");
             Console.WriteLine("  pluginribbonlive [out.json]  실제 RibbonBar/AddRibbonBar/OnLoad 주입");
-            Console.WriteLine("  (luaeditor 는 #17 후속 항목)");
+            Console.WriteLine("  luaeditor [out.json]    LuaConsole TextEditor 강조 세그먼트/캐럿/선택/스크롤 + NLua 델리게이트");
             return args.Length == 0 ? 2 : 0;
         }
 
@@ -79,10 +82,7 @@ internal static class Program
                 case "controlbitmap":
                     return Emit("controlbitmap", ControlBitmapCapture.Run(), outArg);
                 case "luaeditor":
-                    Console.Error.WriteLine(
-                        $"WindowsCapture: mode '{mode}' is not implemented yet " +
-                        "(see docs/windows-capture.md, GitHub #17).");
-                    return NotImplemented;
+                    return Emit("luaeditor", LuaEditorCapture.Run(), outArg);
                 default:
                     Console.Error.WriteLine($"unknown mode: {mode}");
                     return 2;

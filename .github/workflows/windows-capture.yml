@@ -15,12 +15,16 @@ on:
       - 'tools/csharp-windows/**'
       - 'crates/wz-db/tests/fixtures/measuretext_windows.json'
       - 'crates/wz-db/tests/measuretext_parity.rs'
+      - 'crates/wz-db/tests/fixtures/luaeditor_windows.json'
+      - 'crates/wz-db/tests/luaeditor_parity.rs'
       - '.github/workflows/windows-capture.yml'
   pull_request:
     paths:
       - 'tools/csharp-windows/**'
       - 'crates/wz-db/tests/fixtures/measuretext_windows.json'
       - 'crates/wz-db/tests/measuretext_parity.rs'
+      - 'crates/wz-db/tests/fixtures/luaeditor_windows.json'
+      - 'crates/wz-db/tests/luaeditor_parity.rs'
       - '.github/workflows/windows-capture.yml'
   workflow_dispatch:
 
@@ -56,5 +60,15 @@ jobs:
           dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release --no-build -- measuretext target/measuretext.json
           python -c "import json; d=json.load(open('target/measuretext.json',encoding='utf-8')); assert d['mode']=='measuretext', d['mode']; assert len(d['cases'])==280, len(d['cases']); print('measuretext cases:', len(d['cases']))"
 
+      - name: Run luaeditor harness (shape only; script cases need original checkout)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release --no-build -- luaeditor target/luaeditor.json
+          python -c "import json; d=json.load(open('target/luaeditor.json',encoding='utf-8')); assert d['mode']=='luaeditor'; assert len(d['cases'])==8, len(d['cases']); kinds=[c['kind'] for c in d['cases']]; assert kinds[0]=='xshd_rules' and kinds[-1]=='delegate_probe'; print('luaeditor cases:', len(d['cases']))"
+
       - name: Rust fixture test (committed fixture)
         run: cargo test -p wz-db --test measuretext_parity
+
+      - name: Rust fixture test (luaeditor, committed fixture)
+        run: cargo test -p wz-db --test luaeditor_parity
