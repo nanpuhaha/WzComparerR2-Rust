@@ -702,6 +702,54 @@ enum Command {
         limit: usize,
     },
 
+    /// 몬스터 모델 전체 필드 (`Mob.CreateFromNode`) — 항상 JSON
+    MobModel {
+        /// Mob/_Canvas/_Canvas_NNN.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 8645262.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 몬스터 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// NPC 모델 전체 필드 (`Npc.CreateFromNode`) — 항상 JSON
+    NpcModel {
+        /// Npc/Npc_000.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 0002000.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 NPC 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 스킬 모델 전체 필드 (`Skill.CreateFromNode`) — 항상 JSON
+    SkillModel {
+        /// Skill/_Canvas/_Canvas_NNN.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 100.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 스킬 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 제작 레시피 모델 전체 필드 (`Recipe.CreateFromNode`) — 항상 JSON
+    RecipeModel {
+        /// Skill/Recipe_NNNN.wz (이 클라이언트에는 0건)
+        wz: PathBuf,
+        /// 이미지 이름 (예: Recipe_10000.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 레시피 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
     /// 장비 성장/레벨업 정보 (`info/level`)
     GearLevels {
         /// Character/<Category>/<Category_NNN>.wz 또는 Item/<Category>/<...>.wz
@@ -1577,6 +1625,10 @@ fn main() {
             combine,
             limit,
         ),
+        Command::MobModel { wz, image, limit } => cmd_mob_model(&wz, image.as_deref(), limit),
+        Command::NpcModel { wz, image, limit } => cmd_npc_model(&wz, image.as_deref(), limit),
+        Command::SkillModel { wz, image, limit } => cmd_skill_model(&wz, image.as_deref(), limit),
+        Command::RecipeModel { wz, image, limit } => cmd_recipe_model(&wz, image.as_deref(), limit),
         Command::GearLevels {
             wz,
             image,

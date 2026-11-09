@@ -123,3 +123,28 @@ Character 22개 카테고리 **41,120개** 장비를 C# `gearfx` 로 파싱한 �
 | `KarmaScissor_WZ2.img` 컷 횟수 오버라이드 | `Etc_000`~`Etc_002` 에 이미지 **0개** | 데이터 없음 → 분기 미검증 (모델은 `GearDeps` 로 구현) |
 | `info/level` 300 / `info/addition` 183 / `option` 372 / `variableStat` 24 / `abilityTimeLimited` 157 / `onlyUpgrade` 211 / `epic` 6 / `gatherTool` 18 / `reqSpecJobs` 28 / `limitedLabel` 121 / `specificTarget` 8 / `toolTipPreview` 5 / 환영 반지 136 / `fixLevel` 44 / C 이외 등급 372 / cash 29,333 / timeLimited 727 / genesis 111 | C# `gearfx` 합계 (41,120) | 구현·C# 전 필드 비교 완료 |
 | Afterimage | 8자리 이미지 0개 (무기별 이름) | gear 스캔 대상 아님 |
+
+## 2026-11-09 CharaSim `Mob`/`Npc`/`Skill`/`Recipe` 모델 스캔
+
+C# 하네스 `mobmodels`/`npcmodels`/`skillmodels`/`recipemodels` 실행 결과다.
+
+```
+Mob:   139 WZ files, 3,488 parsed (36 rejected by ^\d{7}\.img$ — BossPattern)
+Npc:   1 WZ file,   12,188 parsed (0 errors; _outlink 해석 포함)
+Skill: 128 WZ files, 7,055 skills (109 images without `skill` root)
+Recipe: Recipe_*.img 0
+```
+
+| 항목 | 근거 | 상태 |
+|---|---|---|
+| Mob `info` 스탯 | 3,488개 중 `info` **0개** (7자리 이름 이미지) | 실데이터 없음 → 합성 `mob_input.json` 2행으로 전 필드 검증 |
+| Mob `elemAttr`/`link`/`revive`/`avatarLook` | 3,488개 중 각 **0** | 실데이터 없음 → 합성 fixture 로 검증 |
+| Mob BossPattern 36 이미지 | `BossAzmothCanyon.img` 등 7자리 아님 | 원본 `Mob.CreateFromNode` 가 거부하는 이름이라 모델 대상 아님 |
+| Npc `_outlink` 프레임 | 12,188개 중 기본 프레임 PNG 12,175, `_outlink`/link 256 | `DataRootLookup` 으로 실제 크기/origin 비교 |
+| Npc `illustration2` | base/face 콘텐츠 1,862, 합성(base 위 face) 194, 다중 프레임 1,077 | 구현·C# 전 필드 비교 |
+| Npc `shop`/`component` | 395 / 141 | 구현·C# 비교 |
+| Skill `common`/`PVPcommon` | 7,055개 중 **0** | 원본 기본값 경로(수치 치환 없음)를 C# 과 비교 |
+| Skill `level` | 3개 (`000.img` 계열 `0001000`) | `PreBBSkill`/`MaxLevel` 포함 비교 |
+| Skill `req`/`action`/`attackInfo`/`lt`/`rb`/`relationSkill`/`hyper`/`vSkill` | 7,055개 중 **0** | 실데이터 없음 → 합성 `skill_input.json` 2행 |
+| Skill `forceCon` 아이콘 오버레이 | `common` 0건 | 분기 자체가 없음. GDI 그리기라 미구현으로 문서화 |
+| Recipe `target`/`recipe`/`props` | `Recipe_*.img` **0건** | 실데이터 없음 → 합성 `recipe_input.json` 5케이스 |

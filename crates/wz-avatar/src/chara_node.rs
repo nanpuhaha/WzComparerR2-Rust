@@ -4,15 +4,33 @@
 //! `Wz_Node.GetValue<int>` · `Convert.ToString` · UOL 해석 ·
 //! `BitmapOrigin.CreateFromNode`(픽셀 없는 버전) 을 모은 곳이다.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use wz_core::image::{ImageValue, Node, PngRef};
+use wz_core::WzArchive;
 
 /// `node.object_children()` 에서 이름으로 첫 자식을 찾는다.
 pub fn child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     node.object_children()
         .iter()
         .find(|c| c.name.as_ref() == name)
+}
+
+/// Canvas 의 mini property 까지 포함해 이름으로 자식을 찾는다.
+///
+/// Rust 파서는 Canvas 바로 앞의 mini property(`origin`/`_outlink`/`delay` 등)를
+/// [`PngRef::sub_property`] 에 담는다. C# `Wz_Png` 는 이 값을 노드 자식처럼
+/// 노출하므로 `source`/`_inlink`/`_outlink` 해석에도 함께 봐야 한다.
+pub fn frame_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    if let Some(found) = child(node, name) {
+        return Some(found);
+    }
+    match &node.value {
+        Some(ImageValue::Png(png)) => png.sub_property.as_deref().and_then(|sub| child(sub, name)),
+        _ => None,
+    }
 }
 
 /// `Wz_Node.GetValue<int>(defaultValue)`.
@@ -208,55 +226,280 @@ pub fn resolve_node<'a>(root: &'a Node, base: &[String], node: &'a Node) -> Opti
 
 /// `BitmapOrigin.CreateFromNode` 의 macOS 검증 가능 부분.
 ///
-/// 원본은 `Bitmap`(GDI 픽셀)을 만들지만, 여기서는 UOL/`_inlink` 해석 후
-/// **PNG 디스크립터**와 `origin` 만 담는다. `source`/`_outlink` 는 다른 WZ
-/// 파일을 찾아야 하므로 지원하지 않는다 (실데이터 해당 없음).
+/// 원본은 `Bitmap`(GDI 픽셀)을 만들지만, 여기서는 UOL/`_inlink`/`_outlink`
+/// 해석 후 **PNG 디스크립터**와 `origin` 만 담는다.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BitmapOriginRef {
     pub png: Option<PngRef>,
     pub origin: (i32, i32),
 }
 
-/// `BitmapOrigin.CreateFromNode(node, findNode, wzf)` 의 픽셀 없는 버전.
+/// `BitmapOrigin.CreateFromNode` 의 `findNode` 의존 부분.
+///
+/// 원본은 `source`/`_outlink` 에 적힌 임의 WZ 경로를 `GlobalFindNodeFunction`
+/// 으로 찾는다. macOS 에서 GDI 픽셀을 만들 수 없으므로 여기서는 그 노드의
+/// [`PngRef`] 만 돌려준다. `origin` 은 원본과 같이 **원래 노드**에서 읽는다.
+pub trait WzLookup {
+    /// `findNode(path)` 노드의 PNG 디스크립터.
+    ///
+    /// `path` 는 `Npc/_Canvas/0002000.img/stand/0` 같은 WZ 전체 경로다.
+    fn find_png(&self, path: &str) -> Option<PngRef>;
+
+    /// `findNode(path)` 가 WZ 이미지 루트를 가리키면 그 이미지 트리.
+    ///
+    /// `Mob.CreateFromNode` 의 `info/link` 처럼 다른 이미지의 액션 노드를
+    /// 찾아야 하는 경우에만 쓴다. 기본 구현은 지원하지 않음이다.
+    fn find_image(&self, path: &str) -> Option<Node> {
+        let _ = path;
+        None
+    }
+}
+
+/// `BitmapOrigin.CreateFromNode` 의 픽셀 없는 버전.
 ///
 /// `base` 는 **`node` 의 부모 경로**다 (`Wz_Uol.HandleUol` 이 부모에서 시작).
 pub fn bitmap_origin(root: &Node, base: &[String], node: &Node) -> BitmapOriginRef {
-    let Some(mut resolved) = resolve_node(root, base, node) else {
+    bitmap_origin_with(root, base, node, None)
+}
+
+/// [`bitmap_origin`] + `findNode`(`source`/`_outlink`) 해석.
+pub fn bitmap_origin_with(
+    root: &Node,
+    base: &[String],
+    node: &Node,
+    lookup: Option<&dyn WzLookup>,
+) -> BitmapOriginRef {
+    let Some(resolved) = resolve_node(root, base, node) else {
         return BitmapOriginRef::default();
     };
 
-    // `GetLinkedSourceNode` — `_inlink` 는 같은 이미지 안에서만 해석한다.
-    if let Some(inlink) = child(resolved, "_inlink").and_then(node_text) {
+    // `GetLinkedSourceNode` — `source` → `_inlink` → `_outlink` → 자기 자신.
+    // png 는 링크 노드에서, origin 은 `node`(UOL 해석 후)에서 읽는다.
+    let mut png = match &resolved.value {
+        Some(ImageValue::Png(png)) => Some(png.clone()),
+        _ => None,
+    };
+
+    // 원본은 링크 해석 실패 시 `(Wz_Png)node.Value` 로 돌아간다.
+    if let Some(source) = frame_child(resolved, "source").and_then(node_text) {
+        if !source.is_empty() {
+            if let Some(found) = lookup.and_then(|lookup| lookup.find_png(&source)) {
+                png = Some(found);
+            }
+        }
+    } else if let Some(inlink) = frame_child(resolved, "_inlink").and_then(node_text) {
         if !inlink.is_empty() {
             let mut cur = Some(root);
             for part in inlink.split('/') {
                 cur = cur.and_then(|n| child(n, part));
             }
-            resolved = match cur {
-                Some(n) => n,
-                None => return BitmapOriginRef::default(),
-            };
+            if let Some(found) = cur.and_then(|n| match &n.value {
+                Some(ImageValue::Png(png)) => Some(png.clone()),
+                _ => None,
+            }) {
+                png = Some(found);
+            }
+        }
+    } else if let Some(outlink) = frame_child(resolved, "_outlink").and_then(node_text) {
+        if !outlink.is_empty() {
+            if let Some(found) = lookup.and_then(|lookup| lookup.find_png(&outlink)) {
+                png = Some(found);
+            }
         }
     }
 
-    let png = match &resolved.value {
-        Some(ImageValue::Png(png)) => Some(png.clone()),
-        _ => None,
-    };
     // Canvas 의 mini property 는 Rust 파서에서 `PngRef.sub_property` 에 담긴다.
     // 원본은 이를 캔버스 노드의 자식처럼 읽으므로 둘 다 본다.
-    let origin = child(resolved, "origin")
-        .or_else(|| {
-            png.as_ref()
-                .and_then(|png| png.sub_property.as_deref())
-                .and_then(|sub| child(sub, "origin"))
-        })
+    let origin = frame_child(resolved, "origin")
         .and_then(|n| match &n.value {
             Some(ImageValue::Vector(v)) => Some((v.x, v.y)),
             _ => None,
         })
         .unwrap_or((0, 0));
     BitmapOriginRef { png, origin }
+}
+
+/// 데이터 루트에서 임의 WZ 경로를 찾는 [`WzLookup`] 구현.
+///
+/// `Npc` 처럼 프레임이 `_outlink` 로 다른 분할 WZ 를 가리키는 클라이언트에서
+/// 필요하다. 이미지 이름 → (WZ 파일, 오프셋) 인덱스는 그룹 디렉터리 단위로
+/// 한 번만 만들고, 이미지 본문은 매번 mmap 위에서 파싱한다.
+type ImageIndex = HashMap<String, (PathBuf, u64)>;
+type GroupIndex = HashMap<String, ImageIndex>;
+
+pub struct DataRootLookup {
+    root: PathBuf,
+    indexes: RefCell<GroupIndex>,
+}
+
+impl DataRootLookup {
+    pub fn new(root: impl AsRef<Path>) -> Self {
+        Self {
+            root: root.as_ref().to_path_buf(),
+            indexes: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn index(&self, group: &str) -> std::cell::Ref<'_, ImageIndex> {
+        if !self.indexes.borrow().contains_key(group) {
+            let dir = if group.is_empty() {
+                self.root.clone()
+            } else {
+                self.root.join(group)
+            };
+            let mut index = HashMap::new();
+            collect_wz_files(&dir, &mut |path| {
+                let Ok(archive) = WzArchive::open(path) else {
+                    return;
+                };
+                let Ok(tree) = archive.read_tree() else {
+                    return;
+                };
+                for entry in &tree.root.entries {
+                    let (Some(name), Some(offset)) = (entry.name.as_deref(), entry.offset) else {
+                        continue;
+                    };
+                    index
+                        .entry(name.to_string())
+                        .or_insert_with(|| (path.to_path_buf(), offset));
+                }
+            });
+            self.indexes.borrow_mut().insert(group.to_string(), index);
+        }
+        std::cell::Ref::map(self.indexes.borrow(), |indexes| {
+            indexes.get(group).expect("방금 삽입한 인덱스")
+        })
+    }
+
+    /// 경로를 `(그룹, 이미지 이름, 이미지 내부 경로)` 로 나눈다.
+    fn split_path(path: &str) -> Option<(String, String, Vec<String>)> {
+        let parts: Vec<String> = path
+            .replace('\\', "/")
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
+        let image_index = parts.iter().position(|part| part.ends_with(".img"))?;
+        let group = parts[..image_index].join("/");
+        let image = parts[image_index].clone();
+        let rest = parts[image_index + 1..].to_vec();
+        Some((group, image, rest))
+    }
+
+    fn load_node(&self, path: &str) -> Option<(Node, Vec<String>, Option<Node>)> {
+        let (group, image_name, rest) = Self::split_path(path)?;
+        let index = self.index(&group);
+        let (file, offset) = index.get(&image_name)?.clone();
+        drop(index);
+        let archive = WzArchive::open(&file).ok()?;
+        let mut image = archive.parse_image_at(offset).ok()?;
+        image.name = std::sync::Arc::from(image_name.as_str());
+        let image_root = if rest.is_empty() {
+            Some(image.clone())
+        } else {
+            None
+        };
+        let mut node = &image;
+        for part in &rest {
+            node = child(node, part)?;
+        }
+        if rest.is_empty() {
+            return Some((image.clone(), Vec::new(), image_root));
+        }
+        Some((node.clone(), rest[..rest.len() - 1].to_vec(), image_root))
+    }
+
+    fn png_of(&self, image: &Node, base: &[String], node: &Node, depth: usize) -> Option<PngRef> {
+        if depth > 8 {
+            return None;
+        }
+        let resolved = resolve_node(image, base, node)?;
+        if let Some(ImageValue::Uol(target)) = &resolved.value {
+            if let Some(target) = target.strip_prefix('/') {
+                return self.find_png_depth(target, depth + 1);
+            }
+        }
+        if let Some(source) = frame_child(resolved, "source").and_then(node_text) {
+            if !source.is_empty() {
+                return self.find_png_depth(&source, depth + 1);
+            }
+        } else if let Some(inlink) = frame_child(resolved, "_inlink").and_then(node_text) {
+            if !inlink.is_empty() {
+                let mut cur = Some(image);
+                for part in inlink.split('/') {
+                    cur = cur.and_then(|n| child(n, part));
+                }
+                let linked = cur?;
+                return self.png_of(image, &[], linked, depth + 1);
+            }
+        } else if let Some(outlink) = frame_child(resolved, "_outlink").and_then(node_text) {
+            if !outlink.is_empty() {
+                return self.find_png_depth(&outlink, depth + 1);
+            }
+        }
+        match &resolved.value {
+            Some(ImageValue::Png(png)) => Some(png.clone()),
+            _ => None,
+        }
+    }
+
+    fn find_png_depth(&self, path: &str, depth: usize) -> Option<PngRef> {
+        if depth > 8 {
+            return None;
+        }
+        let (group, image_name, rest) = Self::split_path(path)?;
+        if rest.is_empty() {
+            return None;
+        }
+        let index = self.index(&group);
+        let (file, offset) = index.get(&image_name)?.clone();
+        drop(index);
+        let archive = WzArchive::open(&file).ok()?;
+        let mut image = archive.parse_image_at(offset).ok()?;
+        image.name = std::sync::Arc::from(image_name.as_str());
+        let mut node = &image;
+        for part in &rest {
+            node = child(node, part)?;
+        }
+        let base = rest[..rest.len() - 1].to_vec();
+        self.png_of(&image, &base, node, depth + 1)
+    }
+}
+
+impl WzLookup for DataRootLookup {
+    fn find_png(&self, path: &str) -> Option<PngRef> {
+        self.find_png_depth(path, 0)
+    }
+
+    fn find_image(&self, path: &str) -> Option<Node> {
+        let (_, _, rest) = Self::split_path(path)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        self.load_node(path).map(|(_, _, image)| image)?
+    }
+}
+
+fn collect_wz_files(dir: &Path, visit: &mut impl FnMut(&Path)) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            if path.file_name().and_then(|n| n.to_str()) == Some("_Canvas")
+                || !path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'))
+            {
+                collect_wz_files(&path, visit);
+            }
+        } else if path.extension().and_then(|e| e.to_str()) == Some("wz") {
+            visit(&path);
+        }
+    }
 }
 
 #[cfg(test)]
