@@ -232,6 +232,24 @@ impl Arena {
         id
     }
 
+    /// `WzArchive` 의 이미지들을 **이미 존재하는 부모 노드 아래**에 붙인다.
+    ///
+    /// 여러 WZ 파일을 하나의 arena 에 마운트할 때 쓴다 (예: `Character`,
+    /// `Character/_Canvas` 를 같은 루트에 두고 `_outlink` 를 해석).
+    /// 부모 노드 자체는 추가하지 않는다.
+    pub fn ingest_archive_into(&mut self, parent: NodeId, archive: &WzArchive) {
+        let tree = archive.read_tree().expect("read_tree");
+        let mut block_cursor = 0usize;
+        populate_arena_block(
+            self,
+            parent,
+            &tree.root,
+            &tree.blocks,
+            &mut block_cursor,
+            archive,
+        );
+    }
+
     /// 이미지 루트를 arena 로 옮긴다.
     ///
     /// 함정: 루트에 `is_image_root` 가 켜져야 한다. 이것이 없으면 `..` 가

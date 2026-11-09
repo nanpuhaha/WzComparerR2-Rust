@@ -760,6 +760,23 @@ Verified frame texture baking (`framebake <fixture.json>`):
 `ApplyFlip`/`ApplyRotation` CPU bakes match Rust `wz_avatar::frame_bake` in
 size, origin and pixel SHA-256 (nearest inverse sampling, banker's rounding).
 
+Verified animation frame data (`framedata <Data> <cases.json>`):
+```
+Character(_outlink)/Mob(_Canvas)/Effect -> 1,068 frames + 260 anime frames
+  + 459 multi-frame frames
+```
+`Frame.CreateFromNode(..., loadTexture:false)` / `FrameAnimationData.CreateFromNode`
+/ `MultiFrameAnimationData.CreateFromNode` 의 PNG 디스크립터, origin, z,
+delay, a0/a1, blend, lt/rb, rect, bound, timeline 이 Rust `wz_db::animation` 과
+전 필드 일치한다. 원본 `Frame` 은 `Texture2D` 필드와 `png.ToTexture` 호출
+때문에 `loadTexture=false` 여도 macOS JIT 이 SharpDX 를 찾다 실패하므로,
+`FrameDataReference.cs` 는 원본 세 메서드 본문을 그대로 옮기고 텍스처 생성만
+제거한 참조 구현을 쓴다. 입력은
+`crates/wz-db/tests/fixtures/frame_data_cases.json`, 출력은
+`frame_data_expected.json`, 대조는 `crates/wz-db/tests/frame_data_parity.rs`.
+`framedata` 는 `frame`/`frames`/`multi`/`multilist`/`scan`/`animescan`/
+`multiscan`/`props`/`list` 케이스를 지원한다.
+
 Verified main-window lifecycle (`mainwindow <PluginBase.dll> <plugin.dll> <fixture.json>`):
 ```
 context_created=true; activation order [AlphaPlugin, DerivedPlugin]

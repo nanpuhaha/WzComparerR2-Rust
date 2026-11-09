@@ -1008,6 +1008,63 @@ C# 하네스: `tools/csharp-worldmap ... -- animtimeline`.
 `AnimationRecoder` 렌더 타깃·GIF/PNG 인코딩, `AlphaForm`(WinForms 레이어드
 윈도우). 모두 장치/윈도우 핸들 의존이다.
 
+## 애니메이션 프레임 데이터 (`wz-db::animation`)
+
+원본 `Common/Animation/Frame.cs`, `FrameAnimationData.cs`,
+`MultiFrameAnimationData.cs` 의 **비-GPU(`loadTexture=false`) 경로**를 옮겼다.
+텍스처 생성/GPU 업로드는 범위 밖이고, PNG 디스크립터·origin·z·delay·alpha·
+`lt`/`rb`·링크/UOL 해석·바운드만 다룬다.
+
+| 원본 | Rust | 규칙 |
+|---|---|---|
+| `Frame.CreateFromNode` (UOL 루프) | `animation::Frame::create_from_node` | UOL 체인을 끝까지 풀고, 끝이 `Wz_Png` 가 아니면 `None` |
+| `Wz_NodeExtension2.GetLinkedSourceNode` | `linked_source_node` | `source` → `_outlink` 는 전역 조회, `_inlink` 는 **현재 이미지 안** 조회. 링크 결과가 PNG 가 아니면 자기 PNG 로 폴백 |
+| `Frame` 필드 | `Frame` | `origin`/`z`/`delay`(`abs`, 0→120)/`a0`/`a1`/`lt`/`rb`/`pages`/`page`/`blend` |
+| `Frame.Rectangle` | `Frame::rectangle` | `(-origin, png.width, png.height)` |
+| `FrameAnimationData.CreateFromNode` | `FrameAnimationData::create_from_node` | 기본은 자식 `0`,`1`,… 만, 옵션은 모든 자식. 프레임이 0개면 `None` |
+| `FrameAnimationData.CreateFromPngNode` | `create_from_png_node` | 단일 프레임 |
+| `FrameAnimationData.GetBound` | `get_bound` | `Rectangle.Union` 누적 |
+| `MultiFrameAnimationData.CreateFromNode` | `MultiFrameAnimationData::create_from_node` | 인덱스별 `delay` 를 모든 애니메이션 프레임에 적용, 첫 인덱스가 이름 집합을 정하고 이후 새 이름/불일치는 `None` |
+| `MultiFrameAnimationData.CreateListFromNode` | `create_list_from_node` | 각 인덱스의 직접 PNG 자식 이름만 |
+| `MultiFrameAnimationData.GetBound` | `get_bound(name)` | 이름별 바운드 |
+| `FrameAnimator.CreateTimeline`/`GetProcessFromTimeline` | `common_controls` + `frame_animator` | 기존 구현 재사용, `FrameAnimatorState` 가 update/reset/key frame 까지 |
+| `ApplyFlip`/`ApplyRotation` | `wz-avatar::frame_bake` | 이미 구현된 CPU 베이킹 재사용 (아래 절) |
+
+### 원본과 다른 점 (의도)
+
+- `Frame.Rectangle` 은 원본에서 `Texture` 가 없으면 `Rectangle.Empty` 다.
+  `loadTexture=false` 로는 바운드를 검증할 수 없으므로, Rust와 C# 하네스 모두
+  **GPU 경로가 만들 논리 사각형**(`-origin`, PNG width/height)을 기록한다.
+- `blend` 는 `Frame` 필드에 있으나 원본 `Common/Animation/Frame.cs` 는 읽지
+  않는다(`MapRender.ResourceLoader.LoadFrame` 만 읽음). 기본은 `false` 이고
+  `FrameAnimationOptions::read_blend` 로 켤 수 있다.
+- UOL 순환은 원본에서 무한 루프다. 여기서는 방문 집합으로 `None` 을 낸다.
+
+### 검증
+
+C# 원본 `Frame.CreateFromNode(..., loadTexture:false)` 는 `GraphicsDevice` 를
+쓰지 않지만, **메서드 본문의 `png.ToTexture` 호출** 때문에 macOS JIT 이
+`SharpDX.DXGI` 를 찾다 `FileNotFoundException` 으로 실패한다. 그래서 하네스
+(`tools/csharp-worldmap/FrameDataReference.cs`)는 원본 세 메서드 본문을 그대로
+옮기고 텍스처 생성 호출만 제거한 참조 구현을 쓴다(원본 소스 위치를 파일에 명시).
+
+- 실제 데이터: `Character/00002000.img`(`_outlink` → `_Canvas`), `Mob/_Canvas`,
+  `Effect` 3개 아카이브.
+- **1,068 프레임 + 260 애니메이션 프레임 + 459 멀티 애니메이션 프레임**의
+  PNG 디스크립터(width/height/format/scale/pages/unknown1/data_len), origin,
+  z, delay, a0/a1, blend, lt/rb, rect, bound, timeline/length/key frame 전 필드 일치.
+- 합성 단위 테스트가 `_inlink`(같은 이미지 안 조회), `source`/`_outlink`(전역
+  조회), 링크 대상이 PNG 가 아닐 때 자기 PNG 폴백, 멀티 애니메이션 이름 불일치
+  시 `None` 을 고정한다.
+- fixture: `crates/wz-db/tests/fixtures/frame_data_cases.json` +
+  `frame_data_expected.json`, 테스트: `crates/wz-db/tests/frame_data_parity.rs`,
+  C#: `-- framedata <Data> frame_data_cases.json`.
+
+남는 한계: `MergeAnimationData`/`CreateRectData`/`CreateCircleData`/
+`CreatePolygonData`/`ApplyMovement` 는 `RenderTarget2D`·`SpriteBatch` 로
+텍스처를 굽는다. `FrameAnimator`/`MultiFrameAnimator`/`AnimationControl` 의
+실시간 루프·마우스 드래그·GIF 인코딩도 Device/Window 의존이라 `wz-gui` 범위다.
+
 ## DB2 Map 탭 3분할 + 링크 미니맵
 
 원본 `LoadMap(Part)`는 `Map/Map` 아래 디렉터리를 파티션별로 고르고, 1패스에서
