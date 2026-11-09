@@ -17,6 +17,8 @@ mod easy;
 pub use easy::*;
 mod image;
 pub use image::*;
+mod net;
+pub use net::*;
 mod oracle;
 mod patch;
 mod sound;

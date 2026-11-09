@@ -459,6 +459,19 @@ heartbeat, loginreq, loginresp, sendchat, sendchat-null, cryptreq, cryptresp
 ```
 JSON + framed bytes match Rust `wz-network::pack` exactly.
 
+Verified all 17 network contracts (`netcontracts <WzComparerR2.Network.dll>`):
+```
+17 [JsonObject] types (16 packets + UserInfo)
+25 cases (null strings, empty arrays, object Message, nested UserInfo $type,
+          DateTime ISO 8601, Base64 byte[] round-trip)
+```
+JSON + framed bytes + decode/re-encode match Rust
+`wz-network::pack`/`contracts` exactly. The harness uses the original
+`TypeNameBinder`/`ByteArrayConverter` methods; on macOS the binder
+constructor cannot call `Assembly.GetCallingAssembly().GetTypes()` because
+`System.Windows.Forms` is unavailable, so the harness populates the binder's
+two dictionaries with the 17 contract types before running `JsonConvert`.
+
 Verified NPC/Reactor tooltip text (`charatooltips <npc.wz> <reactor.wz> <String_000.wz> <Etc_000.wz>`):
 ```
 12629 rows (12188 NPC + 441 reactor)

@@ -973,6 +973,20 @@ enum Command {
     /// Network 하트비트/재접속 루프백 데모
     NetReconnect,
 
+    /// Network 계약 JSON ↔ 패킷 프레임
+    NetPack {
+        /// 계약 이름(인코드) 또는 프레임 hex/JSON(디코드)
+        input: String,
+        /// 계약 JSON (인코드)
+        body: Option<String>,
+        /// 디코드 모드
+        #[arg(long)]
+        decode: bool,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// DamageSkin 모델 (툴팁/아이템 연결 필드)
     DamageSkinModel {
         /// Etc_000.wz (DamageSkin.img 포함)
@@ -1711,6 +1725,12 @@ fn main() {
         } => commands::cmd_avatar_unpack(version, &pack, json),
         Command::NetLoopback => commands::cmd_net_loopback(),
         Command::NetReconnect => commands::cmd_net_reconnect(),
+        Command::NetPack {
+            input,
+            body,
+            decode,
+            json,
+        } => commands::cmd_net_pack(&input, body.as_deref(), decode, json),
         Command::DamageSkinModel { wz, image, json } => {
             commands::cmd_damage_skin_model(&wz, &image, json)
         }
