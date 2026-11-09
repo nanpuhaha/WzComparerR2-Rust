@@ -2105,6 +2105,197 @@ class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true }));
     }
+    // 원본 `WcClient.DefaultSerializerSetting`(TypeNameHandling.Objects +
+    // TypeNameBinder + ByteArrayConverter)을 실제로 사용해 17개 계약의
+    // JSON/프레임 바이트와 왕복 결과를 덤프한다.
+    static void NetContracts(string networkDllPath)
+    {
+        var asm = Assembly.LoadFrom(networkDllPath);
+
+        // macOS 에는 System.Windows.Forms 가 없어 `WcClient` 정적 생성자의
+        // `Assembly.GetCallingAssembly().GetTypes()` 가 실패한다. 바인더의
+        // 생성자 대신 생성자 미실행 객체를 만들고, Contracts 의 `[JsonObject]`
+        // 17개만 등록해 원본 바인더의 사전을 그대로 재현한다.
+        // 직렬화 자체는 원본 `TypeNameBinder`/`ByteArrayConverter` 메서드를 쓴다.
+        var binderType = asm.GetType("WzComparerR2.Network.Contracts.TypeNameBinder");
+        var binder = (Newtonsoft.Json.Serialization.ISerializationBinder)
+            System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(binderType);
+        var contractNames = new[]
+        {
+            "PackHeartBeat", "PackCryptReq", "PackCryptResp", "PackLoginReq", "PackLoginResp",
+            "PackGetServerInfoReq", "PackGetServerInfoResp", "PackGetAllUsersReq",
+            "PackGetAllUsersResp", "UserInfo", "PackSendChat", "PackOnChat",
+            "PackOnServerMessage", "PackCustomPackage", "PackOnCustomPackage",
+            "PackOnUserUpdate", "PackUserProfileUpdateReq",
+        };
+        var knownTypeNames = new Dictionary<Type, string>();
+        var knownTypes = new Dictionary<string, Type>();
+        foreach (var name in contractNames)
+        {
+            var t = asm.GetType("WzComparerR2.Network.Contracts." + name);
+            var attr = t.GetCustomAttribute<Newtonsoft.Json.JsonObjectAttribute>(false);
+            knownTypeNames.Add(t, attr.Id);
+            knownTypes.Add(attr.Id, t);
+        }
+        var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        binderType.GetField("knownTypeNames", flags).SetValue(binder, knownTypeNames);
+        binderType.GetField("knownTypes", flags).SetValue(binder, knownTypes);
+
+        var converterType = asm.GetType("WzComparerR2.Network.Contracts.ByteArrayConverter");
+        var converter = (Newtonsoft.Json.JsonConverter)Activator.CreateInstance(converterType, true);
+        var settings = new Newtonsoft.Json.JsonSerializerSettings
+        {
+            TypeNameHandling = Newtonsoft.Json.TypeNameHandling.Objects,
+            SerializationBinder = binder,
+            Converters = new[] { converter },
+        };
+
+        object Make(string name, params (string prop, object value)[] props)
+        {
+            var t = asm.GetType("WzComparerR2.Network.Contracts." + name);
+            var o = Activator.CreateInstance(t);
+            foreach (var (prop, value) in props) t.GetProperty(prop).SetValue(o, value);
+            return o;
+        }
+        object EnumValue(string enumName, string member) =>
+            Enum.Parse(asm.GetType("WzComparerR2.Network.Contracts." + enumName), member);
+        var user1 = Make("UserInfo",
+            ("ClientType", EnumValue("ClientType", "WcR2")),
+            ("SID", "sid-01"),
+            ("UID", "uid-01"),
+            ("NickName", "테스터"),
+            ("LoginTimeUTC", new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc)));
+        var user2 = Make("UserInfo",
+            ("ClientType", EnumValue("ClientType", "Web")),
+            ("SID", "sid-02"),
+            ("UID", null),
+            ("NickName", null),
+            ("LoginTimeUTC", new DateTime(2024, 2, 3, 4, 5, 6, 789, DateTimeKind.Utc)));
+        var userListType = typeof(List<>).MakeGenericType(asm.GetType("WzComparerR2.Network.Contracts.UserInfo"));
+        var users = (System.Collections.IList)Activator.CreateInstance(userListType);
+        users.Add(user1);
+        users.Add(user2);
+
+        var chatObject = Newtonsoft.Json.Linq.JObject.Parse("{\"text\":\"안녕\",\"n\":2}");
+        var packageObject = Newtonsoft.Json.Linq.JObject.Parse("{\"kind\":\"ping\",\"value\":[1,2]}");
+        var packets = new (string label, object pack)[]
+        {
+            ("heartbeat", Make("PackHeartBeat")),
+            ("loginreq", Make("PackLoginReq", ("WcID", "wc-01"), ("NickName", "테스터"))),
+            ("loginreq-null", Make("PackLoginReq", ("WcID", null), ("NickName", null))),
+            ("loginresp", Make("PackLoginResp", ("SessionID", "sess-42"))),
+            ("cryptreq", Make("PackCryptReq", ("Exponent", new byte[] { 1, 2, 3 }), ("Modulus", new byte[] { 9, 8, 7, 6 }))),
+            ("cryptresp", Make("PackCryptResp", ("KeyEncryptedS2C", new byte[] { 1, 2 }), ("KeyEncryptedC2S", new byte[] { 3, 4 }))),
+            ("getallusersreq", Make("PackGetAllUsersReq")),
+            ("getallusersresp", Make("PackGetAllUsersResp", ("Users", users))),
+            ("getallusersresp-empty", Make("PackGetAllUsersResp", ("Users", Activator.CreateInstance(userListType)))),
+            ("getserverinforeq", Make("PackGetServerInfoReq")),
+            ("getserverinforesp", Make("PackGetServerInfoResp",
+                ("Version", "1.2.3"),
+                ("StartTimeUTC", new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc)),
+                ("CurrentTimeUTC", new DateTime(2024, 2, 3, 4, 5, 6, 789, DateTimeKind.Utc)),
+                ("UserCount", 17))),
+            ("sendchat", Make("PackSendChat", ("Message", "안녕"), ("Group", EnumValue("ChatGroup", "Public")))),
+            ("sendchat-null", Make("PackSendChat", ("Message", null), ("Group", EnumValue("ChatGroup", "Public")))),
+            ("sendchat-object", Make("PackSendChat", ("Message", chatObject), ("Group", EnumValue("ChatGroup", "Public")))),
+            ("sendchat-int", Make("PackSendChat", ("Message", 42), ("Group", EnumValue("ChatGroup", "Public")))),
+            ("onchat", Make("PackOnChat", ("FromID", "uid-01"), ("Message", "안녕"), ("Group", EnumValue("ChatGroup", "Public")))),
+            ("onchat-null", Make("PackOnChat", ("FromID", null), ("Message", null), ("Group", EnumValue("ChatGroup", "Public")))),
+            ("onservermessage", Make("PackOnServerMessage",
+                ("Type", EnumValue("MessageType", "Error")), ("Message", "점검 중"))),
+            ("onservermessage-normal", Make("PackOnServerMessage",
+                ("Type", EnumValue("MessageType", "Normal")), ("Message", packageObject))),
+            ("custompackage", Make("PackCustomPackage",
+                ("Target", EnumValue("SendTarget", "ExceptID")), ("ID", new[] { "uid-01", "uid-02" }), ("Package", packageObject))),
+            ("custompackage-null", Make("PackCustomPackage",
+                ("Target", EnumValue("SendTarget", "All")), ("ID", null), ("Package", null))),
+            ("oncustompackage", Make("PackOnCustomPackage", ("FromID", "uid-02"), ("Package", packageObject))),
+            ("userprofileupdatereq", Make("PackUserProfileUpdateReq", ("NickName", "새이름"))),
+            ("onuserupdate", Make("PackOnUserUpdate",
+                ("UpdateReason", EnumValue("UserUpdateReason", "Online")), ("UserInfo", user1))),
+            ("onuserupdate-offline", Make("PackOnUserUpdate",
+                ("UpdateReason", EnumValue("UserUpdateReason", "Offline")), ("UserInfo", user2))),
+        };
+
+        var cases = new List<object>();
+        foreach (var (label, pack) in packets)
+        {
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(pack, settings);
+            var body = Encoding.UTF8.GetBytes(json);
+            var buffer = new byte[body.Length + 2];
+            buffer[0] = (byte)body.Length;
+            buffer[1] = (byte)(body.Length >> 8);
+            body.CopyTo(buffer, 2);
+
+            // 실제 역직렬화 → 재직렬화. Rust 디코더가 같은 타입/JSON을 내는지 확인한다.
+            var decoded = Newtonsoft.Json.JsonConvert.DeserializeObject(json, settings);
+            var decodedJson = Newtonsoft.Json.JsonConvert.SerializeObject(decoded, settings);
+            var decodedType = decoded?.GetType().FullName;
+            var byteArrays = new List<object>();
+            if (decoded != null)
+            {
+                foreach (var prop in decoded.GetType().GetProperties())
+                {
+                    if (prop.PropertyType == typeof(byte[]))
+                    {
+                        var bytes = (byte[])prop.GetValue(decoded);
+                        byteArrays.Add(new { prop = prop.Name, hex = Convert.ToHexString(bytes ?? Array.Empty<byte>()).ToLowerInvariant() });
+                    }
+                }
+            }
+            cases.Add(new
+            {
+                label,
+                type = pack.GetType().FullName,
+                json,
+                hex = Convert.ToHexString(buffer).ToLowerInvariant(),
+                len = buffer.Length,
+                decoded_type = decodedType,
+                decoded_json = decodedJson,
+                byte_arrays = byteArrays,
+            });
+        }
+
+        // `[JsonObject("id")]` 가 붙은 모든 타입 = TypeNameBinder 등록표.
+        var binderTable = contractNames
+            .Select(name =>
+            {
+                var t = asm.GetType("WzComparerR2.Network.Contracts." + name);
+                var attr = t.GetCustomAttribute<Newtonsoft.Json.JsonObjectAttribute>(false);
+                return new { id = attr.Id, name = t.Name, full_name = t.FullName };
+            })
+            .OrderBy(x => x.id, StringComparer.Ordinal)
+            .ToList();
+
+        // `ByteArrayConverter` 역직렬화 확인 — base64 → byte[].
+        var byteDecode = new List<object>();
+        foreach (var (label, json) in new[]
+        {
+            ("cryptreq", "{\"$type\":\"1\",\"Exponent\":\"AQID\",\"Modulus\":\"CQgHBg==\"}"),
+            ("cryptresp", "{\"$type\":\"2\",\"KeyEncryptedS2C\":\"AQI=\",\"KeyEncryptedC2S\":\"AwQ=\"}"),
+            ("cryptreq-empty", "{\"$type\":\"1\",\"Exponent\":\"\",\"Modulus\":null}"),
+        })
+        {
+            var obj = Newtonsoft.Json.JsonConvert.DeserializeObject(json, settings);
+            foreach (var prop in obj.GetType().GetProperties())
+            {
+                if (prop.PropertyType != typeof(byte[])) continue;
+                var bytes = (byte[])prop.GetValue(obj);
+                byteDecode.Add(new
+                {
+                    label,
+                    prop = prop.Name,
+                    is_null = bytes == null,
+                    hex = bytes == null ? null : Convert.ToHexString(bytes).ToLowerInvariant(),
+                });
+            }
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(
+            new { binder = binderTable, cases, byte_decode = byteDecode },
+            new JsonSerializerOptions { WriteIndented = true }));
+    }
+
     sealed class NetByteArrayConverter : Newtonsoft.Json.JsonConverter
     {
         public override bool CanConvert(Type objectType) => objectType == typeof(byte[]);
@@ -6789,6 +6980,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "worldarchive") WorldArchive(args[1], args[2]);
         else if (args[0] == "findwz") FindWz(args, 1);
         else if (args[0] == "netpack") NetPack(args[1]);
+        else if (args[0] == "netcontracts") NetContracts(args[1]);
         else if (args[0] == "charatooltips") CharaTooltips(args[1], args[2], args[3], args[4]);
         else if (args[0] == "damageskinmodel") DamageSkinModel(args[1], args[2]);
         else if (args[0] == "avatarstructure") AvatarStructure(int.Parse(args[1]));

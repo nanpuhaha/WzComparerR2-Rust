@@ -5,6 +5,8 @@
 //!
 //! TCP 연결/재접속/로그인 상태 머신은 서버가 필요해 제외한다.
 
+pub mod base64;
+pub mod contracts;
 pub mod pack;
 pub mod session;
 

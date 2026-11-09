@@ -1,0 +1,397 @@
+{
+  "binder": [
+    {
+      "id": "0",
+      "name": "PackHeartBeat",
+      "full_name": "WzComparerR2.Network.Contracts.PackHeartBeat"
+    },
+    {
+      "id": "1",
+      "name": "PackCryptReq",
+      "full_name": "WzComparerR2.Network.Contracts.PackCryptReq"
+    },
+    {
+      "id": "10",
+      "name": "PackOnChat",
+      "full_name": "WzComparerR2.Network.Contracts.PackOnChat"
+    },
+    {
+      "id": "11",
+      "name": "PackOnServerMessage",
+      "full_name": "WzComparerR2.Network.Contracts.PackOnServerMessage"
+    },
+    {
+      "id": "12",
+      "name": "PackCustomPackage",
+      "full_name": "WzComparerR2.Network.Contracts.PackCustomPackage"
+    },
+    {
+      "id": "13",
+      "name": "PackOnCustomPackage",
+      "full_name": "WzComparerR2.Network.Contracts.PackOnCustomPackage"
+    },
+    {
+      "id": "14",
+      "name": "PackOnUserUpdate",
+      "full_name": "WzComparerR2.Network.Contracts.PackOnUserUpdate"
+    },
+    {
+      "id": "15",
+      "name": "PackUserProfileUpdateReq",
+      "full_name": "WzComparerR2.Network.Contracts.PackUserProfileUpdateReq"
+    },
+    {
+      "id": "2",
+      "name": "PackCryptResp",
+      "full_name": "WzComparerR2.Network.Contracts.PackCryptResp"
+    },
+    {
+      "id": "3",
+      "name": "PackLoginReq",
+      "full_name": "WzComparerR2.Network.Contracts.PackLoginReq"
+    },
+    {
+      "id": "4",
+      "name": "PackLoginResp",
+      "full_name": "WzComparerR2.Network.Contracts.PackLoginResp"
+    },
+    {
+      "id": "5",
+      "name": "PackGetServerInfoReq",
+      "full_name": "WzComparerR2.Network.Contracts.PackGetServerInfoReq"
+    },
+    {
+      "id": "6",
+      "name": "PackGetServerInfoResp",
+      "full_name": "WzComparerR2.Network.Contracts.PackGetServerInfoResp"
+    },
+    {
+      "id": "7",
+      "name": "PackGetAllUsersReq",
+      "full_name": "WzComparerR2.Network.Contracts.PackGetAllUsersReq"
+    },
+    {
+      "id": "8",
+      "name": "PackGetAllUsersResp",
+      "full_name": "WzComparerR2.Network.Contracts.PackGetAllUsersResp"
+    },
+    {
+      "id": "8A",
+      "name": "UserInfo",
+      "full_name": "WzComparerR2.Network.Contracts.UserInfo"
+    },
+    {
+      "id": "9",
+      "name": "PackSendChat",
+      "full_name": "WzComparerR2.Network.Contracts.PackSendChat"
+    }
+  ],
+  "cases": [
+    {
+      "label": "heartbeat",
+      "type": "WzComparerR2.Network.Contracts.PackHeartBeat",
+      "json": "{\u0022$type\u0022:\u00220\u0022}",
+      "hex": "0d007b222474797065223a2230227d",
+      "len": 15,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackHeartBeat",
+      "decoded_json": "{\u0022$type\u0022:\u00220\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "loginreq",
+      "type": "WzComparerR2.Network.Contracts.PackLoginReq",
+      "json": "{\u0022$type\u0022:\u00223\u0022,\u0022WcID\u0022:\u0022wc-01\u0022,\u0022NickName\u0022:\u0022\uD14C\uC2A4\uD130\u0022}",
+      "hex": "33007b222474797065223a2233222c2257634944223a2277632d3031222c224e69636b4e616d65223a22ed858cec8aa4ed84b0227d",
+      "len": 53,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackLoginReq",
+      "decoded_json": "{\u0022$type\u0022:\u00223\u0022,\u0022WcID\u0022:\u0022wc-01\u0022,\u0022NickName\u0022:\u0022\uD14C\uC2A4\uD130\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "loginreq-null",
+      "type": "WzComparerR2.Network.Contracts.PackLoginReq",
+      "json": "{\u0022$type\u0022:\u00223\u0022,\u0022WcID\u0022:null,\u0022NickName\u0022:null}",
+      "hex": "29007b222474797065223a2233222c2257634944223a6e756c6c2c224e69636b4e616d65223a6e756c6c7d",
+      "len": 43,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackLoginReq",
+      "decoded_json": "{\u0022$type\u0022:\u00223\u0022,\u0022WcID\u0022:null,\u0022NickName\u0022:null}",
+      "byte_arrays": []
+    },
+    {
+      "label": "loginresp",
+      "type": "WzComparerR2.Network.Contracts.PackLoginResp",
+      "json": "{\u0022$type\u0022:\u00224\u0022,\u0022SessionID\u0022:\u0022sess-42\u0022}",
+      "hex": "23007b222474797065223a2234222c2253657373696f6e4944223a22736573732d3432227d",
+      "len": 37,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackLoginResp",
+      "decoded_json": "{\u0022$type\u0022:\u00224\u0022,\u0022SessionID\u0022:\u0022sess-42\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "cryptreq",
+      "type": "WzComparerR2.Network.Contracts.PackCryptReq",
+      "json": "{\u0022$type\u0022:\u00221\u0022,\u0022Exponent\u0022:\u0022AQID\u0022,\u0022Modulus\u0022:\u0022CQgHBg==\u0022}",
+      "hex": "34007b222474797065223a2231222c224578706f6e656e74223a2241514944222c224d6f64756c7573223a224351674842673d3d227d",
+      "len": 54,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackCryptReq",
+      "decoded_json": "{\u0022$type\u0022:\u00221\u0022,\u0022Exponent\u0022:\u0022AQID\u0022,\u0022Modulus\u0022:\u0022CQgHBg==\u0022}",
+      "byte_arrays": [
+        {
+          "prop": "Exponent",
+          "hex": "010203"
+        },
+        {
+          "prop": "Modulus",
+          "hex": "09080706"
+        }
+      ]
+    },
+    {
+      "label": "cryptresp",
+      "type": "WzComparerR2.Network.Contracts.PackCryptResp",
+      "json": "{\u0022$type\u0022:\u00222\u0022,\u0022KeyEncryptedS2C\u0022:\u0022AQI=\u0022,\u0022KeyEncryptedC2S\u0022:\u0022AwQ=\u0022}",
+      "hex": "3f007b222474797065223a2232222c224b6579456e63727970746564533243223a224151493d222c224b6579456e63727970746564433253223a224177513d227d",
+      "len": 65,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackCryptResp",
+      "decoded_json": "{\u0022$type\u0022:\u00222\u0022,\u0022KeyEncryptedS2C\u0022:\u0022AQI=\u0022,\u0022KeyEncryptedC2S\u0022:\u0022AwQ=\u0022}",
+      "byte_arrays": [
+        {
+          "prop": "KeyEncryptedS2C",
+          "hex": "0102"
+        },
+        {
+          "prop": "KeyEncryptedC2S",
+          "hex": "0304"
+        }
+      ]
+    },
+    {
+      "label": "getallusersreq",
+      "type": "WzComparerR2.Network.Contracts.PackGetAllUsersReq",
+      "json": "{\u0022$type\u0022:\u00227\u0022}",
+      "hex": "0d007b222474797065223a2237227d",
+      "len": 15,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackGetAllUsersReq",
+      "decoded_json": "{\u0022$type\u0022:\u00227\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "getallusersresp",
+      "type": "WzComparerR2.Network.Contracts.PackGetAllUsersResp",
+      "json": "{\u0022$type\u0022:\u00228\u0022,\u0022Users\u0022:[{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:1,\u0022SID\u0022:\u0022sid-01\u0022,\u0022UID\u0022:\u0022uid-01\u0022,\u0022NickName\u0022:\u0022\uD14C\uC2A4\uD130\u0022,\u0022LoginTimeUTC\u0022:\u00222024-01-02T03:04:05Z\u0022},{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:2,\u0022SID\u0022:\u0022sid-02\u0022,\u0022UID\u0022:null,\u0022NickName\u0022:null,\u0022LoginTimeUTC\u0022:\u00222024-02-03T04:05:06.789Z\u0022}]}",
+      "hex": "02017b222474797065223a2238222c225573657273223a5b7b222474797065223a223841222c22436c69656e7454797065223a312c22534944223a227369642d3031222c22554944223a227569642d3031222c224e69636b4e616d65223a22ed858cec8aa4ed84b0222c224c6f67696e54696d65555443223a22323032342d30312d30325430333a30343a30355a227d2c7b222474797065223a223841222c22436c69656e7454797065223a322c22534944223a227369642d3032222c22554944223a6e756c6c2c224e69636b4e616d65223a6e756c6c2c224c6f67696e54696d65555443223a22323032342d30322d30335430343a30353a30362e3738395a227d5d7d",
+      "len": 260,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackGetAllUsersResp",
+      "decoded_json": "{\u0022$type\u0022:\u00228\u0022,\u0022Users\u0022:[{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:1,\u0022SID\u0022:\u0022sid-01\u0022,\u0022UID\u0022:\u0022uid-01\u0022,\u0022NickName\u0022:\u0022\uD14C\uC2A4\uD130\u0022,\u0022LoginTimeUTC\u0022:\u00222024-01-02T03:04:05Z\u0022},{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:2,\u0022SID\u0022:\u0022sid-02\u0022,\u0022UID\u0022:null,\u0022NickName\u0022:null,\u0022LoginTimeUTC\u0022:\u00222024-02-03T04:05:06.789Z\u0022}]}",
+      "byte_arrays": []
+    },
+    {
+      "label": "getallusersresp-empty",
+      "type": "WzComparerR2.Network.Contracts.PackGetAllUsersResp",
+      "json": "{\u0022$type\u0022:\u00228\u0022,\u0022Users\u0022:[]}",
+      "hex": "18007b222474797065223a2238222c225573657273223a5b5d7d",
+      "len": 26,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackGetAllUsersResp",
+      "decoded_json": "{\u0022$type\u0022:\u00228\u0022,\u0022Users\u0022:[]}",
+      "byte_arrays": []
+    },
+    {
+      "label": "getserverinforeq",
+      "type": "WzComparerR2.Network.Contracts.PackGetServerInfoReq",
+      "json": "{\u0022$type\u0022:\u00225\u0022}",
+      "hex": "0d007b222474797065223a2235227d",
+      "len": 15,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackGetServerInfoReq",
+      "decoded_json": "{\u0022$type\u0022:\u00225\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "getserverinforesp",
+      "type": "WzComparerR2.Network.Contracts.PackGetServerInfoResp",
+      "json": "{\u0022$type\u0022:\u00226\u0022,\u0022Version\u0022:\u00221.2.3\u0022,\u0022StartTimeUTC\u0022:\u00222024-01-02T03:04:05Z\u0022,\u0022CurrentTimeUTC\u0022:\u00222024-02-03T04:05:06.789Z\u0022,\u0022UserCount\u0022:17}",
+      "hex": "80007b222474797065223a2236222c2256657273696f6e223a22312e322e33222c22537461727454696d65555443223a22323032342d30312d30325430333a30343a30355a222c2243757272656e7454696d65555443223a22323032342d30322d30335430343a30353a30362e3738395a222c2255736572436f756e74223a31377d",
+      "len": 130,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackGetServerInfoResp",
+      "decoded_json": "{\u0022$type\u0022:\u00226\u0022,\u0022Version\u0022:\u00221.2.3\u0022,\u0022StartTimeUTC\u0022:\u00222024-01-02T03:04:05Z\u0022,\u0022CurrentTimeUTC\u0022:\u00222024-02-03T04:05:06.789Z\u0022,\u0022UserCount\u0022:17}",
+      "byte_arrays": []
+    },
+    {
+      "label": "sendchat",
+      "type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:\u0022\uC548\uB155\u0022,\u0022Group\u0022:0}",
+      "hex": "2a007b222474797065223a2239222c224d657373616765223a22ec9588eb8595222c2247726f7570223a307d",
+      "len": 44,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "decoded_json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:\u0022\uC548\uB155\u0022,\u0022Group\u0022:0}",
+      "byte_arrays": []
+    },
+    {
+      "label": "sendchat-null",
+      "type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:null,\u0022Group\u0022:0}",
+      "hex": "26007b222474797065223a2239222c224d657373616765223a6e756c6c2c2247726f7570223a307d",
+      "len": 40,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "decoded_json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:null,\u0022Group\u0022:0}",
+      "byte_arrays": []
+    },
+    {
+      "label": "sendchat-object",
+      "type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:{\u0022text\u0022:\u0022\uC548\uB155\u0022,\u0022n\u0022:2},\u0022Group\u0022:0}",
+      "hex": "39007b222474797065223a2239222c224d657373616765223a7b2274657874223a22ec9588eb8595222c226e223a327d2c2247726f7570223a307d",
+      "len": 59,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "decoded_json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:{\u0022text\u0022:\u0022\uC548\uB155\u0022,\u0022n\u0022:2},\u0022Group\u0022:0}",
+      "byte_arrays": []
+    },
+    {
+      "label": "sendchat-int",
+      "type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:42,\u0022Group\u0022:0}",
+      "hex": "24007b222474797065223a2239222c224d657373616765223a34322c2247726f7570223a307d",
+      "len": 38,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackSendChat",
+      "decoded_json": "{\u0022$type\u0022:\u00229\u0022,\u0022Message\u0022:42,\u0022Group\u0022:0}",
+      "byte_arrays": []
+    },
+    {
+      "label": "onchat",
+      "type": "WzComparerR2.Network.Contracts.PackOnChat",
+      "json": "{\u0022$type\u0022:\u002210\u0022,\u0022FromID\u0022:\u0022uid-01\u0022,\u0022Message\u0022:\u0022\uC548\uB155\u0022,\u0022Group\u0022:0}",
+      "hex": "3d007b222474797065223a223130222c2246726f6d4944223a227569642d3031222c224d657373616765223a22ec9588eb8595222c2247726f7570223a307d",
+      "len": 63,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnChat",
+      "decoded_json": "{\u0022$type\u0022:\u002210\u0022,\u0022FromID\u0022:\u0022uid-01\u0022,\u0022Message\u0022:\u0022\uC548\uB155\u0022,\u0022Group\u0022:0}",
+      "byte_arrays": []
+    },
+    {
+      "label": "onchat-null",
+      "type": "WzComparerR2.Network.Contracts.PackOnChat",
+      "json": "{\u0022$type\u0022:\u002210\u0022,\u0022FromID\u0022:null,\u0022Message\u0022:null,\u0022Group\u0022:0}",
+      "hex": "35007b222474797065223a223130222c2246726f6d4944223a6e756c6c2c224d657373616765223a6e756c6c2c2247726f7570223a307d",
+      "len": 55,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnChat",
+      "decoded_json": "{\u0022$type\u0022:\u002210\u0022,\u0022FromID\u0022:null,\u0022Message\u0022:null,\u0022Group\u0022:0}",
+      "byte_arrays": []
+    },
+    {
+      "label": "onservermessage",
+      "type": "WzComparerR2.Network.Contracts.PackOnServerMessage",
+      "json": "{\u0022$type\u0022:\u002211\u0022,\u0022Type\u0022:1,\u0022Message\u0022:\u0022\uC810\uAC80 \uC911\u0022}",
+      "hex": "2e007b222474797065223a223131222c2254797065223a312c224d657373616765223a22eca090eab28020eca491227d",
+      "len": 48,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnServerMessage",
+      "decoded_json": "{\u0022$type\u0022:\u002211\u0022,\u0022Type\u0022:1,\u0022Message\u0022:\u0022\uC810\uAC80 \uC911\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "onservermessage-normal",
+      "type": "WzComparerR2.Network.Contracts.PackOnServerMessage",
+      "json": "{\u0022$type\u0022:\u002211\u0022,\u0022Type\u0022:0,\u0022Message\u0022:{\u0022kind\u0022:\u0022ping\u0022,\u0022value\u0022:[1,2]}}",
+      "hex": "3f007b222474797065223a223131222c2254797065223a302c224d657373616765223a7b226b696e64223a2270696e67222c2276616c7565223a5b312c325d7d7d",
+      "len": 65,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnServerMessage",
+      "decoded_json": "{\u0022$type\u0022:\u002211\u0022,\u0022Type\u0022:0,\u0022Message\u0022:{\u0022kind\u0022:\u0022ping\u0022,\u0022value\u0022:[1,2]}}",
+      "byte_arrays": []
+    },
+    {
+      "label": "custompackage",
+      "type": "WzComparerR2.Network.Contracts.PackCustomPackage",
+      "json": "{\u0022$type\u0022:\u002212\u0022,\u0022Target\u0022:4,\u0022ID\u0022:[\u0022uid-01\u0022,\u0022uid-02\u0022],\u0022Package\u0022:{\u0022kind\u0022:\u0022ping\u0022,\u0022value\u0022:[1,2]}}",
+      "hex": "5a007b222474797065223a223132222c22546172676574223a342c224944223a5b227569642d3031222c227569642d3032225d2c225061636b616765223a7b226b696e64223a2270696e67222c2276616c7565223a5b312c325d7d7d",
+      "len": 92,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackCustomPackage",
+      "decoded_json": "{\u0022$type\u0022:\u002212\u0022,\u0022Target\u0022:4,\u0022ID\u0022:[\u0022uid-01\u0022,\u0022uid-02\u0022],\u0022Package\u0022:{\u0022kind\u0022:\u0022ping\u0022,\u0022value\u0022:[1,2]}}",
+      "byte_arrays": []
+    },
+    {
+      "label": "custompackage-null",
+      "type": "WzComparerR2.Network.Contracts.PackCustomPackage",
+      "json": "{\u0022$type\u0022:\u002212\u0022,\u0022Target\u0022:5,\u0022ID\u0022:null,\u0022Package\u0022:null}",
+      "hex": "32007b222474797065223a223132222c22546172676574223a352c224944223a6e756c6c2c225061636b616765223a6e756c6c7d",
+      "len": 52,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackCustomPackage",
+      "decoded_json": "{\u0022$type\u0022:\u002212\u0022,\u0022Target\u0022:5,\u0022ID\u0022:null,\u0022Package\u0022:null}",
+      "byte_arrays": []
+    },
+    {
+      "label": "oncustompackage",
+      "type": "WzComparerR2.Network.Contracts.PackOnCustomPackage",
+      "json": "{\u0022$type\u0022:\u002213\u0022,\u0022FromID\u0022:\u0022uid-02\u0022,\u0022Package\u0022:{\u0022kind\u0022:\u0022ping\u0022,\u0022value\u0022:[1,2]}}",
+      "hex": "48007b222474797065223a223133222c2246726f6d4944223a227569642d3032222c225061636b616765223a7b226b696e64223a2270696e67222c2276616c7565223a5b312c325d7d7d",
+      "len": 74,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnCustomPackage",
+      "decoded_json": "{\u0022$type\u0022:\u002213\u0022,\u0022FromID\u0022:\u0022uid-02\u0022,\u0022Package\u0022:{\u0022kind\u0022:\u0022ping\u0022,\u0022value\u0022:[1,2]}}",
+      "byte_arrays": []
+    },
+    {
+      "label": "userprofileupdatereq",
+      "type": "WzComparerR2.Network.Contracts.PackUserProfileUpdateReq",
+      "json": "{\u0022$type\u0022:\u002215\u0022,\u0022NickName\u0022:\u0022\uC0C8\uC774\uB984\u0022}",
+      "hex": "25007b222474797065223a223135222c224e69636b4e616d65223a22ec8388ec9db4eba684227d",
+      "len": 39,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackUserProfileUpdateReq",
+      "decoded_json": "{\u0022$type\u0022:\u002215\u0022,\u0022NickName\u0022:\u0022\uC0C8\uC774\uB984\u0022}",
+      "byte_arrays": []
+    },
+    {
+      "label": "onuserupdate",
+      "type": "WzComparerR2.Network.Contracts.PackOnUserUpdate",
+      "json": "{\u0022$type\u0022:\u002214\u0022,\u0022UpdateReason\u0022:1,\u0022UserInfo\u0022:{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:1,\u0022SID\u0022:\u0022sid-01\u0022,\u0022UID\u0022:\u0022uid-01\u0022,\u0022NickName\u0022:\u0022\uD14C\uC2A4\uD130\u0022,\u0022LoginTimeUTC\u0022:\u00222024-01-02T03:04:05Z\u0022}}",
+      "hex": "a3007b222474797065223a223134222c22557064617465526561736f6e223a312c2255736572496e666f223a7b222474797065223a223841222c22436c69656e7454797065223a312c22534944223a227369642d3031222c22554944223a227569642d3031222c224e69636b4e616d65223a22ed858cec8aa4ed84b0222c224c6f67696e54696d65555443223a22323032342d30312d30325430333a30343a30355a227d7d",
+      "len": 165,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnUserUpdate",
+      "decoded_json": "{\u0022$type\u0022:\u002214\u0022,\u0022UpdateReason\u0022:1,\u0022UserInfo\u0022:{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:1,\u0022SID\u0022:\u0022sid-01\u0022,\u0022UID\u0022:\u0022uid-01\u0022,\u0022NickName\u0022:\u0022\uD14C\uC2A4\uD130\u0022,\u0022LoginTimeUTC\u0022:\u00222024-01-02T03:04:05Z\u0022}}",
+      "byte_arrays": []
+    },
+    {
+      "label": "onuserupdate-offline",
+      "type": "WzComparerR2.Network.Contracts.PackOnUserUpdate",
+      "json": "{\u0022$type\u0022:\u002214\u0022,\u0022UpdateReason\u0022:2,\u0022UserInfo\u0022:{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:2,\u0022SID\u0022:\u0022sid-02\u0022,\u0022UID\u0022:null,\u0022NickName\u0022:null,\u0022LoginTimeUTC\u0022:\u00222024-02-03T04:05:06.789Z\u0022}}",
+      "hex": "9c007b222474797065223a223134222c22557064617465526561736f6e223a322c2255736572496e666f223a7b222474797065223a223841222c22436c69656e7454797065223a322c22534944223a227369642d3032222c22554944223a6e756c6c2c224e69636b4e616d65223a6e756c6c2c224c6f67696e54696d65555443223a22323032342d30322d30335430343a30353a30362e3738395a227d7d",
+      "len": 158,
+      "decoded_type": "WzComparerR2.Network.Contracts.PackOnUserUpdate",
+      "decoded_json": "{\u0022$type\u0022:\u002214\u0022,\u0022UpdateReason\u0022:2,\u0022UserInfo\u0022:{\u0022$type\u0022:\u00228A\u0022,\u0022ClientType\u0022:2,\u0022SID\u0022:\u0022sid-02\u0022,\u0022UID\u0022:null,\u0022NickName\u0022:null,\u0022LoginTimeUTC\u0022:\u00222024-02-03T04:05:06.789Z\u0022}}",
+      "byte_arrays": []
+    }
+  ],
+  "byte_decode": [
+    {
+      "label": "cryptreq",
+      "prop": "Exponent",
+      "is_null": false,
+      "hex": "010203"
+    },
+    {
+      "label": "cryptreq",
+      "prop": "Modulus",
+      "is_null": false,
+      "hex": "09080706"
+    },
+    {
+      "label": "cryptresp",
+      "prop": "KeyEncryptedS2C",
+      "is_null": false,
+      "hex": "0102"
+    },
+    {
+      "label": "cryptresp",
+      "prop": "KeyEncryptedC2S",
+      "is_null": false,
+      "hex": "0304"
+    },
+    {
+      "label": "cryptreq-empty",
+      "prop": "Exponent",
+      "is_null": false,
+      "hex": ""
+    },
+    {
+      "label": "cryptreq-empty",
+      "prop": "Modulus",
+      "is_null": true,
+      "hex": null
+    }
+  ]
+}

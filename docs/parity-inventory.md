@@ -634,21 +634,50 @@ fixture: `crates/wz-cli/tests/fixtures/findwz.expected.json`,
 ## Network 패킷 계약 직렬화 (`WcClient.EncodePack`)
 
 Newtonsoft `TypeNameHandling.Objects` + `[JsonObject("id")]` +
-`byte[]`→Base64 컨버터 조합을 그대로 재현했다.
+`byte[]`→Base64 컨버터 조합을 그대로 재현했다. 원본
+`WzComparerR2.Network/Contracts`의 `[JsonObject]` 타입 **17개**(패킷 16 +
+`UserInfo`)를 모두 옮겼다.
 
-| 패킷 | `$type` | 결과 |
+| 계약 | `$type` | 필드 (C# 선언 순서) |
 |---|---|---|
-| `PackHeartBeat` | 0 | `{"$type":"0"}` |
+| `PackHeartBeat` | 0 | — |
+| `PackCryptReq` | 1 | `Exponent`, `Modulus` (Base64) |
+| `PackCryptResp` | 2 | `KeyEncryptedS2C`, `KeyEncryptedC2S` (Base64) |
 | `PackLoginReq` | 3 | `WcID`, `NickName` |
 | `PackLoginResp` | 4 | `SessionID` |
-| `PackSendChat` | 9 | `Message`(null 포함), `Group` |
-| `PackCryptReq` | 1 | Base64 `Exponent`/`Modulus` |
-| `PackCryptResp` | 2 | Base64 두 키 |
+| `PackGetServerInfoReq` | 5 | — |
+| `PackGetServerInfoResp` | 6 | `Version`, `StartTimeUTC`, `CurrentTimeUTC`, `UserCount` |
+| `PackGetAllUsersReq` | 7 | — |
+| `PackGetAllUsersResp` | 8 | `Users` (`UserInfo[]`, 원소마다 `$type":"8A"`) |
+| `UserInfo` | 8A | `ClientType`, `SID`, `UID`, `NickName`, `LoginTimeUTC` |
+| `PackSendChat` | 9 | `Message`(object), `Group` |
+| `PackOnChat` | 10 | `FromID`, `Message`, `Group` |
+| `PackOnServerMessage` | 11 | `Type`, `Message` |
+| `PackCustomPackage` | 12 | `Target`, `ID`, `Package` |
+| `PackOnCustomPackage` | 13 | `FromID`, `Package` |
+| `PackOnUserUpdate` | 14 | `UpdateReason`, `UserInfo` |
+| `PackUserProfileUpdateReq` | 15 | `NickName` |
 
-7개 계약의 JSON 문자열과 `uint16 LE 길이 + UTF-8` 프레임 바이트가 C#
-`EncodePack` 실행 결과와 완전 일치.
-fixture: `crates/wz-network/tests/packets.json`,
-테스트: `pack_csharp_parity.rs`.
+C# 실행 결과와 비교한 항목:
+
+- **25개 케이스**의 JSON 문자열과 `uint16 LE 길이 + UTF-8` 프레임 바이트가
+  byte-for-byte 일치. null 문자열, 빈 배열, 정수/object `Message`,
+  중첩 `UserInfo`의 `$type`, `DateTime` ISO 8601(`Z`/소수점) 포함.
+- `JsonConvert.DeserializeObject` → 재직렬화 결과와도 일치(`decoded_json`).
+- `ByteArrayConverter`: byte[] → Base64, Base64 → byte[] (빈 문자열/`null` 포함).
+- `TypeNameBinder`: `[JsonObject]` id ↔ C# 타입 전체 이름 17개 표 일치.
+
+fixture: `crates/wz-network/tests/contracts.json` (구 7케이스는
+`packets.json`으로 유지), 테스트:
+`crates/wz-network/tests/contracts_csharp_parity.rs`.
+C# 하네스: `netcontracts <Network.dll>`. macOS에는
+`System.Windows.Forms`가 없어 `WcClient` 정적 생성자의
+`Assembly.GetCallingAssembly().GetTypes()`가 실패하므로, 하네스는 바인더
+생성자 대신 생성자 미실행 객체에 17개 `[JsonObject]` 사전을 채우고
+**원본 `TypeNameBinder`/`ByteArrayConverter` 메서드**로 `JsonConvert`를
+실행한다.
+CLI: `wz net-pack <계약> '<json>'` (인코드),
+`wz net-pack --decode <프레임hex|json>` (디코드).
 
 ## NPC/Reactor 툴팁 텍스트
 
@@ -694,6 +723,11 @@ fixture: `crates/wz-cli/tests/fixtures/damage_skins.expected.json`,
 검증:
 - `crates/wz-network/tests/loopback.rs` — 실제 TCP 루프백에서 CryptReq →
   CryptResp → RC4 LoginReq → LoginResp 전 구간
+- 같은 파일 `contracts_round_trip_over_tcp` — Login 후
+  `PackGetAllUsersReq/Resp`, `PackGetServerInfoReq/Resp`, `PackSendChat` →
+  `PackOnChat`, `PackUserProfileUpdateReq` → `PackOnUserUpdate`,
+  `PackCustomPackage` → `PackOnCustomPackage`, 서버발
+  `PackOnServerMessage`/`PackOnUserUpdate`를 실제 `ClientSession`으로 주고받는다.
 - `wz net-loopback` 실행 출력:
 ```
 state Connected
@@ -703,8 +737,8 @@ send PackLoginReq -> LoginSent
 recv PackLoginResp -> LoggedIn
 OK: login flow complete
 ```
-- 패킷 바이트는 앞 절의 C# `EncodePack` 7계약과 일치하므로, 루프백에서
-  사용하는 코덱은 C# 검증을 공유한다.
+- 패킷 바이트는 앞 절의 C# `EncodePack` 17계약 fixture와 일치하므로,
+  루프백에서 사용하는 코덱은 C# 검증을 공유한다.
 - RSA 복호화는 `KeyDecryptor`로 주입한다(원본은 `RSACryptoServiceProvider`).
 - C# `WcClient`는 WinForms/PluginBase 의존으로 macOS에서 실행할 수 없어
   동일 하네스 비교 대신 루프백 검증을 사용했다.

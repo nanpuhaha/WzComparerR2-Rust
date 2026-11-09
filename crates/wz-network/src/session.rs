@@ -91,7 +91,10 @@ impl<S: Read + Write> ClientSession<S> {
 
     /// `CryptoRequest` — 공개키를 보낸다.
     pub fn send_crypt_req(&mut self, exponent: &[u8], modulus: &[u8]) -> io::Result<()> {
-        self.send_packet(&Packet::CryptReq { exponent, modulus })?;
+        self.send_packet(&Packet::CryptReq {
+            exponent: Some(exponent.to_vec()),
+            modulus: Some(modulus.to_vec()),
+        })?;
         self.state = ClientState::CryptoRequested;
         Ok(())
     }
@@ -119,7 +122,10 @@ impl<S: Read + Write> ClientSession<S> {
 
     /// 서버 상태/로그인 요청. 원본 `ServerInfoRequest` + `LoginRequest` 순서.
     pub fn send_login(&mut self, wc_id: &str, nick_name: &str) -> io::Result<()> {
-        self.send_packet(&Packet::LoginReq { wc_id, nick_name })?;
+        self.send_packet(&Packet::LoginReq {
+            wc_id: Some(wc_id.to_string()),
+            nick_name: Some(nick_name.to_string()),
+        })?;
         self.state = ClientState::LoginSent;
         Ok(())
     }
@@ -142,34 +148,10 @@ fn decode_key(json: &Value, field: &str, decrypt: &KeyDecryptor<'_>) -> io::Resu
         .get(field)
         .and_then(Value::as_str)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing key"))?;
-    let encrypted = base64_decode(text)
+    let encrypted = crate::base64::decode(text)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad base64"))?;
     decrypt(&encrypted)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "key decrypt failed"))
-}
-
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::new();
-    let bytes: Vec<u8> = text.bytes().filter(|b| !b"=\r\n".contains(b)).collect();
-    if bytes.len() % 4 == 1 {
-        return None;
-    }
-    for chunk in bytes.chunks(4) {
-        let mut n = 0u32;
-        for (i, b) in chunk.iter().enumerate() {
-            let v = B64.iter().position(|c| c == b)? as u32;
-            n |= v << (18 - i * 6);
-        }
-        out.push((n >> 16) as u8);
-        if chunk.len() > 2 {
-            out.push((n >> 8) as u8);
-        }
-        if chunk.len() > 3 {
-            out.push(n as u8);
-        }
-    }
-    Some(out)
 }
 
 #[cfg(test)]
@@ -195,9 +177,9 @@ mod tests {
 
     #[test]
     fn base64_decode_round_trip() {
-        assert_eq!(base64_decode("AQID").unwrap(), vec![1, 2, 3]);
-        assert_eq!(base64_decode("AQI=").unwrap(), vec![1, 2]);
-        assert_eq!(base64_decode("").unwrap(), Vec::<u8>::new());
+        assert_eq!(crate::base64::decode("AQID").unwrap(), vec![1, 2, 3]);
+        assert_eq!(crate::base64::decode("AQI=").unwrap(), vec![1, 2]);
+        assert_eq!(crate::base64::decode("").unwrap(), Vec::<u8>::new());
     }
 }
 

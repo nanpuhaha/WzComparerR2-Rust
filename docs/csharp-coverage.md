@@ -16,7 +16,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | WzComparerR2 (main) | 150 | 61,035 | `wz-cli`, `wz-gui` | 🟡 |
 | WzComparerR2.DB2 | 12 | 6,292 | `wz db2`, `wz db2-icons`, `wz db2-items`, `wz db2-item-tab`, `wz db2-maps`, `wz db2-map-part`, `wz db2-mobs`, `wz db2-mob-part`, `wz db2-skills`, `wz db2-npcs`, `wz db2-reactors`, `wz db2-music`, `wz db2-damage-skins`, `wz db2-morphs`, `wz db2-taming-mobs`, `wz db2-characters`, GUI 표/이미지 뷰어 | 🟢 |
 | CharaSimResource | 2 | 7,490 | — (WinForms 리소스) | ⬜ |
-| WzComparerR2.Network | 28 | 1,954 | `wz-network` RC4/프레임/계약 JSON/TCP 로그인 루프백 | 🟡 |
+| WzComparerR2.Network | 28 | 1,954 | `wz-network` RC4/프레임/17계약 JSON/TCP 로그인·채팅 루프백 | 🟡 |
 | WzComparerR2.LuaConsole | 10 | 1,451 | `wz-lua` 샌드박스 + NLua CLR 브리지 실행 대조 | 🟡 |
 | WzComparerR2.PluginBase | 10 | 693 | `wz find-wz`, `wz plugin-files`, PE 메타데이터, `LoadPlugin` 인스턴스화 | 🟡 |
 | WzComparerR2.Updater | 3 | 276 | `wz-db::updater` + `wz updater-plan` (파일 로직 계획/검증) | 🟡 (Windows 프로세스/UI 제외) |
@@ -157,15 +157,21 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
    일치한다. 인스턴스화(`Activator` + `PluginContext`)는 fixture 2개로
    검증했고, 메뉴 주입(`OnLoad` → RibbonBar)만 WinForms 호스트가 필요해
    미구현이다.
-   `Network` (1,954) 중 RC4 스트림, `EncodePack` 프레이밍, 패킷 계약 JSON
+   `Network` (1,954) 중 RC4 스트림, `EncodePack` 프레이밍, 계약 JSON
    직렬화를 `wz-network`로 옮겼다. RC4는 C# `RC4CryptoServiceProvider`와
-   12개 벡터, 패킷은 `WcClient.EncodePack`과 7개 계약(하트비트/로그인/채팅/
-   암호화 키)에서 바이트 단위로 일치한다. TCP 프레이밍/RC4 적용/로그인 상태
+   12개 벡터, 패킷은 `WcClient.EncodePack`과 **17개 `[JsonObject]` 계약**
+   (패킷 16 + `UserInfo`)의 **25개 케이스**에서 JSON/프레임이 바이트 단위로
+   일치한다. null 문자열, 빈 배열, object `Message`, 중첩 `UserInfo`의
+   `$type`, `DateTime` ISO 8601, `ByteArrayConverter` Base64 왕복,
+   `TypeNameBinder` id 표까지 고정했다. TCP 프레이밍/RC4 적용/로그인 상태
    머신(`ClientSession`)은 로컬 루프백 테스트와 `wz net-loopback`으로
-   `Connected→CryptoRequested→Ready→LoginSent→LoggedIn` 전이를 검증했다.
-   C# `WcClient`는 WinForms/PluginBase 로드가 필요해 macOS에서 인스턴스화할
-   수 없으므로, 프로토콜 검증은 C#과 바이트 일치가 확인된 패킷 코덱 fixture를
-   공유하는 방식으로 수행했다. 추가로 하트비트 에코(수신 즉시 회신)와
+   `Connected→CryptoRequested→Ready→LoginSent→LoggedIn` 전이를 검증했고,
+   `contracts_round_trip_over_tcp`가 로그인/채팅/유저목록/서버정보/
+   프로필 갱신/커스텀 패키지/서버 메시지/유저 업데이트를 실제 TCP로
+   주고받는다. C# `WcClient`는 WinForms/PluginBase 로드가 필요해 macOS에서
+   인스턴스화할 수 없으므로, `netcontracts` 하네스가 원본 DLL의
+   `TypeNameBinder`/`ByteArrayConverter` 메서드로 `JsonConvert`를 실행해
+   fixture를 만든다. 추가로 하트비트 에코(수신 즉시 회신)와
    재접속/백오프(`ReconnectingClient`, 시도별 지연·상한)를 구현해 루프백
    테스트로 검증했다. 실서버 연동은 제외한다.
 
@@ -238,7 +244,7 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   QuestLimit/Fog 0, Familiar 파일 0, BIN 파일 0. weather는 원본 C# 소스에
   구현이 없다.
 - PluginBase `FindWz`: 57개 경로 C# 일치.
-- Network 오프라인: RC4 12개 벡터 + 프레임 코덱 자체 테스트.
+- Network 오프라인: RC4 12개 벡터 + 17계약 25케이스 JSON/프레임 + 루프백 8종 교환.
 - OpenAPI 아바타 비트팩: v26–44 38케이스 C# 일치.
 - OpenAPI 실 엔드포인트: 미인증/오류 키 요청을 실제로 보내
   `OPENAPI00004`/`OPENAPI00005` 봉투를 캡처하고 파서·URL·헤더를 고정.
@@ -527,7 +533,7 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 - Common Controls의 그래픽 장치/스프라이트/마우스 드래그(GDI·SharpDX),
   LuaConsole의 NLua CLR 브리지·콘솔 UI.
 - PluginBase의 메뉴 주입(`OnLoad` → WinForms RibbonBar).
-- Network TCP/재접속/로그인 상태 머신(서버 필요).
+- 실서버 연동(공개 서버 없음). 로컬 루프백으로 프레이밍/재접속/계약 교환은 검증됨.
 - OpenAPI 성공(200) 응답 호출(Nexon API 키 필요). 오류 경로·요청/파싱 계층은 실 서버/목 서버로 검증됨.
 - WorldMap 실제 QuestLimit/Fog 데이터는 클라이언트에 없음.
 - weather는 원본 C# 로더/에셋에 없음.

@@ -1,6 +1,7 @@
 //! C# `WcClient.EncodePack`(Newtonsoft 설정) 결과와 비교한다.
 
 use serde::Deserialize;
+use wz_network::contracts::Json;
 use wz_network::pack::Packet;
 
 #[derive(Deserialize)]
@@ -21,14 +22,14 @@ fn packets_match_csharp() {
         let packet = match row.label.as_str() {
             "heartbeat" => Packet::Heartbeat,
             "loginreq" => Packet::LoginReq {
-                wc_id: "wc-01",
-                nick_name: "테스터",
+                wc_id: Some("wc-01".into()),
+                nick_name: Some("테스터".into()),
             },
             "loginresp" => Packet::LoginResp {
-                session_id: "sess-42",
+                session_id: Some("sess-42".into()),
             },
             "sendchat" => Packet::SendChat {
-                message: Some("안녕"),
+                message: Some(Json::string("안녕")),
                 group: 0,
             },
             "sendchat-null" => Packet::SendChat {
@@ -36,12 +37,12 @@ fn packets_match_csharp() {
                 group: 0,
             },
             "cryptreq" => Packet::CryptReq {
-                exponent: &[1, 2, 3],
-                modulus: &[9, 8, 7, 6],
+                exponent: Some(vec![1, 2, 3]),
+                modulus: Some(vec![9, 8, 7, 6]),
             },
             "cryptresp" => Packet::CryptResp {
-                key_encrypted_s2c: &[1, 2],
-                key_encrypted_c2s: &[3, 4],
+                key_encrypted_s2c: Some(vec![1, 2]),
+                key_encrypted_c2s: Some(vec![3, 4]),
             },
             other => panic!("unknown label {other}"),
         };
