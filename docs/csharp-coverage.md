@@ -466,6 +466,14 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   `wz-db::commodity`로 옮겼다. 실제 데이터로 `Commodity.img` **19,585행**,
   패키지 **1,659행**, 배타장비 **19행**을 C# 실행 결과와 전 필드 대조했다.
   CLI `wz commodities` / `wz cash-packages` / `wz exclusive-equips`.
+- CharaSimLoader 통합 적재: `wz-avatar::chara_loader`가 세트/아스트라 보조무기/
+  데스티니 무기/배타장비/캐시샵 상품을 데이터 루트에서 한 번에 적재한다.
+  `PluginManager.FindWz`(WinForms 호스트 주입) 대신 데이터 루트를 인자로 받는
+  API로 바꿨고, 분할 WZ 병합·마지막 중복 우선·이미지 캐시를 재현했다.
+  `LoadSetItem`/`ClearAll`/`GetActionDelay`까지 옮겼다. 실제 데이터 대조:
+  세트 **644**, 아스트라 **147**, 데스티니 **2**, 배타장비 **19**,
+  SN 상품 **19,585**, 아이템ID 상품 **1,224**, 가격 슬롯 **1,782+0**,
+  `00002000.img` 액션 **3,916개** delay 전부 일치. CLI `wz chara-index`.
 - 캐시패키지/도움말 툴팁 텍스트: `CashPackageRender.RenderCashPackage` 와
   `HelpTooltipRender.RenderHelp` 에서 GDI/레이아웃을 걷어낸 문자열 모델을
   `wz-db::cash_package_tooltip` / `wz-db::help_tooltip` 으로 옮겼다.

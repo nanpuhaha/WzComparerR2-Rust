@@ -5473,6 +5473,71 @@ return tostring(ok) .. '|' .. tostring(acc)
             new JsonSerializerOptions { WriteIndented = false }));
     }
     // 실제 `SetItem.CreateFromNode(setItemNode, optionNode)` 구조 덤프.
+    internal static object SetItemPropValue(object value)
+    {
+        switch (value)
+        {
+            case int i: return i;
+            case List<WzComparerR2.CharaSim.Potential> potens:
+                return potens.Select(p => new
+                {
+                    code = p.code,
+                    option_type = p.optionType,
+                    req_level = p.reqLevel,
+                    weight = p.weight,
+                    summary = p.ConvertSummary(),
+                }).ToList();
+            case List<WzComparerR2.CharaSim.SetItemOptionToMob> list:
+                return list.Select(o => new
+                {
+                    mobs = o.Mobs,
+                    mob_name = o.MobName,
+                    props = o.Props.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value),
+                }).ToList();
+            case List<WzComparerR2.CharaSim.SetItemActiveSkill> skills:
+                return skills.Select(s => new { skill_id = s.SkillID, level = s.Level }).ToList();
+            case List<WzComparerR2.CharaSim.SetItemBonusByTime> bonuses:
+                return bonuses.Select(b => new
+                {
+                    term_start = b.TermStart,
+                    props = b.Props.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value),
+                }).ToList();
+            default: return value?.ToString();
+        }
+    }
+
+    internal static object SetItemRow(WzComparerR2.CharaSim.SetItem set)
+    {
+        var idParts = set.ItemIDs.Parts
+            .OrderBy(kv => kv.Key)
+            .Select(kv => new
+            {
+                part_id = kv.Key,
+                represent_name = kv.Value.RepresentName,
+                type_name = kv.Value.TypeName,
+                by_gender = kv.Value.ByGender,
+                item_ids = kv.Value.ItemIDs.Keys.OrderBy(x => x).ToList(),
+            }).ToList();
+        var effects = set.Effects
+            .OrderBy(kv => kv.Key)
+            .Select(kv => new
+            {
+                count = kv.Key,
+                enabled = kv.Value.Enabled,
+                props = kv.Value.Props.ToDictionary(p => p.Key.ToString(), p => SetItemPropValue(p.Value)),
+            }).ToList();
+        return new
+        {
+            set_item_id = set.SetItemID,
+            set_item_name = set.SetItemName,
+            complete_count = set.CompleteCount,
+            parts = set.Parts,
+            expand_tool_tip = set.ExpandToolTip,
+            item_ids = idParts,
+            effects,
+        };
+    }
+
     static void SetItems(string etcWzPath, string itemWzPath)
     {
         var etc = new Wz_Structure(); etc.Load(etcWzPath);
@@ -5481,72 +5546,12 @@ return tostring(ok) .. '|' .. tostring(acc)
         var optionRoot = item.wz_files[0].Node.FindNodeByPath("ItemOption.img", true);
         if (setRoot == null) throw new Exception("SetItemInfo.img not found");
 
-        object PropValue(object value)
-        {
-            switch (value)
-            {
-                case int i: return i;
-                case List<WzComparerR2.CharaSim.Potential> potens:
-                    return potens.Select(p => new
-                    {
-                        code = p.code,
-                        option_type = p.optionType,
-                        req_level = p.reqLevel,
-                        weight = p.weight,
-                        summary = p.ConvertSummary(),
-                    }).ToList();
-                case List<WzComparerR2.CharaSim.SetItemOptionToMob> list:
-                    return list.Select(o => new
-                    {
-                        mobs = o.Mobs,
-                        mob_name = o.MobName,
-                        props = o.Props.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value),
-                    }).ToList();
-                case List<WzComparerR2.CharaSim.SetItemActiveSkill> skills:
-                    return skills.Select(s => new { skill_id = s.SkillID, level = s.Level }).ToList();
-                case List<WzComparerR2.CharaSim.SetItemBonusByTime> bonuses:
-                    return bonuses.Select(b => new
-                    {
-                        term_start = b.TermStart,
-                        props = b.Props.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value),
-                    }).ToList();
-                default: return value?.ToString();
-            }
-        }
-
         var rows = new List<object>();
         foreach (var node in setRoot.Nodes)
         {
             var set = WzComparerR2.CharaSim.SetItem.CreateFromNode(node, optionRoot);
             if (set == null) continue;
-            var idParts = set.ItemIDs.Parts
-                .OrderBy(kv => kv.Key)
-                .Select(kv => new
-                {
-                    part_id = kv.Key,
-                    represent_name = kv.Value.RepresentName,
-                    type_name = kv.Value.TypeName,
-                    by_gender = kv.Value.ByGender,
-                    item_ids = kv.Value.ItemIDs.Keys.OrderBy(x => x).ToList(),
-                }).ToList();
-            var effects = set.Effects
-                .OrderBy(kv => kv.Key)
-                .Select(kv => new
-                {
-                    count = kv.Key,
-                    enabled = kv.Value.Enabled,
-                    props = kv.Value.Props.ToDictionary(p => p.Key.ToString(), p => PropValue(p.Value)),
-                }).ToList();
-            rows.Add(new
-            {
-                set_item_id = set.SetItemID,
-                set_item_name = set.SetItemName,
-                complete_count = set.CompleteCount,
-                parts = set.Parts,
-                expand_tool_tip = set.ExpandToolTip,
-                item_ids = idParts,
-                effects,
-            });
+            rows.Add(SetItemRow(set));
         }
 
         Console.WriteLine(JsonSerializer.Serialize(new { count = rows.Count, rows },
@@ -7051,6 +7056,7 @@ return tostring(ok) .. '|' .. tostring(acc)
                 Console.WriteLine(text + " => " + WzComparerR2.CharaSim.SummaryParser.GetSkillSummary(
                     text, 1, r, WzComparerR2.CharaSim.SummaryParams.Default));
         }
+        else if (args[0] == "charaloader") CharaLoaderReference.Run(args);
         else if (args[0] == "config") ConfigHarness.Run(args);
         else if (args[0] == "set") SetTooltip(args[1], int.Parse(args[2]));
         else if (args[0] == "potential") PotentialTooltip(args[1], int.Parse(args[2]), int.Parse(args[3]));

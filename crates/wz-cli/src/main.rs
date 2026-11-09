@@ -701,6 +701,24 @@ enum Command {
         json: bool,
     },
 
+    /// CharaSimLoader 통합 적재 (`set/astra/destiny/exclusive/commodity`)
+    ///
+    /// `Data` 루트에서 필요한 WZ 이미지를 한 번에 적재하고 컬렉션별
+    /// 키/요약 SHA-256 을 출력한다. `--set`/`--action` 샘플을 함께 볼 수 있다.
+    CharaIndex {
+        /// WZ 데이터 루트 (예: ./Data)
+        data: PathBuf,
+        /// `LoadSetItem` 샘플 세트 ID (반복, `-1` 허용)
+        #[arg(long = "set", value_name = "SET_ID", allow_hyphen_values = true)]
+        sets: Vec<i32>,
+        /// `GetActionDelay` 샘플 액션 이름 (반복)
+        #[arg(long = "action", value_name = "NAME")]
+        actions: Vec<String>,
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 장비 슬롯 규칙 (`CharaEquip.GetGearSlot`/`GetEmptySlotIndex`)
     CharaEquip {
         /// 장비 종류 숫자 값 (`GearType`, 예: 100=cap, 111=ring)
@@ -1693,6 +1711,12 @@ fn main() {
             equips,
             json,
         } => commands::cmd_character(&data, job, level, &version, &equips, json),
+        Command::CharaIndex {
+            data,
+            sets,
+            actions,
+            json,
+        } => commands::cmd_chara_index(&data, &sets, &actions, json),
         Command::CharaEquip {
             gear_type,
             index,

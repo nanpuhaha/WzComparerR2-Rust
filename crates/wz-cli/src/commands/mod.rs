@@ -3,6 +3,8 @@ pub use avatar::*;
 mod chara_etc;
 mod config;
 pub use chara_etc::*;
+mod chara_index;
+pub use chara_index::*;
 mod chara_models;
 pub use chara_models::*;
 mod character;
