@@ -115,7 +115,7 @@ internal static class Program
         else
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outArg)) ?? ".");
-            File.WriteAllText(outArg, json + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllText(outArg, json + "\r\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             Console.Error.WriteLine($"wrote {outArg}");
         }
         return 0;

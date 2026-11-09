@@ -99,20 +99,6 @@ impl eframe::App for PocApp {
                                 Err(error) => println!("SMOKE FAIL: map ui {error}"),
                             }
                         }
-                        // 오프스크린 wgpu 업로드/샘플링/블렌드 해시.
-                        let sprite = crate::offscreen::test_sprite();
-                        for (mode, name) in [
-                            (crate::offscreen::SampleMode::Nearest, "nearest"),
-                            (crate::offscreen::SampleMode::Linear, "linear"),
-                        ] {
-                            match crate::offscreen::render_sprite_sha256(&sprite, 8, 8, mode) {
-                                Some(hash) => {
-                                    println!("SMOKE OK: gpu sprite {name} 8x8 sha256={hash}")
-                                }
-                                None => println!("SMOKE SKIP: no wgpu adapter ({name})"),
-                            }
-                        }
-
                         // EasyCompare: 자신을 비교해 HTML 0건 출력 스모크.
                         // (스모크 모드에서는 패널을 그리지 않으므로 blocking 경로로 검증한다.)
                         {
@@ -139,6 +125,20 @@ impl eframe::App for PocApp {
                                 }
                                 Ok(_) => println!("SMOKE FAIL: easy compare index missing"),
                                 Err(e) => println!("SMOKE FAIL: easy compare {e}"),
+                            }
+                        }
+
+                        // 오프스크린 wgpu 업로드/샘플링/블렌드 해시.
+                        let sprite = crate::offscreen::test_sprite();
+                        for (mode, name) in [
+                            (crate::offscreen::SampleMode::Nearest, "nearest"),
+                            (crate::offscreen::SampleMode::Linear, "linear"),
+                        ] {
+                            match crate::offscreen::render_sprite_sha256(&sprite, 8, 8, mode) {
+                                Some(hash) => {
+                                    println!("SMOKE OK: gpu sprite {name} 8x8 sha256={hash}")
+                                }
+                                None => println!("SMOKE SKIP: no wgpu adapter ({name})"),
                             }
                         }
                         self.smoke_phase = 4;
