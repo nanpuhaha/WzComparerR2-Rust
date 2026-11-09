@@ -11,6 +11,7 @@ pub mod addition;
 pub mod astra_job_req;
 pub mod chara_equip;
 pub mod chara_load;
+pub mod chara_loader;
 pub mod chara_node;
 pub mod character;
 pub mod character_status;
@@ -51,6 +52,10 @@ pub use chara_equip::{
     AddGearOutcome, CharaEquip, RemovedGear, PENDANT_COUNT, RING_COUNT, SLOT_COUNT,
 };
 pub use chara_load::{load_gear_by_id, load_set_items};
+pub use chara_loader::{
+    astra_sub_weapons_from_image, destiny_weapons_from_image, CharaIndexDigests, CharaSimLoader,
+    CollectionDigest,
+};
 pub use chara_node::{BitmapOriginRef, DataRootLookup, WzLookup};
 pub use character::{
     chara_prop_json, ChangeGearError, Character, FormulaVersion, TAB_COUNT, TAB_SIZE,

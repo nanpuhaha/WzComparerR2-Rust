@@ -1522,80 +1522,24 @@ fn origin_json(frame: &BitmapOriginRef) -> serde_json::Value {
 ///
 /// `UI` 그룹 첫 `*_000.wz` 에서 이미지를 찾는다.
 pub fn load_destiny_weapons(data_root: &Path) -> BTreeMap<i32, Vec<i32>> {
-    let mut result = BTreeMap::new();
-    result.insert(1, Vec::new());
-    result.insert(2, Vec::new());
+    // 파싱 규칙은 통합 로더와 공유한다([`crate::chara_loader`]).
+    // 원본처럼 이미지가 없으면 빈 사전이다.
     let Some(root) = load_group_image(&data_root.join("UI"), "UIWeaponQuest.img") else {
-        return result;
+        return BTreeMap::new();
     };
-    let phases = [(1, "DestinyWeaponQuest"), (2, "DestinySecondWeaponQuest")];
-    for (phase, name) in phases {
-        let Some(reward) = child(&root, name)
-            .and_then(|n| child(n, "rewardList"))
-            .and_then(|n| child(n, "3"))
-        else {
-            continue;
-        };
-        let list = result.entry(phase).or_default();
-        for job in reward.object_children() {
-            for value in job.object_children() {
-                list.push(get_value_i32(Some(value), 0));
-            }
-        }
-    }
-    result.entry(1).or_default().extend([1562011, 1572011]);
-    result.entry(2).or_default().extend([1562012, 1572012]);
-    result
+    crate::chara_loader::destiny_weapons_from_image(&root)
 }
 
 /// `CharaSimLoader.LoadAstraSubWeapons` — `Etc/SubWeaponTransferData.img/Job`.
 pub fn load_astra_sub_weapons(data_root: &Path) -> BTreeMap<i32, AstraSubWeaponInfo> {
-    let mut result = BTreeMap::new();
+    // 파싱 규칙은 통합 로더와 공유한다([`crate::chara_loader`]).
     let Some(root) = load_group_image(&data_root.join("Etc"), "SubWeaponTransferData.img") else {
-        return result;
+        return BTreeMap::new();
     };
-    let Some(job_root) = child(&root, "Job") else {
-        return result;
-    };
-    // 원본 `insert` 는 idSet 을 정렬해 0.. 인덱스를 매기고 비운다.
-    let mut id_set: Vec<i32> = Vec::new();
-    let mut insert = |job_id: i32, id_set: &mut Vec<i32>| {
-        id_set.sort_unstable();
-        for (index, id) in id_set.iter().enumerate() {
-            result.insert(
-                *id,
-                AstraSubWeaponInfo {
-                    id: *id,
-                    index: index as i32,
-                    job: job_id,
-                },
-            );
-        }
-        id_set.clear();
-    };
-    for job in job_root.object_children() {
-        let Ok(job_id) = job.name.parse::<i32>() else {
-            continue;
-        };
-        let Some(targets) = child(job, "target") else {
-            continue;
-        };
-        for target in targets.object_children() {
-            if let Ok(id) = target.name.parse::<i32>() {
-                id_set.push(id);
-            } else {
-                insert(job_id, &mut id_set);
-                for inner in target.object_children() {
-                    if let Ok(inner_id) = inner.name.parse::<i32>() {
-                        id_set.push(inner_id);
-                    }
-                }
-                insert(job_id, &mut id_set);
-            }
-        }
-        insert(job_id, &mut id_set);
+    if child(&root, "Job").is_none() {
+        return BTreeMap::new();
     }
-    result
+    crate::chara_loader::astra_sub_weapons_from_image(&root)
 }
 
 /// 데이터 루트 아래 `*.wz` 파일들에서 이미지 하나를 찾는다.

@@ -25,6 +25,7 @@
 | `CharacterStatus.cs` + `CharaProp.GetSum/GetGearReqSum` | `crates/wz-avatar/src/character_status.rs` (+ `wz-db::chara_prop`) | ✅ | 합성 12 시나리오 전 필드(25개 `CharaProp` × 12필드 + HP/MP/EXP/AP), C# `charstatus` |
 | `CharaEquip.cs` 슬롯 매핑/빈 슬롯/추가·교체 | `crates/wz-avatar/src/chara_equip.rs` | ✅ | 슬롯 18,387조합(타입 0..2000+enum 경계 × index -1..7) + 빈 슬롯 11 + 추가/교체 39, C# `charequip` |
 | `Character.cs` `UpdateProps`/`ChangeGear`/`CheckGearEnabled`/`CheckJobReq`/`CalcAttack`/`ExpToNextLevel` | `crates/wz-avatar/src/character.rs` | ✅ | `CalcAttack` 288케이스 double 비트, `ExpToNextLevel` 0..300, `CheckJobReq` 72케이스, 실제 WZ 장비 6 시나리오(세트 포함), C# `charstatus`/`character` |
+| `CharaSimLoader.cs` 통합 적재 + `LoadSetItem`/`ClearAll`/`GetActionDelay` | `crates/wz-avatar/src/chara_loader.rs` | ✅ | 실제 Data: 세트 644/아스트라 147/데스티니 2/배타 19/SN 19,585/아이템ID 1,224/가격 1,782+0, 액션 3,916 delay, C# `charaloader` |
 | `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
 | `Item.cs` + `ItemBase.cs` (`info`/`spec`/`corespec`) | `crates/wz-avatar/src/item.rs` | ✅ | 6개 그룹 이미지 455 + 기능 13 + 전체 33,334 해시, C# `itemmodels`/`itemhash` |
 | `ItemPropType.cs` / `ItemSpecType.cs` / `ItemCoreSpecType.cs` + `Enum.Parse` | `crates/wz-db/src/item_prop.rs` | ✅ | C# `itemenums` 55+8+17 완전 일치 |
@@ -637,6 +638,10 @@ fixture: `crates/wz-cli/tests/fixtures/findwz.expected.json`,
 테스트: `findwz_matches_csharp`, CLI:
 `wz find-wz --map Mob=<wz> ... -- <path>`.
 플러그인 DLL 로딩/메뉴 주입은 WinForms 호스트가 필요해 제외한다.
+
+참고: `CharaSimLoader`(아래 "CharaSimLoader 통합 적재")는 이 경로 검색을 쓰지
+않는다. 열린 WZ 목록을 주입할 호스트가 없으므로 데이터 루트에서 그룹별 이미지
+인덱스를 직접 만든다.
 
 ## Network 패킷 계약 직렬화 (`WcClient.EncodePack`)
 
@@ -2648,6 +2653,78 @@ API: `DiffEngine::diff_core_nodes_with` / `diff_dirtree_with` /
 
 CLI: `wz commodities <Etc_NNN.wz>`, `wz cash-packages <Special_NNN.wz> <Etc_NNN.wz>`,
 `wz exclusive-equips <Etc_NNN.wz>` (`--json`, `--limit`).
+
+## CharaSimLoader 통합 적재 (`CharaSimLoader`)
+
+원본 `WzComparerR2/CharaSim/CharaSimLoader.cs` 는 CharaSim 위젯이 참조하는
+전역 사전을 한 곳에서 채운다. Rust 는 `wz-avatar::chara_loader` 의
+`CharaSimLoader` 로 옮겼다.
+
+- 컬렉션: `set_items`(SetItemInfo.img + ItemOption.img),
+  `astra_sub_weapons`(SubWeaponTransferData.img/Job),
+  `destiny_weapons`(UIWeaponQuest.img), `exclusive_equips`(ExclusiveEquip.img),
+  `commodities_by_sn`/`commodities_by_item_id`/`commodity_prices_by_item_id`(Commodity.img).
+- `load_set_items`/`load_astra_sub_weapons`/`load_destiny_weapons`/
+  `load_exclusive_equips`/`load_commodities(slot)`/`load_all(slot)`,
+  `load_set_item(set_id)`, `clear_all()`, `get_action_delay(action)`,
+  `action_names()`.
+- 적재 규칙은 원본 그대로다. 숫자 이름 노드만 사용하고, 나중 항목이 앞 항목을
+  덮어쓰며, 상품은 `ItemId/10000 == 910` 만 아이템 ID 사전에 넣고,
+  `OnSale > 0` 이면 `PriceInfo`를 모아 `Reboot → Count → Meso → Price` 로
+  정렬한다. `GetActionDelay`는 `Character/00002000.img/<action>` 프레임의
+  `delay` 절댓값 합이다.
+
+### `PluginManager.FindWz` 대체 (의도된 차이)
+
+원본은 `PluginManager.FindWz(Wz_Type…)`/`FindWz("Character/00002000.img/…")` 로
+**이미 열린** WZ 를 찾는다. 그 검색기는 WinForms 호스트
+(`MainForm.CharaSimLoader_WzFileFinding`)가 internal 이벤트로 주입하므로
+헤드리스에서 쓸 수 없다. 대신 `CharaSimLoader::new(data_root)` 가 데이터
+루트를 받아 `Data/<그룹>/*.wz` 를 직접 읽는다.
+
+- 그룹 폴더의 모든 `*.wz`(엔트리 + 분할)를 이름순으로 스캔해
+  이미지 이름 → (파일, 오프셋) 인덱스를 만든다.
+- 같은 이미지 이름이 여러 파일에 있으면 **이름순 마지막 파일**이 이긴다.
+  원본 `Wz_Structure.LoadWzFolder` 의 `MergeWzFile` + `Wz_Node.Nodes[name]`
+  마지막 중복 규칙과 같다.
+- 이미지는 그룹/이미지 단위로 한 번만 파싱해 `RefCell` 캐시에 둔다.
+  `clear_all()` 은 원본처럼 사전만 비우고 캐시는 유지한다(관측 가능한 상태가
+  아니다).
+- 사전은 `Dictionary` 대신 `BTreeMap` 이다. 값/중복 규칙은 같고, 키 순서가
+  결정적이어서 아래 다이제스트가 재현된다.
+- `load_commodities(slot)` 의 `slot` 이 0/1 밖이면 원본은
+  `IndexOutOfRangeException` 이다. Rust 는 그 슬롯 적재를 건너뛰고 나머지는
+  그대로 둔다(문서화된 차이).
+
+### 대조 (실제 C# 실행)
+
+C# 하네스 `charaloader <Data>` 는 `Wz_Structure.LoadWzFolder` 로
+`Character/Etc/Item/UI` 를 열고, `MainForm.CharaSimLoader_WzFileFinding` 을
+축자 전사한 핸들러를 **리플렉션으로** `PluginManager.WzFileFinding` 에 붙인 뒤
+실제 `CharaSimLoader.Load*`/`LoadSetItem`/`GetActionDelay` 를 호출한다.
+
+| 컬렉션 | 개수 | 요약 |
+|---|---:|---|
+| `set_items` | 644 | id/이름/완성수/parts/expand/효과수/파트수 SHA-256 |
+| `astra_sub_weapons` | 147 | id/index/job |
+| `destiny_weapons` | 2 | 단계별 ID 목록(제로 무기 포함) |
+| `exclusive_equips` | 19 | id/info/items/msg |
+| `commodities_by_sn` | 19,585 | SN/ItemId/Count/Price/OnSale/PriceInfo |
+| `commodities_by_item_id` | 1,224 | ItemId/SN |
+| `commodity_prices_by_item_id[0]` | 1,782 | 정렬된 Count/Price/Meso/Reboot |
+| `commodity_prices_by_item_id[1]` | 0 | — |
+
+- 다이제스트는 컬렉션별 `count`, `keys_sha256`(키 10진수 오름차순 `\n` 결합),
+  `summary_sha256`(요약 라인 `\n` 결합)이다. 빈 컬렉션은 빈 문자열 해시
+  (`e3b0c442…b855`).
+- `LoadSetItem` 샘플: -1(결속의 반지), 352, 578, 677, 1172, 존재하지 않는
+  999999999(→ `None`). 전체 구조(`set_item_json`)가 C# `SetItemRow` 와 일치하고,
+  사전 항목과도 같다.
+- `GetActionDelay`: `00002000.img` 액션 **3,916개** 전부 + 빈 이름/없는 이름
+  프로브(0)가 일치한다.
+- fixture: `crates/wz-avatar/tests/fixtures/chara_loader_expected.json`,
+  테스트: `crates/wz-avatar/tests/chara_loader_parity.rs` (3 tests),
+  CLI: `wz chara-index <Data> [--set ID] [--action NAME] [--json]`.
 
 ## 캐시패키지/도움말 툴팁 텍스트 (`CashPackageRender`, `HelpTooltipRender`)
 

@@ -870,6 +870,21 @@ Dumps full structure (id parts, effects, Option potentials, OptionToMob,
 activeSkill, bonusByTime, Desc-combined weapon/subweapon/pocket/emblem parts);
 matches Rust `wz_avatar::set_item` exactly.
 
+Verified CharaSimLoader integration (`charaloader <Data> [--sets ...] [--actions ...]`):
+```
+set_items 644, astra_sub_weapons 147, destiny_weapons 2,
+exclusive_equips 19, commodities_by_sn 19,585,
+commodities_by_item_id 1,224, prices[0] 1,782, prices[1] 0
+00002000.img actions 3,916 -> GetActionDelay all match
+```
+Loads `Data/{Character,Etc,Item,UI}` with `Wz_Structure.LoadWzFolder`, then
+attaches a verbatim `MainForm.CharaSimLoader_WzFileFinding` handler to the
+internal `PluginManager.WzFileFinding` event **by reflection**, so the real
+`CharaSimLoader.Load*`/`LoadSetItem`/`GetActionDelay` run on macOS. Emits
+per-collection key/summary SHA-256, `LoadSetItem` sample rows and every
+action delay. Matches Rust `wz_avatar::chara_loader`
+(`crates/wz-avatar/tests/chara_loader_parity.rs`).
+
 Verified item model (`itemenums`, `itemmodels`, `itemhash`):
 ```
 55 ItemPropType + 8 ItemSpecType + 17 ItemCoreSpecType name/value
