@@ -1,0 +1,752 @@
+{
+ "scenarios": [
+  {
+   "name": "real_full",
+   "version": 0,
+   "job": 112,
+   "level": 200,
+   "base": {
+    "str": 500,
+    "dex": 100,
+    "int": 100,
+    "luk": 100
+   },
+   "load_set_items": true,
+   "gears": [
+    {
+     "file": "Character/Cap/Cap_000.wz",
+     "image": "01000040.img"
+    },
+    {
+     "file": "Character/Coat/Coat_000.wz",
+     "image": "01040000.img"
+    },
+    {
+     "file": "Character/Pants/Pants_000.wz",
+     "image": "01060000.img"
+    },
+    {
+     "file": "Character/Shoes/Shoes_000.wz",
+     "image": "01070029.img"
+    },
+    {
+     "file": "Character/Glove/Glove_000.wz",
+     "image": "01082000.img"
+    },
+    {
+     "file": "Character/Cape/Cape_000.wz",
+     "image": "01102000.img"
+    },
+    {
+     "file": "Character/Weapon/Weapon_000.wz",
+     "image": "01302000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01122000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01132000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01152000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01132140.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01142367.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01012540.img"
+    },
+    {
+     "file": "Character/Ring/Ring_000.wz",
+     "image": "01112427.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01122372.img"
+    }
+   ],
+   "inventory": [
+    {
+     "slot": 0,
+     "gear": 0
+    },
+    {
+     "slot": 1,
+     "gear": 1
+    },
+    {
+     "slot": 2,
+     "gear": 2
+    },
+    {
+     "slot": 3,
+     "gear": 3
+    },
+    {
+     "slot": 4,
+     "gear": 4
+    },
+    {
+     "slot": 5,
+     "gear": 5
+    },
+    {
+     "slot": 6,
+     "gear": 6
+    },
+    {
+     "slot": 7,
+     "gear": 7
+    },
+    {
+     "slot": 8,
+     "gear": 8
+    },
+    {
+     "slot": 9,
+     "gear": 9
+    },
+    {
+     "slot": 10,
+     "gear": 10
+    },
+    {
+     "slot": 11,
+     "gear": 11
+    },
+    {
+     "slot": 12,
+     "gear": 12
+    },
+    {
+     "slot": 13,
+     "gear": 13
+    },
+    {
+     "slot": 14,
+     "gear": 14
+    }
+   ],
+   "actions": [
+    {
+     "kind": "change_gear",
+     "item": 0
+    },
+    {
+     "kind": "change_gear",
+     "item": 1
+    },
+    {
+     "kind": "change_gear",
+     "item": 2
+    },
+    {
+     "kind": "change_gear",
+     "item": 3
+    },
+    {
+     "kind": "change_gear",
+     "item": 4
+    },
+    {
+     "kind": "change_gear",
+     "item": 5
+    },
+    {
+     "kind": "change_gear",
+     "item": 6
+    },
+    {
+     "kind": "change_gear",
+     "item": 7
+    },
+    {
+     "kind": "change_gear",
+     "item": 8
+    },
+    {
+     "kind": "change_gear",
+     "item": 9
+    },
+    {
+     "kind": "change_gear",
+     "item": 10
+    },
+    {
+     "kind": "change_gear",
+     "item": 11
+    },
+    {
+     "kind": "change_gear",
+     "item": 12
+    },
+    {
+     "kind": "change_gear",
+     "item": 13
+    },
+    {
+     "kind": "change_gear",
+     "item": 14
+    },
+    {
+     "kind": "check_enabled"
+    }
+   ]
+  },
+  {
+   "name": "real_set_items",
+   "version": 0,
+   "job": 112,
+   "level": 200,
+   "base": {
+    "str": 500,
+    "dex": 100,
+    "int": 100,
+    "luk": 100
+   },
+   "load_set_items": true,
+   "gears": [
+    {
+     "file": "Character/Cap/Cap_000.wz",
+     "image": "01002025.img"
+    },
+    {
+     "file": "Character/Coat/Coat_000.wz",
+     "image": "01040000.img"
+    },
+    {
+     "file": "Character/Pants/Pants_000.wz",
+     "image": "01060075.img"
+    },
+    {
+     "file": "Character/Glove/Glove_000.wz",
+     "image": "01082023.img"
+    },
+    {
+     "file": "Character/Shoes/Shoes_000.wz",
+     "image": "01072126.img"
+    }
+   ],
+   "inventory": [
+    {
+     "slot": 0,
+     "gear": 0
+    },
+    {
+     "slot": 1,
+     "gear": 1
+    },
+    {
+     "slot": 2,
+     "gear": 2
+    },
+    {
+     "slot": 3,
+     "gear": 3
+    },
+    {
+     "slot": 4,
+     "gear": 4
+    }
+   ],
+   "actions": [
+    {
+     "kind": "change_gear",
+     "item": 0
+    },
+    {
+     "kind": "change_gear",
+     "item": 1
+    },
+    {
+     "kind": "change_gear",
+     "item": 2
+    },
+    {
+     "kind": "change_gear",
+     "item": 3
+    },
+    {
+     "kind": "change_gear",
+     "item": 4
+    },
+    {
+     "kind": "update_props"
+    }
+   ]
+  },
+  {
+   "name": "real_disabled",
+   "version": 0,
+   "job": 112,
+   "level": 10,
+   "base": {
+    "str": 5,
+    "dex": 5,
+    "int": 5,
+    "luk": 5
+   },
+   "load_set_items": true,
+   "gears": [
+    {
+     "file": "Character/Cap/Cap_000.wz",
+     "image": "01000000.img"
+    },
+    {
+     "file": "Character/Coat/Coat_000.wz",
+     "image": "01040000.img"
+    },
+    {
+     "file": "Character/Pants/Pants_000.wz",
+     "image": "01060075.img"
+    },
+    {
+     "file": "Character/Shoes/Shoes_000.wz",
+     "image": "01070000.img"
+    },
+    {
+     "file": "Character/Glove/Glove_000.wz",
+     "image": "01080000.img"
+    },
+    {
+     "file": "Character/Cape/Cape_000.wz",
+     "image": "01100001.img"
+    },
+    {
+     "file": "Character/Weapon/Weapon_000.wz",
+     "image": "01302000.img"
+    }
+   ],
+   "inventory": [
+    {
+     "slot": 0,
+     "gear": 0
+    },
+    {
+     "slot": 1,
+     "gear": 1
+    },
+    {
+     "slot": 2,
+     "gear": 2
+    },
+    {
+     "slot": 3,
+     "gear": 3
+    },
+    {
+     "slot": 4,
+     "gear": 4
+    },
+    {
+     "slot": 5,
+     "gear": 5
+    },
+    {
+     "slot": 6,
+     "gear": 6
+    }
+   ],
+   "actions": [
+    {
+     "kind": "change_gear",
+     "item": 0
+    },
+    {
+     "kind": "change_gear",
+     "item": 1
+    },
+    {
+     "kind": "change_gear",
+     "item": 2
+    },
+    {
+     "kind": "change_gear",
+     "item": 3
+    },
+    {
+     "kind": "change_gear",
+     "item": 4
+    },
+    {
+     "kind": "change_gear",
+     "item": 5
+    },
+    {
+     "kind": "change_gear",
+     "item": 6
+    },
+    {
+     "kind": "check_enabled"
+    },
+    {
+     "kind": "update_props"
+    }
+   ]
+  },
+  {
+   "name": "real_conflicts",
+   "version": 0,
+   "job": 112,
+   "level": 200,
+   "base": {
+    "str": 100
+   },
+   "load_set_items": true,
+   "gears": [
+    {
+     "file": "Character/Coat/Coat_000.wz",
+     "image": "01040000.img"
+    },
+    {
+     "file": "Character/Longcoat/Longcoat_000.wz",
+     "image": "01050000.img"
+    },
+    {
+     "file": "Character/Pants/Pants_000.wz",
+     "image": "01060000.img"
+    },
+    {
+     "file": "Character/Coat/Coat_000.wz",
+     "image": "01040002.img"
+    }
+   ],
+   "inventory": [
+    {
+     "slot": 0,
+     "gear": 0
+    },
+    {
+     "slot": 1,
+     "gear": 1
+    },
+    {
+     "slot": 2,
+     "gear": 2
+    },
+    {
+     "slot": 3,
+     "gear": 3
+    }
+   ],
+   "actions": [
+    {
+     "kind": "change_gear",
+     "item": 0
+    },
+    {
+     "kind": "change_gear",
+     "item": 1
+    },
+    {
+     "kind": "change_gear",
+     "item": 2
+    },
+    {
+     "kind": "change_gear",
+     "item": 3
+    },
+    {
+     "kind": "remove_gear",
+     "slot": 16
+    },
+    {
+     "kind": "check_enabled"
+    }
+   ]
+  },
+  {
+   "name": "real_meta",
+   "version": 0,
+   "job": 112,
+   "level": 200,
+   "base": {
+    "str": 100,
+    "dex": 100,
+    "int": 100,
+    "luk": 100
+   },
+   "load_set_items": true,
+   "gears": [
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01132140.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01142367.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01012540.img"
+    },
+    {
+     "file": "Character/Ring/Ring_000.wz",
+     "image": "01112427.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01122372.img"
+    }
+   ],
+   "inventory": [
+    {
+     "slot": 0,
+     "gear": 0
+    },
+    {
+     "slot": 1,
+     "gear": 1
+    },
+    {
+     "slot": 2,
+     "gear": 2
+    },
+    {
+     "slot": 3,
+     "gear": 3
+    },
+    {
+     "slot": 4,
+     "gear": 4
+    }
+   ],
+   "actions": [
+    {
+     "kind": "change_gear",
+     "item": 0
+    },
+    {
+     "kind": "change_gear",
+     "item": 1
+    },
+    {
+     "kind": "change_gear",
+     "item": 2
+    },
+    {
+     "kind": "change_gear",
+     "item": 3
+    },
+    {
+     "kind": "change_gear",
+     "item": 4
+    },
+    {
+     "kind": "check_enabled"
+    },
+    {
+     "kind": "update_props"
+    }
+   ]
+  },
+  {
+   "name": "real_version_chaos",
+   "version": 1,
+   "job": 112,
+   "level": 200,
+   "base": {
+    "str": 500,
+    "dex": 100,
+    "int": 100,
+    "luk": 100
+   },
+   "load_set_items": true,
+   "gears": [
+    {
+     "file": "Character/Cap/Cap_000.wz",
+     "image": "01000040.img"
+    },
+    {
+     "file": "Character/Coat/Coat_000.wz",
+     "image": "01040000.img"
+    },
+    {
+     "file": "Character/Pants/Pants_000.wz",
+     "image": "01060000.img"
+    },
+    {
+     "file": "Character/Shoes/Shoes_000.wz",
+     "image": "01070029.img"
+    },
+    {
+     "file": "Character/Glove/Glove_000.wz",
+     "image": "01082000.img"
+    },
+    {
+     "file": "Character/Cape/Cape_000.wz",
+     "image": "01102000.img"
+    },
+    {
+     "file": "Character/Weapon/Weapon_000.wz",
+     "image": "01302000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01122000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01132000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01152000.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01132140.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01142367.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01012540.img"
+    },
+    {
+     "file": "Character/Ring/Ring_000.wz",
+     "image": "01112427.img"
+    },
+    {
+     "file": "Character/Accessory/Accessory_000.wz",
+     "image": "01122372.img"
+    }
+   ],
+   "inventory": [
+    {
+     "slot": 0,
+     "gear": 0
+    },
+    {
+     "slot": 1,
+     "gear": 1
+    },
+    {
+     "slot": 2,
+     "gear": 2
+    },
+    {
+     "slot": 3,
+     "gear": 3
+    },
+    {
+     "slot": 4,
+     "gear": 4
+    },
+    {
+     "slot": 5,
+     "gear": 5
+    },
+    {
+     "slot": 6,
+     "gear": 6
+    },
+    {
+     "slot": 7,
+     "gear": 7
+    },
+    {
+     "slot": 8,
+     "gear": 8
+    },
+    {
+     "slot": 9,
+     "gear": 9
+    },
+    {
+     "slot": 10,
+     "gear": 10
+    },
+    {
+     "slot": 11,
+     "gear": 11
+    },
+    {
+     "slot": 12,
+     "gear": 12
+    },
+    {
+     "slot": 13,
+     "gear": 13
+    },
+    {
+     "slot": 14,
+     "gear": 14
+    }
+   ],
+   "actions": [
+    {
+     "kind": "change_gear",
+     "item": 0
+    },
+    {
+     "kind": "change_gear",
+     "item": 1
+    },
+    {
+     "kind": "change_gear",
+     "item": 2
+    },
+    {
+     "kind": "change_gear",
+     "item": 3
+    },
+    {
+     "kind": "change_gear",
+     "item": 4
+    },
+    {
+     "kind": "change_gear",
+     "item": 5
+    },
+    {
+     "kind": "change_gear",
+     "item": 6
+    },
+    {
+     "kind": "change_gear",
+     "item": 7
+    },
+    {
+     "kind": "change_gear",
+     "item": 8
+    },
+    {
+     "kind": "change_gear",
+     "item": 9
+    },
+    {
+     "kind": "change_gear",
+     "item": 10
+    },
+    {
+     "kind": "change_gear",
+     "item": 11
+    },
+    {
+     "kind": "change_gear",
+     "item": 12
+    },
+    {
+     "kind": "change_gear",
+     "item": 13
+    },
+    {
+     "kind": "change_gear",
+     "item": 14
+    }
+   ]
+  }
+ ]
+}

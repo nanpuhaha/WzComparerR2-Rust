@@ -905,6 +905,21 @@ walks both `CombineProperties` overloads, and `gearclone` records which
 fields C# shares between an original and its `Clone()`. Rust comparison:
 `crates/wz-avatar/tests/gear_ops_parity.rs`. CLI: `wz gear-upgrade`.
 
+Verified Character/Status/Equip (`charstatus`, `charequip`, `character`):
+```
+12 synthetic scenarios x 25 CharaProps x all states + ChangeGear flows
+288 CalcAttack cases -> double bit patterns
+ExpToNextLevel 0..300, CheckJobReq 72 cases
+18,387 GetGearSlot combos (types 0..2000 + enum boundaries x index -1..7)
+11 GetEmptySlotIndex, 39 AddGear add/replace cases
+6 real-WZ scenarios (15 slots, real set 352, level gate, conflicts, options/additions, Chaos)
+```
+`CharaRef/*.cs` are verbatim copies of `WzComparerR2/CharaSim/{Character,
+CharacterStatus,CharaEquip,CharaProp}.cs` + `FormulaVersion.cs` with only the
+namespace changed. The shipped `WzComparerR2.dll`'s `Character.UpdateProps`
+predates the source `addProp` set, so the source copy is the oracle. Rust
+comparison: `crates/wz-avatar/tests/character_parity.rs`.
+
 
 - `config <defaults|write|read|roundtrip> <path> [out]` — WzComparerR2
   `Setting.config` 검증. `ConfigReference.cs` 는 원본 Config 소스에서

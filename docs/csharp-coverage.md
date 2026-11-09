@@ -32,7 +32,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | AvatarCommon | 12 | 4,086 | `wz-avatar` | ✅ |
 | Comparer | 6 | 3,080 | `wz-diff` + `virtual_node` + `easy_compare`(HTML/인덱스/CSS) | 🟡 |
 | Patcher | 16 | 2,547 | `wz-core::patch`, `wz patch` | ✅ core/CLI, UI ⬜ |
-| CharaSim | 5 | 1,957 | `wz-avatar::stats`, `gear_tooltip`, `skill_summary` | 🟡 |
+| CharaSim | 5 | 1,957 | `wz-avatar::{stats,gear_tooltip,character_status,chara_equip,character}`, `gear_tooltip`, `skill_summary`, CLI `character`/`chara-equip` | ✅ (GDI 제외) |
 | Config | 16 | 1,086 | `wz-config` (7섹션/117속성), `wz config` | ✅ (Windows UI 값은 값 모델) |
 | SoundPlayer | 5 | 400 | `wz-gui::sound_player` | ✅ |
 
@@ -104,8 +104,9 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 2. `CharaSimControl` (21,299 LOC) — 비트맵 툴팁 일부만.
 3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Item/Mob/Npc/Skill/
    Recipe 모델, Set/Potential/MaxStar, `GearLevelInfo`/`GearSealedInfo`/
-   `Addition`/`Morph`. 남은 것은 GDI 픽셀을 직접 그리는 표시 동작과
-   `Quest`/CharaSim `Map` 모델이다.
+   `Addition`/`Morph`, `CharacterStatus`/`CharaEquip`/`Character`
+   (UpdateProps/ChangeGear/CheckGearEnabled/CalcAttack/ExpToNextLevel).
+   남은 것은 GDI 픽셀을 직접 그리는 표시 동작과 `Quest`/CharaSim `Map` 모델이다.
 4. `MapRender/UI` (8,753 LOC) — Minimap/WorldMap 계산·데이터·상태 기계 포팅
    (`wz-db::map_ui`, `minimap_panel`, `worldmap_panel`). 9-patch 프레임/GDI+
    비트맵 폰트 렌더만 Windows 의존으로 남음 (`docs/map-ui.md`).

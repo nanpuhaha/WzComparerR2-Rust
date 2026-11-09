@@ -5,6 +5,8 @@ mod config;
 pub use chara_etc::*;
 mod chara_models;
 pub use chara_models::*;
+mod character;
+pub use character::*;
 pub use config::*;
 mod corpus;
 pub use corpus::*;
