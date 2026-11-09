@@ -12,8 +12,8 @@ dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release -- me
 | Mode | Status | What it captures |
 |---|---|---|
 | `measuretext` | implemented | `Graphics.MeasureString` (Typographic/Default), `MeasureCharacterRanges` ink box, WinForms `TextRenderer.MeasureText(NoPadding\|NoPrefix)` + plain. 35 strings × 8 font specs = 280 cases. |
-| `gdiptooltip` | implemented | `ItemTooltipRender2.RenderItem` faithful GDI+ reconstruction (ItemTooltipRender22.cs absent in source repo), 300×235 canvas `(w,h,sha256,straight_alpha_sha256,alpha_stats)`. 7 cases (title/attr/desc/expire/req + semi-transparent icon/shadow). |
-| `winformdump` | planned (#17 item 03) | Control `Location/Size/Parent/Controls` order, `Invalidate→Paint` regions/counts, `SuspendLayout`/`Dock`/`Anchor`. |
+| `gdiptooltip` | implemented | `ItemTooltipRender2.RenderItem` faithful GDI+ reconstruction, 300×235 canvas `(w,h,sha256,straight_alpha_sha256,alpha_stats)`. 7 cases (title/attr/desc/expire/req + semi-transparent icon/shadow). |
+| `winformdump` | implemented | STA WinForms tree (`Form>Panel>{Button,Label,TextBox,TabControl+TabPage,ListBox}` with `Location/Size/Parent/Controls` order), `SuspendLayout`/`Dock`/`Anchor`/`AutoSize` layout, `Invalidate(rect)→Paint` counts/clips (rect+full), `Load<Shown<Resize/Layout<Paint` handler order, DPI `AutoScaleMode` (Inherit vs Font) layout keys. |
 | `controlbitmap` | planned (#17 item 04) | `DrawToBitmap` composite textures for 5+ control kinds. |
 | `pluginribbonlive` | planned (#17 item 05) | Live RibbonBar injection (`AddRibbonBar`, event→`Invalidate` order). |
 | `luaeditor` | planned (#17 item 06) | `ICSharpCode.TextEditor` highlight segments. |
