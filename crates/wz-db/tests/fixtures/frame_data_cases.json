@@ -1,0 +1,116 @@
+{
+ "roots": [
+  {
+   "prefix": "Character",
+   "path": "Character/Character_000.wz"
+  },
+  {
+   "prefix": "Character/_Canvas",
+   "path": "Character/_Canvas/_Canvas_000.wz"
+  },
+  {
+   "prefix": "Mob",
+   "path": "Mob/_Canvas/_Canvas_000.wz"
+  },
+  {
+   "prefix": "Effect",
+   "path": "Effect/Effect_000.wz"
+  },
+  {
+   "prefix": "Effect",
+   "path": "Effect/Effect_001.wz"
+  }
+ ],
+ "cases": [
+  {
+   "kind": "scan",
+   "image": "Character/00002000.img",
+   "max": 400
+  },
+  {
+   "kind": "scan",
+   "image": "Mob/0100100.img",
+   "max": 300
+  },
+  {
+   "kind": "scan",
+   "image": "Effect/BasicEff.img",
+   "max": 400
+  },
+  {
+   "kind": "scan",
+   "image": "Effect/Direction1.img",
+   "max": 250
+  },
+  {
+   "kind": "animescan",
+   "image": "Mob/0100100.img",
+   "max": 20
+  },
+  {
+   "kind": "animescan",
+   "image": "Mob/1210100.img",
+   "max": 20
+  },
+  {
+   "kind": "animescan",
+   "image": "Effect/BasicEff.img",
+   "max": 30
+  },
+  {
+   "kind": "animescan",
+   "image": "Effect/Direction1.img",
+   "max": 20
+  },
+  {
+   "kind": "frame",
+   "image": "Character/00002000.img",
+   "path": "stand1/0/body"
+  },
+  {
+   "kind": "frame",
+   "image": "Character/00002000.img",
+   "path": "walk1/2/arm"
+  },
+  {
+   "kind": "frame",
+   "image": "Mob/0100100.img",
+   "path": "move/3"
+  },
+  {
+   "kind": "frames",
+   "image": "Mob/0100100.img",
+   "path": "move"
+  },
+  {
+   "kind": "frames",
+   "image": "Effect/BasicEff.img",
+   "path": "Flame/0"
+  },
+  {
+   "kind": "multiscan",
+   "image": "Effect/BasicEff.img",
+   "max": 10
+  },
+  {
+   "kind": "multiscan",
+   "image": "Effect/Direction1.img",
+   "max": 10
+  },
+  {
+   "kind": "multiscan",
+   "image": "Effect/footprint.img",
+   "max": 10
+  },
+  {
+   "kind": "multi",
+   "image": "Effect/BasicEff.img",
+   "path": "Flame/0"
+  },
+  {
+   "kind": "multilist",
+   "image": "Effect/BasicEff.img",
+   "path": "Flame/0"
+  }
+ ]
+}

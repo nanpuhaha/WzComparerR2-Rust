@@ -43,7 +43,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`/`mob`/`npc`/`skill`/`recipe`/`quest`/`map_model`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Item/Mob/Npc/Skill/Recipe/Quest/Map 모델 + `Upgrade`/`CombineProperties`/`Clone` + Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
-| Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |
+| Animation | 15 | 2,415 | `wz-db::animation` (Frame/FrameAnimationData/MultiFrameAnimationData/CreateFromNode/GetBound/timeline), `wz-avatar` frame loader, `frame_bake` | 🟡 (Spine/GPU 텍스처 제외) |
 | Controls | 16 | 2,138 | `wz-db::common_controls`(타임라인/GIF), `controls_input`(히트테스트/드래그/휠), `draw_math`(숫자/경로/보더) | 🟡 |
 | OpenAPI | 4 | 2,086 | `wz-openapi` helpers + AvatarCodeStructure/Unpack + HTTP 계층(목 서버 + 실 엔드포인트 오류 경로 검증) | 🟡 |
 | Text | 4 | 707 | `wz-core::text` | ✅ |
@@ -398,6 +398,12 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 - 오프스크린 wgpu: CPU 스프라이트를 실제 GPU 텍스처로 업로드해 nearest/linear
   샘플링과 straight-alpha 블렌드를 수행하고 readback SHA-256을 고정. GPU
   블렌드가 premultiplied로 기록됨(`(0,0,255,128)→(0,0,128,128)`)을 확인.
+- 프레임 데이터: `Frame.CreateFromNode`(UOL, `source`/`_inlink`/`_outlink`,
+  origin/z/delay/a0/a1/lt/rb/pages, PNG 디스크립터), `FrameAnimationData`의
+  ordinal/scan-all 프레임 목록·바운드, `MultiFrameAnimationData`의 이름별
+  프레임/딜레이/바운드/타임라인을 `wz-db::animation`으로 옮겼다. 실제
+  Character(`_outlink`)/Mob(`_Canvas`)/Effect 데이터에서 **1,068 프레임 +
+  260 애니메이션 프레임 + 459 멀티 프레임** 전 필드가 C# 참조 구현과 일치.
 - 프레임 베이킹: `ApplyFlip`/`ApplyRotation`을 CPU 역방향 최근접 샘플링으로
   옮기고 실제 Character 캔버스 6개 × 54케이스의 크기/origin/픽셀 SHA-256이
   C# 참조 구현과 일치.

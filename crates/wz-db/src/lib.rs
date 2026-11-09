@@ -21,6 +21,7 @@
 //!   한 벌로 통합한다.
 
 pub mod achievement;
+pub mod animation;
 pub mod arena;
 pub mod behavior;
 pub mod calc;
@@ -98,6 +99,11 @@ pub mod world_archive;
 mod tests;
 
 pub use achievement::{Achievement, AchievementReward};
+pub use animation::{
+    arena_from_nodes, find_in_image, find_path_descending, frame_animator, frame_hitbox, ArenaFind,
+    FindNodeFunction, Frame as AnimationFrame, FrameAnimationData, FrameAnimationOptions,
+    FrameAnimatorState, FrameRect, MultiFrameAnimationData,
+};
 pub use arena::Arena;
 pub use calc::{
     evaluate_expression, evaluate_expression_decimal, evaluate_expression_text, CalcError,
