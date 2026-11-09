@@ -1,0 +1,60 @@
+name: windows-capture
+
+# GitHub #17 (Windows host parity campaign) — 공통 하네스 검증.
+#
+# Windows 에서만 도는 캡처 하네스 `tools/csharp-windows` 를 빌드하고,
+# `measuretext` 모드를 실행해 생성 JSON 의 형태(shape) 를 검증한다.
+# 커밋된 fixture 의 숫자를 CI 에서 재생성해 바이트 단위로 비교하지 않는다 —
+# GDI+ 메트릭은 호스트/폰트에 따라 다르므로, 바이트 단위 비교는
+# self-hosted Windows runner 에서 사람이 수행한다 (Wine 제외, 이슈 전제).
+# 상시 형상 검증은 Rust fixture 테스트가 담당한다.
+
+on:
+  push:
+    paths:
+      - 'tools/csharp-windows/**'
+      - 'crates/wz-db/tests/fixtures/measuretext_windows.json'
+      - 'crates/wz-db/tests/measuretext_parity.rs'
+      - '.github/workflows/windows-capture.yml'
+  pull_request:
+    paths:
+      - 'tools/csharp-windows/**'
+      - 'crates/wz-db/tests/fixtures/measuretext_windows.json'
+      - 'crates/wz-db/tests/measuretext_parity.rs'
+      - '.github/workflows/windows-capture.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  measuretext-capture:
+    name: Windows capture — measuretext
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: .NET SDK (8.0)
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - name: Build harness
+        run: dotnet build tools/csharp-windows/WindowsCapture.csproj -c Release --nologo -v q
+
+      - name: Run measuretext harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tools/csharp-windows/WindowsCapture.csproj -c Release --no-build -- measuretext target/measuretext.json
+          python -c "import json; d=json.load(open('target/measuretext.json',encoding='utf-8')); assert d['mode']=='measuretext', d['mode']; assert len(d['cases'])==280, len(d['cases']); print('measuretext cases:', len(d['cases']))"
+
+      - name: Rust fixture test (committed fixture)
+        run: cargo test -p wz-db --test measuretext_parity

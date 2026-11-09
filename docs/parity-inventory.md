@@ -1483,13 +1483,35 @@ fixture: `crates/wz-db/tests/fixtures/text_layout.json`,
 테스트: `crates/wz-db/tests/text_layout_parity.rs`,
 C#: `-- textlayout`.
 
+### Windows 측정 기준값 (`TextRenderer.MeasureText` baseline)
+
+원본이 실제로 사용하는 측정(GDI+ `MeasureCharacterRanges` 잉크 상자) 폭을
+Windows 호스트에서 직접 캡처했다. macOS에서는 GDI+가 없어 이 측정이
+불가능하다.
+
+- 하네스: `tools/csharp-windows measuretext` (net8.0-windows)
+- fixture: `crates/wz-db/tests/fixtures/measuretext_windows.json` (280 케이스)
+- 테스트: `crates/wz-db/tests/measuretext_parity.rs` (SHA/반올림/잉크-상자/CJK advance)
+- 상세: `docs/windows-capture.md`
+
+잡힌 계약:
+- 반올림은 은행가 `Math.Round` 다 (280×3엔진 전수 `int == RoundHalfEven(float)`).
+- `ranges_total`(잉크 상자)은 `graphics_typographic`(advance+줄높이)과 다르며,
+  라틴/혼합 텍스트에서 최대 ~10px 작다. `\n` 은 ranges 가 한 줄로 잘린다.
+- 전각/CJK advance = 폰트 크기. `宋体` → `SimSun` 은 정식 매핑이다.
+- 글리프 픽셀 래스터(fontdue vs GDI+)는 이 범위가 아니다.
+
 이식 중 잡은 실제 버그: `flush()`가 `start = end = -1`로 인덱스를 초기화하는
 줄을 빠뜨려 다음 줄 조각이 이전 줄 시작 인덱스를 물고 늘어졌다. 원본과
 비교하면서 수정했다.
 
 범위 한계(정직하게):
 - 픽셀 비교는 여전히 불가능하다. 실제 `GearGraphics`는 폰트 메트릭을
-  `Graphics.MeasureString`에서 얻고, macOS에는 GDI+가 없다.
+  `Graphics.MeasureString`에서 얻고, macOS에는 GDI+가 없다. Windows에서는
+  `tools/csharp-windows measuretext` 로 폭/높이 지상 진실을 캡처해
+  `crates/wz-db/tests/fixtures/measuretext_windows.json` (280 케이스)에
+  고정했고 `measuretext_parity` 가 SHA/반올림/잉크-상자 관계를 검증한다.
+  글리프 픽셀 래스터 동등은 그 범위가 아니다 (`docs/windows-capture.md`).
 - 색상 태그 파서(`Parser.Parse`, `#c`/`#fc`/`#t`/이미지 토큰)는 이번 슬라이스에
   포함하지 않았다. `DrawFormatString` 경로도 같은 `LayoutRuns` 코어를 쓰므로
   줄바꿈/오프셋 계산은 공유되지만, 태그별 run 분할은 미검증이다.

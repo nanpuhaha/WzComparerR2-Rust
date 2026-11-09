@@ -386,8 +386,11 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   splitter_h` 완전 일치.
 - ItemTooltip 텍스트 레이아웃: `TextRenderer.DrawPlainText` 코어를 옮기고,
   C# 하네스가 원본 `TextRenderer<string>`를 상속해 12케이스의 줄 사각형/최종
-  y를 비교했다. 픽셀 비교는 `Graphics.MeasureString`(GDI+) 의존이라 여전히
-  불가하고, 색상 태그 파서는 미포팅이다.
+  y를 비교했다. 실제 GDI+ 측정폭은 `tools/csharp-windows measuretext` 로
+  280케이스를 캡처해 은행가 반올림/잉크-상자 관계를 fixture 로 고정했고
+  (`crates/wz-db/tests/measuretext_parity.rs`), 글리프 픽셀 비교는
+  `Graphics.MeasureString`(GDI+) 의존이라 여전히 범위 밖이며
+  (`docs/windows-capture.md`), 색상 태그 파서는 미포팅이다.
 - ItemTooltip `#cosmetic_EULO#`: `desc`에 실제로 **1,133건** 존재한다
   (이전 조사는 `desc_leftalign`만 봐서 0건으로 오판). `Gear.GetGearType`/
   `IsSubWeapon`/`GetGender`/`GetCosmeticGender`, 조사(으로/로) 판정,
