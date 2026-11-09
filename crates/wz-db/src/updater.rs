@@ -228,7 +228,7 @@ pub fn build_plan(
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
-        let raw_name = entry.name().to_string();
+        let raw_name = entry.name()?.to_string();
         let path = normalize_entry(&raw_name)?;
 
         if entry.encrypted() {

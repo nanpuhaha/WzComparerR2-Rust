@@ -24,11 +24,13 @@ wildcards = "deny"
 deny = [
     # 랜덤 크레이트를 쓰지 않는다. 결정성(§ADR-6)이 깨진다.
     { name = "rand" },
-    # getrandom 은 tempfile 가 테스트에서만 끌어온다 (dev-dependency).
-    # 운영 코드 경로에는 새지 않으므로 여기서 허용한다.
-    # tempfile 는 표준 라이브러리의 TempDir 을 쓰지 못하는 정당화된 이유
-    # (테스트의 임시 디렉터리 정리) 때문에 쓰는 결정론 없는 코드다.
-    { name = "getrandom", wrappers = ["tempfile"] },
+    # getrandom 은 두 경로로만 들어온다.
+    # - tempfile: 테스트의 임시 디렉터리 정리 (dev-dependency)
+    # - zip: `wz updater-plan` 의 아카이브 읽기. `ZipWriter` 임시 이름 생성용이며
+    #   WZ 파싱/비교 결과에는 쓰이지 않는다. zip 9 부터 비-wasm 에서 항상
+    #   의존하므로 wrapper 로 명시한다.
+    # 두 경로 모두 운영 파이프라인의 결정론에 영향을 주지 않는다.
+    { name = "getrandom", wrappers = ["tempfile", "zip"] },
     # unsafe wrapper 금지 — #[allow(unsafe_code)]는 크레이트별로 명시적 opt-in 한다.
     { name = "rusticata-tiny-badgers" },
 ]
