@@ -1501,6 +1501,28 @@ Windows 호스트에서 직접 캡처했다. macOS에서는 GDI+가 없어 이 �
 - 전각/CJK advance = 폰트 크기. `宋体` → `SimSun` 은 정식 매핑이다.
 - 글리프 픽셀 래스터(fontdue vs GDI+)는 이 범위가 아니다.
 
+### Windows GDI+ 툴팁/컨트롤 캡처 (items 01/03/04/05/06)
+
+`tools/csharp-windows` 로 Windows에서 직접 실행한 결과도 fixture로 고정했다.
+상세는 `docs/windows-capture.md` 참조.
+
+- ItemTooltip GDI+ (01): 300×235 캔버스 7케이스
+  (`gditooltip_windows.json` + `gditooltip_parity.rs`). 9-patch 대신 solid
+  배경, premultiplied≠straight 알파 차이(반투명 2케이스)를 문서화한다.
+  픽셀 동등은 주장하지 않는다.
+- WinForms 컨트롤 덤프 (03): 9케이스 (`winformdump_windows.json` +
+  `winformdump_parity.rs`). 트리 순서 / Invalidate→Paint / SuspendLayout,
+  Dock, Anchor, AutoSize, 이벤트 순서, DPI 키.
+- WinForms 결합 텍스처 (04): 320×240 12케이스 (`controlbitmap_windows.json` +
+  `controlbitmap_parity.rs`). 보이는 폼으로 캡처하고, premultiplied 차이를
+  alpha_stats 로 문서화한다.
+- 플러그인 Ribbon 주입 (05): 실제 DevComponents + `PluginContext.AddRibbonBar`
+  (`pluginribbonlive_windows.json` + `pluginribbonlive_parity.rs`). 바 순서,
+  `max(1,0)=1px`, 빈 패널 예외, OnLoad 예외 부분 상태를 잠금한다.
+- LuaConsole 에디터 (06): `TextEditorControl` 세그먼트 5 스크립트 + CLRPackage
+  (`luaeditor_windows.json` + `luaeditor_parity.rs`). NLua 델리게이트 프로브
+  (`RegisterLuaDelegateType`), 자동완성은 unavailable 로 기록한다.
+
 이식 중 잡은 실제 버그: `flush()`가 `start = end = -1`로 인덱스를 초기화하는
 줄을 빠뜨려 다음 줄 조각이 이전 줄 시작 인덱스를 물고 늘어졌다. 원본과
 비교하면서 수정했다.

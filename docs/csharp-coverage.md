@@ -587,9 +587,16 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 ## 남은 작업
 
 - DB2/CharaSimControl/Comparer 툴팁 PNG 등 GDI+ 기반 UI·리포팅 렌더.
+  Windows 캡처는 `tools/csharp-windows` 로 6모드 구현됨 — ItemTooltip GDI+
+  픽셀(300×235), WinForms 트리/Invalidate·Paint, DrawToBitmap 결합 텍스처
+  (320×240), Ribbon 주입, LuaConsole 강조, MeasureText 280케이스 지상 진실.
+  픽셀 동등은 주장하지 않으며 premultiplied 차이로 문서화한다
+  (`docs/windows-capture.md`).
 - Common Controls의 그래픽 장치/스프라이트/마우스 드래그(GDI·SharpDX),
   LuaConsole의 NLua CLR 브리지·콘솔 UI.
-- PluginBase의 메뉴 주입(`OnLoad` → WinForms RibbonBar).
+- PluginBase의 메뉴 주입(`OnLoad` → WinForms RibbonBar). Windows 에서 실제
+  `PluginContext.AddRibbonBar` + DevComponents RibbonBar 를 구동해 순서를
+  캡처했다 (`pluginribbonlive`, 01→`gditooltip` 참조).
 - 실서버 연동(공개 서버 없음). 로컬 루프백으로 프레이밍/재접속/계약 교환은 검증됨.
 - OpenAPI 성공(200) 응답 호출(Nexon API 키 필요). 오류 경로·요청/파싱 계층은 실 서버/목 서버로 검증됨.
 - WorldMap 실제 QuestLimit/Fog 데이터는 클라이언트에 없음.
