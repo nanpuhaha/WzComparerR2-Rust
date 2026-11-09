@@ -1,0 +1,85 @@
+{
+  "nodes": [
+    {
+      "name": "31000000",
+      "children": [
+        { "name": "icon", "value": { "Png": [32, 32] } },
+        { "name": "iconMouseOver", "value": { "Png": [32, 32] } },
+        { "name": "iconDisabled", "value": { "Png": [32, 32] } },
+        {
+          "name": "common",
+          "children": [
+            { "name": "maxLevel", "value": { "Str": "30" } },
+            { "name": "forceCon", "value": { "Str": "61" } }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "31000000",
+      "children": [
+        {
+          "name": "level",
+          "children": [
+            { "name": "1", "children": [{ "name": "forceCon", "value": { "Str": "31" } }] }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "30011000",
+      "children": [
+        {
+          "name": "common",
+          "children": [{ "name": "forceCon", "value": { "Str": "31" } }]
+        }
+      ]
+    },
+    {
+      "name": "1001005",
+      "children": [
+        {
+          "name": "common",
+          "children": [{ "name": "forceCon", "value": { "Str": "61" } }]
+        }
+      ]
+    },
+    {
+      "name": "101002000",
+      "children": [
+        {
+          "name": "common",
+          "children": [{ "name": "forceCon", "value": { "Str": "999" } }]
+        }
+      ]
+    },
+    {
+      "name": "31000000",
+      "children": [
+        { "name": "hyper", "value": { "Int": 1 } },
+        {
+          "name": "common",
+          "children": [{ "name": "forceCon", "value": { "Str": "61" } }]
+        }
+      ]
+    },
+    {
+      "name": "31000000",
+      "children": [
+        {
+          "name": "common",
+          "children": [{ "name": "forceCon", "value": { "Str": "abc" } }]
+        }
+      ]
+    },
+    {
+      "name": "31000000",
+      "children": [
+        {
+          "name": "common",
+          "children": [{ "name": "forceCon", "value": { "Str": " 1 " } }]
+        }
+      ]
+    }
+  ]
+}

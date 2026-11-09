@@ -16,13 +16,14 @@ class Program
         n.Value = value;
         return n;
     }
-    static Wz_Node Build(JsonElement e)
+    internal static Wz_Node Build(JsonElement e)
     {
         var n = N(e.GetProperty("name").GetString());
         if (e.TryGetProperty("value", out var v))
         {
             if (v.TryGetProperty("Str", out var s)) n.Value = s.GetString();
             else if (v.TryGetProperty("Int", out var i)) n.Value = i.GetInt32();
+            else if (v.TryGetProperty("Long", out var l)) n.Value = l.GetInt64();
             else if (v.TryGetProperty("Float", out var f)) n.Value = (float)f.GetDouble();
             else if (v.TryGetProperty("Vector", out var vec))
                 n.Value = new Wz_Vector(vec[0].GetInt32(), vec[1].GetInt32());
@@ -6338,7 +6339,7 @@ return tostring(ok) .. '|' .. tostring(acc)
             new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    static void NeutralizePng(Wz_Node node, Dictionary<Wz_Node, (int w, int h)> pngs)
+    internal static void NeutralizePng(Wz_Node node, Dictionary<Wz_Node, (int w, int h)> pngs)
     {
         if (node.Value is Wz_Png png)
         {
@@ -6349,7 +6350,7 @@ return tostring(ok) .. '|' .. tostring(acc)
             NeutralizePng(child, pngs);
     }
 
-    static Wz_Node FamiliarCoverNode(Wz_Node root)
+    internal static Wz_Node FamiliarCoverNode(Wz_Node root)
     {
         Wz_Node cover = root.FindNodeByPath("stand\\0")?.ResolveUol();
         var info = root.FindNodeByPath("info")?.ResolveUol();
@@ -6970,6 +6971,10 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "npcmodels") CharaModelReference.Run(args);
         else if (args[0] == "skillmodels") CharaModelReference.Run(args);
         else if (args[0] == "recipemodels") CharaModelReference.Run(args);
+        else if (args[0] == "skillforce") TooltipTextReference.Run(args);
+        else if (args[0] == "familiartooltip") TooltipTextReference.Run(args);
+        else if (args[0] == "mobtooltip") TooltipTextReference.Run(args);
+        else if (args[0] == "recipetooltip") TooltipTextReference.Run(args);
         else if (args[0] == "mobfixture") CharaModelReference.Run(args);
         else if (args[0] == "npcall") CharaModelReference.Run(args);
         else if (args[0] == "skillfixture") CharaModelReference.Run(args);

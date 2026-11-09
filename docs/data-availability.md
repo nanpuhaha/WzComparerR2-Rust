@@ -146,7 +146,7 @@ Recipe: Recipe_*.img 0
 | Skill `common`/`PVPcommon` | 7,055개 중 **0** | 원본 기본값 경로(수치 치환 없음)를 C# 과 비교 |
 | Skill `level` | 3개 (`000.img` 계열 `0001000`) | `PreBBSkill`/`MaxLevel` 포함 비교 |
 | Skill `req`/`action`/`attackInfo`/`lt`/`rb`/`relationSkill`/`hyper`/`vSkill` | 7,055개 중 **0** | 실데이터 없음 → 합성 `skill_input.json` 2행 |
-| Skill `forceCon` 아이콘 오버레이 | `common` 0건 | 분기 자체가 없음. GDI 그리기라 미구현으로 문서화 |
+| Skill `forceCon` 아이콘 오버레이 | `common` 0건 | 경로/예외 분기는 구현·합성 8케이스. 실제 `UI/UIWindow2.img/Skill/main/Force/*`는 존재하나 GDI 픽셀 합성은 제외 |
 | Recipe `target`/`recipe`/`props` | `Recipe_*.img` **0건** | 실데이터 없음 → 합성 `recipe_input.json` 5케이스 |
 
 ## 2026-11-09 CharaSim `Quest`/`Map` 모델 스캔
@@ -179,3 +179,36 @@ Map:  10 WZ (Map0/1/2/3/4/5/6/8/9), 17,469 parsed (0 errors, 0 rejected)
 | Map `life` | 4,685 맵에 몹, 5,867 맵에 NPC | `hide`/`miniMapType`/`trunkPut`/`fly` 분기 비교 |
 | Map 미니맵 아이콘 | NPC 5,178 / 몹 4,678 / 포탈 8,942 / 발광군집 9 | 아이콘 좌표·type 비교 |
 | Map `illuminantCluster` | 9 맵 | `start` 벡터 비교 (실데이터 희소) |
+
+## 2026-11-09 CharaSim 툴팁 텍스트 4종
+
+`Skill.forceCon`, `FamiliarTooltipRender`, `MobTooltipRenderer`,
+`RecipeTooltipRender` 의 **문자열/정수 배치**를 옮겼다. GDI 비트맵 합성은
+여전히 범위 밖이다.
+
+| 렌더러 | 실데이터 | 검증 |
+|---|---|---|
+| `Skill.forceCon` | `Skill` 7,055개 중 `common` **0**, `level` 3 | 합성 Skill 8케이스 (`skill_force_parity`) + 실제 `UI/UIWindow2.img/Skill/main/Force/<n>` 존재 |
+| `FamiliarTooltipRender` | `Character/Familiar` **0**, `StringFamiliarSkill` **0** | 합성 5케이스 (`familiar_tooltip_parity`) |
+| `MobTooltipRenderer` | Mob **3,524** 이미지, `info` 227, `level`/`elemAttr` **0** | 실제 이름/등장위치(100100/100101) + 합성 `info` 5케이스 (`mob_tooltip_parity`) |
+| `RecipeTooltipRender` | `Recipe_*.img` **0** | 합성 4케이스 (`recipe_tooltip_parity`), 아이템 이름은 실제 `StringLinker` |
+
+- **Skill forceCon**: `UIWindow2.img` 가 `UI/UI_000.wz` 에 있고
+  `Skill/main/Force/0..n` 노드가 실제로 존재한다. `common` 이 0건이라 실
+  스킬은 전부 `NotApplicable` 이지만, 경로/`SkillZero`/`levelCommon[0]`
+  예외는 합성 노드로 검증한다. GDI 로 아이콘 3장에 그리는 픽셀 합성은
+  의도된 차이다.
+- **Familiar**: `Character/Familiar`·`FamiliarSkill.img` 가 0건이라 몹 이름/
+  스킬 이름은 fixture override 다. 커버 UOL/`portrait`/`Crop` 정수 기하는
+  합성 노드로 C# 참조 구현과 일치한다.
+- **Mob**: 스탯은 `info` 227개에 일부만 있고 `level`/`elemAttr` 은 0건이다.
+  실제 `StringLinker.StringMob` 이름과 `Etc/MobLocation.img` 위치는 실데이터로
+  검증하고, 나머지 줄은 합성 `info` 로 순서/구분자를 검증한다.
+- **Recipe**: `Recipe.img` 0건이라 레시피 자체는 합성이다. `GetSRByItemID`
+  (장비/소비/설치/기타/캐시) 이름 조회만 실제 `String` 데이터로 검증한다.
+
+원본 `Render` 는 `System.Drawing` 을 요구해 macOS 에서 직접 호출할 수 없다.
+하네스 `tools/csharp-worldmap/TooltipTextReference.cs` 는 문자열 구간만 옮긴
+**참조 구현**이며 파일 머리말에 그 사실을 명시한다. `Skill.forceCon` 만은
+`Skill.CreateFromNode` 안에 있어 실제 C# 메서드를 호출하고 `FindNode` 를
+감싸 Force 경로를 가로챈다.

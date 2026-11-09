@@ -17,12 +17,12 @@ use wz_core::image::Node;
 use wz_core::WzArchive;
 use wz_db::gear_prop::GearPropType;
 
-struct LoadedArchive {
+pub(crate) struct LoadedArchive {
     archive: WzArchive,
     entries: Vec<(String, u64)>,
 }
 
-fn open_archive(path: &Path) -> Result<LoadedArchive, Box<dyn std::error::Error>> {
+pub(crate) fn open_archive(path: &Path) -> Result<LoadedArchive, Box<dyn std::error::Error>> {
     let archive = WzArchive::open(path)?;
     let tree = archive.read_tree()?;
     let entries = tree
@@ -34,7 +34,7 @@ fn open_archive(path: &Path) -> Result<LoadedArchive, Box<dyn std::error::Error>
     Ok(LoadedArchive { archive, entries })
 }
 
-fn image_names(loaded: &LoadedArchive, only: Option<&str>) -> Vec<String> {
+pub(crate) fn image_names(loaded: &LoadedArchive, only: Option<&str>) -> Vec<String> {
     match only {
         Some(name) => vec![name.to_string()],
         None => loaded
@@ -45,7 +45,10 @@ fn image_names(loaded: &LoadedArchive, only: Option<&str>) -> Vec<String> {
     }
 }
 
-fn load_image(loaded: &LoadedArchive, name: &str) -> Result<Node, Box<dyn std::error::Error>> {
+pub(crate) fn load_image(
+    loaded: &LoadedArchive,
+    name: &str,
+) -> Result<Node, Box<dyn std::error::Error>> {
     let offset = loaded
         .entries
         .iter()

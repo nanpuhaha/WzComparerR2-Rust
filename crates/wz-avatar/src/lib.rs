@@ -17,6 +17,7 @@ pub mod character;
 pub mod character_status;
 mod compose;
 pub mod familiar;
+pub mod familiar_tooltip;
 pub mod frame;
 pub mod frame_bake;
 mod frame_layers;
@@ -31,14 +32,17 @@ mod loader;
 pub mod map_model;
 pub mod mix;
 pub mod mob;
+pub mod mob_tooltip;
 pub mod morph;
 pub mod npc;
 pub mod prism;
 pub mod quest;
 pub mod recipe;
+pub mod recipe_tooltip;
 pub mod scene;
 pub mod set_item;
 pub mod skill;
+pub mod skill_force;
 mod stats;
 pub mod zmap;
 pub use addition::{
@@ -63,6 +67,10 @@ pub use character::{
 pub use character_status::CharacterStatus;
 pub use compose::{bounding_box, compose, ComposeError, ComposedFrame, LayerSource};
 pub use familiar::Familiar;
+pub use familiar_tooltip::{
+    familiar_tooltip, CropGeometry, FamiliarModelSummary, FamiliarTooltip, FamiliarTooltipInput,
+    TextPlacement,
+};
 pub use frame::FrameTiming;
 pub use frame_bake::{apply_flip, apply_rotation, BakedFrame};
 pub use frame_layers::{
@@ -104,6 +112,10 @@ pub use loader::{
 pub use map_model::{map_model_json, parse_map_id, MapModel, MapTooltipText, MiniMapIcon};
 pub use mix::mix_rgba8;
 pub use mob::{mob_model_json, parse_mob_id, ElemResistance, Mob, MobElemAttr};
+pub use mob_tooltip::{
+    add_comma_separators as mob_add_comma_separators, elem_attr_string, elem_resist_string,
+    mob_tooltip, MobLocationEntry, MobTooltip,
+};
 pub use morph::{morph_id, Morph};
 pub use npc::{npc_model_json, parse_npc_id, Npc, NpcIllustration};
 pub use prism::{apply_prism_rgba8, PrismData};
@@ -112,6 +124,10 @@ pub use quest::{
     QuestReward, QuestSp,
 };
 pub use recipe::{recipe_model_json, Recipe, RecipeItemInfo, RecipePropType};
+pub use recipe_tooltip::{
+    item_name as recipe_item_name, recipe_object_id, recipe_tooltip_with,
+    recipe_tooltip_with_linker, RecipeTooltip, RecipeTooltipLine,
+};
 pub use scene::{AvatarBatch, AvatarScene, AvatarVertex};
 pub use set_item::{
     create_from_node as create_set_item_from_node, set_item_json, PotentialRef, SetItem,
@@ -119,6 +135,10 @@ pub use set_item::{
     SetItemOptionToMob, SetProp,
 };
 pub use skill::{skill_model_json, HyperSkillType, Skill};
+pub use skill_force::{
+    force_con_source, force_icon_exists, force_overlay, force_overlay_outcome, ForceConSource,
+    ForceOverlay, ForceOverlayKind, ForceOverlayOutcome, FORCE_ROOT, SKILL_ZERO_ROOT,
+};
 pub use stats::{compute_character_stats, CharacterStats, SetStatus, StatOptions};
 pub use wz_db::{get_cosmetic_gender, get_gear_type, get_gender, is_sub_weapon};
 

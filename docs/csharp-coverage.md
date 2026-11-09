@@ -286,6 +286,26 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 - `NpcTooltipRenderer`/`ReactorTooltipRenderer` 텍스트: 이름/`ID:`/
   `등장위치 :`/` 맵이름(mapID)`·` 불명`, `이름:`/`클립: n개`/`액션:`를
   실제 데이터 **12,629개**(NPC 12,188 + Reactor 441)에서 C#과 일치.
+- `Skill.forceCon` 오버레이: `Skill.CreateFromNode` 의 마지막 블록을
+  `wz-avatar::skill_force` 로 옮겼다. `Force`/`SkillZero` 경로 문자열과
+  `Hyper`/`levelCommon[0]`/`Int32.Parse` 예외 분기를 그대로 보존한다.
+  합성 Skill 8케이스가 C# `skillforce` 와 일치하고, 이 클라이언트의 실제
+  `UI/UIWindow2.img/Skill/main/Force/<n>` 존재 여부까지 확인한다.
+  GDI 로 아이콘 세 장에 합성하는 픽셀 부분은 macOS 에서 제외한다.
+- `FamiliarTooltipRender`/`MobTooltipRenderer`/`RecipeTooltipRender` 텍스트:
+  GDI 를 걷어낸 문자열/정수 배치 모델을 `wz-avatar::familiar_tooltip`/
+  `mob_tooltip`/`recipe_tooltip` 으로 옮겼다.
+  - Familiar: 몹 이름/패밀리어 스킬 이름/오브젝트 ID, `Crop` 의 정수
+    오프셋·델타·사각형, 이름·스킬 중앙 정렬 좌표를 합성 5케이스로 대조.
+  - Mob: 실제 `StringLinker.StringMob` 이름과 `Etc/MobLocation.img` 위치,
+    합성 `info`(level/HP/MP/공·방/속성/revive) 5케이스의 줄 순서·구분자·
+    `N0`/`AddCommaSeparators` 를 C# `mobtooltip` 과 대조.
+  - Recipe: 합성 레시피 4케이스의 제목/`제작결과`/`제작재료`/확률/`d8` ID 를
+    실제 `StringLinker` 아이템 이름과 함께 C# `recipetooltip` 과 대조.
+  - 원본 `Render` 는 `System.Drawing` 을 요구해 macOS 에서 직접 호출할 수
+    없으므로, 하네스에 **문자열 구간 본문 이식 참조 구현**을 두었다
+    (`tools/csharp-worldmap/TooltipTextReference.cs` 머리말에 명시).
+  - CLI `wz skill-force` / `wz mob-tooltip`.
 - `WorldArchiveTooltipRender` 텍스트: `worldArchive.img`(Etc_002) +
   `StringLinker.StringWorldArchiveMob/Npc` + `StringMonsterBook`로 몹/NPC
   설명, `[몬스터북]`, `NPC 대사` 라인을 구성해 **1,845개 항목**
