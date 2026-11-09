@@ -65,9 +65,14 @@ pub fn render_sprite(
     use wgpu::util::DeviceExt;
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .ok()?;
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        // 소프트웨어 폴백 어댑터를 우선한다: eframe의 창이 이미 기본 어댑터로
+        // 디바이스를 연 뒤에 오프스크린 렌더가 두 번째로 기본 어댑터를 잡으면
+        // 드라이버에 따라 0xc0000005 SEGFAULT가 난다(실측).
+        force_fallback_adapter: true,
+        ..Default::default()
+    }))
+    .ok()?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("wz-offscreen"),
         required_features: wgpu::Features::empty(),

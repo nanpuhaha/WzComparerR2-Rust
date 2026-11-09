@@ -40,7 +40,10 @@ impl RenderContext {
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
+            // 소프트웨어 폴백 어댑터를 우선한다: eframe의 창이 이미 기본 어댑터로
+            // 디바이스를 연 뒤에 오프스크린 렌더가 두 번째로 기본 어댑터를 잡으면
+            // 드라이버에 따라 0xc0000005 SEGFAULT가 난다(실측).
+            force_fallback_adapter: true,
             compatible_surface: None,
             apply_limit_buckets: false,
         }))
