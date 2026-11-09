@@ -569,6 +569,77 @@ pub fn cmd_npc_model(
     Ok(())
 }
 
+/// `wz quest-model <wz> [--image NAME] [--limit N]` — `Quest` 모델 JSON.
+pub fn cmd_quest_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(quest) = wz_avatar::Quest::create_from_node(
+            &node,
+            &[],
+            &node,
+            lookup
+                .as_ref()
+                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
+            None,
+        ) else {
+            continue;
+        };
+        rows.push(json!({
+            "image": name,
+            "quest": wz_avatar::quest_model_json(&quest),
+        }));
+        remaining -= 1;
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
+/// `wz map-model <wz> [--image NAME] [--limit N]` — `Map` 모델 JSON.
+pub fn cmd_map_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(map) = wz_avatar::MapModel::create_from_node(
+            &node,
+            &[],
+            &node,
+            lookup
+                .as_ref()
+                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
+        ) else {
+            continue;
+        };
+        rows.push(json!({
+            "image": name,
+            "map": wz_avatar::map_model_json(&map),
+        }));
+        remaining -= 1;
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
 /// `wz skill-model <wz> [--image NAME] [--limit N]` — `Skill` 모델 JSON.
 ///
 /// WZ 이미지(`100.img` 등)의 `skill/<id>` 노드를 모두 낸다.

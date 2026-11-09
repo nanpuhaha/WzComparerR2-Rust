@@ -148,3 +148,34 @@ Recipe: Recipe_*.img 0
 | Skill `req`/`action`/`attackInfo`/`lt`/`rb`/`relationSkill`/`hyper`/`vSkill` | 7,055개 중 **0** | 실데이터 없음 → 합성 `skill_input.json` 2행 |
 | Skill `forceCon` 아이콘 오버레이 | `common` 0건 | 분기 자체가 없음. GDI 그리기라 미구현으로 문서화 |
 | Recipe `target`/`recipe`/`props` | `Recipe_*.img` **0건** | 실데이터 없음 → 합성 `recipe_input.json` 5케이스 |
+
+## 2026-11-09 CharaSim `Quest`/`Map` 모델 스캔
+
+C# 하네스 `questmodels`/`mapmodels` 실행 결과다.
+
+```
+Quest: 1 WZ (QuestData_000.wz), 18,964 parsed (0 errors)
+Map:  10 WZ (Map0/1/2/3/4/5/6/8/9), 17,469 parsed (0 errors, 0 rejected)
+      Map_000.wz(AreaCode/FieldGenerator/Graph)와 _Canvas 분할은 제외
+```
+
+| 항목 | 근거 | 상태 |
+|---|---|---|
+| Quest `name`/`desc` | 18,964 / 15,483 | 구현·C# 전 필드 비교 |
+| Quest `blocked`/`recommend_except`/`lv_limit` | 4,125 / 4,020 / 858 | 구현·C# 비교 |
+| Quest `QuestInfo/reward` | 6,079 (아이템 2,154, 메소 239) | 구현·C# 비교 (`QuestReward.CreateFromNode`) |
+| Quest `Act/1` 보상 | 5,609 (성향 136, SP 4, pop 99) | 구현·C# 비교 |
+| Quest `Check/0/npc` | 18,130 (`Npc` 모델 포함) | GDI `Bitmap` 대신 PNG 존재/크기/origin 비교 |
+| Quest `Check/1` | npc 12,551 / mob·item 5,496 / infoex 2,092 | 구현·C# 비교 |
+| Quest `category`/`medalCategory` | 15,685 / 712 | 구현·C# 비교 |
+| Quest `demand_summary`/`place_summary`/`reward_summary`/`summary` | 5,040 / 486 / 3,364 / 360 | 구현·C# 비교 (원본은 렌더러 태그를 치환하지 않는다) |
+| Quest `demand/base` | 526 | 구현·C# 비교 |
+| Quest `state` | 18,964 전부 0 (원본 `CreateFromNode` 는 설정하지 않음) | 클램프 setter 단위 테스트만 |
+| Quest `fromInfoNode` 경로 (`QuestInfo.img`/`Check.img`/`Act.img` 단독 이미지) | `Quest_000.wz` 에 `QuestInfo.img`·`Check.img`·`Act.img` **0개** | 이 클라이언트는 모든 퀘스트가 `QuestData_000.wz` 한 이미지에 인라인. 경로는 구현(`quest_from_info_node`)했지만 실데이터 미검증 |
+| Map `info/link` | 17,469 중 4,198 | 링크 대상 이미지의 `miniMap`/`life`/`portal` 비교 |
+| Map 미니맵 | 15,385 | 4값 + 아이콘 4종 비교 |
+| Map `mapMark`/`bgm` | 17,461 / 17,469 | 구현·C# 비교 |
+| Map `Etc/MapObjectInfo` | 17,469 조회 | 몹/NPC 목록 병합 순서까지 비교 |
+| Map `life` | 4,685 맵에 몹, 5,867 맵에 NPC | `hide`/`miniMapType`/`trunkPut`/`fly` 분기 비교 |
+| Map 미니맵 아이콘 | NPC 5,178 / 몹 4,678 / 포탈 8,942 / 발광군집 9 | 아이콘 좌표·type 비교 |
+| Map `illuminantCluster` | 9 맵 | `start` 벡터 비교 (실데이터 희소) |

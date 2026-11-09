@@ -23,18 +23,18 @@ using CharaSim = WzComparerR2.CharaSim;
 static class CharaModelReference
 {
     // ── 직렬화 helpers ────────────────────────────────────────────
-    static string Esc(string text)
+    internal static string Esc(string text)
     {
         if (string.IsNullOrEmpty(text)) return "";
         return text.Replace("\\", "\\\\").Replace("\u001e", "\\e").Replace("\u001f", "\\f");
     }
 
-    static void SigField(StringBuilder sb, string text) => sb.Append(Esc(text)).Append('\u001f');
+    internal static void SigField(StringBuilder sb, string text) => sb.Append(Esc(text)).Append('\u001f');
 
-    static void SigValue(StringBuilder sb, long value) =>
+    internal static void SigValue(StringBuilder sb, long value) =>
         sb.Append(value.ToString(CultureInfo.InvariantCulture)).Append('\u001f');
 
-    static object OriginJson((int has, int w, int h, int ox, int oy) sig) => new
+    internal static object OriginJson((int has, int w, int h, int ox, int oy) sig) => new
     {
         has_png = sig.has != 0,
         width = sig.w,
@@ -43,7 +43,7 @@ static class CharaModelReference
         origin_y = sig.oy,
     };
 
-    static void SigOrigin(StringBuilder sb, (int has, int w, int h, int ox, int oy) sig)
+    internal static void SigOrigin(StringBuilder sb, (int has, int w, int h, int ox, int oy) sig)
     {
         SigValue(sb, sig.has);
         SigValue(sb, sig.w);
@@ -52,7 +52,7 @@ static class CharaModelReference
         SigValue(sb, sig.oy);
     }
 
-    static string Sha256Hex(string text)
+    internal static string Sha256Hex(string text)
     {
         using var sha = SHA256.Create();
         return Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
@@ -62,7 +62,7 @@ static class CharaModelReference
     //
     // 이 클라이언트의 NPC 프레임은 `_outlink` 로 `Npc/_Canvas/<id>.img/...` 를
     // 가리킨다. 그룹 디렉터리별 이미지 이름 → Wz_Image 인덱스를 한 번만 만든다.
-    sealed class DataRootFinder
+    internal sealed class DataRootFinder
     {
         readonly string root;
         readonly Dictionary<string, Dictionary<string, Wz_Image>> indexes = new();
@@ -293,10 +293,10 @@ static class CharaModelReference
         return sb.ToString();
     }
 
-    static string ToSig(string text) => text ?? "\u0001null";
+    internal static string ToSig(string text) => text ?? "\u0001null";
 
     // ── Npc ───────────────────────────────────────────────────────
-    sealed class NpcCaptured
+    internal sealed class NpcCaptured
     {
         public (int, int, int, int, int) Default;
         public bool HasBase;
@@ -306,7 +306,7 @@ static class CharaModelReference
         public List<(int has, int w, int h, int ox, int oy, int dx, int dy, bool combined)> Bitmaps = new();
     }
 
-    static NpcCaptured CaptureNpc(Wz_Node image, DataRootFinder finder)
+    internal static NpcCaptured CaptureNpc(Wz_Node image, DataRootFinder finder)
     {
         var captured = new NpcCaptured();
         var info = image.FindNodeByPath("info")?.ResolveUol();
@@ -382,7 +382,7 @@ static class CharaModelReference
         return captured;
     }
 
-    static void NeutralizeNpc(Wz_Node image, DataRootFinder finder,
+    internal static void NeutralizeNpc(Wz_Node image, DataRootFinder finder,
         List<(Wz_Node node, object value)> restores)
     {
         var info = image.FindNodeByPath("info")?.ResolveUol();
@@ -425,7 +425,7 @@ static class CharaModelReference
         }
     }
 
-    static object NpcRow(CharaSim.Npc npc, NpcCaptured captured)
+    internal static object NpcRow(CharaSim.Npc npc, NpcCaptured captured)
     {
         var bitmaps = captured.Bitmaps.Select(item => new
         {
@@ -448,7 +448,7 @@ static class CharaModelReference
         };
     }
 
-    static string NpcSignature(CharaSim.Npc npc, NpcCaptured captured)
+    internal static string NpcSignature(CharaSim.Npc npc, NpcCaptured captured)
     {
         var sb = new StringBuilder();
         SigValue(sb, npc.ID);
@@ -728,7 +728,7 @@ static class CharaModelReference
     }
 
     // `Mob/**/*_NNN.wz` / `Skill/**/*_NNN.wz` — BossPattern/MobSkill/Dragon 포함.
-    static IEnumerable<string> AllSplitFiles(string dir)
+    internal static IEnumerable<string> AllSplitFiles(string dir)
     {
         if (!Directory.Exists(dir)) yield break;
         foreach (var file in Directory.EnumerateFiles(dir, "*.wz", SearchOption.AllDirectories)
@@ -737,7 +737,7 @@ static class CharaModelReference
             yield return file;
     }
 
-    static IEnumerable<(string name, Wz_Node image)> Images(string wzPath)
+    internal static IEnumerable<(string name, Wz_Node image)> Images(string wzPath)
     {
         var st = new Wz_Structure();
         st.Load(wzPath);

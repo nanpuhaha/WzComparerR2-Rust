@@ -6958,6 +6958,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "itemenums") ItemEnums();
         else if (args[0] == "itemmodels") ItemModels(args[1], args[2], args[3]);
         else if (args[0] == "itemhash") ItemHash(args[1]);
+        else if (args[0] == "questmodels") QuestMapModelReference.Run(args);
+        else if (args[0] == "questtooltipcanon") QuestMapModelReference.Run(args);
+        else if (args[0] == "mapmodels") QuestMapModelReference.Run(args);
         else if (args[0] == "mobmodels") CharaModelReference.Run(args);
         else if (args[0] == "npcmodels") CharaModelReference.Run(args);
         else if (args[0] == "skillmodels") CharaModelReference.Run(args);

@@ -738,6 +738,32 @@ enum Command {
         limit: usize,
     },
 
+    /// 퀘스트 모델 전체 필드 (`Quest.CreateFromNode`) — 항상 JSON
+    ///
+    /// GDI `Bitmap` 대신 `Check0Npc` 를 `Npc` 모델(id/링크/origin)로 담는다.
+    QuestModel {
+        /// Quest/QuestData/QuestData_NNN.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 1000.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 퀘스트 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
+    /// 맵 모델 전체 필드 (`Map.CreateFromNode`) — 항상 JSON
+    MapModel {
+        /// Map/Map/Map<N>/Map<N>_NNN.wz
+        wz: PathBuf,
+        /// 이미지 이름 (예: 000010000.img). 생략하면 아카이브 전체.
+        #[arg(long)]
+        image: Option<String>,
+        /// 최대 맵 수
+        #[arg(long, default_value_t = usize::MAX)]
+        limit: usize,
+    },
+
     /// 제작 레시피 모델 전체 필드 (`Recipe.CreateFromNode`) — 항상 JSON
     RecipeModel {
         /// Skill/Recipe_NNNN.wz (이 클라이언트에는 0건)
@@ -1643,6 +1669,8 @@ fn main() {
         Command::NpcModel { wz, image, limit } => cmd_npc_model(&wz, image.as_deref(), limit),
         Command::SkillModel { wz, image, limit } => cmd_skill_model(&wz, image.as_deref(), limit),
         Command::RecipeModel { wz, image, limit } => cmd_recipe_model(&wz, image.as_deref(), limit),
+        Command::QuestModel { wz, image, limit } => cmd_quest_model(&wz, image.as_deref(), limit),
+        Command::MapModel { wz, image, limit } => cmd_map_model(&wz, image.as_deref(), limit),
         Command::GearLevels {
             wz,
             image,

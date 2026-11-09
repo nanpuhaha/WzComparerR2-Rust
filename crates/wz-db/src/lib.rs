@@ -71,7 +71,6 @@ pub mod map_background;
 pub mod map_camera;
 pub mod map_event;
 pub mod map_math;
-pub mod map_tooltip;
 pub mod map_ui;
 pub mod node;
 pub mod npc_quote;
@@ -84,7 +83,6 @@ pub mod plugin_find;
 pub mod plugin_ribbon;
 pub mod potential;
 pub mod query;
-pub mod quest_tooltip;
 pub mod render_animate;
 pub mod resolve;
 pub mod scene_node;
@@ -213,7 +211,6 @@ pub use map::{
     MapTooltip, MapVirtualRect, MiniMapInfo, ObjItem, SkyWhale, TileItem,
 };
 pub use map_event::{parse_map_event_type, try_parse_map_event_type, MapEventRecord, MapEventType};
-pub use map_tooltip::{MapTooltipFields, MapTooltipText};
 pub use map_ui::{
     alpha_hit, canvas_to_view, canvas_to_world, hit_test_topmost, minimap_camera_rect,
     minimap_canvas_offset, minimap_clamp_canvas, minimap_icon_rect, minimap_layout,
@@ -240,7 +237,6 @@ pub use query::{
     execute_query, node_value_to_string, NumericComparisonMode, QueryExecutionResult, QueryResult,
     QueryRule, QueryRuleKind, QueryValueType, StringComparisonMode, ValueRule, DEFAULT_MAX_RESULTS,
 };
-pub use quest_tooltip::{QuestReward, QuestTooltip};
 pub use resolve::{find_path, handle_uol, resolve_uol, resolve_uol_lossy, ResolveError};
 pub use scene_node::{SceneNodeId, SceneTree, SceneTreeError};
 pub use skill_summary::parse_skill_summary;
