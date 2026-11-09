@@ -1842,6 +1842,21 @@ C#: `-- luasyntax <Lua.xshd> <file.lua>…`.
 premultiplied/감마와 글리프 힌팅은 macOS에서 실행할 수 없어 여전히 미검증이며,
 이 렌더는 "결정적 회귀 기준"이지 "원본과의 픽셀 동일성" 주장이 아니다.
 
+## `ModelBound` (`Common/Animation/ModelBound.cs`)
+
+정점 배열에서 경계 상자를 계산하는 82줄 struct를 `wz-db::model_bound`로
+옮겼다. `Update(vertices, count)`는 원본과 같이 `count % 4 != 0`이면 첫 두
+값을 먼저 처리하고 이후 4개씩(사각형 두 점) min/max를 갱신한다.
+`GetBound()`는 C# `Math.Round`의 banker's rounding(짝수 반올림)을 사용한다.
+
+검증: C# 하네스 `modelbound`가 원본 `ModelBound.Update`/`GetBound`를 직접
+호출한 9케이스(빈 배열, count 2/4/6/8, 음수, `.5` 경계)와 Rust 결과가
+f32 비트 단위로 일치한다 (`crates/wz-db/tests/model_bound_parity.rs`).
+
+한계: 원본은 `count % 4 == 3` 같은 잘못된 count에서 `IndexOutOfRangeException`
+을 던지지만, Rust는 배열 범위를 넘는 접근을 무시한다(정상 호출자는 4의 배수
+또는 2를 넘긴다).
+
 ## 스프라이트 호출 기하 (`AnimationGraphics.Draw` / `FrameAnimationData`)
 
 `AnimationGraphics.Draw`는 프레임마다 `SpriteBatch.Draw`를 한 번 호출한다.

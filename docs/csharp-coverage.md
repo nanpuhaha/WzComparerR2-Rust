@@ -43,7 +43,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 | CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`/`mob`/`npc`/`skill`/`recipe`/`quest`/`map_model`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Item/Mob/Npc/Skill/Recipe/Quest/Map 모델 + `Upgrade`/`CombineProperties`/`Clone` + Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
-| Animation | 15 | 2,415 | `wz-db::animation` (Frame/FrameAnimationData/MultiFrameAnimationData/CreateFromNode/GetBound/timeline), `wz-avatar` frame loader, `frame_bake` | 🟡 (Spine/GPU 텍스처 제외) |
+| Animation | 15 | 2,415 | `wz-db::animation` (Frame/FrameAnimationData/MultiFrameAnimationData/CreateFromNode/GetBound/timeline/ModelBound), `wz-avatar` frame loader, `frame_bake` | 🟡 (Spine/GPU 텍스처 제외) |
 | Controls | 16 | 2,138 | `wz-db::common_controls`(타임라인/GIF), `controls_input`(히트테스트/드래그/휠), `draw_math`(숫자/경로/보더) | 🟡 |
 | OpenAPI | 4 | 2,086 | `wz-openapi` helpers + AvatarCodeStructure/Unpack + HTTP 계층(목 서버 + 실 엔드포인트 오류 경로 검증) | 🟡 |
 | Text | 4 | 707 | `wz-core::text` | ✅ |

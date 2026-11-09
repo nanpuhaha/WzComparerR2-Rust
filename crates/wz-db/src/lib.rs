@@ -73,6 +73,7 @@ pub mod map_camera;
 pub mod map_event;
 pub mod map_math;
 pub mod map_ui;
+pub mod model_bound;
 pub mod node;
 pub mod npc_quote;
 pub mod particle;
@@ -227,6 +228,7 @@ pub use map_ui::{
     MiniMapLayout, QuestLimitRule, RectF, RectI, SpotState, WorldMapViewState,
     MINIMAP_FRAME_INSETS, MINIMAP_MAX_SIZE, MINIMAP_MIN_SIZE, WORLDMAP_OVERFLOW_THRESHOLD,
 };
+pub use model_bound::{BoundRect, ModelBound};
 pub use node::{NodeId, NodeValue, RawDataRef};
 pub use npc_quote::{message as npc_quote_message, parse as npc_quote_parse, NpcQuote};
 pub use particle::{parse_particle_desc, ParticleDesc, ParticleTexture};

@@ -6913,9 +6913,46 @@ return tostring(ok) .. '|' .. tostring(acc)
             new JsonSerializerOptions { WriteIndented = false }));
     }
 
+
+    static void ModelBoundCases()
+    {
+        var cases = new (float[] vertices, int count)[]
+        {
+            (Array.Empty<float>(), 0),
+            (new[] { 2f, 3f }, 2),
+            (new[] { 2f, 3f, 4f, 5f }, 4),
+            (new[] { 10f, 20f, -5f, 40f, 7f, 8f, 3f, 9f }, 8),
+            (new[] { 2f, 3f, 4f, 5f, 6f, 7f }, 6),
+            (new[] { 0.5f, 0.5f, 1.5f, 1.5f }, 4),
+            (new[] { -1.5f, -2.5f, -0.5f, -1.5f }, 4),
+            (new[] { 0.5f, 1.5f, 2.5f, 3.5f }, 4),
+            (new[] { -3f, -4f, -1f, -2f, 5f, 6f, 9f, 10f }, 8),
+        };
+        var rows = new List<object>();
+        foreach (var (vertices, count) in cases)
+        {
+            var b = WzComparerR2.Animation.ModelBound.Empty;
+            b.Update(vertices, count);
+            var r = b.GetBound();
+            rows.Add(new
+            {
+                vertices,
+                count,
+                is_empty = b.IsEmpty,
+                min_x = b.minX,
+                min_y = b.minY,
+                max_x = b.maxX,
+                max_y = b.maxY,
+                rect = new { x = r.X, y = r.Y, width = r.Width, height = r.Height },
+            });
+        }
+        Console.WriteLine(JsonSerializer.Serialize(rows));
+    }
+
     static void Main(string[] args)
     {
-        if (args[0] == "mapui") MapUi();
+        if (args[0] == "modelbound") ModelBoundCases();
+        else if (args[0] == "mapui") MapUi();
         else if (args[0] == "mapmath") MapMathRef.MapMathHarness.Run();
         else if (args[0] == "fixture") Fixture(args[1]);
         else if (args[0] == "mapnodes") MapNodes(args[1], args[2]);
