@@ -28,6 +28,11 @@
 | `GearSealedInfo.cs` | `crates/wz-avatar/src/gear_sealed_info.rs` | 🟡 | 실데이터 0건 → 합성 4케이스. 아이콘은 `PngRef`(UOL 해석)만 |
 | `Addition.cs` / `AdditionType.cs` | `crates/wz-avatar/src/addition.rs` | ✅ | 실제 183 이미지/295 노드 + `GetPropString`/`GetConString` C# 일치 |
 | `Morph.cs` | `crates/wz-avatar/src/morph.rs` | ✅ | `Morph_000.wz` 289 이미지, info/기본 프레임(1x1 placeholder 포함) 일치 |
+| `Mob.cs` + `MobElemAttr.cs`/`ElemResistance` | `crates/wz-avatar/src/mob.rs` | ✅ | 139 WZ/3,488 몬스터 해시 + 샘플/기능 행, C# `mobmodels`/`mobfixture` |
+| `Npc.cs` (`illustration2` 합성 좌표 포함) | `crates/wz-avatar/src/npc.rs` | ✅ | `Npc_000.wz` 12,188 NPC 해시 + 샘플/기능 행, C# `npcmodels` |
+| `Skill.cs` + `HyperSkillType.cs` | `crates/wz-avatar/src/skill.rs` | ✅ | `Skill` 7,055 스킬 해시 + 샘플/기능 행, C# `skillmodels`/`skillfixture` |
+| `Recipe.cs` + `RecipeItemInfo.cs`/`RecipePropType.cs` | `crates/wz-avatar/src/recipe.rs` | 🟡 | 실데이터 0건 → 합성 5케이스, C# `recipemodels` |
+| UOL/`_outlink` 데이터 루트 조회 | `crates/wz-avatar/src/chara_node.rs` (`DataRootLookup`) | ✅ | NPC 12,188 `_outlink` 프레임, 분할 WZ 이미지 인덱스 |
 | 비트맵 툴팁 | `render_tooltip_bitmap` | ✅ | `tooltip_bitmap_renders_title_and_lines` |
 | CharaSim gear tooltip | `wz-avatar/src/gear_tooltip.rs` | ✅ | C# `gear`/`set`/`potential` 출력과 라인 일치 + 비트맵 |
 | Skill description summary | `wz-db/src/skill_summary.rs` | ✅ | C# `SummaryParser.GetSkillSummary` 20629행과 완전 일치 |
@@ -2547,3 +2552,42 @@ CLI: `wz config show|get|set`. 파일이 없으면 기본값으로 생성.
 
 한계: 실제 WinForms 앱의 저장 경로를 end-to-end 로 실행할 수는 없다
 (macOS 에서 Config 타입 로딩 불가). XML/값 수준은 양방향으로 검증했다.
+
+
+## CharaSim `Mob`/`Npc`/`Skill`/`Recipe` 모델
+
+원본 `CreateFromNode` 순서를 그대로 옮기고, 아이콘/프레임은 GDI
+`BitmapOrigin` 대신 UOL/`_inlink`/`_outlink` 해석 후 `PngRef` 존재/크기/
+origin 만 담는다. `_outlink` 는 `DataRootLookup` 이 분할 WZ 이미지 인덱스를
+만들어 해석한다 (`Npc/_Canvas/<id>.img/...`).
+
+C# 하네스(모두 macOS 에서 GDI 픽셀 없이 실행):
+
+```
+dotnet run -c Release ... -- mobmodels   <Data> [<file> <image>]
+dotnet run -c Release ... -- npcmodels   <Data> [<file> <image>]
+dotnet run -c Release ... -- skillmodels <Data> [<file> <image>]
+dotnet run -c Release ... -- recipemodels <fixture.json>
+dotnet run -c Release ... -- mobfixture  <fixture.json>
+dotnet run -c Release ... -- skillfixture <fixture.json>
+dotnet run -c Release ... -- npcall <Data>          # 진단용
+```
+
+검증 수치(2026-11-09, `Data`):
+
+| 모델 | 범위 | C# 대조 |
+|---|---|---|
+| Mob | `Mob/**/*_NNN.wz` 139 파일 | **3,488**개 전 필드 SHA-256, 샘플 1행 + 기능 2행, 오류 0. 7자리 이름이 아닌 BossPattern 36개는 원본 정규식에서 제외 |
+| Npc | `Npc/Npc_000.wz` | **12,188**개 전 필드 SHA-256, 샘플 1행 + 기능 12행, `_outlink`/`link` 256개 포함, 오류 0 |
+| Skill | `Skill/**/*_NNN.wz` 128 파일 | **7,055**개 전 필드 SHA-256, 샘플 1 이미지 전체 + 기능 6행. `common` 0/`level` 3 이 원본 기본값 경로 |
+| Recipe | 실데이터 `Recipe_*.img` 0건 | 합성 5케이스 (`recipe_input.json`) 전 필드 + SHA-256 |
+| Mob 합성 | `mob_input.json` 2행 | `info` 30필드/elemAttr/revive/avatarLook 전 필드 |
+| Skill 합성 | `skill_input.json` 2행 | common/level/attackInfo/lt/rb/req/action/relation/hyper/vSkill 등 |
+
+Rust 테스트: `crates/wz-avatar/tests/mob_npc_models_parity.rs` (9 tests).
+CLI: `wz mob-model`, `wz npc-model`, `wz skill-model`, `wz recipe-model`.
+
+의도된 차이: GDI `Bitmap`/`System.Drawing` 픽셀은 만들지 않고 `PngRef`
+디스크립터로 비교한다. `Skill` 의 `forceCon` 아이콘 오버레이는 이 클라이언트에
+`common` 0건이라 분기가 없어 구현하지 않았고(데이터가 생기면 재검토),
+`Recipe` 는 실데이터 자체가 없다.

@@ -3,6 +3,8 @@
 //! Provides MapleStory 29-slot avatar management, bone hierarchy construction,
 //! relative anchor (`navel`, `brow`, `neck`, etc.) positioning, and Z-Map layer sorting.
 
+#![recursion_limit = "256"]
+
 use std::sync::Arc;
 
 pub mod addition;
@@ -21,10 +23,14 @@ pub mod item_tooltip_canvas;
 pub mod job_name;
 mod loader;
 pub mod mix;
+pub mod mob;
 pub mod morph;
+pub mod npc;
 pub mod prism;
+pub mod recipe;
 pub mod scene;
 pub mod set_item;
+pub mod skill;
 mod stats;
 pub mod zmap;
 pub use addition::{
@@ -34,7 +40,7 @@ pub use addition::{
 pub use astra_job_req::{
     extra_job_req_string_for_gear, get_astra_extra_job_req_string, AstraSubWeaponInfo,
 };
-pub use chara_node::BitmapOriginRef;
+pub use chara_node::{BitmapOriginRef, DataRootLookup, WzLookup};
 pub use compose::{bounding_box, compose, ComposeError, ComposedFrame, LayerSource};
 pub use frame::FrameTiming;
 pub use frame_bake::{apply_flip, apply_rotation, BakedFrame};
@@ -73,14 +79,18 @@ pub use loader::{
     MixOptions,
 };
 pub use mix::mix_rgba8;
+pub use mob::{mob_model_json, parse_mob_id, ElemResistance, Mob, MobElemAttr};
 pub use morph::{morph_id, Morph};
+pub use npc::{npc_model_json, parse_npc_id, Npc, NpcIllustration};
 pub use prism::{apply_prism_rgba8, PrismData};
+pub use recipe::{recipe_model_json, Recipe, RecipeItemInfo, RecipePropType};
 pub use scene::{AvatarBatch, AvatarScene, AvatarVertex};
 pub use set_item::{
     create_from_node as create_set_item_from_node, set_item_json, PotentialRef, SetItem,
     SetItemActiveSkill, SetItemBonusByTime, SetItemEffect, SetItemIDList, SetItemIDPart,
     SetItemOptionToMob, SetProp,
 };
+pub use skill::{skill_model_json, HyperSkillType, Skill};
 pub use stats::{compute_character_stats, CharacterStats, SetStatus, StatOptions};
 pub use wz_db::{get_cosmetic_gender, get_gear_type, get_gender, is_sub_weapon};
 

@@ -6687,6 +6687,13 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "itemenums") ItemEnums();
         else if (args[0] == "itemmodels") ItemModels(args[1], args[2], args[3]);
         else if (args[0] == "itemhash") ItemHash(args[1]);
+        else if (args[0] == "mobmodels") CharaModelReference.Run(args);
+        else if (args[0] == "npcmodels") CharaModelReference.Run(args);
+        else if (args[0] == "skillmodels") CharaModelReference.Run(args);
+        else if (args[0] == "recipemodels") CharaModelReference.Run(args);
+        else if (args[0] == "mobfixture") CharaModelReference.Run(args);
+        else if (args[0] == "npcall") CharaModelReference.Run(args);
+        else if (args[0] == "skillfixture") CharaModelReference.Run(args);
         else if (args[0] == "gearfx") GearModelReference.Run(args);
         else if (args[0] == "gearmodels") GearModelReference.Run(args);
         else if (args[0] == "gearhelpers") GearModelReference.Run(args);

@@ -1,0 +1,119 @@
+{
+  "nodes": [
+    {
+      "name": "1001005",
+      "children": [
+        { "name": "icon", "value": { "Png": [32, 32] } },
+        { "name": "iconMouseOver", "value": { "Png": [32, 32] } },
+        { "name": "iconDisabled", "value": { "Png": [32, 32] } },
+        {
+          "name": "common",
+          "children": [
+            { "name": "maxLevel", "value": { "Str": "20" } },
+            { "name": "lt0", "value": { "Vector": [-10, -20] } },
+            { "name": "rb", "value": { "Vector": [10, 20] } },
+            { "name": "lt", "value": { "Vector": [0, 0] } },
+            {
+              "name": "attackInfo",
+              "children": [
+                {
+                  "name": "142",
+                  "children": [
+                    { "name": "attack", "value": { "Str": "100" } },
+                    { "name": "mdamage", "value": { "Int": 55 } }
+                  ]
+                },
+                {
+                  "name": "not_a_job",
+                  "children": [{ "name": "attack", "value": { "Str": "1" } }]
+                }
+              ]
+            },
+            { "name": "floatValue", "value": { "Str": "0.5" } }
+          ]
+        },
+        {
+          "name": "PVPcommon",
+          "children": [
+            { "name": "damage", "value": { "Str": "88" } },
+            { "name": "skip", "value": { "Vector": [1, 2] } }
+          ]
+        },
+        {
+          "name": "level",
+          "children": [
+            {
+              "name": "1",
+              "children": [
+                { "name": "damage", "value": { "Int": 50 } },
+                { "name": "skip", "value": { "Vector": [1, 2] } }
+              ]
+            },
+            {
+              "name": "2",
+              "children": [{ "name": "damage", "value": { "Int": 60 } }]
+            }
+          ]
+        },
+        { "name": "hyper", "value": { "Int": 3 } },
+        { "name": "hyperStat", "value": { "Int": 1 } },
+        { "name": "invisible", "value": { "Int": 1 } },
+        { "name": "combatOrders", "value": { "Int": 1 } },
+        { "name": "notRemoved", "value": { "Int": 1 } },
+        { "name": "vSkill", "value": { "Int": 3 } },
+        { "name": "origin", "value": { "Int": 1 } },
+        { "name": "ascent", "value": { "Int": 1 } },
+        { "name": "timeLimited", "value": { "Int": 1 } },
+        {
+          "name": "relationSkill",
+          "children": [
+            { "name": "skillID", "value": { "Int": 1000001 } },
+            { "name": "periodMin", "value": { "Int": 60 } }
+          ]
+        },
+        { "name": "isPetAutoBuff", "value": { "Int": 1 } },
+        { "name": "isSequenceOn", "value": { "Int": 1 } },
+        { "name": "disableNextLevelInfo", "value": { "Int": 1 } },
+        { "name": "masterLevel", "value": { "Int": 10 } },
+        { "name": "reqLev", "value": { "Int": 5 } },
+        {
+          "name": "req",
+          "children": [
+            { "name": "level", "value": { "Int": 10 } },
+            { "name": "reqAmount", "value": { "Int": 2 } },
+            { "name": "1000001", "value": { "Int": 5 } },
+            { "name": "1000002", "value": { "Int": 3 } }
+          ]
+        },
+        {
+          "name": "action",
+          "children": [
+            { "name": "0", "value": { "Str": "run" } },
+            { "name": "1", "value": { "Str": "jump" } }
+          ]
+        },
+        {
+          "name": "addAttack",
+          "children": [
+            { "name": "toolTipDesc", "value": { "Int": 1 } },
+            { "name": "toolTipDescSkill", "value": { "Int": 7 } }
+          ]
+        },
+        { "name": "assistSkillLink", "children": [{ "name": "skill", "value": { "Int": 4321000 } }] },
+        { "name": "vehicleID", "value": { "Int": 1983000 } },
+        { "name": "blockInBossFieldset", "value": { "Int": 1 } }
+      ]
+    },
+    {
+      "name": "2000000",
+      "children": [
+        { "name": "junk", "value": { "Png": [32, 32] } },
+        { "name": "masterLevel", "value": { "Int": 10 } }
+      ]
+    },
+    {
+      "name": "skill",
+      "children": [{ "name": "icon", "value": { "Png": [32, 32] } }]
+    }
+  ]
+}

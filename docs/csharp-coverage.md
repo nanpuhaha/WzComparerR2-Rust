@@ -40,7 +40,7 @@ LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
 | 디렉터리 | 파일 | LOC | 대응 | 상태 |
 |---|---:|---:|---|---|
-| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear 모델/helper + Set/Potential/MaxStar + Level/Sealed/Addition/Morph/Item) |
+| CharaSim | 54 | 10,121 | `wz-avatar::gear`/`stats`/`gear_level_info`/`gear_sealed_info`/`addition`/`morph`/`item`/`mob`/`npc`/`skill`/`recipe`, `wz-db::gear_prop`/`item_prop` | 🟡 (Gear/Item/Mob/Npc/Skill/Recipe 모델 + Set/Potential/MaxStar + Level/Sealed/Addition/Morph) |
 | (root) | 15 | 2,832 | `wz-db` | 🟡 |
 | Rendering | 25 | 2,726 | `wz-render`, `wz-image` | 🟡 (light/water/sprite) |
 | Animation | 15 | 2,415 | `wz-avatar` frame loader | 🟡 |
@@ -92,10 +92,10 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
 
 1. `WzComparerR2` root WinForms UI (26,281 LOC) — Rust egui PoC만 존재.
 2. `CharaSimControl` (21,299 LOC) — 비트맵 툴팁 일부만.
-3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Set/Potential/MaxStar +
-   `GearLevelInfo`/`GearSealedInfo`/`Addition`/`Morph`/`Item`. 남은 것:
-   `Gear` 전체 모델과 `Mob`/`Npc`/`Skill`/`Recipe` 모델(표시 동작은
-   툴팁/DB2로 이미 검증됨).
+3. `WzComparerR2.Common/CharaSim` (10,121 LOC) — Gear/Item/Mob/Npc/Skill/
+   Recipe 모델, Set/Potential/MaxStar, `GearLevelInfo`/`GearSealedInfo`/
+   `Addition`/`Morph`. 남은 것은 GDI 픽셀을 직접 그리는 표시 동작과
+   `Quest`/CharaSim `Map` 모델이다.
 4. `MapRender/UI` (8,753 LOC) — Minimap/WorldMap 계산·데이터·상태 기계 포팅
    (`wz-db::map_ui`, `minimap_panel`, `worldmap_panel`). 9-patch 프레임/GDI+
    비트맵 폰트 렌더만 Windows 의존으로 남음 (`docs/map-ui.md`).
@@ -485,7 +485,24 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   파일별 SHA-256 으로, 6개 그룹 이미지 **455개**를 전 필드로, 기능
   아이템 **13개**를 개별 대조했다. 아이콘은 GDI `BitmapOrigin` 대신 UOL
   해석 후 `PngRef` 존재/크기/origin 만 담는다(하네스도 같은 지점만 비교).
-- CLI `wz gear-levels` / `wz additions` / `wz morphs` / `wz items-model`,
+- 몬스터/NPC/스킬/레시피 모델: `Mob`(+`MobElemAttr`/`ElemResistance`),
+  `Npc`(+`illustration2` 합성 좌표), `Skill`(+`HyperSkillType`), `Recipe`
+  (+`RecipeItemInfo`/`RecipePropType`)를 `wz-avatar::mob`/`npc`/`skill`/`recipe`
+  로 옮겼다. 모델의 노드 순회는 원본 순서 그대로이고, 아이콘/프레임은 GDI
+  `BitmapOrigin` 대신 UOL/`_outlink`/`_inlink` 해석 후 `PngRef` 존재/크기/
+  origin 만 담는다. 이 클라이언트는 NPC 프레임 대부분이
+  `Npc/_Canvas/...` 를 가리키는 `_outlink` 라서 `DataRootLookup` 이 분할 WZ
+  이미지 인덱스를 만들어 해석한다.
+  - 실데이터: **Mob 139 WZ / 3,488 개**(7자리 이름만; BossPattern 36개는
+    원본 `^\d{7}\.img$` 규칙에서 제외), **Npc 12,188 개**, **Skill 7,055 개**.
+    파일별 SHA-256 과 카테고리/기능 샘플 전 필드가 C# 하네스와 일치한다.
+  - `Recipe` 는 실데이터 0건이라 합성 5케이스로 `Recipe.CreateFromNode` 전
+    필드를 대조했다.
+  - 실제 데이터에 없는 분기(Mob `info` 전 필드, Skill `common`/`level`/
+    `attackInfo`/`lt`/`rb`/`req`/`action`/`relationSkill`/`hyper`/`vSkill`)는
+    합성 fixture 로 C# 과 대조했다.
+- CLI `wz gear-levels` / `wz additions` / `wz morphs` / `wz items-model` /
+  `wz mob-model` / `wz npc-model` / `wz skill-model` / `wz recipe-model`,
   `wz parity-scan`의 `CharaModels`/`ItemModels` 요약 추가.
 
 ## 남은 작업

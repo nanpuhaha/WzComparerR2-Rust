@@ -389,3 +389,152 @@ pub fn cmd_gear_model(
     println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())
 }
+
+/// WZ 경로에서 위로 올라가 `Mob`/`Npc`/`Skill` 이 있는 데이터 루트를 찾는다.
+fn find_chara_data_root(wz: &Path) -> Option<std::path::PathBuf> {
+    wz.ancestors().skip(1).find_map(|dir| {
+        (dir.join("Mob").is_dir() && dir.join("Npc").is_dir() && dir.join("Skill").is_dir())
+            .then(|| dir.to_path_buf())
+    })
+}
+
+/// `wz mob-model <wz> [--image NAME] [--limit N]` — `Mob` 모델 JSON.
+pub fn cmd_mob_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(mob) = wz_avatar::Mob::create_from_node(
+            &node,
+            &[],
+            &node,
+            lookup
+                .as_ref()
+                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
+        ) else {
+            continue;
+        };
+        rows.push(json!({
+            "image": name,
+            "mob": wz_avatar::mob_model_json(&mob),
+        }));
+        remaining -= 1;
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
+/// `wz npc-model <wz> [--image NAME] [--limit N]` — `Npc` 모델 JSON.
+pub fn cmd_npc_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(npc) = wz_avatar::Npc::create_from_node(
+            &node,
+            &[],
+            &node,
+            lookup
+                .as_ref()
+                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
+        ) else {
+            continue;
+        };
+        rows.push(json!({
+            "image": name,
+            "npc": wz_avatar::npc_model_json(&npc),
+        }));
+        remaining -= 1;
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
+/// `wz skill-model <wz> [--image NAME] [--limit N]` — `Skill` 모델 JSON.
+///
+/// WZ 이미지(`100.img` 등)의 `skill/<id>` 노드를 모두 낸다.
+pub fn cmd_skill_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        let Some(skill_root) = child(&node, "skill") else {
+            continue;
+        };
+        let mut skills = Vec::new();
+        for skill_node in skill_root.object_children() {
+            if remaining == 0 {
+                break;
+            }
+            let base = vec!["skill".to_string(), skill_node.name.to_string()];
+            let Some(skill) = wz_avatar::Skill::create_from_node(&node, &base, skill_node) else {
+                continue;
+            };
+            skills.push(wz_avatar::skill_model_json(&skill));
+            remaining -= 1;
+        }
+        if !skills.is_empty() {
+            rows.push(json!({ "image": name, "skills": skills }));
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
+
+/// `wz recipe-model <wz> [--image NAME] [--limit N]` — `Recipe` 모델 JSON.
+pub fn cmd_recipe_model(
+    wz: &Path,
+    image: Option<&str>,
+    limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded = open_archive(wz)?;
+    let mut remaining = limit;
+    let mut rows = Vec::new();
+    for name in image_names(&loaded, image) {
+        if remaining == 0 {
+            break;
+        }
+        let node = load_image(&loaded, &name)?;
+        for recipe_node in node.object_children() {
+            if remaining == 0 {
+                break;
+            }
+            let Some(recipe) = wz_avatar::Recipe::create_from_node(recipe_node) else {
+                continue;
+            };
+            rows.push(json!({
+                "image": name,
+                "recipe": wz_avatar::recipe_model_json(&recipe),
+            }));
+            remaining -= 1;
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&rows)?);
+    Ok(())
+}
