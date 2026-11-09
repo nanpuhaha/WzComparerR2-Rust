@@ -7,8 +7,28 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>WindowsCapture</AssemblyName>
     <RootNamespace>WindowsCapture</RootNamespace>
+    <!-- 원본 리포가 없는 환경(CI windows-latest 등)에서는 참조와
+         PLUGINRIBBONLIVE_AVAILABLE 심볼을 비활성화해 measuretext 등
+         나머지 모드가 빌드되게 한다. -->
+    <DefineConstants Condition="Exists('C:\Users\jwseo\puhaha\WzComparerR2\References\DevComponents.DotNetBar2.dll') and Exists('C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.PluginBase\bin\Debug\net8.0-windows\WzComparerR2.PluginBase.dll')">$(DefineConstants);PLUGINRIBBONLIVE_AVAILABLE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 원본 리포(WzComparerR2)의 로컬 참조. DevComponents는 라이선스가 없는
+         자사 DLL이라 로컬 빌드 전용이며 커밋하지 않는다. -->
+    <Reference Include="DevComponents.DotNetBar2" Condition="Exists('C:\Users\jwseo\puhaha\WzComparerR2\References\DevComponents.DotNetBar2.dll')">
+      <HintPath>C:\Users\jwseo\puhaha\WzComparerR2\References\DevComponents.DotNetBar2.dll</HintPath>
+    </Reference>
+    <Reference Include="WzComparerR2.PluginBase" Condition="Exists('C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.PluginBase\bin\Debug\net8.0-windows\WzComparerR2.PluginBase.dll')">
+      <HintPath>C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.PluginBase\bin\Debug\net8.0-windows\WzComparerR2.PluginBase.dll</HintPath>
+    </Reference>
+    <Reference Include="WzComparerR2.WzLib" Condition="Exists('C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.PluginBase\bin\Debug\net8.0-windows\WzComparerR2.WzLib.dll')">
+      <HintPath>C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.PluginBase\bin\Debug\net8.0-windows\WzComparerR2.WzLib.dll</HintPath>
+    </Reference>
+    <Reference Include="WzComparerR2.Common" Condition="Exists('C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.Common\bin\Debug\net8.0-windows\WzComparerR2.Common.dll')">
+      <HintPath>C:\Users\jwseo\puhaha\WzComparerR2\WzComparerR2.Common\bin\Debug\net8.0-windows\WzComparerR2.Common.dll</HintPath>
+    </Reference>
   </ItemGroup>
 </Project>
