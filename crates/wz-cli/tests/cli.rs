@@ -561,3 +561,68 @@ fn dump_skip_canvas_and_skip_sound_options() {
         "--skip-sound must skip sound WAVs"
     );
 }
+
+#[test]
+fn dump_asset_layout_flag_flat_and_one_level() {
+    let sample_wz = sample_wz();
+    assert!(sample_wz.is_file(), "samples/Sample.wz must exist");
+
+    let dir = tmp_dir("asset-layout");
+    let out_default = dir.join("out-default");
+    let out_flat = dir.join("out-flat");
+
+    // default is one-level
+    let status = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_default.to_str().unwrap(),
+            "-a",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    // explicit flag: flat
+    let status = wzd_bin()
+        .args([
+            "dump",
+            sample_wz.to_str().unwrap(),
+            "-o",
+            out_flat.to_str().unwrap(),
+            "-a",
+            "--asset-layout",
+            "flat",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    // one-level (default): canvas in a sub-folder keeps one directory level
+    let one_level_icon = out_default
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img")
+        .join("icon.png");
+    assert!(
+        one_level_icon.is_file(),
+        "one-level layout must extract {}",
+        one_level_icon.display()
+    );
+
+    // flat: same canvas, dotted filename directly under the .img folder
+    let flat_icon = out_flat
+        .join("Sample.wz")
+        .join("Sample.wz")
+        .join("Flat.img")
+        .join("Flat.img.icon.png");
+    assert!(
+        flat_icon.is_file(),
+        "flat layout must extract {}",
+        flat_icon.display()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

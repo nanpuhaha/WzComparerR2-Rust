@@ -98,6 +98,26 @@ pub struct Stats {
     pub warnings: usize,
 }
 
+/// How extracted canvas PNGs are laid out beneath an .img folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AssetLayout {
+    /// Every PNG directly under the .img folder: ni.1.0.png.
+    Flat,
+    /// At most one sub-folder under the .img folder: ni/1.0.png.
+    #[default]
+    OneLevel,
+}
+
+impl AssetLayout {
+    pub fn from_name(s: &str) -> Option<AssetLayout> {
+        match s.to_ascii_lowercase().as_str() {
+            "flat" => Some(AssetLayout::Flat),
+            "one-level" | "one_level" | "onelevel" => Some(AssetLayout::OneLevel),
+            _ => None,
+        }
+    }
+}
+
 /// Everything the dumper needs to know, with sensible defaults.
 #[derive(Debug, Clone)]
 pub struct DumpOptions {
@@ -123,6 +143,8 @@ pub struct DumpOptions {
     pub ignore_errors: bool,
     /// Optional pattern (substring or simple wildcard `*`) to filter which images are dumped.
     pub filter: Option<String>,
+    /// Folder layout used for extracted canvas PNGs.
+    pub asset_layout: AssetLayout,
 }
 
 impl DumpOptions {
@@ -238,6 +260,7 @@ impl Default for DumpOptions {
             skip_sound: false,
             ignore_errors: false,
             filter: None,
+            asset_layout: AssetLayout::default(),
         }
     }
 }
@@ -774,6 +797,28 @@ impl<'a> Dumper<'a> {
         Ok(())
     }
 
+    /// Map a canvas's property path to the (directory, file stem) used on disk,
+    /// according to [`AssetLayout`]. The directory is relative to the output root.
+    fn layout_target(&self, wz_path: &str, file_name: &str) -> (String, String) {
+        let base = self.current_image_dir.clone();
+        let rest = match wz_path.strip_prefix(base.as_str()) {
+            Some(r) => r,
+            None => return (wz_path.to_string(), file_name.to_string()),
+        };
+        let mut segs: Vec<String> = rest
+            .split(['/', '\\'])
+            .filter(|s| !s.is_empty())
+            .map(clean_file_name)
+            .collect();
+        let dir = match self.opts.asset_layout {
+            AssetLayout::OneLevel if !segs.is_empty() => rel_join(&base, &segs.remove(0)),
+            AssetLayout::OneLevel => base,
+            AssetLayout::Flat => base,
+        };
+        segs.push(file_name.to_string());
+        (dir, segs.join("."))
+    }
+
     /// `WzExtractor.WritePng`: decode and write one canvas (or a folder of pages).
     ///
     /// Returns `false` when the payload could not be decoded, which tells the
@@ -802,15 +847,18 @@ impl<'a> Dumper<'a> {
 
         if pages > 1 {
             // Multi-page canvases become a folder of numbered PNGs.
-            let dir = match file_path {
-                Some(p) => p.to_path_buf(),
-                None => self.extract_root.join(wz_path).join(file_name),
+            let (dir, page_prefix) = match file_path {
+                Some(p) => (p.to_path_buf(), String::new()),
+                None => {
+                    let (d, n) = self.layout_target(wz_path, file_name);
+                    (self.extract_root.join(d), format!("{n}."))
+                }
             };
             std::fs::create_dir_all(&dir)?;
             for page in 0..pages {
                 match self.wz.canvas_png(img, canvas_node, page) {
                     Ok(bytes) => {
-                        write_atomic(&dir.join(format!("{page}.png")), &bytes)?;
+                        write_atomic(&dir.join(format!("{page_prefix}{page}.png")), &bytes)?;
                         self.stats.assets_written += 1;
                     }
                     Err(e) => {
@@ -830,10 +878,10 @@ impl<'a> Dumper<'a> {
             Ok(bytes) => {
                 let path = match file_path {
                     Some(p) => p.to_path_buf(),
-                    None => self
-                        .extract_root
-                        .join(wz_path)
-                        .join(format!("{file_name}.png")),
+                    None => {
+                        let (d, n) = self.layout_target(wz_path, file_name);
+                        self.extract_root.join(d).join(format!("{n}.png"))
+                    }
                 };
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)?;

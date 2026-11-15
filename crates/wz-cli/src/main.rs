@@ -53,6 +53,10 @@ enum Command {
         #[arg(long)]
         skip_sound: bool,
 
+        /// PNG folder layout: "one-level" (<img>/<dir>/1.0.png, default) or "flat" (<img>/ani.1.0.png).
+        #[arg(long, value_enum, default_value_t = AssetLayoutArg::OneLevel)]
+        asset_layout: AssetLayoutArg,
+
         /// Continue dumping remaining images when a single image fails.
         #[arg(long)]
         ignore_errors: bool,
@@ -114,6 +118,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
+enum AssetLayoutArg {
+    Flat,
+    OneLevel,
+}
+
+impl From<AssetLayoutArg> for wz_core::dumper::AssetLayout {
+    fn from(a: AssetLayoutArg) -> Self {
+        match a {
+            AssetLayoutArg::Flat => Self::Flat,
+            AssetLayoutArg::OneLevel => Self::OneLevel,
+        }
+    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
@@ -222,6 +241,7 @@ fn main() {
             only_assets,
             skip_canvas,
             skip_sound,
+            asset_layout,
             ignore_errors,
             filter,
             link,
@@ -251,6 +271,7 @@ fn main() {
                     only_assets,
                     skip_canvas,
                     skip_sound,
+                    asset_layout: asset_layout.into(),
                     ignore_errors,
                     filter,
                     version_in_folder,
@@ -455,7 +476,6 @@ fn run_dump(args: DumpArgs) -> i32 {
             (stats, archive_errors)
         }));
     }
-
     let mut total = wz_core::dumper::Stats::default();
     let mut total_archive_errors = 0usize;
     let mut worker_panics = 0usize;
