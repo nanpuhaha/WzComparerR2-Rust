@@ -49,7 +49,7 @@ with a third implementation is what exposed it. See "BC7" below.
 
 ```sh
 cargo build --release                              # wz-core and wzd
-cargo test --workspace --exclude wz-python         # runs core, cli, gui, and wasm tests (107+ tests)
+cargo test --workspace --exclude wz-python         # runs core, cli, gui, and wasm tests (180+ tests)
 cargo clippy --workspace --all-targets --exclude wz-python
 ```
 

@@ -7,7 +7,7 @@
 # Gates, in the order a PR walks through them:
 #
 #   lint        fmt + clippy -D warnings      — style and lint, no compile needed
-#   test        cargo test --workspace        — the 107 Rust tests
+#   test        cargo test --workspace        — the 180+ Rust tests
 #   msrv        build with the declared floor — a false rust-version claim
 #   cross       build for Linux and macOS     — a platform-specific cfg() branch
 #   wasm        build + drive the JS artefact — bindings and artefact naming

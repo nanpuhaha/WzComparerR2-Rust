@@ -254,7 +254,7 @@ Behaviours that were clearly accidents are *not* reproduced, and are listed abov
 ## Tests
 
 ```sh
-cargo test --workspace                                  # 107 tests
+cargo test --workspace                                  # 180+ tests
 cargo test -p wz-core -- --ignored --nocapture          # write a fixture to disk
 
 # wasm bindings, after wasm-pack build (see above)
