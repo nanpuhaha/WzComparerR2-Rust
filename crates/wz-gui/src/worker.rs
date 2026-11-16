@@ -25,6 +25,8 @@ pub enum WorkerCommand {
         canvas_node: NodeId,
         page: u32,
     },
+    /// Read a sound payload for playback in the GUI.
+    LoadSoundAsset { img_id: usize, sound_node: NodeId },
     /// Start dumping an archive or subtree to disk.
     StartDump {
         output_dir: PathBuf,
@@ -69,6 +71,20 @@ pub enum WorkerEvent {
         img_id: usize,
         canvas_node: NodeId,
         page: u32,
+        error: String,
+    },
+    /// A sound payload was read for playback.
+    SoundAssetLoaded {
+        img_id: usize,
+        sound_node: NodeId,
+        name: String,
+        bytes: Vec<u8>,
+        extension: String,
+    },
+    /// A sound payload could not be read.
+    SoundAssetLoadFailed {
+        img_id: usize,
+        sound_node: NodeId,
         error: String,
     },
     /// Real-time progress update during dump.
@@ -270,6 +286,36 @@ fn worker_loop(
                                 img_id,
                                 canvas_node,
                                 page,
+                                error: e.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            WorkerCommand::LoadSoundAsset {
+                img_id,
+                sound_node,
+            } => {
+                if let Some(ref st_lock) = current_structure {
+                    let res = {
+                        let st = st_lock.read().unwrap();
+                        let name = st.tree.get(sound_node).text.clone();
+                        st.sound_bytes(img_id, sound_node).map(|(bytes, ext)| (name, bytes, ext))
+                    };
+                    match res {
+                        Ok((name, bytes, extension)) => {
+                            let _ = event_tx.send(WorkerEvent::SoundAssetLoaded {
+                                img_id,
+                                sound_node,
+                                name,
+                                bytes,
+                                extension: extension.to_string(),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = event_tx.send(WorkerEvent::SoundAssetLoadFailed {
+                                img_id,
+                                sound_node,
                                 error: e.to_string(),
                             });
                         }

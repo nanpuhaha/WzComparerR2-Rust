@@ -11,6 +11,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size(Vec2::new(1100.0, 720.0))
             .with_min_inner_size(Vec2::new(700.0, 450.0))
             .with_title("WzDumper - MapleStory WZ Explorer"),
+        persist_window: true,
         ..Default::default()
     };
 

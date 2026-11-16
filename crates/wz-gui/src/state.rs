@@ -24,6 +24,38 @@ pub struct CanvasPreviewInfo {
     pub rgba: Option<Vec<u8>>,
 }
 
+/// Metadata for a selected sound node in the archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundPreviewInfo {
+    pub img_id: usize,
+    pub node: NodeId,
+    pub name: String,
+    pub sound_type: String,
+    pub duration_ms: u32,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub data_len: u32,
+}
+
+/// A sound payload that finished loading in the background worker and is
+/// ready for the audio player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSoundAsset {
+    pub node: NodeId,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub extension: String,
+}
+
+/// Helper to maintain a bounded, deduplicated list of recent archive file paths.
+pub fn push_recent_file(recent: &mut Vec<PathBuf>, path: PathBuf, max_entries: usize) {
+    if let Some(pos) = recent.iter().position(|p| p == &path) {
+        recent.remove(pos);
+    }
+    recent.insert(0, path);
+    recent.truncate(max_entries);
+}
+
 /// Status of the active dump operation.
 #[derive(Debug, Clone, Default)]
 pub struct DumpState {
@@ -59,6 +91,14 @@ pub struct ExplorerState {
     pub expanded_nodes: HashSet<NodeId>,
     pub pending_image_loads: HashSet<usize>,
 
+    /// The selected node, when it is a `Sound` property.
+    pub sound: Option<SoundPreviewInfo>,
+    /// A sound payload delivered by the worker, waiting for the app to
+    /// hand it to the audio player.
+    pub loaded_sound: Option<LoadedSoundAsset>,
+    /// Most recent archives opened, newest first, bounded to 8 entries.
+    pub recent_files: Vec<PathBuf>,
+
     pub dump: DumpState,
 }
 
@@ -85,6 +125,9 @@ impl ExplorerState {
             active_canvas: None,
             expanded_nodes: HashSet::new(),
             pending_image_loads: HashSet::new(),
+            sound: None,
+            loaded_sound: None,
+            recent_files: Vec::new(),
             dump: DumpState::default(),
         }
     }
@@ -98,6 +141,8 @@ impl ExplorerState {
         self.selected_image_id = None;
         self.selected_path.clear();
         self.active_canvas = None;
+        self.sound = None;
+        self.loaded_sound = None;
         self.expanded_nodes.clear();
         self.pending_image_loads.clear();
 
@@ -155,6 +200,37 @@ impl ExplorerState {
                 // If node is a Canvas property or UOL link, inspect canvas info
                 let is_canvas = matches!(data.value, Some(Value::Canvas(_)));
                 let is_uol = matches!(data.value, Some(Value::Uol(_)));
+                let is_sound = matches!(data.value, Some(Value::Sound(_)));
+                if is_sound {
+                    self.active_canvas = None;
+                    if let Some(iid) = img_id {
+                        if let Some(Value::Sound(ref info)) = data.value {
+                            let sound_type = match info.sound_type() {
+                                wz_core::sound::SoundType::Mp3 => "MP3",
+                                wz_core::sound::SoundType::Pcm => "PCM WAV",
+                                wz_core::sound::SoundType::Binary => "Binary",
+                                wz_core::sound::SoundType::Unknown => "Unknown",
+                            }
+                            .to_string();
+                            self.sound = Some(SoundPreviewInfo {
+                                img_id: iid,
+                                node: node_id,
+                                name: data.text.clone(),
+                                sound_type,
+                                duration_ms: info.ms,
+                                sample_rate: info.frequency(),
+                                channels: info.channels(),
+                                data_len: info.data_len,
+                            });
+                            self.worker.send(WorkerCommand::LoadSoundAsset {
+                                img_id: iid,
+                                sound_node: node_id,
+                            });
+                        }
+                    }
+                } else {
+                    self.sound = None;
+                }
                 if is_canvas || is_uol {
                     if let Some(iid) = img_id {
                         let (w, h, fmt) = match data.value {
@@ -255,6 +331,7 @@ impl ExplorerState {
                     total_images,
                     shard_count
                 );
+                push_recent_file(&mut self.recent_files, path.clone(), 8);
                 // Auto-expand root
                 if let Ok(st) = structure.read() {
                     self.expanded_nodes.insert(st.root);
@@ -317,6 +394,27 @@ impl ExplorerState {
                     }
                 }
                 self.status_message = format!("Failed to decode canvas: {error}");
+            }
+            WorkerEvent::SoundAssetLoaded {
+                img_id: _,
+                sound_node,
+                name,
+                bytes,
+                extension,
+            } => {
+                self.loaded_sound = Some(LoadedSoundAsset {
+                    node: sound_node,
+                    name,
+                    bytes,
+                    extension,
+                });
+            }
+            WorkerEvent::SoundAssetLoadFailed {
+                img_id,
+                sound_node: _,
+                error,
+            } => {
+                self.status_message = format!("Failed to load audio for image {img_id}: {error}");
             }
             WorkerEvent::DumpProgress {
                 current,

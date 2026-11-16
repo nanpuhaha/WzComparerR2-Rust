@@ -3,6 +3,8 @@
 //! Provides an interactive dual-pane WZ explorer with instant canvas sprite preview,
 //! property inspection, and background multi-threaded dumping.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
     self, Align, Button, CollapsingHeader, Color32, Layout, ProgressBar, RichText, ScrollArea,
     SelectableLabel, SidePanel, TextEdit, TopBottomPanel, Ui,
@@ -10,7 +12,8 @@ use eframe::egui::{
 use wz_core::node::Value;
 use wz_core::{Format, NodeId, Structure};
 
-use crate::state::ExplorerState;
+use crate::audio::AudioPlayer;
+use crate::state::{ExplorerState, SoundPreviewInfo};
 use crate::viewport::CanvasViewport;
 
 /// The root egui application for WzDumper.
@@ -20,6 +23,7 @@ pub struct WzGuiApp {
     pub tree_filter: String,
     pub show_dump_dialog: bool,
     pub selected_tab: GuiTab,
+    pub audio_player: AudioPlayer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +41,7 @@ impl Default for WzGuiApp {
             tree_filter: String::new(),
             show_dump_dialog: false,
             selected_tab: GuiTab::Preview,
+            audio_player: AudioPlayer::new(),
         }
     }
 }
@@ -51,10 +56,30 @@ fn default_file_dialog() -> rfd::FileDialog {
 }
 
 impl WzGuiApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::default();
+        if let Some(storage) = cc.storage {
+            if let Some(recent) = eframe::get_value::<Vec<PathBuf>>(storage, "recent_files") {
+                app.state.recent_files = recent;
+            }
+        }
         app.state.open_default_maple_path();
         app
+    }
+
+    /// Select a node in the tree, stopping audio playback unless the new
+    /// selection is a sound node.
+    fn select_node(&mut self, node_id: NodeId) {
+        self.select_node(node_id);
+        if self.state.sound.is_none() {
+            self.audio_player.stop();
+        }
+    }
+
+    /// Open an archive from the given path, stopping any active audio.
+    fn open_path(&mut self, path: PathBuf) {
+        self.audio_player.stop();
+        self.state.open_archive(path, None);
     }
 
     /// Render top menu and action bar.
@@ -65,19 +90,38 @@ impl WzGuiApp {
                     .add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"])
                     .pick_file()
                 {
-                    self.state.open_archive(path, None);
+                    self.open_path(path);
                 }
             }
 
             if ui.button("📁 Open Data Folder").clicked() {
                 if let Some(dir) = default_file_dialog().pick_folder() {
-                    self.state.open_archive(dir, None);
+                    self.open_path(dir);
                 }
+            }
+
+            if !self.state.recent_files.is_empty() {
+                ui.menu_button("🕘 Recent Files", |ui| {
+                    let recent: Vec<PathBuf> = self.state.recent_files.clone();
+                    for path in recent {
+                        let name = path
+                            .file_name()
+                            .and_then(|f| f.to_str())
+                            .unwrap_or("file")
+                            .to_string();
+                        let tooltip = path.to_string_lossy().to_string();
+                        if ui.button(name).on_hover_text(tooltip).clicked() {
+                            self.open_path(path);
+                            ui.close_menu();
+                        }
+                    }
+                });
             }
 
             if wz_core::existing_default_maple_path().is_some()
                 && ui.button("🍁 Load Maple Data").clicked()
             {
+                self.audio_player.stop();
                 self.state.open_default_maple_path();
             }
 
@@ -208,12 +252,12 @@ impl WzGuiApp {
             });
 
             if response.header_response.clicked() {
-                self.state.select_node(node_id);
+                self.select_node(node_id);
             }
         } else {
             let label = SelectableLabel::new(is_selected, label_text);
             if ui.add(label).clicked() {
-                self.state.select_node(node_id);
+                self.select_node(node_id);
             }
         }
     }
@@ -251,7 +295,11 @@ impl WzGuiApp {
 
         match self.selected_tab {
             GuiTab::Preview => {
-                self.viewport.show(ui, self.state.active_canvas.as_ref());
+                if let Some(sound) = self.state.sound.clone() {
+                    self.render_audio_panel(ui, &sound);
+                } else {
+                    self.viewport.show(ui, self.state.active_canvas.as_ref());
+                }
             }
             GuiTab::Properties => {
                 self.render_properties_inspector(ui);
@@ -260,6 +308,84 @@ impl WzGuiApp {
                 self.render_dump_settings(ui);
             }
         }
+    }
+
+    /// Render the audio preview and playback controls for a selected sound node.
+    fn render_audio_panel(&mut self, ui: &mut Ui, sound: &SoundPreviewInfo) {
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.heading(format!("🔊 Audio Asset: {}", sound.name));
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Codec / Type: {}", sound.sound_type));
+                ui.separator();
+                ui.label(format!("Data Size: {} bytes", sound.data_len));
+                if sound.duration_ms > 0 {
+                    ui.separator();
+                    let secs = sound.duration_ms as f32 / 1000.0;
+                    ui.label(format!("Duration: {:.2}s ({} ms)", secs, sound.duration_ms));
+                }
+                if sound.sample_rate > 0 {
+                    ui.separator();
+                    ui.label(format!("Sample Rate: {} Hz", sound.sample_rate));
+                }
+                if sound.channels > 0 {
+                    ui.separator();
+                    let ch_name = if sound.channels == 1 {
+                        "Mono"
+                    } else {
+                        "Stereo"
+                    };
+                    ui.label(format!("Channels: {} ({})", sound.channels, ch_name));
+                }
+            });
+        });
+
+        ui.add_space(12.0);
+
+        ui.group(|ui| {
+            ui.heading("Playback Controls");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if self.audio_player.is_playing {
+                    if ui.button("⏸ Pause").clicked() {
+                        self.audio_player.pause();
+                    }
+                } else {
+                    let play_text = if self.audio_player.is_paused {
+                        "▶ Resume"
+                    } else {
+                        "▶ Play"
+                    };
+                    if ui.button(play_text).clicked() {
+                        self.audio_player.play();
+                    }
+                }
+
+                if ui.button("⏹ Stop").clicked() {
+                    self.audio_player.stop();
+                }
+
+                ui.separator();
+
+                let mut is_loop = self.audio_player.loop_playback;
+                if ui.checkbox(&mut is_loop, "🔁 Loop (BGM)").changed() {
+                    self.audio_player.set_loop(is_loop);
+                }
+
+                ui.separator();
+
+                let mut vol = self.audio_player.volume;
+                if ui
+                    .add(egui::Slider::new(&mut vol, 0.0..=1.0).text("Volume"))
+                    .changed()
+                {
+                    self.audio_player.set_volume(vol);
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(format!("Status: {}", self.audio_player.status_text));
+        });
     }
 
     /// Render property inspector table for the selected node.
@@ -312,10 +438,21 @@ impl WzGuiApp {
                                 ui.label(format!("Type: UOL Reference -> {u}"));
                             }
                             Some(Value::Sound(snd)) => {
-                                ui.label(format!(
-                                    "Type: Sound ({} ms, {} bytes)",
-                                    snd.ms, snd.data_len
-                                ));
+                                let sound_type = match snd.sound_type() {
+                                    wz_core::sound::SoundType::Mp3 => "MP3",
+                                    wz_core::sound::SoundType::Pcm => "PCM WAV",
+                                    wz_core::sound::SoundType::Binary => "Binary",
+                                    wz_core::sound::SoundType::Unknown => "Unknown",
+                                };
+                                ui.label(format!("Type: Sound ({sound_type})"));
+                                ui.label(format!("Duration: {} ms", snd.ms));
+                                ui.label(format!("Data Size: {} bytes", snd.data_len));
+                                if snd.frequency() > 0 {
+                                    ui.label(format!("Sample Rate: {} Hz", snd.frequency()));
+                                }
+                                if snd.channels() > 0 {
+                                    ui.label(format!("Channels: {}", snd.channels()));
+                                }
                             }
                             None => {
                                 ui.label("Type: Directory / Property Container (No scalar value)");
@@ -427,9 +564,66 @@ impl WzGuiApp {
 }
 
 impl eframe::App for WzGuiApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, "recent_files", &self.state.recent_files);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Drag-and-drop file ingestion.
+        let dropped = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()));
+        if let Some(path) = dropped {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if path.is_dir() || ext == "wz" || ext == "ms" || ext == "img" {
+                self.open_path(path);
+            }
+        }
+
         // Drain events from background worker
         self.state.process_events();
+
+        // Hand a freshly loaded sound payload to the audio player.
+        if let Some(loaded) = self.state.loaded_sound.take() {
+            let still_selected = self
+                .state
+                .sound
+                .as_ref()
+                .is_some_and(|s| s.node == loaded.node);
+            if still_selected {
+                let _ = self.audio_player.load_sound(
+                    loaded.node,
+                    &loaded.name,
+                    loaded.bytes,
+                    &loaded.extension,
+                );
+            }
+        }
+
+        self.audio_player.update();
+        if self.audio_player.is_playing {
+            ctx.request_repaint();
+        }
+
+        // Visual overlay for drag-hovering files over the window.
+        let is_hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if is_hovering_file {
+            egui::Area::new(egui::Id::new("drag_drop_overlay"))
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style())
+                        .fill(egui::Color32::from_black_alpha(220))
+                        .stroke(egui::Stroke::new(2.0_f32, egui::Color32::LIGHT_BLUE))
+                        .show(ui, |ui| {
+                            ui.add_space(16.0);
+                            ui.heading("Drop a MapleStory WZ file or Data folder to open");
+                            ui.add_space(16.0);
+                        });
+                });
+        }
 
         // Update active canvas texture in viewport if decoded
         if let Some(ref active) = self.state.active_canvas {

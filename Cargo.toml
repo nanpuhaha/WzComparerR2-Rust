@@ -40,9 +40,11 @@ indicatif = "0.17"
 thiserror = "2"
 sha2 = "0.10"
 hmac = "0.12"
-eframe = { version = "0.31", default-features = true }
+eframe = { version = "0.31", default-features = true, features = ["persistence"] }
 crossbeam-channel = "0.5"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+rodio = { version = "0.21.1", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-wav"] }
+arboard = "3.7"
 
 [profile.release]
 opt-level = 3
