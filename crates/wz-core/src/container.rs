@@ -450,26 +450,23 @@ pub fn default_maple_path() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Ok(home) = std::env::var("HOME") {
-            return Some(PathBuf::from(home).join(
+        std::env::var("HOME").ok().map(|home| {
+            PathBuf::from(home).join(
                 "Library/Application Support/MapleStory/Bottles/maplestory/drive_c/Nexon/Maple/Data",
-            ));
-        }
+            )
+        })
     }
     #[cfg(target_os = "windows")]
     {
-        return Some(PathBuf::from(r"C:\Nexon\Maple\Data"));
+        Some(PathBuf::from(r"C:\Nexon\Maple\Data"))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        if let Ok(home) = std::env::var("HOME") {
-            let p = PathBuf::from(home).join(".wine/drive_c/Nexon/Maple/Data");
-            if p.exists() {
-                return Some(p);
-            }
-        }
+        std::env::var("HOME")
+            .ok()
+            .map(|home| PathBuf::from(home).join(".wine/drive_c/Nexon/Maple/Data"))
+            .filter(|p| p.exists())
     }
-    None
 }
 
 /// Returns the platform default MapleStory `Data` directory if it exists on disk.

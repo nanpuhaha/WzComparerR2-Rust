@@ -221,10 +221,7 @@ impl Slice {
                     cache.data.truncate(filled);
                     cache.start = abs;
                     if filled < buf.len() {
-                        return Err(io_err(
-                            &self.path,
-                            std::io::ErrorKind::UnexpectedEof.into(),
-                        ));
+                        return Err(io_err(&self.path, std::io::ErrorKind::UnexpectedEof.into()));
                     }
                     buf.copy_from_slice(&cache.data[..buf.len()]);
                 } else {
