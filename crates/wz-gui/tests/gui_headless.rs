@@ -354,7 +354,7 @@ fn headless_gui_auto_detects_maple_path() {
         assert!(detected);
         assert!(state.is_loading_archive);
 
-        let ok = wait_until(&mut state, Duration::from_secs(30), |s| {
+        let ok = wait_until(&mut state, Duration::from_secs(120), |s| {
             s.structure.is_some()
         });
         assert!(

@@ -38,6 +38,18 @@ pub struct Slice {
     /// Window length in bytes.
     len: u64,
     pos: u64,
+    /// Read-ahead cache for small reads on file-backed sources.
+    cache: ReadCache,
+}
+
+/// Size of the read-ahead block used for small file reads.
+const READ_AHEAD: usize = 64 * 1024;
+
+/// A block of file bytes starting at an absolute file offset.
+#[derive(Debug, Default)]
+struct ReadCache {
+    start: u64,
+    data: Vec<u8>,
 }
 
 impl Slice {
@@ -59,6 +71,7 @@ impl Slice {
             base: 0,
             len,
             pos: 0,
+            cache: ReadCache::default(),
         })
     }
 
@@ -73,6 +86,7 @@ impl Slice {
             base: 0,
             len,
             pos: 0,
+            cache: ReadCache::default(),
         }
     }
 
@@ -85,6 +99,7 @@ impl Slice {
             base: 0,
             len,
             pos: 0,
+            cache: ReadCache::default(),
         }
     }
 
@@ -121,6 +136,7 @@ impl Slice {
             base,
             len,
             pos: 0,
+            cache: ReadCache::default(),
         })
     }
 
@@ -171,17 +187,51 @@ impl Slice {
                 self.len
             )));
         }
+        if buf.is_empty() {
+            return Ok(());
+        }
         match &mut self.source {
             Source::File(f) => {
-                f.seek(SeekFrom::Start(self.base + self.pos))
-                    .map_err(|e| Error::Io {
-                        path: Some(self.path.clone()),
-                        source: e,
-                    })?;
-                f.read_exact(buf).map_err(|e| Error::Io {
-                    path: Some(self.path.clone()),
+                let abs = self.base + self.pos;
+                let io_err = |path: &PathBuf, e| Error::Io {
+                    path: Some(path.clone()),
                     source: e,
-                })?;
+                };
+                let cache = &mut self.cache;
+                let hit = abs >= cache.start
+                    && abs + buf.len() as u64 <= cache.start + cache.data.len() as u64;
+                if hit {
+                    let at = (abs - cache.start) as usize;
+                    buf.copy_from_slice(&cache.data[at..at + buf.len()]);
+                } else if buf.len() < READ_AHEAD {
+                    // Refill: read a whole block so the next small reads hit memory.
+                    f.seek(SeekFrom::Start(abs))
+                        .map_err(|e| io_err(&self.path, e))?;
+                    cache.data.resize(READ_AHEAD, 0);
+                    let mut filled = 0;
+                    while filled < buf.len() {
+                        let n = f
+                            .read(&mut cache.data[filled..])
+                            .map_err(|e| io_err(&self.path, e))?;
+                        if n == 0 {
+                            break;
+                        }
+                        filled += n;
+                    }
+                    cache.data.truncate(filled);
+                    cache.start = abs;
+                    if filled < buf.len() {
+                        return Err(io_err(
+                            &self.path,
+                            std::io::ErrorKind::UnexpectedEof.into(),
+                        ));
+                    }
+                    buf.copy_from_slice(&cache.data[..buf.len()]);
+                } else {
+                    f.seek(SeekFrom::Start(abs))
+                        .map_err(|e| io_err(&self.path, e))?;
+                    f.read_exact(buf).map_err(|e| io_err(&self.path, e))?;
+                }
             }
             Source::Memory(b) => {
                 let at = (self.base + self.pos) as usize;
