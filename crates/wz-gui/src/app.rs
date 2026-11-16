@@ -70,7 +70,7 @@ impl WzGuiApp {
     /// Select a node in the tree, stopping audio playback unless the new
     /// selection is a sound node.
     fn select_node(&mut self, node_id: NodeId) {
-        self.select_node(node_id);
+        self.state.select_node(node_id);
         if self.state.sound.is_none() {
             self.audio_player.stop();
         }

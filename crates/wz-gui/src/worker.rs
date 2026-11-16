@@ -292,15 +292,13 @@ fn worker_loop(
                     }
                 }
             }
-            WorkerCommand::LoadSoundAsset {
-                img_id,
-                sound_node,
-            } => {
+            WorkerCommand::LoadSoundAsset { img_id, sound_node } => {
                 if let Some(ref st_lock) = current_structure {
                     let res = {
                         let st = st_lock.read().unwrap();
                         let name = st.tree.get(sound_node).text.clone();
-                        st.sound_bytes(img_id, sound_node).map(|(bytes, ext)| (name, bytes, ext))
+                        st.sound_bytes(img_id, sound_node)
+                            .map(|(bytes, ext)| (name, bytes, ext))
                     };
                     match res {
                         Ok((name, bytes, extension)) => {
