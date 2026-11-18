@@ -70,11 +70,11 @@ impl LinkResolver {
                 path: format!("{}/parent", tree.slash_path(current)),
             })?;
 
-            current = self
-                .navigate_path(tree, start, uol_path)
-                .ok_or_else(|| ModelError::NodeNotFound {
+            current = self.navigate_path(tree, start, uol_path).ok_or_else(|| {
+                ModelError::NodeNotFound {
                     path: format!("{}/{}", tree.slash_path(start), uol_path),
-                })?;
+                }
+            })?;
 
             depth += 1;
         }

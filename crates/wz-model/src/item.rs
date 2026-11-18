@@ -97,7 +97,11 @@ impl Item {
 
         let mut name = None;
         let mut desc = None;
-        let mut slot_max = if category == ItemCategory::Equip { 1 } else { 100 };
+        let mut slot_max = if category == ItemCategory::Equip {
+            1
+        } else {
+            100
+        };
         let mut price = 0;
         let mut unit_price = 0.0;
         let mut req_level = 0;
@@ -157,10 +161,18 @@ impl Item {
                         }
                     }
                     "name" if name.is_none() => {
-                        name = child.value.as_ref().and_then(value_as_str).map(String::from);
+                        name = child
+                            .value
+                            .as_ref()
+                            .and_then(value_as_str)
+                            .map(String::from);
                     }
                     "desc" if desc.is_none() => {
-                        desc = child.value.as_ref().and_then(value_as_str).map(String::from);
+                        desc = child
+                            .value
+                            .as_ref()
+                            .and_then(value_as_str)
+                            .map(String::from);
                     }
                     "icon" => {
                         icon = Some(child_id);

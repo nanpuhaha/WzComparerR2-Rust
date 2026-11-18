@@ -209,9 +209,7 @@ impl Equip {
                     "bossReward" => {
                         is_boss_reward = val_ref.and_then(value_as_bool).unwrap_or(false)
                     }
-                    "superiorEqp" => {
-                        is_superior = val_ref.and_then(value_as_bool).unwrap_or(false)
-                    }
+                    "superiorEqp" => is_superior = val_ref.and_then(value_as_bool).unwrap_or(false),
                     "tradeBlock" => {
                         is_trade_block = val_ref.and_then(value_as_bool).unwrap_or(false)
                     }
