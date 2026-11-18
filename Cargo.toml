@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/wz-core",
     "crates/wz-model",
+    "crates/wz-diff",
     "crates/wz-cli",
     "crates/wz-gui",
     "crates/wz-python",
@@ -11,6 +12,7 @@ members = [
 default-members = [
     "crates/wz-core",
     "crates/wz-model",
+    "crates/wz-diff",
     "crates/wz-cli",
     "crates/wz-gui",
 ]
@@ -32,10 +34,13 @@ description = "MapleStory WZ file reader and dumper, ported from WZ-Dumper (C#)"
 [workspace.dependencies]
 wz-core = { path = "crates/wz-core", version = "0.1.0" }
 wz-model = { path = "crates/wz-model", version = "0.1.0" }
+wz-diff = { path = "crates/wz-diff", version = "0.1.0" }
 
 aes = { version = "0.8", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 png = "0.17"
+rayon = "1.10"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 clap = { version = "4", features = ["derive"] }

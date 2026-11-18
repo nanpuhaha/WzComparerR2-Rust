@@ -118,6 +118,41 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+
+    /// Compare two .wz files, images, or archives and generate a diff report.
+    Diff {
+        /// Baseline (old) WZ file or image.
+        old: PathBuf,
+
+        /// Target (new) WZ file or image.
+        new: PathBuf,
+
+        /// Output report format: "markdown" or "json".
+        #[arg(short, long, value_enum, default_value_t = DiffFormatArg::Markdown)]
+        format: DiffFormatArg,
+
+        /// Optional file path to write the diff report to. If omitted, prints to stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Only report numerical property changes.
+        #[arg(long)]
+        numeric_only: bool,
+
+        /// Only report asset (Canvas, Sound, Blob) changes.
+        #[arg(long)]
+        asset_only: bool,
+
+        /// Substring or path prefix filter.
+        #[arg(long)]
+        filter: Option<String>,
+    },
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
+enum DiffFormatArg {
+    Markdown,
+    Json,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
@@ -298,6 +333,15 @@ fn main() {
             };
             run_tree(&input_path, max_depth, json)
         }
+        Command::Diff {
+            old,
+            new,
+            format,
+            output,
+            numeric_only,
+            asset_only,
+            filter,
+        } => run_diff(old, new, format, output, numeric_only, asset_only, filter),
     };
 
     std::process::exit(code);
@@ -738,6 +782,83 @@ fn print_tree_text(wz: &mut Structure, node: wz_core::NodeId, depth: usize, max:
     for c in data.children.clone() {
         print_tree_text(wz, c, depth + 1, max);
     }
+}
+
+/// Run WZ diff engine between two archive structures.
+fn run_diff(
+    old_path: PathBuf,
+    new_path: PathBuf,
+    format: DiffFormatArg,
+    output: Option<PathBuf>,
+    numeric_only: bool,
+    asset_only: bool,
+    filter: Option<String>,
+) -> i32 {
+    let mut old_wz = match Structure::load(&old_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "error: failed to load baseline WZ ({}): {e}",
+                old_path.display()
+            );
+            return 1;
+        }
+    };
+    let mut new_wz = match Structure::load(&new_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "error: failed to load target WZ ({}): {e}",
+                new_path.display()
+            );
+            return 1;
+        }
+    };
+
+    let opts = wz_diff::DiffOptions {
+        numeric_only,
+        asset_only,
+        path_filter: filter,
+        ..Default::default()
+    };
+
+    let differ = wz_diff::WzDiffer::with_options(opts);
+    let old_label = old_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("baseline");
+    let new_label = new_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("target");
+
+    let result = differ.diff_structures(&mut old_wz, &mut new_wz, old_label, new_label);
+
+    let content = match format {
+        DiffFormatArg::Markdown => wz_diff::format_markdown(&result),
+        DiffFormatArg::Json => match wz_diff::to_json_pretty(&result) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: failed to format JSON report: {e}");
+                return 1;
+            }
+        },
+    };
+
+    if let Some(out_path) = output {
+        if let Err(e) = std::fs::write(&out_path, &content) {
+            eprintln!(
+                "error: failed to write diff report to {}: {e}",
+                out_path.display()
+            );
+            return 1;
+        }
+        eprintln!("Diff report written to {}", out_path.display());
+    } else {
+        println!("{content}");
+    }
+
+    0
 }
 
 /// Install a Ctrl-C handler.
