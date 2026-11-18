@@ -29,11 +29,13 @@ preserved in [LICENSE](LICENSE).
 | wasm32 build (Node) | builds and tested under Node |
 | wasm32 build (web) + browser viewer | working, driven by a browser test suite |
 | Desktop GUI explorer (`wz-gui`) | working, lightweight cross-platform desktop UI |
+| Domain model (`wz-model`) | working, Item/Equip/Skill/String/Character entities and link resolvers |
 
 ## Layout
 
 ```
 crates/wz-core     the reader: containers, crypto, PNG, sound, serialisers
+crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and link resolvers
 crates/wz-cli      the `wzd` binary
 crates/wz-gui      desktop GUI explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`

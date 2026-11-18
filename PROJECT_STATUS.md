@@ -15,6 +15,7 @@ Python and JavaScript/WebAssembly.
 
 ```
 crates/wz-core     the reader: containers, crypto, canvas decoding, serialisers
+crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and link resolvers
 crates/wz-cli      the `wzd` binary: dump, info, tree
 crates/wz-gui      cross-platform desktop WZ explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`
