@@ -1,0 +1,22 @@
+[package]
+name = "wz-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cross-platform wgpu-based 2D renderer and animation engine for MapleStory WZ"
+
+[dependencies]
+wz-core.workspace = true
+wz-model.workspace = true
+wgpu.workspace = true
+cosmic-text.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+png.workspace = true
+
+[dev-dependencies]
+flate2 = { workspace = true }
+serde_json = { workspace = true }
