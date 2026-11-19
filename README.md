@@ -28,7 +28,7 @@ preserved in [LICENSE](LICENSE).
 | RGBA32Float canvases | decoded to HDR floats, tone-mapped for PNG output |
 | wasm32 build (Node) | builds and tested under Node |
 | wasm32 build (web) + browser viewer | working, driven by a browser test suite |
-| Desktop GUI explorer (`wz-gui`) | working, lightweight cross-platform desktop UI |
+| Desktop GUI suite (`wz-gui`) | working, Explorer, Diff comparator, and CharaSim simulator (egui/eframe) |
 | Domain model (`wz-model`) | working, Item/Equip/Skill/String/Character entities and link resolvers |
 | Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips |
 

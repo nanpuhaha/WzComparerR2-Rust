@@ -434,12 +434,15 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             artifact: wzd-linux-x86_64
+            gui_artifact: wz-gui-linux-x86_64
             os: ubuntu-latest
           - target: x86_64-pc-windows-msvc
             artifact: wzd-windows-x86_64.exe
+            gui_artifact: wz-gui-windows-x86_64.exe
             os: windows-latest
           - target: aarch64-apple-darwin
             artifact: wzd-macos-aarch64
+            gui_artifact: wz-gui-macos-aarch64
             os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
@@ -470,6 +473,10 @@ jobs:
           test -f "$src" || { echo "::error::no binary at $src"; exit 1; }
           cp "$src" "dist/${{ matrix.artifact }}"
 
+          gui_src="target/${{ matrix.target }}/release/wz-gui${{ matrix.target == 'x86_64-pc-windows-msvc' && '.exe' || '' }}"
+          test -f "$gui_src" || { echo "::error::no binary at $gui_src"; exit 1; }
+          cp "$gui_src" "dist/${{ matrix.gui_artifact }}"
+
       # Proves the artefact is a working program, not just a file that exists.
       # `--version` is the cheapest call that exercises the binary's own runtime
       # and dynamic linking without needing a WZ archive.
@@ -477,11 +484,18 @@ jobs:
         shell: bash
         run: "./dist/${{ matrix.artifact }} --version"
 
-      - name: Upload
+      - name: Upload CLI binary
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
+          if-no-files-found: error
+
+      - name: Upload GUI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.gui_artifact }}
+          path: dist/${{ matrix.gui_artifact }}
           if-no-files-found: error
 
   # ------------------------------------------------------------- publish-release
@@ -499,7 +513,7 @@ jobs:
       - name: Download all release binaries
         uses: actions/download-artifact@v4
         with:
-          pattern: wzd-*
+          pattern: '*'
           path: dist
           merge-multiple: true
 
@@ -566,6 +580,7 @@ jobs:
           name: ${{ steps.release_info.outputs.name }}
           files: |
             dist/wzd-*
+            dist/wz-gui-*
           prerelease: ${{ steps.release_info.outputs.prerelease == 'true' }}
           generate_release_notes: ${{ steps.release_info.outputs.is_nightly != 'true' }}
           body: ${{ steps.release_info.outputs.body }}

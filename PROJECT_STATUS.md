@@ -20,7 +20,7 @@ crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and Toolt
 crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
 crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine
 crates/wz-cli      the `wzd` binary: dump, info, tree
-crates/wz-gui      cross-platform desktop WZ explorer (egui/eframe)
+crates/wz-gui      cross-platform desktop WZ suite (egui/eframe): Explorer, Diff comparator, CharaSim simulator
 crates/wz-python   PyO3 bindings, module name `wz_core`
 crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
 ```
@@ -53,8 +53,8 @@ with a third implementation is what exposed it. See "BC7" below.
 
 ```sh
 cargo build --release                              # wz-core and wzd
-cargo test --workspace --exclude wz-python         # runs core, cli, gui, and wasm tests (180+ tests)
-cargo clippy --workspace --all-targets --exclude wz-python
+cargo test                                         # runs default members (core, model, charasim, diff, render, cli, gui)
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
 For the Python bindings (`wz-python` cdylib):

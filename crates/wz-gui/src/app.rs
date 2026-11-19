@@ -1,7 +1,9 @@
 //! Main GUI Application implementing `eframe::App`.
 //!
-//! Provides an interactive dual-pane WZ explorer with instant canvas sprite preview,
-//! property inspection, and background multi-threaded dumping.
+//! Provides a unified desktop suite with:
+//! 1. Interactive WZ Explorer with canvas sprite preview, property inspection, audio playback, and dumping.
+//! 2. High-performance WZ Diff Comparator for parallel tree comparison and asset hashing.
+//! 3. CharaSim Avatar Simulator for real-time layering, mix dye blending, and C# parity tooltip inspection.
 
 use std::path::PathBuf;
 
@@ -13,35 +15,65 @@ use wz_core::node::Value;
 use wz_core::{Format, NodeId, Structure};
 
 use crate::audio::AudioPlayer;
+use crate::charasim_state::CharasimState;
+use crate::charasim_view::CharasimUi;
+use crate::diff_state::DiffState;
+use crate::diff_view;
 use crate::state::{ExplorerState, SoundPreviewInfo};
 use crate::viewport::CanvasViewport;
 
+/// Top-level application mode tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppMode {
+    #[default]
+    Explorer,
+    Diff,
+    CharaSim,
+}
+
+/// The sub-tab within the Explorer mode central pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuiTab {
+    #[default]
+    Preview,
+    Properties,
+    DumpSettings,
+}
+
 /// The root egui application for WzDumper.
 pub struct WzGuiApp {
+    /// Active top-level application mode.
+    pub app_mode: AppMode,
+
+    // Explorer Mode State
     pub state: ExplorerState,
     pub viewport: CanvasViewport,
     pub tree_filter: String,
     pub show_dump_dialog: bool,
     pub selected_tab: GuiTab,
     pub audio_player: AudioPlayer,
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GuiTab {
-    Preview,
-    Properties,
-    DumpSettings,
+    // Diff Mode State
+    pub diff_state: DiffState,
+
+    // CharaSim Mode State
+    pub charasim_state: CharasimState,
+    pub charasim_ui: CharasimUi,
 }
 
 impl Default for WzGuiApp {
     fn default() -> Self {
         Self {
+            app_mode: AppMode::Explorer,
             state: ExplorerState::default(),
             viewport: CanvasViewport::default(),
             tree_filter: String::new(),
             show_dump_dialog: false,
             selected_tab: GuiTab::Preview,
             audio_player: AudioPlayer::new(),
+            diff_state: DiffState::default(),
+            charasim_state: CharasimState::default(),
+            charasim_ui: CharasimUi::new(),
         }
     }
 }
@@ -82,82 +114,44 @@ impl WzGuiApp {
         self.state.open_archive(path, None);
     }
 
-    /// Render top menu and action bar.
+    /// Render top menu and action bar with integrated mode switcher.
     fn render_top_bar(&mut self, _ctx: &egui::Context, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if ui.button("📂 Open .wz Archive").clicked() {
-                if let Some(path) = default_file_dialog()
-                    .add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"])
-                    .pick_file()
-                {
-                    self.open_path(path);
-                }
-            }
-
-            if ui.button("📁 Open Data Folder").clicked() {
-                if let Some(dir) = default_file_dialog().pick_folder() {
-                    self.open_path(dir);
-                }
-            }
-
-            if !self.state.recent_files.is_empty() {
-                ui.menu_button("🕘 Recent Files", |ui| {
-                    let recent: Vec<PathBuf> = self.state.recent_files.clone();
-                    for path in recent {
-                        let name = path
-                            .file_name()
-                            .and_then(|f| f.to_str())
-                            .unwrap_or("file")
-                            .to_string();
-                        let tooltip = path.to_string_lossy().to_string();
-                        if ui.button(name).on_hover_text(tooltip).clicked() {
-                            self.open_path(path);
-                            ui.close_menu();
-                        }
-                    }
-                });
-            }
-
-            if wz_core::existing_default_maple_path().is_some()
-                && ui.button("🍁 Load Maple Data").clicked()
-            {
-                self.audio_player.stop();
-                self.state.open_default_maple_path();
-            }
+            // Mode switcher tabs
+            ui.selectable_value(&mut self.app_mode, AppMode::Explorer, "📂 WZ Explorer");
+            ui.selectable_value(&mut self.app_mode, AppMode::Diff, "⚖️ Diff Comparator");
+            ui.selectable_value(
+                &mut self.app_mode,
+                AppMode::CharaSim,
+                "👤 CharaSim Simulator",
+            );
 
             ui.separator();
 
-            if ui.button("🔍 Reset Zoom/Pan").clicked() {
-                self.viewport.reset_view();
-            }
-
-            ui.separator();
-
-            let dump_enabled = self.state.structure.is_some() && !self.state.dump.is_dumping;
-            if ui
-                .add_enabled(dump_enabled, Button::new("📦 Dump Archive..."))
-                .clicked()
-            {
-                self.selected_tab = GuiTab::DumpSettings;
-            }
-
-            if self.state.dump.is_dumping && ui.button("⏹ Cancel Dump").clicked() {
-                self.state.cancel_dump();
-            }
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.state.is_loading_archive {
-                    ui.spinner();
-                    ui.label("Loading archive...");
-                } else if let Some(ref path) = self.state.archive_path {
-                    let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-                    ui.label(RichText::new(name).strong());
+            // Mode-specific toolbar buttons
+            match self.app_mode {
+                AppMode::Explorer => {
+                    self.render_explorer_top_bar(ui);
                 }
-            });
+                AppMode::Diff => {
+                    ui.label(
+                        RichText::new("Parallel WZ Tree Diff & Hash Verifier")
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
+                AppMode::CharaSim => {
+                    ui.label(
+                        RichText::new("Avatar Assembly, Mix Dye & Tooltip Engine")
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
+            }
         });
 
-        // If dumping, display progress bar directly beneath toolbar
-        if self.state.dump.is_dumping {
+        // If dumping in explorer mode, display progress bar directly beneath toolbar
+        if self.app_mode == AppMode::Explorer && self.state.dump.is_dumping {
             ui.add_space(4.0);
             let progress = if self.state.dump.progress_total > 0 {
                 self.state.dump.progress_current as f32 / self.state.dump.progress_total as f32
@@ -172,6 +166,79 @@ impl WzGuiApp {
             );
             ui.add(ProgressBar::new(progress).text(text).animate(true));
         }
+    }
+
+    /// Sub-toolbar for the Explorer mode.
+    fn render_explorer_top_bar(&mut self, ui: &mut Ui) {
+        if ui.button("📂 Open .wz Archive").clicked() {
+            if let Some(path) = default_file_dialog()
+                .add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"])
+                .pick_file()
+            {
+                self.open_path(path);
+            }
+        }
+
+        if ui.button("📁 Open Data Folder").clicked() {
+            if let Some(dir) = default_file_dialog().pick_folder() {
+                self.open_path(dir);
+            }
+        }
+
+        if !self.state.recent_files.is_empty() {
+            ui.menu_button("🕘 Recent Files", |ui| {
+                let recent: Vec<PathBuf> = self.state.recent_files.clone();
+                for path in recent {
+                    let name = path
+                        .file_name()
+                        .and_then(|f| f.to_str())
+                        .unwrap_or("file")
+                        .to_string();
+                    let tooltip = path.to_string_lossy().to_string();
+                    if ui.button(name).on_hover_text(tooltip).clicked() {
+                        self.open_path(path);
+                        ui.close_menu();
+                    }
+                }
+            });
+        }
+
+        if wz_core::existing_default_maple_path().is_some()
+            && ui.button("🍁 Load Maple Data").clicked()
+        {
+            self.audio_player.stop();
+            self.state.open_default_maple_path();
+        }
+
+        ui.separator();
+
+        if ui.button("🔍 Reset Zoom/Pan").clicked() {
+            self.viewport.reset_view();
+        }
+
+        ui.separator();
+
+        let dump_enabled = self.state.structure.is_some() && !self.state.dump.is_dumping;
+        if ui
+            .add_enabled(dump_enabled, Button::new("📦 Dump Archive..."))
+            .clicked()
+        {
+            self.selected_tab = GuiTab::DumpSettings;
+        }
+
+        if self.state.dump.is_dumping && ui.button("⏹ Cancel Dump").clicked() {
+            self.state.cancel_dump();
+        }
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if self.state.is_loading_archive {
+                ui.spinner();
+                ui.label("Loading archive...");
+            } else if let Some(ref path) = self.state.archive_path {
+                let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+                ui.label(RichText::new(name).strong());
+            }
+        });
     }
 
     /// Render the left tree hierarchy explorer.
@@ -208,7 +275,6 @@ impl WzGuiApp {
         let is_image = node_data.image.is_some();
         let has_children = !node_data.children.is_empty() || is_image;
 
-        // If user provided search filter and node does not match and is leaf, skip
         if !self.tree_filter.is_empty()
             && !has_children
             && !name
@@ -241,7 +307,6 @@ impl WzGuiApp {
             let header = CollapsingHeader::new(label_text).id_salt(id);
 
             let response = header.show(ui, |ui| {
-                // If it's an image node and hasn't been extracted, request loading
                 if let Some(img_id) = node_data.image {
                     self.state.request_image_load(img_id);
                 }
@@ -262,7 +327,7 @@ impl WzGuiApp {
         }
     }
 
-    /// Render the main central viewport and inspector pane.
+    /// Render the main central viewport and inspector pane for Explorer.
     fn render_central_panel(&mut self, ui: &mut Ui) {
         // Tab bar
         ui.horizontal(|ui| {
@@ -548,17 +613,34 @@ impl WzGuiApp {
 
     /// Render bottom status bar.
     fn render_bottom_bar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(&self.state.status_message);
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.state.total_images > 0 {
-                    ui.label(format!(
-                        "Images: {} | Shards: {}",
-                        self.state.total_images, self.state.shard_count
-                    ));
-                }
-            });
+        ui.horizontal(|ui| match self.app_mode {
+            AppMode::Explorer => {
+                ui.label(&self.state.status_message);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.state.total_images > 0 {
+                        ui.label(format!(
+                            "Images: {} | Shards: {}",
+                            self.state.total_images, self.state.shard_count
+                        ));
+                    }
+                });
+            }
+            AppMode::Diff => {
+                let entries_count = self
+                    .diff_state
+                    .result
+                    .as_ref()
+                    .map(|r| r.entries.len())
+                    .unwrap_or(0);
+                ui.label(format!("WZ Diff Comparator | Entries: {entries_count}"));
+            }
+            AppMode::CharaSim => {
+                let parts_count = self.charasim_state.model.equips.len();
+                ui.label(format!(
+                    "CharaSim Avatar Simulator | Preset: {} | Parts: {parts_count}",
+                    self.charasim_state.active_preset.display_name()
+                ));
+            }
         });
     }
 }
@@ -569,20 +651,22 @@ impl eframe::App for WzGuiApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Drag-and-drop file ingestion.
-        let dropped = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()));
-        if let Some(path) = dropped {
-            let ext = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_lowercase();
-            if path.is_dir() || ext == "wz" || ext == "ms" || ext == "img" {
-                self.open_path(path);
+        // Drag-and-drop file ingestion (active in Explorer mode).
+        if self.app_mode == AppMode::Explorer {
+            let dropped = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()));
+            if let Some(path) = dropped {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if path.is_dir() || ext == "wz" || ext == "ms" || ext == "img" {
+                    self.open_path(path);
+                }
             }
         }
 
-        // Drain events from background worker
+        // Drain events from background worker in Explorer mode
         self.state.process_events();
 
         // Hand a freshly loaded sound payload to the audio player.
@@ -607,28 +691,30 @@ impl eframe::App for WzGuiApp {
             ctx.request_repaint();
         }
 
-        // Visual overlay for drag-hovering files over the window.
-        let is_hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if is_hovering_file {
-            egui::Area::new(egui::Id::new("drag_drop_overlay"))
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style())
-                        .fill(egui::Color32::from_black_alpha(220))
-                        .stroke(egui::Stroke::new(2.0_f32, egui::Color32::LIGHT_BLUE))
-                        .show(ui, |ui| {
-                            ui.add_space(16.0);
-                            ui.heading("Drop a MapleStory WZ file or Data folder to open");
-                            ui.add_space(16.0);
-                        });
-                });
-        }
+        // Visual overlay for drag-hovering files over the window in Explorer mode.
+        if self.app_mode == AppMode::Explorer {
+            let is_hovering_file = ctx.input(|i| !i.raw.hovered_files.is_empty());
+            if is_hovering_file {
+                egui::Area::new(egui::Id::new("drag_drop_overlay"))
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style())
+                            .fill(egui::Color32::from_black_alpha(220))
+                            .stroke(egui::Stroke::new(2.0_f32, egui::Color32::LIGHT_BLUE))
+                            .show(ui, |ui| {
+                                ui.add_space(16.0);
+                                ui.heading("Drop a MapleStory WZ file or Data folder to open");
+                                ui.add_space(16.0);
+                            });
+                    });
+            }
 
-        // Update active canvas texture in viewport if decoded
-        if let Some(ref active) = self.state.active_canvas {
-            if active.rgba.is_some() {
-                self.viewport.update_texture(ctx, active);
+            // Update active canvas texture in viewport if decoded
+            if let Some(ref active) = self.state.active_canvas {
+                if active.rgba.is_some() {
+                    self.viewport.update_texture(ctx, active);
+                }
             }
         }
 
@@ -642,22 +728,39 @@ impl eframe::App for WzGuiApp {
             self.render_bottom_bar(ui);
         });
 
-        // Left Explorer Side Panel
-        SidePanel::left("tree_side_panel")
-            .resizable(true)
-            .default_width(320.0)
-            .width_range(200.0..=600.0)
-            .show(ctx, |ui| {
-                self.render_tree_panel(ui);
-            });
+        // Main mode-dependent central view
+        match self.app_mode {
+            AppMode::Explorer => {
+                SidePanel::left("tree_side_panel")
+                    .resizable(true)
+                    .default_width(320.0)
+                    .width_range(200.0..=600.0)
+                    .show(ctx, |ui| {
+                        self.render_tree_panel(ui);
+                    });
 
-        // Central Panel (Viewport / Inspector / Dump)
-        egui::CentralPanel::default().show(ctx, |ui| {
-            self.render_central_panel(ui);
-        });
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    self.render_central_panel(ui);
+                });
+            }
+            AppMode::Diff => {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    diff_view::render_diff_tab(&mut self.diff_state, ui);
+                });
+            }
+            AppMode::CharaSim => {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    self.charasim_ui.render(&mut self.charasim_state, ctx, ui);
+                });
+            }
+        }
 
-        // Request repaint while dump is actively processing
-        if self.state.dump.is_dumping || self.state.is_loading_archive {
+        // Request repaint while dump or diff or charasim animation is active
+        if self.state.dump.is_dumping
+            || self.state.is_loading_archive
+            || self.diff_state.is_running()
+            || self.charasim_state.is_playing
+        {
             ctx.request_repaint();
         }
     }
