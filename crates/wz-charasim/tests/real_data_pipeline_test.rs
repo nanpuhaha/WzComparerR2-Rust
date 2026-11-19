@@ -4,8 +4,8 @@
 
 use wz_charasim::{
     tooltip::{PotentialGrade, TooltipCategory},
-    AvatarPartKind, CharacterAction, GearTooltipBuilder, TooltipNineSlice,
-    TooltipVisualRenderer, WeaponActionMapper, WeaponType, WzCatalog, ZMapRegistry,
+    AvatarPartKind, CharacterAction, GearTooltipBuilder, TooltipNineSlice, TooltipVisualRenderer,
+    WeaponActionMapper, WeaponType, WzCatalog, ZMapRegistry,
 };
 use wz_core::node::Value;
 use wz_core::tree::Tree;
@@ -59,7 +59,9 @@ fn test_wz_catalog_character_and_item_indexing_and_search() {
     assert_eq!(found_weps[0].kind, AvatarPartKind::Weapon);
 
     // Load part
-    let coat_part = catalog.load_part(&tree, 1040000).expect("Should load coat part");
+    let coat_part = catalog
+        .load_part(&tree, 1040000)
+        .expect("Should load coat part");
     assert_eq!(coat_part.id, 1040000);
     assert_eq!(coat_part.kind, AvatarPartKind::Coat);
 
@@ -187,18 +189,28 @@ fn test_visual_tooltip_9slice_rendering() {
 
     // Render 9-slice in-game visual tooltip bitmap
     let renderer = TooltipVisualRenderer::new();
-    let rendered = renderer.render(&tooltip).expect("Should render 9-slice tooltip");
+    let rendered = renderer
+        .render(&tooltip)
+        .expect("Should render 9-slice tooltip");
 
     assert!(rendered.width >= 260);
     assert!(rendered.height >= 180);
-    assert_eq!(rendered.rgba.len(), (rendered.width * rendered.height * 4) as usize);
+    assert_eq!(
+        rendered.rgba.len(),
+        (rendered.width * rendered.height * 4) as usize
+    );
 
     // Verify non-empty pixels exist (not all transparent)
     let non_zero_pixels = rendered.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
-    assert!(non_zero_pixels > 1000, "Tooltip should contain painted pixels");
+    assert!(
+        non_zero_pixels > 1000,
+        "Tooltip should contain painted pixels"
+    );
 
     // Verify PNG encoding
-    let png_bytes = rendered.to_png_bytes().expect("PNG encoding should succeed");
+    let png_bytes = rendered
+        .to_png_bytes()
+        .expect("PNG encoding should succeed");
     assert!(!png_bytes.is_empty());
     assert_eq!(&png_bytes[1..4], b"PNG");
 

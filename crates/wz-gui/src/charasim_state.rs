@@ -6,10 +6,9 @@ use std::collections::HashMap;
 
 use wz_charasim::{
     derive_color_variant_id, AssembledFrame, AvatarAssembler, AvatarCompositor, AvatarFrameData,
-    AvatarPart, AvatarPartKind, CharacterAction, CharacterModel, CompositedImage,
-    EarType, Expression, GearTooltipBuilder, MixDyeConfig, TooltipData,
-    TooltipRenderedImage, TooltipVisualRenderer, WeaponActionMapper, WeaponType, WzCatalog,
-    ZMapRegistry,
+    AvatarPart, AvatarPartKind, CharacterAction, CharacterModel, CompositedImage, EarType,
+    Expression, GearTooltipBuilder, MixDyeConfig, TooltipData, TooltipRenderedImage,
+    TooltipVisualRenderer, WeaponActionMapper, WeaponType, WzCatalog, ZMapRegistry,
 };
 use wz_core::tree::Tree;
 use wz_model::equip::{Equip, EquipCategory, EquipStats};
@@ -636,7 +635,6 @@ impl CharasimState {
             Err("No composited avatar image available to copy".to_string())
         }
     }
-
 }
 
 /// Helper function to convert color name to standard color variant index (0..7).

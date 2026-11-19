@@ -210,7 +210,6 @@ impl fmt::Display for Expression {
     }
 }
 
-
 /// Weapon classification based on MapleStory weapon ID ranges and categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

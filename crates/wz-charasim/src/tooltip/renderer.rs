@@ -4,8 +4,8 @@
 //! 32-bit RGBA bitmaps with 9-slice borders, Starforce stars, potential rank banners,
 //! icon borders, and crisp typography. Completely decoupled from OS windowing and GPU APIs.
 
-use std::path::Path;
 use png::Encoder;
+use std::path::Path;
 
 use super::data::{PotentialGrade, TooltipData};
 
@@ -181,12 +181,7 @@ impl TooltipRenderedImage {
                 }
                 let s_idx = ((sy * src_w + sx) * 4) as usize;
                 if s_idx + 3 < src.len() {
-                    let pixel = [
-                        src[s_idx],
-                        src[s_idx + 1],
-                        src[s_idx + 2],
-                        src[s_idx + 3],
-                    ];
+                    let pixel = [src[s_idx], src[s_idx + 1], src[s_idx + 2], src[s_idx + 3]];
                     self.blend_pixel(dx as u32, dy as u32, pixel);
                 }
             }
@@ -217,7 +212,11 @@ impl TooltipRenderedImage {
         for (y, row) in star_pattern.iter().enumerate() {
             for (x, &val) in row.iter().enumerate() {
                 if val == 1 {
-                    self.blend_pixel((cx + x as i32 + 1).max(0) as u32, (cy + y as i32 + 1).max(0) as u32, shadow);
+                    self.blend_pixel(
+                        (cx + x as i32 + 1).max(0) as u32,
+                        (cy + y as i32 + 1).max(0) as u32,
+                        shadow,
+                    );
                 }
             }
         }
@@ -226,7 +225,11 @@ impl TooltipRenderedImage {
         for (y, row) in star_pattern.iter().enumerate() {
             for (x, &val) in row.iter().enumerate() {
                 if val == 1 {
-                    self.blend_pixel((cx + x as i32).max(0) as u32, (cy + y as i32).max(0) as u32, fg);
+                    self.blend_pixel(
+                        (cx + x as i32).max(0) as u32,
+                        (cy + y as i32).max(0) as u32,
+                        fg,
+                    );
                 }
             }
         }
@@ -297,10 +300,21 @@ impl TooltipNineSlice {
 
             for x in 0..width {
                 // Check rounded corners
-                if (x < corner_r && y < corner_r && (corner_r - x).pow(2) + (corner_r - y).pow(2) > corner_r.pow(2))
-                    || (x >= width - corner_r && y < corner_r && (x - (width - corner_r)).pow(2) + (corner_r - y).pow(2) > corner_r.pow(2))
-                    || (x < corner_r && y >= height - corner_r && (corner_r - x).pow(2) + (y - (height - corner_r)).pow(2) > corner_r.pow(2))
-                    || (x >= width - corner_r && y >= height - corner_r && (x - (width - corner_r)).pow(2) + (y - (height - corner_r)).pow(2) > corner_r.pow(2))
+                if (x < corner_r
+                    && y < corner_r
+                    && (corner_r - x).pow(2) + (corner_r - y).pow(2) > corner_r.pow(2))
+                    || (x >= width - corner_r
+                        && y < corner_r
+                        && (x - (width - corner_r)).pow(2) + (corner_r - y).pow(2)
+                            > corner_r.pow(2))
+                    || (x < corner_r
+                        && y >= height - corner_r
+                        && (corner_r - x).pow(2) + (y - (height - corner_r)).pow(2)
+                            > corner_r.pow(2))
+                    || (x >= width - corner_r
+                        && y >= height - corner_r
+                        && (x - (width - corner_r)).pow(2) + (y - (height - corner_r)).pow(2)
+                            > corner_r.pow(2))
                 {
                     continue; // Skip outer corner pixels
                 }
@@ -311,8 +325,8 @@ impl TooltipNineSlice {
 
         // Draw outer bevel borders
         let border_light = [64, 72, 94, 255]; // Top / Left highlight
-        let border_dark = [28, 32, 46, 255];  // Bottom / Right shadow
-        let inner_line = [36, 42, 58, 255];   // 1px inner inset
+        let border_dark = [28, 32, 46, 255]; // Bottom / Right shadow
+        let inner_line = [36, 42, 58, 255]; // 1px inner inset
 
         // Horizontal borders
         for x in corner_r..(width - corner_r) {
@@ -342,13 +356,23 @@ mod simple_font {
         for (row, &bits) in glyph.iter().enumerate() {
             for col in 0..5 {
                 if (bits >> (4 - col)) & 1 == 1 {
-                    img.blend_pixel((x + col).max(0) as u32, (y + row as i32).max(0) as u32, color);
+                    img.blend_pixel(
+                        (x + col).max(0) as u32,
+                        (y + row as i32).max(0) as u32,
+                        color,
+                    );
                 }
             }
         }
     }
 
-    pub fn draw_text_line(img: &mut TooltipRenderedImage, x: i32, y: i32, text: &str, color: [u8; 4]) {
+    pub fn draw_text_line(
+        img: &mut TooltipRenderedImage,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: [u8; 4],
+    ) {
         let mut cur_x = x;
         for c in text.chars() {
             if c == ' ' {
@@ -366,53 +390,147 @@ mod simple_font {
 
     fn get_glyph(c: char) -> [u8; 8] {
         match c {
-            'A' | 'a' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001, 0],
-            'B' | 'b' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110, 0],
-            'C' | 'c' => [0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111, 0],
-            'D' | 'd' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110, 0],
-            'E' | 'e' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111, 0],
-            'F' | 'f' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000, 0],
-            'G' | 'g' => [0b01111, 0b10000, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111, 0],
-            'H' | 'h' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001, 0],
-            'I' | 'i' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111, 0],
-            'J' | 'j' => [0b00001, 0b00001, 0b00001, 0b00001, 0b10001, 0b10001, 0b01110, 0],
-            'K' | 'k' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001, 0],
-            'L' | 'l' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111, 0],
-            'M' | 'm' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001, 0],
-            'N' | 'n' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001, 0],
-            'O' | 'o' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0],
-            'P' | 'p' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000, 0],
-            'Q' | 'q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10011, 0b01111, 0],
-            'R' | 'r' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001, 0],
-            'S' | 's' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110, 0],
-            'T' | 't' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0],
-            'U' | 'u' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0],
-            'V' | 'v' => [0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b01010, 0b00100, 0],
-            'W' | 'w' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001, 0],
-            'X' | 'x' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001, 0],
-            'Y' | 'y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100, 0],
-            'Z' | 'z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111, 0],
-            '0' => [0b01110, 0b10011, 0b10101, 0b10101, 0b11001, 0b10001, 0b01110, 0],
-            '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110, 0],
-            '2' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111, 0],
-            '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110, 0],
-            '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010, 0],
-            '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110, 0],
-            '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110, 0],
-            '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0],
-            '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110, 0],
-            '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110, 0],
-            '+' => [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000, 0],
-            '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000, 0],
-            ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000, 0],
-            '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100, 0],
-            '%' => [0b11001, 0b11010, 0b00100, 0b01000, 0b01011, 0b10011, 0b00000, 0],
-            '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010, 0],
-            ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000, 0],
-            '[' => [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110, 0],
-            ']' => [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110, 0],
-            '#' => [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010, 0],
-            _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111, 0],
+            'A' | 'a' => [
+                0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001, 0,
+            ],
+            'B' | 'b' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110, 0,
+            ],
+            'C' | 'c' => [
+                0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111, 0,
+            ],
+            'D' | 'd' => [
+                0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110, 0,
+            ],
+            'E' | 'e' => [
+                0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111, 0,
+            ],
+            'F' | 'f' => [
+                0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000, 0,
+            ],
+            'G' | 'g' => [
+                0b01111, 0b10000, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111, 0,
+            ],
+            'H' | 'h' => [
+                0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001, 0,
+            ],
+            'I' | 'i' => [
+                0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111, 0,
+            ],
+            'J' | 'j' => [
+                0b00001, 0b00001, 0b00001, 0b00001, 0b10001, 0b10001, 0b01110, 0,
+            ],
+            'K' | 'k' => [
+                0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001, 0,
+            ],
+            'L' | 'l' => [
+                0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111, 0,
+            ],
+            'M' | 'm' => [
+                0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001, 0,
+            ],
+            'N' | 'n' => [
+                0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001, 0,
+            ],
+            'O' | 'o' => [
+                0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0,
+            ],
+            'P' | 'p' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000, 0,
+            ],
+            'Q' | 'q' => [
+                0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10011, 0b01111, 0,
+            ],
+            'R' | 'r' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001, 0,
+            ],
+            'S' | 's' => [
+                0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110, 0,
+            ],
+            'T' | 't' => [
+                0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0,
+            ],
+            'U' | 'u' => [
+                0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0,
+            ],
+            'V' | 'v' => [
+                0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b01010, 0b00100, 0,
+            ],
+            'W' | 'w' => [
+                0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001, 0,
+            ],
+            'X' | 'x' => [
+                0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001, 0,
+            ],
+            'Y' | 'y' => [
+                0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100, 0,
+            ],
+            'Z' | 'z' => [
+                0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111, 0,
+            ],
+            '0' => [
+                0b01110, 0b10011, 0b10101, 0b10101, 0b11001, 0b10001, 0b01110, 0,
+            ],
+            '1' => [
+                0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110, 0,
+            ],
+            '2' => [
+                0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111, 0,
+            ],
+            '3' => [
+                0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110, 0,
+            ],
+            '4' => [
+                0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010, 0,
+            ],
+            '5' => [
+                0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110, 0,
+            ],
+            '6' => [
+                0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110, 0,
+            ],
+            '7' => [
+                0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0,
+            ],
+            '8' => [
+                0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110, 0,
+            ],
+            '9' => [
+                0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110, 0,
+            ],
+            '+' => [
+                0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000, 0,
+            ],
+            '-' => [
+                0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000, 0,
+            ],
+            ':' => [
+                0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000, 0,
+            ],
+            '.' => [
+                0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100, 0,
+            ],
+            '%' => [
+                0b11001, 0b11010, 0b00100, 0b01000, 0b01011, 0b10011, 0b00000, 0,
+            ],
+            '(' => [
+                0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010, 0,
+            ],
+            ')' => [
+                0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000, 0,
+            ],
+            '[' => [
+                0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110, 0,
+            ],
+            ']' => [
+                0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110, 0,
+            ],
+            '#' => [
+                0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010, 0,
+            ],
+            _ => [
+                0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111, 0,
+            ],
         }
     }
 }
@@ -503,8 +621,9 @@ impl TooltipVisualRenderer {
 
                 for i in 0..sf.max_stars {
                     let group = (i as u32) / 5;
-                    
-                    let sx = start_x + (i as i32 * star_w as i32) + (group as i32 * group_gap as i32);
+
+                    let sx =
+                        start_x + (i as i32 * star_w as i32) + (group as i32 * group_gap as i32);
                     let filled = i < sf.stars;
                     img.draw_star(sx, cur_y as i32, filled);
                 }
@@ -513,7 +632,12 @@ impl TooltipVisualRenderer {
         }
 
         // 2. Render Title
-        let title_color = [tooltip.title.color.r, tooltip.title.color.g, tooltip.title.color.b, 255];
+        let title_color = [
+            tooltip.title.color.r,
+            tooltip.title.color.g,
+            tooltip.title.color.b,
+            255,
+        ];
         let mut title_str = tooltip.title.name.clone();
         if tooltip.title.upgrade_count > 0 {
             title_str.push_str(&format!(" (+{})", tooltip.title.upgrade_count));
@@ -532,12 +656,25 @@ impl TooltipVisualRenderer {
                 PotentialGrade::Legendary => "(레전드리 아이템)",
             };
             let gc = pot.grade.color();
-            simple_font::draw_text_line(&mut img, title_x, cur_y as i32, grade_str, [gc.r, gc.g, gc.b, 255]);
+            simple_font::draw_text_line(
+                &mut img,
+                title_x,
+                cur_y as i32,
+                grade_str,
+                [gc.r, gc.g, gc.b, 255],
+            );
             cur_y += 16;
         }
 
         // 4. Horizontal Separator
-        img.draw_horizontal_dashed_line(12, (width - 12) as i32, cur_y as i32, [80, 88, 110, 255], 3, 2);
+        img.draw_horizontal_dashed_line(
+            12,
+            (width - 12) as i32,
+            cur_y as i32,
+            [80, 88, 110, 255],
+            3,
+            2,
+        );
         cur_y += 8;
 
         // 5. Requirements & Icon Slot Block
@@ -546,8 +683,20 @@ impl TooltipVisualRenderer {
         let icon_box_size = 44;
 
         // Draw icon slot background and border
-        img.fill_rect(icon_box_x, icon_box_y, icon_box_size, icon_box_size, [20, 24, 35, 255]);
-        img.draw_rect(icon_box_x, icon_box_y, icon_box_size, icon_box_size, [60, 68, 88, 255]);
+        img.fill_rect(
+            icon_box_x,
+            icon_box_y,
+            icon_box_size,
+            icon_box_size,
+            [20, 24, 35, 255],
+        );
+        img.draw_rect(
+            icon_box_x,
+            icon_box_y,
+            icon_box_size,
+            icon_box_size,
+            [60, 68, 88, 255],
+        );
 
         // Blit icon if available
         if let Some(ref icon_rgba) = tooltip.icon.rgba_data {
@@ -562,20 +711,48 @@ impl TooltipVisualRenderer {
         let req_x = icon_box_x + icon_box_size as i32 + 12;
         if let Some(ref req) = tooltip.requirements {
             let req_lev_str = format!("REQ LEV : {}", req.req_level);
-            simple_font::draw_text_line(&mut img, req_x, icon_box_y, &req_lev_str, [255, 255, 0, 255]);
+            simple_font::draw_text_line(
+                &mut img,
+                req_x,
+                icon_box_y,
+                &req_lev_str,
+                [255, 255, 0, 255],
+            );
 
             let jobs_str = "WAR   MAG   ARC   THI   PIR";
-            simple_font::draw_text_line(&mut img, req_x, icon_box_y + 14, jobs_str, [255, 170, 0, 255]);
+            simple_font::draw_text_line(
+                &mut img,
+                req_x,
+                icon_box_y + 14,
+                jobs_str,
+                [255, 170, 0, 255],
+            );
 
-            let stats_str = format!("STR:{} DEX:{} INT:{} LUK:{}", req.req_str, req.req_dex, req.req_int, req.req_luk);
-            simple_font::draw_text_line(&mut img, req_x, icon_box_y + 28, &stats_str, [200, 200, 200, 255]);
+            let stats_str = format!(
+                "STR:{} DEX:{} INT:{} LUK:{}",
+                req.req_str, req.req_dex, req.req_int, req.req_luk
+            );
+            simple_font::draw_text_line(
+                &mut img,
+                req_x,
+                icon_box_y + 28,
+                &stats_str,
+                [200, 200, 200, 255],
+            );
         }
         cur_y += icon_box_size + 8;
 
         // 6. Attribute Sections
         for sec in &tooltip.sections {
             if sec.has_separator_above {
-                img.draw_horizontal_dashed_line(12, (width - 12) as i32, cur_y as i32, [80, 88, 110, 255], 3, 2);
+                img.draw_horizontal_dashed_line(
+                    12,
+                    (width - 12) as i32,
+                    cur_y as i32,
+                    [80, 88, 110, 255],
+                    3,
+                    2,
+                );
                 cur_y += 8;
             }
 
@@ -592,12 +769,25 @@ impl TooltipVisualRenderer {
 
         // 7. Potential Options Block
         if let Some(ref pot) = tooltip.potential {
-            img.draw_horizontal_dashed_line(12, (width - 12) as i32, cur_y as i32, [80, 88, 110, 255], 3, 2);
+            img.draw_horizontal_dashed_line(
+                12,
+                (width - 12) as i32,
+                cur_y as i32,
+                [80, 88, 110, 255],
+                3,
+                2,
+            );
             cur_y += 8;
 
             let pot_title = format!("● 잠재옵션 ({})", pot.grade.name_ko());
             let pc = pot.grade.color();
-            simple_font::draw_text_line(&mut img, 16, cur_y as i32, &pot_title, [pc.r, pc.g, pc.b, 255]);
+            simple_font::draw_text_line(
+                &mut img,
+                16,
+                cur_y as i32,
+                &pot_title,
+                [pc.r, pc.g, pc.b, 255],
+            );
             cur_y += 16;
 
             for line in &pot.lines {
@@ -608,7 +798,14 @@ impl TooltipVisualRenderer {
 
         // 8. Description / Flavor Text
         if let Some(ref desc) = tooltip.desc {
-            img.draw_horizontal_dashed_line(12, (width - 12) as i32, cur_y as i32, [80, 88, 110, 255], 3, 2);
+            img.draw_horizontal_dashed_line(
+                12,
+                (width - 12) as i32,
+                cur_y as i32,
+                [80, 88, 110, 255],
+                3,
+                2,
+            );
             cur_y += 8;
             simple_font::draw_text_line(&mut img, 16, cur_y as i32, desc, [180, 180, 180, 255]);
         }
@@ -620,7 +817,9 @@ impl TooltipVisualRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tooltip::data::{TooltipCategory, TooltipLine, TooltipRequirements, TooltipSection, TooltipTitle};
+    use crate::tooltip::data::{
+        TooltipCategory, TooltipLine, TooltipRequirements, TooltipSection, TooltipTitle,
+    };
     use crate::tooltip::style::TooltipColors;
 
     #[test]
@@ -662,14 +861,21 @@ mod tests {
         data.sections.push(sec);
 
         let renderer = TooltipVisualRenderer::new();
-        let rendered = renderer.render(&data).expect("Visual tooltip rendering should succeed");
+        let rendered = renderer
+            .render(&data)
+            .expect("Visual tooltip rendering should succeed");
 
         assert!(rendered.width >= 260);
         assert!(rendered.height >= 120);
-        assert_eq!(rendered.rgba.len(), (rendered.width * rendered.height * 4) as usize);
+        assert_eq!(
+            rendered.rgba.len(),
+            (rendered.width * rendered.height * 4) as usize
+        );
 
         // Verify PNG encoding
-        let png = rendered.to_png_bytes().expect("Should encode PNG successfully");
+        let png = rendered
+            .to_png_bytes()
+            .expect("Should encode PNG successfully");
         assert!(!png.is_empty());
     }
 }

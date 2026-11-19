@@ -197,7 +197,9 @@ impl ZMapRegistry {
 
 /// Helper function to locate `zmap.img` or `zmap` within a WZ tree.
 fn find_zmap_node(tree: &Tree) -> Option<NodeId> {
-    if tree.is_empty() { return None; }
+    if tree.is_empty() {
+        return None;
+    }
     let root = NodeId(0);
     // Fast path: direct children of root (e.g. Base.wz/zmap.img)
     for &child in &tree.get(root).children {

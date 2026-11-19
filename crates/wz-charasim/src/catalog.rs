@@ -109,14 +109,18 @@ impl WzCatalog {
     /// Scans child directories (e.g. `Cap`, `Coat`, `Pants`, `Hair`, `Face`, etc.)
     /// for `.img` property files and links string table entries if available.
     pub fn index_character_tree(&mut self, tree: &Tree, string_table: Option<&StringTable>) {
-        if tree.is_empty() { return; }
+        if tree.is_empty() {
+            return;
+        }
         let root = NodeId(0);
         self.index_node_recursive(tree, root, string_table);
     }
 
     /// Index an `Item.wz` tree into the catalog.
     pub fn index_item_tree(&mut self, tree: &Tree, string_table: Option<&StringTable>) {
-        if tree.is_empty() { return; }
+        if tree.is_empty() {
+            return;
+        }
         let root = NodeId(0);
         self.index_node_recursive(tree, root, string_table);
     }
@@ -287,7 +291,9 @@ mod tests {
         assert!(filtered_empty.is_empty());
 
         // Part loading test
-        let part = catalog.load_part(&tree, 1040000).expect("load_part should succeed");
+        let part = catalog
+            .load_part(&tree, 1040000)
+            .expect("load_part should succeed");
         assert_eq!(part.id, 1040000);
         assert_eq!(part.kind, AvatarPartKind::Coat);
     }

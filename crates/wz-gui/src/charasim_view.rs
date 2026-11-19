@@ -231,7 +231,11 @@ fn render_left_config_panel(state: &mut CharasimState, ui: &mut Ui) {
 
         // Action selector (Weapon-aware mapping)
         ui.group(|ui| {
-            let weapon_label = format!("Action Pose ({:?} - {}):", state.current_weapon_type, state.current_weapon_type.name_ko());
+            let weapon_label = format!(
+                "Action Pose ({:?} - {}):",
+                state.current_weapon_type,
+                state.current_weapon_type.name_ko()
+            );
             ui.label(RichText::new(weapon_label).strong());
             let available = state.available_actions.clone();
             ComboBox::from_id_salt("action_combo")
@@ -385,7 +389,10 @@ fn render_left_config_panel(state: &mut CharasimState, ui: &mut Ui) {
                         None => "All".to_string(),
                     })
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(state.search_kind_filter.is_none(), "All").clicked() {
+                        if ui
+                            .selectable_label(state.search_kind_filter.is_none(), "All")
+                            .clicked()
+                        {
                             state.search_kind_filter = None;
                         }
                         for kind in &[
@@ -401,7 +408,13 @@ fn render_left_config_panel(state: &mut CharasimState, ui: &mut Ui) {
                             AvatarPartKind::Hair,
                             AvatarPartKind::Face,
                         ] {
-                            if ui.selectable_label(state.search_kind_filter == Some(*kind), format!("{kind:?}")).clicked() {
+                            if ui
+                                .selectable_label(
+                                    state.search_kind_filter == Some(*kind),
+                                    format!("{kind:?}"),
+                                )
+                                .clicked()
+                            {
                                 state.search_kind_filter = Some(*kind);
                             }
                         }
@@ -417,10 +430,16 @@ fn render_left_config_panel(state: &mut CharasimState, ui: &mut Ui) {
                 .collect();
 
             if !results.is_empty() {
-                ui.label(RichText::new(format!("Results ({}) - click to inspect:", results.len())).small());
+                ui.label(
+                    RichText::new(format!("Results ({}) - click to inspect:", results.len()))
+                        .small(),
+                );
                 ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
                     for (kind, name, id) in results {
-                        if ui.button(format!("[{:?}] {} ({})", kind, name, id)).clicked() {
+                        if ui
+                            .button(format!("[{:?}] {} ({})", kind, name, id))
+                            .clicked()
+                        {
                             state.inspect_part_tooltip(id);
                         }
                     }
@@ -536,7 +555,9 @@ fn render_right_tooltip_panel(state: &mut CharasimState, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
                 .button("📷 Copy Tooltip Image")
-                .on_hover_text("Copy 9-slice rendered in-game visual tooltip PNG image to OS clipboard")
+                .on_hover_text(
+                    "Copy 9-slice rendered in-game visual tooltip PNG image to OS clipboard",
+                )
                 .clicked()
             {
                 let _ = state.copy_rendered_tooltip_image();
