@@ -19,6 +19,7 @@ pub mod avatar;
 pub mod catalog;
 pub mod dye;
 pub mod error;
+pub mod mount_chair;
 pub mod tooltip;
 pub mod zmap;
 
@@ -37,6 +38,7 @@ pub use dye::{
     MixDyeConfig,
 };
 pub use error::{CharasimError, Result};
+pub use mount_chair::{BossMobModel, ChairFrame, ChairModel, MountFrame, MountModel};
 pub use tooltip::{
     GearTooltipBuilder, ItemTooltipBuilder, SetItemTooltipBuilder, SkillTooltipBuilder,
     TooltipData, TooltipFormatter, TooltipNineSlice, TooltipRenderedImage, TooltipVisualRenderer,

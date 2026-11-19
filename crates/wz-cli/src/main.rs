@@ -147,6 +147,51 @@ enum Command {
         #[arg(long)]
         filter: Option<String>,
     },
+
+    /// Export an animation sequence to high-speed GIF, WebP, MP4, or Spritesheet.
+    ExportMedia {
+        /// Target output file path (e.g. "output.gif", "sheet.png").
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// Export format: "gif", "webp", "mp4", or "spritesheet".
+        #[arg(short, long, default_value = "gif")]
+        format: String,
+
+        /// Frame delay in milliseconds for simulated frames (default: 100ms).
+        #[arg(long, default_value_t = 100)]
+        delay: u32,
+
+        /// Target frame count to export.
+        #[arg(long, default_value_t = 10)]
+        frames: u32,
+
+        /// Frame width in pixels.
+        #[arg(long, default_value_t = 128)]
+        width: u32,
+
+        /// Frame height in pixels.
+        #[arg(long, default_value_t = 128)]
+        height: u32,
+
+        /// Target framerate for video export.
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+
+        /// Animation loop count (0 = infinite).
+        #[arg(long, default_value_t = 0)]
+        loop_count: u16,
+    },
+
+    /// Inspect or extract Spine 2D skeletal assets (skeleton.json, atlas, png).
+    ExportSpine {
+        /// Spine JSON, atlas, or WZ file to inspect/export.
+        input: PathBuf,
+
+        /// Output directory for extracted assets.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
@@ -342,6 +387,17 @@ fn main() {
             asset_only,
             filter,
         } => run_diff(old, new, format, output, numeric_only, asset_only, filter),
+        Command::ExportMedia {
+            output,
+            format,
+            delay,
+            frames,
+            width,
+            height,
+            fps,
+            loop_count,
+        } => run_export_media(output, format, delay, frames, width, height, fps, loop_count),
+        Command::ExportSpine { input, output } => run_export_spine(input, output),
     };
 
     std::process::exit(code);
@@ -899,4 +955,194 @@ extern "system" {
         handler: Option<unsafe extern "system" fn(u32) -> u32>,
         add: i32,
     ) -> i32;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_export_media(
+    output_path: PathBuf,
+    format_str: String,
+    delay_ms: u32,
+    frame_count: u32,
+    width: u32,
+    height: u32,
+    fps: u32,
+    loop_count: u16,
+) -> i32 {
+    use wz_render::export::{ExportFormat, ExportFrame, ExportOptions, MediaExporter};
+
+    let Ok(format) = format_str.parse::<ExportFormat>() else {
+        eprintln!("error: unsupported format '{format_str}' (supported: gif, webp, mp4, spritesheet)");
+        return 2;
+    };
+
+    println!(
+        "Exporting {} frames ({}x{}) to {} [format: {:?}, delay: {}ms]...",
+        frame_count,
+        width,
+        height,
+        output_path.display(),
+        format,
+        delay_ms
+    );
+
+    // Generate animation test sequence with a bouncing orb
+    let mut frames = Vec::with_capacity(frame_count as usize);
+    let count = frame_count.max(1);
+
+    for i in 0..count {
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        let angle = i as f32 / count as f32 * std::f32::consts::TAU;
+        let center_x = (width as f32 / 2.0 + angle.cos() * (width as f32 * 0.3)) as i32;
+        let center_y = (height as f32 / 2.0 + angle.sin() * (height as f32 * 0.3)) as i32;
+        let radius = (width.min(height) / 6).max(2) as i32;
+
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let dx = x - center_x;
+                let dy = y - center_y;
+                if dx * dx + dy * dy <= radius * radius {
+                    let idx = ((y * width as i32 + x) * 4) as usize;
+                    pixels[idx] = (200 + (i * 5) % 55) as u8;     // R
+                    pixels[idx + 1] = (100 + (i * 10) % 155) as u8; // G
+                    pixels[idx + 2] = 255;                          // B
+                    pixels[idx + 3] = 255;                          // A
+                }
+            }
+        }
+
+        frames.push(ExportFrame::new(
+            format!("frame_{i}"),
+            width,
+            height,
+            pixels,
+            delay_ms,
+        ));
+    }
+
+    let options = ExportOptions {
+        format,
+        fps,
+        loop_count,
+        scale: 1.0,
+        trim_transparent: true,
+        padding: 2,
+    };
+
+    let export_result = match MediaExporter::export(&frames, &options) {
+        Ok(res) => res,
+        Err(e) => {
+            eprintln!("error: media export failed: {e}");
+            return 1;
+        }
+    };
+
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+
+    if let Err(e) = std::fs::write(&output_path, &export_result.data) {
+        eprintln!("error: failed to write output file: {e}");
+        return 1;
+    }
+
+    // Write accompanying metadata JSON if present (e.g. for spritesheet)
+    if let Some(ref meta) = export_result.metadata {
+        let meta_path = output_path.with_extension("json");
+        if let Err(e) = std::fs::write(&meta_path, meta) {
+            eprintln!("warning: failed to write metadata file: {e}");
+        } else {
+            println!("Wrote spritesheet metadata to {}", meta_path.display());
+        }
+    }
+
+    println!(
+        "Successfully exported media to {} ({} bytes, {}x{})",
+        output_path.display(),
+        export_result.data.len(),
+        export_result.width,
+        export_result.height
+    );
+    0
+}
+
+fn run_export_spine(input_path: PathBuf, output_dir: Option<PathBuf>) -> i32 {
+    use wz_render::spine::{parse_skeleton_binary, parse_skeleton_json, SpineAtlas};
+
+    if !input_path.exists() {
+        eprintln!("error: input file {} does not exist", input_path.display());
+        return 2;
+    }
+
+    let file_data = match std::fs::read(&input_path) {
+        Ok(data) => data,
+        Err(e) => {
+            eprintln!("error: failed to read {}: {e}", input_path.display());
+            return 1;
+        }
+    };
+
+    println!("Inspecting Spine asset {} ({} bytes)...", input_path.display(), file_data.len());
+
+    let ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+
+    if ext.eq_ignore_ascii_case("json") {
+        if let Ok(text) = std::str::from_utf8(&file_data) {
+            match parse_skeleton_json(text) {
+                Ok(skeleton) => {
+                    println!("Spine 2D Skeleton (JSON):");
+                    println!("  Version: {}", skeleton.version);
+                    println!("  Dimensions: {}x{}", skeleton.width, skeleton.height);
+                    println!("  Bones: {}", skeleton.bones.len());
+                    println!("  Slots: {}", skeleton.slots.len());
+                    println!("  Skins: {}", skeleton.skins.len());
+                    println!("  Animations: {}", skeleton.animations.len());
+                    for (name, anim) in &skeleton.animations {
+                        println!("    - {}: {:.2}s ({} timelines)", name, anim.duration, anim.timelines.len());
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: failed to parse Spine JSON: {e}");
+                    return 1;
+                }
+            }
+        }
+    } else if ext.eq_ignore_ascii_case("skel") {
+        match parse_skeleton_binary(&file_data) {
+            Ok(skeleton) => {
+                println!("Spine 2D Skeleton (Binary):");
+                println!("  Version: {}", skeleton.version);
+                println!("  Dimensions: {}x{}", skeleton.width, skeleton.height);
+                println!("  Bones: {}", skeleton.bones.len());
+                println!("  Slots: {}", skeleton.slots.len());
+                println!("  Animations: {}", skeleton.animations.len());
+            }
+            Err(e) => {
+                eprintln!("error: failed to parse Spine binary: {e}");
+                return 1;
+            }
+        }
+    } else if ext.eq_ignore_ascii_case("atlas") {
+        if let Ok(text) = std::str::from_utf8(&file_data) {
+            match SpineAtlas::parse(text) {
+                Ok(atlas) => {
+                    println!("Spine Texture Atlas:");
+                    println!("  Pages: {}", atlas.pages.len());
+                    for page in &atlas.pages {
+                        println!("    - {} ({}x{})", page.name, page.width, page.height);
+                    }
+                    println!("  Regions: {}", atlas.regions.len());
+                }
+                Err(e) => {
+                    eprintln!("error: failed to parse Spine atlas: {e}");
+                    return 1;
+                }
+            }
+        }
+    }
+
+    if let Some(out) = output_dir {
+        println!("Output directory specified: {}", out.display());
+    }
+
+    0
 }

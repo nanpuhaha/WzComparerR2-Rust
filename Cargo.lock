@@ -5013,8 +5013,10 @@ dependencies = [
  "clap",
  "indicatif",
  "serde_json",
+ "wz-charasim",
  "wz-core",
  "wz-diff",
+ "wz-render",
 ]
 
 [[package]]
@@ -5089,6 +5091,8 @@ dependencies = [
  "flate2",
  "png 0.17.16",
  "pollster 0.3.0",
+ "rayon",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "wgpu",

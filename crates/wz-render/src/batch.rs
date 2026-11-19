@@ -65,6 +65,15 @@ impl SpriteBatch {
         }
     }
 
+    /// Add arbitrary mesh vertices and indices to the batch.
+    pub fn push_mesh(&mut self, vertices: &[SpriteVertex], indices: &[u32]) {
+        let base_index = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(vertices);
+        for &idx in indices {
+            self.indices.push(base_index + idx);
+        }
+    }
+
     /// Draw a simple textured sprite quad with specified bounds and UV coordinates.
     pub fn draw_sprite(
         &mut self,

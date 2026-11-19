@@ -43,6 +43,18 @@ pub enum RenderError {
     #[error("PNG encoding error: {0}")]
     PngError(String),
 
+    /// Spine 2D runtime or parsing error.
+    #[error("Spine error: {0}")]
+    SpineError(String),
+
+    /// Media export error (GIF/WebP/MP4/Spritesheet).
+    #[error("Media export error: {0}")]
+    ExportError(String),
+
+    /// JSON serialization/deserialization error.
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+
     /// IO error.
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),

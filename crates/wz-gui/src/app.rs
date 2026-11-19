@@ -19,6 +19,7 @@ use crate::charasim_state::CharasimState;
 use crate::charasim_view::CharasimUi;
 use crate::diff_state::DiffState;
 use crate::diff_view;
+use crate::spine_view::SpineViewerState;
 use crate::state::{ExplorerState, SoundPreviewInfo};
 use crate::viewport::CanvasViewport;
 
@@ -29,6 +30,7 @@ pub enum AppMode {
     Explorer,
     Diff,
     CharaSim,
+    SpineViewer,
 }
 
 /// The sub-tab within the Explorer mode central pane.
@@ -59,6 +61,9 @@ pub struct WzGuiApp {
     // CharaSim Mode State
     pub charasim_state: CharasimState,
     pub charasim_ui: CharasimUi,
+
+    // Spine Mode State
+    pub spine_state: SpineViewerState,
 }
 
 impl Default for WzGuiApp {
@@ -74,6 +79,7 @@ impl Default for WzGuiApp {
             diff_state: DiffState::default(),
             charasim_state: CharasimState::default(),
             charasim_ui: CharasimUi::new(),
+            spine_state: SpineViewerState::default(),
         }
     }
 }
@@ -125,6 +131,7 @@ impl WzGuiApp {
                 AppMode::CharaSim,
                 "👤 CharaSim Simulator",
             );
+            ui.selectable_value(&mut self.app_mode, AppMode::SpineViewer, "🦴 Spine 2D");
 
             ui.separator();
 
@@ -143,6 +150,13 @@ impl WzGuiApp {
                 AppMode::CharaSim => {
                     ui.label(
                         RichText::new("Avatar Assembly, Mix Dye & Tooltip Engine")
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
+                AppMode::SpineViewer => {
+                    ui.label(
+                        RichText::new("Spine 2D Skeletal Animation & Media Exporter")
                             .small()
                             .color(Color32::GRAY),
                     );
@@ -641,6 +655,10 @@ impl WzGuiApp {
                     self.charasim_state.active_preset.display_name()
                 ));
             }
+            AppMode::SpineViewer => {
+                let bones_count = self.spine_state.skeleton.as_ref().map(|s| s.bones.len()).unwrap_or(0);
+                ui.label(format!("Spine 2D Viewer | Bones: {bones_count} | Anim: {}", self.spine_state.selected_anim));
+            }
         });
     }
 }
@@ -753,6 +771,13 @@ impl eframe::App for WzGuiApp {
                     self.charasim_ui.render(&mut self.charasim_state, ctx, ui);
                 });
             }
+            AppMode::SpineViewer => {
+                let dt = ctx.input(|i| i.stable_dt);
+                self.spine_state.update(dt);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    self.spine_state.ui(ui);
+                });
+            }
         }
 
         // Request repaint while dump or diff or charasim animation is active
@@ -760,6 +785,7 @@ impl eframe::App for WzGuiApp {
             || self.state.is_loading_archive
             || self.diff_state.is_running()
             || self.charasim_state.is_playing
+            || (self.app_mode == AppMode::SpineViewer && self.spine_state.anim_state.is_playing)
         {
             ctx.request_repaint();
         }

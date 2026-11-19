@@ -21,9 +21,11 @@ pub mod avatar_renderer;
 pub mod batch;
 pub mod camera;
 pub mod error;
+pub mod export;
 pub mod headless;
 pub mod origin;
 pub mod pipeline;
+pub mod spine;
 pub mod text;
 pub mod vertex;
 
@@ -33,8 +35,18 @@ pub use avatar_renderer::{AvatarFrameAssembler, AvatarPart, ResolvedPart};
 pub use batch::SpriteBatch;
 pub use camera::{Camera2D, CameraUniform};
 pub use error::{RenderError, Result};
+pub use export::{
+    ExportFormat, ExportFrame, ExportOptions, ExportOutput, GifEncoder, GifFrame, MediaExporter,
+    Mp4Encoder, Mp4Frame, SpritesheetData, SpritesheetInputFrame, SpritesheetPacker,
+    SpritesheetResult, WebpEncoder, WebpFrame,
+};
 pub use headless::OffscreenTarget;
 pub use origin::{compute_aligned_bounds, generate_quad_vertices, Origin, QuadBounds};
 pub use pipeline::{SpritePipeline, WgpuContext};
+pub use spine::{
+    AnimationData, AnimationState, Attachment, BlendMode, Bone, BoneData, MeshAttachment,
+    MeshVertices, RegionAttachment, Skeleton, SkeletonData, Slot, SlotData, SpineAtlas,
+    SpineAtlasPage, SpineAtlasRegion, SpineRenderer, SpineWzAsset,
+};
 pub use text::{CachedGlyph, TextMetrics, TextOptions, TextRenderer};
 pub use vertex::SpriteVertex;
