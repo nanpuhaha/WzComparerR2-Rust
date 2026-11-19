@@ -1,13 +1,13 @@
 ---
 type: root
 status: tentative
-last-updated: 2026-10-26
+last-updated: 2026-11-19
 ---
 
 ## Active Context (recent ~7 days)
-- wz-dumper-rust: Tasks #23, #24, #25 complete as of 2026-10-26 (0d). All workspace tests pass, clippy clean, 0 compiler warnings.
-- Recent completions: transparent canvas link resolution (`canvas_page` auto-resolves inlink/outlink/UOL), in-memory `image_xml`/`image_json` serialization decoupled from filesystem dumper, container ingestion and KMST1125 shard discovery consolidated in `container.rs`.
-- Current focus: branch `implement_spec_26`.
+- wz-dumper-rust: Phase 6 (crates/wz-charasim 실데이터 파이프라인 및 인게임 툴팁 그래픽 렌더러) complete as of 2026-11-19 (0d). All workspace tests pass, clippy clean, 0 compiler warnings.
+- Recent completions: WzCatalog WZ tree indexer, dynamic Base.wz/zmap.img binding, WeaponActionMapper (28 weapon categories), TooltipVisualRenderer (9-slice RGBA rasterizer, Star Force, potential banners), clipboard image copy (arboard).
+- Current focus: Phase 6 deliverables landed (commit `174e422`).
 
 ## Recent Patterns
 
