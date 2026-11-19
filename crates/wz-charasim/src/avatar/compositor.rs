@@ -58,6 +58,24 @@ impl CompositedImage {
     }
 
     /// Blend a source RGBA8 sprite into this canvas at `(dst_x, dst_y)` using Porter-Duff Over.
+    /// Copy this composited image directly to the OS system clipboard.
+    #[cfg(feature = "clipboard")]
+    pub fn copy_to_clipboard(&self) -> Result<()> {
+        let mut cb = arboard::Clipboard::new()
+            .map_err(|e| CharasimError::invalid(format!("Failed to access clipboard: {}", e)))?;
+
+        let img_data = arboard::ImageData {
+            width: self.width as usize,
+            height: self.height as usize,
+            bytes: std::borrow::Cow::Borrowed(&self.data),
+        };
+
+        cb.set_image(img_data)
+            .map_err(|e| CharasimError::invalid(format!("Failed to set clipboard image: {}", e)))?;
+
+        Ok(())
+    }
+
     pub fn blit_rgba(
         &mut self,
         src_data: &[u8],

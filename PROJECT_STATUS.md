@@ -89,6 +89,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | `List.wz`, KMST1125 split archives | working (shard merging resolved in M1) |
 | Desktop GUI explorer (`wz-gui`) | working, headless-testable egui/eframe UI (M3) |
 | Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips (Phase 4) |
+| Real Data Pipeline & In-game Tooltip (`wz-charasim`) | working, live Character/Item/String catalog, dynamic Base.wz/zmap binding, weapon action mapping, 9-slice in-game visual renderer & clipboard copy (Phase 6) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -149,6 +150,15 @@ Implemented `crates/wz-charasim` providing full parity with WzComparerR2's chara
 - **Mix Dye (믹스염색) & Custom Lens Blending**: High-speed Rayon-parallelized linear RGBA channel interpolation supporting any mix ratio (0% to 100%). Preset definitions (0..=7) and automatic color variant ID derivation.
 - **Headless Software Compositor**: Pure software Alpha Over blitter producing flattened RGBA8 bitmaps and PNG encoding directly in headless CLI, server, and WebAssembly targets without GPU or OS windowing dependencies.
 - **Presentation-Independent TooltipData Engine**: Strongly typed domain models for Gear, Item, Skill, and SetItem tooltips with Starforce auto-calculation, potential ranks, soul weapons, formula evaluation, and multi-format exporters (Plain text, Markdown, HTML, JSON).
+
+### Real Data Pipeline & In-game Visual Tooltip Renderer (Phase 6)
+
+Phase 6 completes the live data pipeline and in-game graphic rendering suite for `crates/wz-charasim` and `crates/wz-gui`:
+- **Character, Item, & String WZ Data Catalog**: High-performance indexer (`WzCatalog`) scanning real WZ trees (`Character.wz`, `Item.wz`, `String.wz`), resolving item names, descriptions, and icon node handles. Supports category filtering and partial name/ID search.
+- **Dynamic Z-Map Binding**: Dynamic `zmap.img` discovery (`Base.wz/zmap.img`, `Character.wz/zmap.img`) with automatic priority binding and 80+ layer fallback (`MAPLESTORY_ZMAP_LAYERS`).
+- **Weapon-Aware Action Mapping**: Comprehensive weapon classification (`WeaponType`) and action mapping (`WeaponActionMapper`). Automatically maps default stand/walk actions (e.g. `stand2`/`walk2` for two-handed weapons) and filters compatible attack motions, with support for `info/stand` and `info/walk` WZ properties.
+- **9-Slice In-Game Visual Tooltip Software Renderer**: Pure Rust CPU rasterizer (`TooltipVisualRenderer`, `TooltipNineSlice`) rendering authentic MapleStory tooltips as 32-bit RGBA bitmaps with rounded bevel borders, dark navy gradients, 7x7 Starforce stars (up to 25 stars), potential rank banners, slot icon borders, and crisp typography with PNG export.
+- **Clipboard Image Copy**: Direct cross-platform OS clipboard copy support (`copy_to_clipboard`) for both composited avatar images and rendered 9-slice in-game tooltip bitmaps via `arboard`.
 
 ## BC7, and a lesson worth keeping
 

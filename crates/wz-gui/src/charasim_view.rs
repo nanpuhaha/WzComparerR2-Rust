@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Color32, ColorImage, ComboBox, Layout, RichText, ScrollArea, SelectableLabel,
     Slider, TextureHandle, TextureOptions, Ui,
 };
-use wz_charasim::{CharacterAction, Expression, TooltipFormatter};
+use wz_charasim::{AvatarPartKind, Expression, TooltipFormatter};
 
 use crate::charasim_state::{AvatarPreset, CharasimState};
 
@@ -229,22 +229,15 @@ fn render_left_config_panel(state: &mut CharasimState, ui: &mut Ui) {
         ui.heading("Avatar Configuration");
         ui.add_space(4.0);
 
-        // Action selector
+        // Action selector (Weapon-aware mapping)
         ui.group(|ui| {
-            ui.label(RichText::new("Action Pose:").strong());
+            let weapon_label = format!("Action Pose ({:?} - {}):", state.current_weapon_type, state.current_weapon_type.name_ko());
+            ui.label(RichText::new(weapon_label).strong());
+            let available = state.available_actions.clone();
             ComboBox::from_id_salt("action_combo")
                 .selected_text(format!("{:?}", state.model.action))
                 .show_ui(ui, |ui| {
-                    for act in &[
-                        CharacterAction::Stand1,
-                        CharacterAction::Stand2,
-                        CharacterAction::Walk1,
-                        CharacterAction::Walk2,
-                        CharacterAction::Alert,
-                        CharacterAction::Jump,
-                        CharacterAction::SwingO1,
-                        CharacterAction::StabO1,
-                    ] {
+                    for act in &available {
                         if ui
                             .selectable_value(
                                 &mut state.model.action,
@@ -376,6 +369,67 @@ fn render_left_config_panel(state: &mut CharasimState, ui: &mut Ui) {
 
         ui.add_space(8.0);
 
+        // WZ Data Catalog Search UI
+        ui.group(|ui| {
+            ui.label(RichText::new("WZ Data Catalog Search:").strong());
+            ui.horizontal(|ui| {
+                ui.label("Query:");
+                ui.text_edit_singleline(&mut state.search_query);
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("Category:");
+                ComboBox::from_id_salt("catalog_filter_combo")
+                    .selected_text(match state.search_kind_filter {
+                        Some(k) => format!("{k:?}"),
+                        None => "All".to_string(),
+                    })
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(state.search_kind_filter.is_none(), "All").clicked() {
+                            state.search_kind_filter = None;
+                        }
+                        for kind in &[
+                            AvatarPartKind::Cap,
+                            AvatarPartKind::Coat,
+                            AvatarPartKind::Pants,
+                            AvatarPartKind::Longcoat,
+                            AvatarPartKind::Shoes,
+                            AvatarPartKind::Glove,
+                            AvatarPartKind::Cape,
+                            AvatarPartKind::Shield,
+                            AvatarPartKind::Weapon,
+                            AvatarPartKind::Hair,
+                            AvatarPartKind::Face,
+                        ] {
+                            if ui.selectable_label(state.search_kind_filter == Some(*kind), format!("{kind:?}")).clicked() {
+                                state.search_kind_filter = Some(*kind);
+                            }
+                        }
+                    });
+            });
+
+            let results: Vec<(AvatarPartKind, String, u32)> = state
+                .catalog
+                .search(&state.search_query, state.search_kind_filter)
+                .iter()
+                .take(25)
+                .map(|e| (e.kind, e.name.clone(), e.id))
+                .collect();
+
+            if !results.is_empty() {
+                ui.label(RichText::new(format!("Results ({}) - click to inspect:", results.len())).small());
+                ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                    for (kind, name, id) in results {
+                        if ui.button(format!("[{:?}] {} ({})", kind, name, id)).clicked() {
+                            state.inspect_part_tooltip(id);
+                        }
+                    }
+                });
+            }
+        });
+
+        ui.add_space(8.0);
+
         // Equipped avatar parts list
         ui.group(|ui| {
             ui.label(RichText::new("Equipped Parts:").strong());
@@ -480,6 +534,14 @@ fn render_right_tooltip_panel(state: &mut CharasimState, ui: &mut Ui) {
 
         // Tooltip Export Buttons
         ui.horizontal(|ui| {
+            if ui
+                .button("📷 Copy Tooltip Image")
+                .on_hover_text("Copy 9-slice rendered in-game visual tooltip PNG image to OS clipboard")
+                .clicked()
+            {
+                let _ = state.copy_rendered_tooltip_image();
+            }
+
             if ui
                 .button("📋 Copy Markdown")
                 .on_hover_text("Copy C# parity Markdown tooltip")

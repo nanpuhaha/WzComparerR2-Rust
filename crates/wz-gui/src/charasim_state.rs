@@ -6,10 +6,14 @@ use std::collections::HashMap;
 
 use wz_charasim::{
     derive_color_variant_id, AssembledFrame, AvatarAssembler, AvatarCompositor, AvatarFrameData,
-    AvatarPart, AvatarPartKind, CharacterAction, CharacterModel, CompositedImage, EarType,
-    Expression, GearTooltipBuilder, MixDyeConfig, TooltipData, ZMapRegistry,
+    AvatarPart, AvatarPartKind, CharacterAction, CharacterModel, CompositedImage,
+    EarType, Expression, GearTooltipBuilder, MixDyeConfig, TooltipData,
+    TooltipRenderedImage, TooltipVisualRenderer, WeaponActionMapper, WeaponType, WzCatalog,
+    ZMapRegistry,
 };
+use wz_core::tree::Tree;
 use wz_model::equip::{Equip, EquipCategory, EquipStats};
+use wz_model::string_table::StringTable;
 
 /// Preset avatar configurations for instant preview and headless verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +69,18 @@ pub struct CharasimState {
     pub zoom: f32,
     /// Whether to display origin/navel alignment guides.
     pub show_guides: bool,
+    /// WZ data catalog index for Character and Item assets.
+    pub catalog: WzCatalog,
+    /// Active catalog search filter query.
+    pub search_query: String,
+    /// Optional avatar category filter in search pane.
+    pub search_kind_filter: Option<AvatarPartKind>,
+    /// Currently classified weapon type.
+    pub current_weapon_type: WeaponType,
+    /// List of compatible actions for current weapon.
+    pub available_actions: Vec<CharacterAction>,
+    /// High-definition 9-slice in-game visual rendered tooltip bitmap.
+    pub rendered_tooltip_image: Option<TooltipRenderedImage>,
 }
 
 impl std::fmt::Debug for CharasimState {
@@ -99,6 +115,12 @@ impl Default for CharasimState {
             active_preset: AvatarPreset::ClassicHero,
             zoom: 2.0,
             show_guides: false,
+            catalog: WzCatalog::new(),
+            search_query: String::new(),
+            search_kind_filter: None,
+            current_weapon_type: WeaponType::OneHandedSword,
+            available_actions: WeaponActionMapper::available_actions(WeaponType::OneHandedSword),
+            rendered_tooltip_image: None,
         };
         state.load_preset(AvatarPreset::ClassicHero);
         state
@@ -418,6 +440,8 @@ impl CharasimState {
             }
         }
 
+        self.update_weapon_and_actions();
+        self.rebuild_tooltip_rendered_image();
         self.rebuild_frame();
     }
 
@@ -466,18 +490,24 @@ impl CharasimState {
     pub fn set_action(&mut self, action: CharacterAction) {
         self.model.action = action;
         self.model.frame = 0;
+        self.update_weapon_and_actions();
+        self.rebuild_tooltip_rendered_image();
         self.rebuild_frame();
     }
 
     /// Switch expression and rebuild frame.
     pub fn set_expression(&mut self, expr: Expression) {
         self.model.expression = expr;
+        self.update_weapon_and_actions();
+        self.rebuild_tooltip_rendered_image();
         self.rebuild_frame();
     }
 
     /// Switch ear type and rebuild frame.
     pub fn set_ear_type(&mut self, ear: EarType) {
         self.model.ear_type = ear;
+        self.update_weapon_and_actions();
+        self.rebuild_tooltip_rendered_image();
         self.rebuild_frame();
     }
 
@@ -487,6 +517,8 @@ impl CharasimState {
         self.mix_base_color = base.to_string();
         self.mix_target_color = target.to_string();
         self.mix_ratio = ratio.clamp(1, 99);
+        self.update_weapon_and_actions();
+        self.rebuild_tooltip_rendered_image();
         self.rebuild_frame();
     }
 
@@ -506,8 +538,105 @@ impl CharasimState {
                 ))
                 .build(),
             );
+            self.rebuild_tooltip_rendered_image();
         }
     }
+    /// Re-render the in-game 9-slice graphical visual tooltip image.
+    pub fn rebuild_tooltip_rendered_image(&mut self) {
+        if let Some(ref tooltip) = self.selected_tooltip {
+            let renderer = TooltipVisualRenderer::new();
+            self.rendered_tooltip_image = renderer.render(tooltip).ok();
+        } else {
+            self.rendered_tooltip_image = None;
+        }
+    }
+
+    /// Update classified weapon type and filter available actions.
+    pub fn update_weapon_and_actions(&mut self) {
+        let weapon_part = self
+            .model
+            .equips
+            .iter()
+            .find(|p| p.kind == AvatarPartKind::Weapon);
+
+        let weapon_type = match weapon_part {
+            Some(w) => WeaponType::from_id(w.id),
+            None => WeaponType::BareHand,
+        };
+
+        self.current_weapon_type = weapon_type;
+        self.available_actions = WeaponActionMapper::available_actions(weapon_type);
+
+        // If active action is not supported by weapon, auto-switch to default stand action
+        if !self.available_actions.contains(&self.model.action) {
+            self.model.action = WeaponActionMapper::default_stand_action(weapon_type);
+        }
+    }
+
+    /// Equip an avatar part directly from the indexed catalog.
+    pub fn equip_from_catalog(&mut self, tree: &Tree, id: u32) -> Result<(), String> {
+        let part = self
+            .catalog
+            .load_part(tree, id)
+            .map_err(|e| format!("Failed to load part from catalog: {}", e))?;
+
+        // Replace any existing equipped part of the same category
+        self.model.equips.retain(|p| p.kind != part.kind);
+        self.model.equips.push(part);
+
+        if AvatarPartKind::from_id(id) == AvatarPartKind::Weapon {
+            self.update_weapon_and_actions();
+        }
+
+        self.inspect_part_tooltip(id);
+        self.rebuild_frame();
+        Ok(())
+    }
+
+    /// Dynamically bind zmap layering priorities from an active WZ tree.
+    pub fn bind_zmap_from_tree(&mut self, tree: &Tree) -> bool {
+        let bound = self.zmap.bind_from_tree(tree);
+        if bound {
+            self.rebuild_frame();
+        }
+        bound
+    }
+
+    /// Inspect tooltip using live WZ tree data and string table if indexed.
+    pub fn inspect_part_tooltip_with_catalog(
+        &mut self,
+        tree: &Tree,
+        id: u32,
+        string_table: Option<&StringTable>,
+    ) {
+        if let Ok(tooltip) = self.catalog.load_gear_tooltip(tree, id, string_table) {
+            self.selected_tooltip = Some(tooltip);
+            self.rebuild_tooltip_rendered_image();
+        } else {
+            self.inspect_part_tooltip(id);
+        }
+    }
+
+    /// Copy rendered in-game 9-slice tooltip image to OS system clipboard.
+    pub fn copy_rendered_tooltip_image(&self) -> Result<(), String> {
+        if let Some(ref img) = self.rendered_tooltip_image {
+            img.copy_to_clipboard()
+                .map_err(|e| format!("Clipboard error: {}", e))
+        } else {
+            Err("No rendered tooltip image available to copy".to_string())
+        }
+    }
+
+    /// Copy active composited avatar sprite to OS system clipboard.
+    pub fn copy_avatar_image(&self) -> Result<(), String> {
+        if let Some(ref img) = self.composited_image {
+            img.copy_to_clipboard()
+                .map_err(|e| format!("Clipboard error: {}", e))
+        } else {
+            Err("No composited avatar image available to copy".to_string())
+        }
+    }
+
 }
 
 /// Helper function to convert color name to standard color variant index (0..7).

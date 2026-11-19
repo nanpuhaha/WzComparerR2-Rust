@@ -143,6 +143,29 @@ impl ZMapRegistry {
         }
     }
 
+    /// Automatically find and bind `zmap.img` from anywhere within a loaded WZ tree.
+    ///
+    /// Searches for nodes named `zmap.img` or `zmap` (commonly located in `Base.wz` or `Character.wz`).
+    pub fn from_tree(tree: &Tree) -> Option<Self> {
+        let zmap_node = find_zmap_node(tree)?;
+        Some(Self::from_wz_node(tree, zmap_node))
+    }
+
+    /// Dynamically bind or update layer priorities from a WZ tree.
+    ///
+    /// If `zmap.img` is discovered in `tree`, updates internal priorities and returns `true`.
+    /// Otherwise preserves existing layers and returns `false`.
+    pub fn bind_from_tree(&mut self, tree: &Tree) -> bool {
+        if let Some(node) = find_zmap_node(tree) {
+            let loaded = Self::from_wz_node(tree, node);
+            if !loaded.is_empty() {
+                self.layers = loaded.layers;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Get the z-index priority of a layer name.
     ///
     /// Lower index renders underneath higher index. Unknown layers default to 999
@@ -170,6 +193,37 @@ impl ZMapRegistry {
     pub fn set_priority(&mut self, layer: impl Into<String>, priority: i32) {
         self.layers.insert(layer.into(), priority);
     }
+}
+
+/// Helper function to locate `zmap.img` or `zmap` within a WZ tree.
+fn find_zmap_node(tree: &Tree) -> Option<NodeId> {
+    if tree.is_empty() { return None; }
+    let root = NodeId(0);
+    // Fast path: direct children of root (e.g. Base.wz/zmap.img)
+    for &child in &tree.get(root).children {
+        let text = tree.get(child).text.as_str();
+        if text.eq_ignore_ascii_case("zmap.img") || text.eq_ignore_ascii_case("zmap") {
+            return Some(child);
+        }
+    }
+
+    // Breadth-first search for nested containers
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(root);
+
+    while let Some(current) = queue.pop_front() {
+        for &child in &tree.get(current).children {
+            let text = tree.get(child).text.as_str();
+            if text.eq_ignore_ascii_case("zmap.img") || text.eq_ignore_ascii_case("zmap") {
+                return Some(child);
+            }
+            if !tree.get(child).children.is_empty() {
+                queue.push_back(child);
+            }
+        }
+    }
+
+    None
 }
 
 #[cfg(test)]
@@ -214,5 +268,29 @@ mod tests {
         assert_eq!(zmap.z_index("middleLayer"), 1);
         assert_eq!(zmap.z_index("frontLayer"), 2);
         assert_eq!(zmap.z_index("unknown"), 999);
+    }
+
+    #[test]
+    fn test_dynamic_zmap_binding_from_tree() {
+        let mut tree = Tree::new();
+        let root = tree.alloc("Base.wz");
+        let zmap_node = tree.add_child(root, "zmap.img");
+        tree.add_child(zmap_node, "testBack");
+        tree.add_child(zmap_node, "testFront");
+
+        let mut reg = ZMapRegistry::with_defaults();
+        assert!(reg.bind_from_tree(&tree));
+        assert_eq!(reg.z_index("testBack"), 0);
+        assert_eq!(reg.z_index("testFront"), 1);
+
+        // Nested test
+        let mut nested_tree = Tree::new();
+        let nroot = nested_tree.alloc("Root");
+        let base_dir = nested_tree.add_child(nroot, "Base");
+        let sub_zmap = nested_tree.add_child(base_dir, "zmap.img");
+        nested_tree.add_child(sub_zmap, "deepLayer");
+
+        let loaded = ZMapRegistry::from_tree(&nested_tree).expect("should find nested zmap.img");
+        assert_eq!(loaded.z_index("deepLayer"), 0);
     }
 }
