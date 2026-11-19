@@ -112,10 +112,16 @@ fn test_parse_spine_json_skeleton() {
     assert_eq!(torso_slot.color, [1.0, 0.0, 0.0, 1.0]);
 
     // Attachments
-    let skin = skeleton.skins.get("default").expect("default skin must exist");
+    let skin = skeleton
+        .skins
+        .get("default")
+        .expect("default skin must exist");
     assert_eq!(skin.attachments.len(), 2);
 
-    let hip_att = skin.attachments.get(&(1, "hip_reg".to_string())).expect("hip_reg must exist");
+    let hip_att = skin
+        .attachments
+        .get(&(1, "hip_reg".to_string()))
+        .expect("hip_reg must exist");
     match hip_att {
         Attachment::Region(reg) => {
             assert_eq!(reg.name, "hip_reg");
@@ -126,7 +132,10 @@ fn test_parse_spine_json_skeleton() {
         _ => panic!("hip_reg should be RegionAttachment"),
     }
 
-    let torso_att = skin.attachments.get(&(0, "torso_mesh".to_string())).expect("torso_mesh must exist");
+    let torso_att = skin
+        .attachments
+        .get(&(0, "torso_mesh".to_string()))
+        .expect("torso_mesh must exist");
     match torso_att {
         Attachment::Mesh(mesh) => {
             assert_eq!(mesh.name, "torso_mesh");
@@ -147,7 +156,10 @@ fn test_parse_spine_json_skeleton() {
     }
 
     // Animation
-    let walk_anim = skeleton.animations.get("walk").expect("walk animation must exist");
+    let walk_anim = skeleton
+        .animations
+        .get("walk")
+        .expect("walk animation must exist");
     assert_eq!(walk_anim.duration, 1.0);
     assert_eq!(walk_anim.timelines.len(), 3);
 
@@ -198,7 +210,9 @@ body_part
     assert_eq!(atlas.pages[0].height, 1024);
 
     assert_eq!(atlas.regions.len(), 2);
-    let head = atlas.find_region("head_part").expect("head_part region must exist");
+    let head = atlas
+        .find_region("head_part")
+        .expect("head_part region must exist");
     assert_eq!(head.x, 2);
     assert_eq!(head.y, 2);
     assert_eq!(head.width, 64);
@@ -216,7 +230,7 @@ fn test_parse_spine_binary_skeleton() {
     // Construct minimal binary Spine 3.8 header
     let mut binary_bytes = Vec::new();
     binary_bytes.extend_from_slice(&0x12345678u32.to_be_bytes()); // hash
-    // Spine version string: varint length 4, "3.8"
+                                                                  // Spine version string: varint length 4, "3.8"
     binary_bytes.push(4);
     binary_bytes.extend_from_slice(b"3.8");
     // x, y, width, height (floats)
@@ -246,7 +260,8 @@ fn test_parse_spine_binary_skeleton() {
     // anim count: 0
     binary_bytes.push(0);
 
-    let skeleton = parse_skeleton_binary(&binary_bytes).expect("valid binary skeleton should parse");
+    let skeleton =
+        parse_skeleton_binary(&binary_bytes).expect("valid binary skeleton should parse");
     assert_eq!(skeleton.version, "3.8");
     assert_eq!(skeleton.width, 200.0);
     assert_eq!(skeleton.height, 200.0);

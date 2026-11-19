@@ -24,7 +24,9 @@ impl std::str::FromStr for ExportFormat {
             "webp" => Ok(Self::Webp),
             "mp4" => Ok(Self::Mp4),
             "spritesheet" | "sheet" => Ok(Self::Spritesheet),
-            other => Err(RenderError::ExportError(format!("unsupported export format: {other}"))),
+            other => Err(RenderError::ExportError(format!(
+                "unsupported export format: {other}"
+            ))),
         }
     }
 }
@@ -40,7 +42,13 @@ pub struct ExportFrame {
 }
 
 impl ExportFrame {
-    pub fn new(name: impl Into<String>, width: u32, height: u32, rgba_pixels: Vec<u8>, delay_ms: u32) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        rgba_pixels: Vec<u8>,
+        delay_ms: u32,
+    ) -> Self {
         Self {
             name: name.into(),
             width,
@@ -92,7 +100,9 @@ impl MediaExporter {
     /// Export animated frames according to the specified options.
     pub fn export(frames: &[ExportFrame], options: &ExportOptions) -> Result<ExportOutput> {
         if frames.is_empty() {
-            return Err(RenderError::ExportError("cannot export empty frame sequence".into()));
+            return Err(RenderError::ExportError(
+                "cannot export empty frame sequence".into(),
+            ));
         }
 
         let first = &frames[0];

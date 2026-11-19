@@ -42,7 +42,9 @@ impl GifEncoder {
     /// Encode a sequence of frames into GIF89a bytes.
     pub fn encode(&self, frames: &[GifFrame]) -> Result<Vec<u8>> {
         if frames.is_empty() {
-            return Err(RenderError::ExportError("GIF encoder requires at least one frame".into()));
+            return Err(RenderError::ExportError(
+                "GIF encoder requires at least one frame".into(),
+            ));
         }
 
         let mut output = Vec::new();
@@ -61,12 +63,12 @@ impl GifEncoder {
         // 3. Netscape 2.0 Application Extension for looping
         output.push(0x21); // Extension Introducer
         output.push(0xFF); // Application Extension Label
-        output.push(11);   // Block Size
+        output.push(11); // Block Size
         output.extend_from_slice(b"NETSCAPE2.0");
-        output.push(3);    // Sub-block Length
-        output.push(1);    // Sub-block ID
+        output.push(3); // Sub-block Length
+        output.push(1); // Sub-block ID
         output.extend_from_slice(&self.repeat_count.to_le_bytes());
-        output.push(0);    // Block Terminator
+        output.push(0); // Block Terminator
 
         // 4. Frames
         for frame in frames {

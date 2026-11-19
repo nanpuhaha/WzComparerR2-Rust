@@ -3,10 +3,9 @@
 use std::collections::HashMap;
 
 use super::data::{
-    AnimationData, Attachment, AttachmentKey, BlendMode, BoneData,
-    ColorKey, MeshAttachment, MeshVertices, RegionAttachment, RotateKey,
-    ScaleKey, ShearKey, SkeletonData, SkinData, SlotData, Timeline, TimelineCurve,
-    TransformMode, TranslateKey,
+    AnimationData, Attachment, AttachmentKey, BlendMode, BoneData, ColorKey, MeshAttachment,
+    MeshVertices, RegionAttachment, RotateKey, ScaleKey, ShearKey, SkeletonData, SkinData,
+    SlotData, Timeline, TimelineCurve, TransformMode, TranslateKey,
 };
 use crate::error::{RenderError, Result};
 
@@ -36,7 +35,9 @@ impl<'a> SpineBinaryReader<'a> {
             self.pos += 1;
             Ok(b)
         } else {
-            Err(RenderError::SpineError("unexpected EOF in Spine binary".into()))
+            Err(RenderError::SpineError(
+                "unexpected EOF in Spine binary".into(),
+            ))
         }
     }
 
@@ -100,7 +101,9 @@ impl<'a> SpineBinaryReader<'a> {
         }
         let byte_count = (len - 1) as usize;
         if self.pos + byte_count > self.data.len() {
-            return Err(RenderError::SpineError("string length exceeds binary bounds".into()));
+            return Err(RenderError::SpineError(
+                "string length exceeds binary bounds".into(),
+            ));
         }
         let bytes = &self.data[self.pos..self.pos + byte_count];
         self.pos += byte_count;
@@ -134,7 +137,9 @@ impl<'a> SpineBinaryReader<'a> {
 /// Parse a Spine 2D skeleton from raw binary (.skel) data.
 pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
     if data.len() < 8 {
-        return Err(RenderError::SpineError("binary data too short to be Spine skeleton".into()));
+        return Err(RenderError::SpineError(
+            "binary data too short to be Spine skeleton".into(),
+        ));
     }
 
     let mut reader = SpineBinaryReader::new(data);
@@ -281,9 +286,13 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                 0 => {
                     // Region
                     let path = if !reader.strings.is_empty() {
-                        reader.read_string_ref()?.unwrap_or_else(|| placeholder_name.clone())
+                        reader
+                            .read_string_ref()?
+                            .unwrap_or_else(|| placeholder_name.clone())
                     } else {
-                        reader.read_string()?.unwrap_or_else(|| placeholder_name.clone())
+                        reader
+                            .read_string()?
+                            .unwrap_or_else(|| placeholder_name.clone())
                     };
                     let rotation = reader.read_f32().unwrap_or(0.0);
                     let x = reader.read_f32().unwrap_or(0.0);
@@ -309,14 +318,20 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                         uvs: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
                     };
                     reg.update_offset();
-                    default_skin.attachments.insert((slot_idx, placeholder_name), Attachment::Region(reg));
+                    default_skin
+                        .attachments
+                        .insert((slot_idx, placeholder_name), Attachment::Region(reg));
                 }
                 2 => {
                     // Mesh
                     let path = if !reader.strings.is_empty() {
-                        reader.read_string_ref()?.unwrap_or_else(|| placeholder_name.clone())
+                        reader
+                            .read_string_ref()?
+                            .unwrap_or_else(|| placeholder_name.clone())
                     } else {
-                        reader.read_string()?.unwrap_or_else(|| placeholder_name.clone())
+                        reader
+                            .read_string()?
+                            .unwrap_or_else(|| placeholder_name.clone())
                     };
                     let color = reader.read_color().unwrap_or([1.0, 1.0, 1.0, 1.0]);
                     let vertex_count = reader.read_varint(true).unwrap_or(0) as usize;
@@ -407,9 +422,15 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                                 reader.read_string()?
                             };
                             animation.duration = animation.duration.max(time);
-                            keys.push(AttachmentKey { time, attachment_name: att_name });
+                            keys.push(AttachmentKey {
+                                time,
+                                attachment_name: att_name,
+                            });
                         }
-                        animation.timelines.push(Timeline::Attachment { slot_index: slot_idx, keys });
+                        animation.timelines.push(Timeline::Attachment {
+                            slot_index: slot_idx,
+                            keys,
+                        });
                     }
                     1 => {
                         // Color timeline
@@ -418,9 +439,16 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let color = reader.read_color().unwrap_or([1.0, 1.0, 1.0, 1.0]);
                             animation.duration = animation.duration.max(time);
-                            keys.push(ColorKey { time, color, curve: TimelineCurve::Linear });
+                            keys.push(ColorKey {
+                                time,
+                                color,
+                                curve: TimelineCurve::Linear,
+                            });
                         }
-                        animation.timelines.push(Timeline::Color { slot_index: slot_idx, keys });
+                        animation.timelines.push(Timeline::Color {
+                            slot_index: slot_idx,
+                            keys,
+                        });
                     }
                     _ => {}
                 }
@@ -443,9 +471,16 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let angle = reader.read_f32().unwrap_or(0.0);
                             animation.duration = animation.duration.max(time);
-                            keys.push(RotateKey { time, angle, curve: TimelineCurve::Linear });
+                            keys.push(RotateKey {
+                                time,
+                                angle,
+                                curve: TimelineCurve::Linear,
+                            });
                         }
-                        animation.timelines.push(Timeline::Rotate { bone_index: bone_idx, keys });
+                        animation.timelines.push(Timeline::Rotate {
+                            bone_index: bone_idx,
+                            keys,
+                        });
                     }
                     1 => {
                         // Translate
@@ -455,9 +490,17 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let x = reader.read_f32().unwrap_or(0.0);
                             let y = reader.read_f32().unwrap_or(0.0);
                             animation.duration = animation.duration.max(time);
-                            keys.push(TranslateKey { time, x, y, curve: TimelineCurve::Linear });
+                            keys.push(TranslateKey {
+                                time,
+                                x,
+                                y,
+                                curve: TimelineCurve::Linear,
+                            });
                         }
-                        animation.timelines.push(Timeline::Translate { bone_index: bone_idx, keys });
+                        animation.timelines.push(Timeline::Translate {
+                            bone_index: bone_idx,
+                            keys,
+                        });
                     }
                     2 => {
                         // Scale
@@ -467,9 +510,17 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let x = reader.read_f32().unwrap_or(1.0);
                             let y = reader.read_f32().unwrap_or(1.0);
                             animation.duration = animation.duration.max(time);
-                            keys.push(ScaleKey { time, x, y, curve: TimelineCurve::Linear });
+                            keys.push(ScaleKey {
+                                time,
+                                x,
+                                y,
+                                curve: TimelineCurve::Linear,
+                            });
                         }
-                        animation.timelines.push(Timeline::Scale { bone_index: bone_idx, keys });
+                        animation.timelines.push(Timeline::Scale {
+                            bone_index: bone_idx,
+                            keys,
+                        });
                     }
                     3 => {
                         // Shear
@@ -479,9 +530,17 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let x = reader.read_f32().unwrap_or(0.0);
                             let y = reader.read_f32().unwrap_or(0.0);
                             animation.duration = animation.duration.max(time);
-                            keys.push(ShearKey { time, x, y, curve: TimelineCurve::Linear });
+                            keys.push(ShearKey {
+                                time,
+                                x,
+                                y,
+                                curve: TimelineCurve::Linear,
+                            });
                         }
-                        animation.timelines.push(Timeline::Shear { bone_index: bone_idx, keys });
+                        animation.timelines.push(Timeline::Shear {
+                            bone_index: bone_idx,
+                            keys,
+                        });
                     }
                     _ => {}
                 }

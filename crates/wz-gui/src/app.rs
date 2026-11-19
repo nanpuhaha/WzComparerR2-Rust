@@ -656,8 +656,16 @@ impl WzGuiApp {
                 ));
             }
             AppMode::SpineViewer => {
-                let bones_count = self.spine_state.skeleton.as_ref().map(|s| s.bones.len()).unwrap_or(0);
-                ui.label(format!("Spine 2D Viewer | Bones: {bones_count} | Anim: {}", self.spine_state.selected_anim));
+                let bones_count = self
+                    .spine_state
+                    .skeleton
+                    .as_ref()
+                    .map(|s| s.bones.len())
+                    .unwrap_or(0);
+                ui.label(format!(
+                    "Spine 2D Viewer | Bones: {bones_count} | Anim: {}",
+                    self.spine_state.selected_anim
+                ));
             }
         });
     }

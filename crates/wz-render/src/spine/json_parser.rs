@@ -1,13 +1,12 @@
 //! Spine 2D JSON skeleton format parser.
 
-use std::collections::HashMap;
 use serde_json::Value;
+use std::collections::HashMap;
 
 use super::data::{
-    AnimationData, Attachment, AttachmentKey, BlendMode, BoneData, BoneWeight,
-    ColorKey, DrawOrderKey, MeshAttachment, MeshVertices, RegionAttachment,
-    RotateKey, ScaleKey, ShearKey, SkeletonData, SkinData, SlotData, Timeline,
-    TimelineCurve, TransformMode, TranslateKey,
+    AnimationData, Attachment, AttachmentKey, BlendMode, BoneData, BoneWeight, ColorKey,
+    DrawOrderKey, MeshAttachment, MeshVertices, RegionAttachment, RotateKey, ScaleKey, ShearKey,
+    SkeletonData, SkinData, SlotData, Timeline, TimelineCurve, TransformMode, TranslateKey,
 };
 use crate::error::{RenderError, Result};
 
@@ -35,7 +34,11 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
     let mut bone_name_to_index: HashMap<String, usize> = HashMap::new();
     if let Some(Value::Array(bones_arr)) = root.get("bones") {
         for (idx, b_val) in bones_arr.iter().enumerate() {
-            let name = b_val.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let name = b_val
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             bone_name_to_index.insert(name.clone(), idx);
 
             let length = b_val.get("length").and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -85,14 +88,26 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
     let mut slot_name_to_index: HashMap<String, usize> = HashMap::new();
     if let Some(Value::Array(slots_arr)) = root.get("slots") {
         for (idx, s_val) in slots_arr.iter().enumerate() {
-            let name = s_val.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let name = s_val
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             slot_name_to_index.insert(name.clone(), idx);
 
             let bone_name = s_val.get("bone").and_then(Value::as_str).unwrap_or("");
             let bone_index = bone_name_to_index.get(bone_name).copied().unwrap_or(0);
 
-            let attachment_name = s_val.get("attachment").and_then(Value::as_str).map(String::from);
-            let color = parse_hex_color(s_val.get("color").and_then(Value::as_str).unwrap_or("ffffffff"));
+            let attachment_name = s_val
+                .get("attachment")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let color = parse_hex_color(
+                s_val
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ffffffff"),
+            );
 
             let blend_mode = match s_val.get("blend").and_then(Value::as_str) {
                 Some("additive") => BlendMode::Additive,
@@ -122,7 +137,9 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                         name: skin_name.to_string(),
                         attachments: HashMap::new(),
                     };
-                    if let Some(attachments_obj) = skin_item.get("attachments").and_then(Value::as_object) {
+                    if let Some(attachments_obj) =
+                        skin_item.get("attachments").and_then(Value::as_object)
+                    {
                         parse_skin_attachments(attachments_obj, &slot_name_to_index, &mut skin);
                     }
                     if skeleton.default_skin.is_none() || skin_name == "default" {
@@ -166,52 +183,69 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                         if let Some(Value::Array(rot_keys)) = b_timelines.get("rotate") {
                             let mut keys = Vec::new();
                             for k in rot_keys {
-                                let time = k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let angle = k.get("angle").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let angle =
+                                    k.get("angle").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let curve = parse_timeline_curve(k.get("curve"));
                                 animation.duration = animation.duration.max(time);
                                 keys.push(RotateKey { time, angle, curve });
                             }
-                            animation.timelines.push(Timeline::Rotate { bone_index: bone_idx, keys });
+                            animation.timelines.push(Timeline::Rotate {
+                                bone_index: bone_idx,
+                                keys,
+                            });
                         }
                         // Translate
                         if let Some(Value::Array(trans_keys)) = b_timelines.get("translate") {
                             let mut keys = Vec::new();
                             for k in trans_keys {
-                                let time = k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let x = k.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let y = k.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let curve = parse_timeline_curve(k.get("curve"));
                                 animation.duration = animation.duration.max(time);
                                 keys.push(TranslateKey { time, x, y, curve });
                             }
-                            animation.timelines.push(Timeline::Translate { bone_index: bone_idx, keys });
+                            animation.timelines.push(Timeline::Translate {
+                                bone_index: bone_idx,
+                                keys,
+                            });
                         }
                         // Scale
                         if let Some(Value::Array(scale_keys)) = b_timelines.get("scale") {
                             let mut keys = Vec::new();
                             for k in scale_keys {
-                                let time = k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let x = k.get("x").and_then(Value::as_f64).unwrap_or(1.0) as f32;
                                 let y = k.get("y").and_then(Value::as_f64).unwrap_or(1.0) as f32;
                                 let curve = parse_timeline_curve(k.get("curve"));
                                 animation.duration = animation.duration.max(time);
                                 keys.push(ScaleKey { time, x, y, curve });
                             }
-                            animation.timelines.push(Timeline::Scale { bone_index: bone_idx, keys });
+                            animation.timelines.push(Timeline::Scale {
+                                bone_index: bone_idx,
+                                keys,
+                            });
                         }
                         // Shear
                         if let Some(Value::Array(shear_keys)) = b_timelines.get("shear") {
                             let mut keys = Vec::new();
                             for k in shear_keys {
-                                let time = k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let x = k.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let y = k.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let curve = parse_timeline_curve(k.get("curve"));
                                 animation.duration = animation.duration.max(time);
                                 keys.push(ShearKey { time, x, y, curve });
                             }
-                            animation.timelines.push(Timeline::Shear { bone_index: bone_idx, keys });
+                            animation.timelines.push(Timeline::Shear {
+                                bone_index: bone_idx,
+                                keys,
+                            });
                         }
                     }
                 }
@@ -225,31 +259,47 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                         if let Some(Value::Array(col_keys)) = s_timelines.get("color") {
                             let mut keys = Vec::new();
                             for k in col_keys {
-                                let time = k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let color = parse_hex_color(k.get("color").and_then(Value::as_str).unwrap_or("ffffffff"));
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let color = parse_hex_color(
+                                    k.get("color").and_then(Value::as_str).unwrap_or("ffffffff"),
+                                );
                                 let curve = parse_timeline_curve(k.get("curve"));
                                 animation.duration = animation.duration.max(time);
                                 keys.push(ColorKey { time, color, curve });
                             }
-                            animation.timelines.push(Timeline::Color { slot_index: slot_idx, keys });
+                            animation.timelines.push(Timeline::Color {
+                                slot_index: slot_idx,
+                                keys,
+                            });
                         }
                         // Attachment
                         if let Some(Value::Array(att_keys)) = s_timelines.get("attachment") {
                             let mut keys = Vec::new();
                             for k in att_keys {
-                                let time = k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let name = k.get("name").and_then(Value::as_str).map(String::from);
                                 animation.duration = animation.duration.max(time);
-                                keys.push(AttachmentKey { time, attachment_name: name });
+                                keys.push(AttachmentKey {
+                                    time,
+                                    attachment_name: name,
+                                });
                             }
-                            animation.timelines.push(Timeline::Attachment { slot_index: slot_idx, keys });
+                            animation.timelines.push(Timeline::Attachment {
+                                slot_index: slot_idx,
+                                keys,
+                            });
                         }
                     }
                 }
             }
 
             // Draw order
-            if let Some(Value::Array(draw_order_arr)) = anim_val.get("drawOrder").or_else(|| anim_val.get("draworder")) {
+            if let Some(Value::Array(draw_order_arr)) = anim_val
+                .get("drawOrder")
+                .or_else(|| anim_val.get("draworder"))
+            {
                 let mut keys = Vec::new();
                 for d_val in draw_order_arr {
                     let time = d_val.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -257,7 +307,8 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                     if let Some(Value::Array(off_arr)) = d_val.get("offsets") {
                         for item in off_arr {
                             let slot_name = item.get("slot").and_then(Value::as_str).unwrap_or("");
-                            let offset = item.get("offset").and_then(Value::as_i64).unwrap_or(0) as i32;
+                            let offset =
+                                item.get("offset").and_then(Value::as_i64).unwrap_or(0) as i32;
                             if let Some(&s_idx) = slot_name_to_index.get(slot_name) {
                                 offsets.push((s_idx, offset));
                             }
@@ -296,7 +347,11 @@ fn parse_skin_attachments(
 
 fn parse_attachment(name: &str, val: &Value) -> Option<Attachment> {
     let att_type = val.get("type").and_then(Value::as_str).unwrap_or("region");
-    let path = val.get("path").and_then(Value::as_str).unwrap_or(name).to_string();
+    let path = val
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or(name)
+        .to_string();
 
     match att_type {
         "region" => {
@@ -310,7 +365,11 @@ fn parse_attachment(name: &str, val: &Value) -> Option<Attachment> {
                 rotation: val.get("rotation").and_then(Value::as_f64).unwrap_or(0.0) as f32,
                 width: val.get("width").and_then(Value::as_f64).unwrap_or(0.0) as f32,
                 height: val.get("height").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-                color: parse_hex_color(val.get("color").and_then(Value::as_str).unwrap_or("ffffffff")),
+                color: parse_hex_color(
+                    val.get("color")
+                        .and_then(Value::as_str)
+                        .unwrap_or("ffffffff"),
+                ),
                 offset: [0.0; 8],
                 uvs: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             };
@@ -320,7 +379,11 @@ fn parse_attachment(name: &str, val: &Value) -> Option<Attachment> {
         "mesh" | "weightedmesh" | "linkedmesh" => {
             let width = val.get("width").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             let height = val.get("height").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-            let color = parse_hex_color(val.get("color").and_then(Value::as_str).unwrap_or("ffffffff"));
+            let color = parse_hex_color(
+                val.get("color")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ffffffff"),
+            );
             let hull = val.get("hull").and_then(Value::as_u64).unwrap_or(0) as usize;
 
             let mut triangles = Vec::new();

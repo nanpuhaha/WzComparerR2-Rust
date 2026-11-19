@@ -26,7 +26,10 @@ impl SpineRenderer {
                     let mut quad = skeleton.compute_region_vertices(slot_idx, region);
 
                     // Adjust UVs based on Spine atlas region if available
-                    if let Some(atlas_reg) = atlas.find_region(&region.path).or_else(|| atlas.find_region(&region.name)) {
+                    if let Some(atlas_reg) = atlas
+                        .find_region(&region.path)
+                        .or_else(|| atlas.find_region(&region.name))
+                    {
                         let page = atlas.pages.get(atlas_reg.page_index);
                         let pw = page.map(|p| p.width).unwrap_or(2048);
                         let ph = page.map(|p| p.height).unwrap_or(2048);
@@ -50,7 +53,10 @@ impl SpineRenderer {
                     let (mut vertices, indices) = skeleton.compute_mesh_vertices(slot_idx, mesh);
 
                     // Remap UVs if atlas region is available
-                    if let Some(atlas_reg) = atlas.find_region(&mesh.path).or_else(|| atlas.find_region(&mesh.name)) {
+                    if let Some(atlas_reg) = atlas
+                        .find_region(&mesh.path)
+                        .or_else(|| atlas.find_region(&mesh.name))
+                    {
                         let page = atlas.pages.get(atlas_reg.page_index);
                         let pw = page.map(|p| p.width).unwrap_or(2048);
                         let ph = page.map(|p| p.height).unwrap_or(2048);

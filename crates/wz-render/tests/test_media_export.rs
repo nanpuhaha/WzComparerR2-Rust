@@ -34,7 +34,9 @@ fn test_gif_encoding_validity() {
     ];
 
     let encoder = GifEncoder::new(w, h, 0);
-    let gif_bytes = encoder.encode(&frames).expect("GIF encoding should succeed");
+    let gif_bytes = encoder
+        .encode(&frames)
+        .expect("GIF encoding should succeed");
 
     // Header check
     assert!(gif_bytes.len() > 100);
@@ -59,7 +61,9 @@ fn test_webp_encoding_validity() {
     ];
 
     let encoder = WebpEncoder::new(w, h, 0);
-    let webp_bytes = encoder.encode(&frames).expect("WebP encoding should succeed");
+    let webp_bytes = encoder
+        .encode(&frames)
+        .expect("WebP encoding should succeed");
 
     // RIFF / WEBP container signature check
     assert!(webp_bytes.len() > 30);
@@ -81,7 +85,9 @@ fn test_mp4_encoding_validity() {
     ];
 
     let encoder = Mp4Encoder::new(w, h, 30);
-    let mp4_bytes = encoder.encode(&frames).expect("MP4 encoding should succeed");
+    let mp4_bytes = encoder
+        .encode(&frames)
+        .expect("MP4 encoding should succeed");
 
     assert!(mp4_bytes.len() > 100);
     // ftyp box check
@@ -117,7 +123,9 @@ fn test_spritesheet_packing_and_metadata() {
     ];
 
     let packer = SpritesheetPacker::new(2, true);
-    let result = packer.pack(&frames, "test_sheet.png").expect("spritesheet packing should succeed");
+    let result = packer
+        .pack(&frames, "test_sheet.png")
+        .expect("spritesheet packing should succeed");
 
     assert!(result.png_bytes.len() > 50);
     assert!(result.atlas_width >= 32);
@@ -158,7 +166,8 @@ fn test_media_exporter_unified_pipeline() {
             padding: 2,
         };
 
-        let output = MediaExporter::export(&frames, &options).expect("all formats should export successfully");
+        let output = MediaExporter::export(&frames, &options)
+            .expect("all formats should export successfully");
         assert!(!output.data.is_empty());
         assert!(!output.mime_type.is_empty());
 

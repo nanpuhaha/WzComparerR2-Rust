@@ -1,7 +1,7 @@
 //! Spine 2D skeletal animation viewer and media export panel for WzGuiApp.
 
-use std::sync::Arc;
 use eframe::egui::{self, Color32, ComboBox, RichText, Slider, Ui};
+use std::sync::Arc;
 use wz_render::export::{ExportFormat, ExportFrame, ExportOptions, MediaExporter};
 use wz_render::spine::{parse_skeleton_json, AnimationState, Skeleton, SpineAtlas};
 
@@ -107,7 +107,10 @@ impl SpineViewerState {
                 .selected_text(&self.selected_anim)
                 .show_ui(ui, |ui| {
                     for name in &anim_names {
-                        if ui.selectable_value(&mut self.selected_anim, name.clone(), name).clicked() {
+                        if ui
+                            .selectable_value(&mut self.selected_anim, name.clone(), name)
+                            .clicked()
+                        {
                             if let Some(anim) = skeleton.data.animations.get(name) {
                                 self.anim_state.set_animation(anim.clone(), true);
                             }
@@ -121,7 +124,10 @@ impl SpineViewerState {
                 .selected_text(&self.selected_skin)
                 .show_ui(ui, |ui| {
                     for name in &skin_names {
-                        if ui.selectable_value(&mut self.selected_skin, name.clone(), name).clicked() {
+                        if ui
+                            .selectable_value(&mut self.selected_skin, name.clone(), name)
+                            .clicked()
+                        {
                             skeleton.current_skin_name = Some(name.clone());
                         }
                     }
@@ -141,12 +147,19 @@ impl SpineViewerState {
         });
 
         // Timeline slider
-        let anim_duration = self.anim_state.current_animation.as_ref().map(|a| a.duration);
+        let anim_duration = self
+            .anim_state
+            .current_animation
+            .as_ref()
+            .map(|a| a.duration);
         if let Some(duration) = anim_duration {
             ui.horizontal(|ui| {
                 ui.label(format!("{:.2}s / {:.2}s", self.anim_state.time, duration));
                 let mut t = self.anim_state.time;
-                if ui.add(Slider::new(&mut t, 0.0..=duration.max(0.1))).changed() {
+                if ui
+                    .add(Slider::new(&mut t, 0.0..=duration.max(0.1)))
+                    .changed()
+                {
                     self.anim_state.time = t;
                     self.anim_state.apply(skeleton);
                 }
@@ -171,10 +184,14 @@ impl SpineViewerState {
 
                 if let Some(parent_idx) = bone.parent_index {
                     if let Some(parent) = skeleton.bones.get(parent_idx) {
-                        let parent_pos = egui::pos2(center.x + parent.world_x, center.y - parent.world_y);
+                        let parent_pos =
+                            egui::pos2(center.x + parent.world_x, center.y - parent.world_y);
                         painter.line_segment(
                             [parent_pos, start_pos],
-                            egui::Stroke::new(2.0_f32, Color32::from_rgba_premultiplied(100, 200, 255, 180)),
+                            egui::Stroke::new(
+                                2.0_f32,
+                                Color32::from_rgba_premultiplied(100, 200, 255, 180),
+                            ),
                         );
                     }
                 }
@@ -191,7 +208,11 @@ impl SpineViewerState {
                         ui.radio_value(&mut self.export_format, ExportFormat::Gif, "GIF");
                         ui.radio_value(&mut self.export_format, ExportFormat::Webp, "WebP");
                         ui.radio_value(&mut self.export_format, ExportFormat::Mp4, "MP4");
-                        ui.radio_value(&mut self.export_format, ExportFormat::Spritesheet, "Spritesheet");
+                        ui.radio_value(
+                            &mut self.export_format,
+                            ExportFormat::Spritesheet,
+                            "Spritesheet",
+                        );
                     });
 
                     if ui.button("Export to disk (export_output)").clicked() {
@@ -206,8 +227,12 @@ impl SpineViewerState {
     }
 
     fn do_export(&mut self) {
-        let Some(ref _skeleton) = self.skeleton else { return };
-        let Some(ref anim) = self.anim_state.current_animation else { return };
+        let Some(ref _skeleton) = self.skeleton else {
+            return;
+        };
+        let Some(ref anim) = self.anim_state.current_animation else {
+            return;
+        };
 
         let fps = 30u32;
         let total_frames = ((anim.duration * fps as f32).ceil() as usize).max(1);
@@ -234,7 +259,13 @@ impl SpineViewerState {
                     }
                 }
             }
-            frames.push(ExportFrame::new(format!("spine_{i}"), w, h, dummy_pixels, delay_ms));
+            frames.push(ExportFrame::new(
+                format!("spine_{i}"),
+                w,
+                h,
+                dummy_pixels,
+                delay_ms,
+            ));
         }
 
         let options = ExportOptions {
@@ -256,7 +287,11 @@ impl SpineViewerState {
                 };
                 let filename = format!("spine_export.{ext}");
                 let _ = std::fs::write(&filename, &output.data);
-                self.export_status = Some(format!("Exported {} ({} bytes)", filename, output.data.len()));
+                self.export_status = Some(format!(
+                    "Exported {} ({} bytes)",
+                    filename,
+                    output.data.len()
+                ));
             }
             Err(e) => {
                 self.export_status = Some(format!("Export failed: {e}"));

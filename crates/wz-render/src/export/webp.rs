@@ -41,7 +41,9 @@ impl WebpEncoder {
     /// Encode multiple RGBA8 frames into an animated WebP file buffer.
     pub fn encode(&self, frames: &[WebpFrame]) -> Result<Vec<u8>> {
         if frames.is_empty() {
-            return Err(RenderError::ExportError("WebP encoder requires at least one frame".into()));
+            return Err(RenderError::ExportError(
+                "WebP encoder requires at least one frame".into(),
+            ));
         }
 
         let mut body = Vec::new();

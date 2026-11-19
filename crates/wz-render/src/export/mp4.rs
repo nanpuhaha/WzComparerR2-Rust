@@ -41,7 +41,9 @@ impl Mp4Encoder {
     /// Encode frames into a valid MP4 container.
     pub fn encode(&self, frames: &[Mp4Frame]) -> Result<Vec<u8>> {
         if frames.is_empty() {
-            return Err(RenderError::ExportError("MP4 encoder requires at least one frame".into()));
+            return Err(RenderError::ExportError(
+                "MP4 encoder requires at least one frame".into(),
+            ));
         }
 
         let timescale = 1000u32; // Milliseconds timescale
@@ -101,12 +103,8 @@ impl Mp4Encoder {
         mvhd.extend_from_slice(&0x00010000u32.to_be_bytes()); // Preferred rate: 1.0
         mvhd.extend_from_slice(&0x0100u16.to_be_bytes()); // Preferred volume: 1.0
         mvhd.extend_from_slice(&[0u8; 10]); // Reserved
-        // Identity matrix [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0] in 16.16 fixed point
-        let matrix: [u32; 9] = [
-            0x00010000, 0, 0,
-            0, 0x00010000, 0,
-            0, 0, 0x40000000,
-        ];
+                                            // Identity matrix [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0] in 16.16 fixed point
+        let matrix: [u32; 9] = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000];
         for val in matrix {
             mvhd.extend_from_slice(&val.to_be_bytes());
         }
@@ -180,7 +178,7 @@ impl Mp4Encoder {
         dref.push(0);
         dref.extend_from_slice(&[0, 0, 0]);
         dref.extend_from_slice(&1u32.to_be_bytes()); // Entry count
-        // 'url ' box inside dref
+                                                     // 'url ' box inside dref
         let mut url = Vec::new();
         url.push(0);
         url.extend_from_slice(&[0, 0, 1]); // Flags: in same file

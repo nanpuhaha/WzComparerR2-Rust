@@ -396,7 +396,9 @@ fn main() {
             height,
             fps,
             loop_count,
-        } => run_export_media(output, format, delay, frames, width, height, fps, loop_count),
+        } => run_export_media(
+            output, format, delay, frames, width, height, fps, loop_count,
+        ),
         Command::ExportSpine { input, output } => run_export_spine(input, output),
     };
 
@@ -971,7 +973,9 @@ fn run_export_media(
     use wz_render::export::{ExportFormat, ExportFrame, ExportOptions, MediaExporter};
 
     let Ok(format) = format_str.parse::<ExportFormat>() else {
-        eprintln!("error: unsupported format '{format_str}' (supported: gif, webp, mp4, spritesheet)");
+        eprintln!(
+            "error: unsupported format '{format_str}' (supported: gif, webp, mp4, spritesheet)"
+        );
         return 2;
     };
 
@@ -1002,10 +1006,10 @@ fn run_export_media(
                 let dy = y - center_y;
                 if dx * dx + dy * dy <= radius * radius {
                     let idx = ((y * width as i32 + x) * 4) as usize;
-                    pixels[idx] = (200 + (i * 5) % 55) as u8;     // R
+                    pixels[idx] = (200 + (i * 5) % 55) as u8; // R
                     pixels[idx + 1] = (100 + (i * 10) % 155) as u8; // G
-                    pixels[idx + 2] = 255;                          // B
-                    pixels[idx + 3] = 255;                          // A
+                    pixels[idx + 2] = 255; // B
+                    pixels[idx + 3] = 255; // A
                 }
             }
         }
@@ -1081,9 +1085,16 @@ fn run_export_spine(input_path: PathBuf, output_dir: Option<PathBuf>) -> i32 {
         }
     };
 
-    println!("Inspecting Spine asset {} ({} bytes)...", input_path.display(), file_data.len());
+    println!(
+        "Inspecting Spine asset {} ({} bytes)...",
+        input_path.display(),
+        file_data.len()
+    );
 
-    let ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let ext = input_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
 
     if ext.eq_ignore_ascii_case("json") {
         if let Ok(text) = std::str::from_utf8(&file_data) {
@@ -1097,7 +1108,12 @@ fn run_export_spine(input_path: PathBuf, output_dir: Option<PathBuf>) -> i32 {
                     println!("  Skins: {}", skeleton.skins.len());
                     println!("  Animations: {}", skeleton.animations.len());
                     for (name, anim) in &skeleton.animations {
-                        println!("    - {}: {:.2}s ({} timelines)", name, anim.duration, anim.timelines.len());
+                        println!(
+                            "    - {}: {:.2}s ({} timelines)",
+                            name,
+                            anim.duration,
+                            anim.timelines.len()
+                        );
                     }
                 }
                 Err(e) => {

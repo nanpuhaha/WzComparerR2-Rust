@@ -95,9 +95,15 @@ impl SpritesheetPacker {
     }
 
     /// Pack a sequence of frames into a single spritesheet image and metadata JSON in parallel.
-    pub fn pack(&self, frames: &[SpritesheetInputFrame], image_name: &str) -> Result<SpritesheetResult> {
+    pub fn pack(
+        &self,
+        frames: &[SpritesheetInputFrame],
+        image_name: &str,
+    ) -> Result<SpritesheetResult> {
         if frames.is_empty() {
-            return Err(RenderError::ExportError("no frames to pack into spritesheet".into()));
+            return Err(RenderError::ExportError(
+                "no frames to pack into spritesheet".into(),
+            ));
         }
 
         // 1. Parallel bounding box trim
@@ -158,7 +164,10 @@ impl SpritesheetPacker {
             max_used_y = max_used_y.max(current_y + f.crop_h);
         }
 
-        let atlas_height = (max_used_y + self.padding).next_power_of_two().max(128).min(self.max_dimension);
+        let atlas_height = (max_used_y + self.padding)
+            .next_power_of_two()
+            .max(128)
+            .min(self.max_dimension);
 
         // 3. Blit cropped pixels into the master atlas buffer
         let mut atlas_rgba = vec![0u8; (atlas_width * atlas_height * 4) as usize];
@@ -172,7 +181,8 @@ impl SpritesheetPacker {
                 let dst_end = dst_start + (f.crop_w * 4) as usize;
 
                 if dst_end <= atlas_rgba.len() && src_end <= f.cropped_rgba.len() {
-                    atlas_rgba[dst_start..dst_end].copy_from_slice(&f.cropped_rgba[src_start..src_end]);
+                    atlas_rgba[dst_start..dst_end]
+                        .copy_from_slice(&f.cropped_rgba[src_start..src_end]);
                 }
             }
         }

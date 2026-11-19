@@ -43,13 +43,21 @@ impl ChairModel {
     }
 
     /// Assemble the chair frame with an avatar character frame at the chair's `sit_anchor`.
-    pub fn assemble_with_avatar(&self, frame_idx: usize, avatar_frame: &AssembledFrame) -> AssembledFrame {
-        let chair_frame = self.frames.get(frame_idx).cloned().unwrap_or_else(|| ChairFrame {
-            sit_anchor: (0, 0),
-            back_layers: Vec::new(),
-            front_layers: Vec::new(),
-            delay: 100,
-        });
+    pub fn assemble_with_avatar(
+        &self,
+        frame_idx: usize,
+        avatar_frame: &AssembledFrame,
+    ) -> AssembledFrame {
+        let chair_frame = self
+            .frames
+            .get(frame_idx)
+            .cloned()
+            .unwrap_or_else(|| ChairFrame {
+                sit_anchor: (0, 0),
+                back_layers: Vec::new(),
+                front_layers: Vec::new(),
+                delay: 100,
+            });
 
         let mut combined_layers = Vec::new();
 
@@ -149,12 +157,15 @@ impl MountModel {
     ) -> AssembledFrame {
         let default_frames = Vec::new();
         let action_frames = self.actions.get(action).unwrap_or(&default_frames);
-        let mount_frame = action_frames.get(frame_idx).cloned().unwrap_or_else(|| MountFrame {
-            navel_anchor: (0, 0),
-            back_layers: Vec::new(),
-            front_layers: Vec::new(),
-            delay: 100,
-        });
+        let mount_frame = action_frames
+            .get(frame_idx)
+            .cloned()
+            .unwrap_or_else(|| MountFrame {
+                navel_anchor: (0, 0),
+                back_layers: Vec::new(),
+                front_layers: Vec::new(),
+                delay: 100,
+            });
 
         let mut combined_layers = Vec::new();
 

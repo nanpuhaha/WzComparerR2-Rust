@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::data::{
-    AnimationData, Attachment, BlendMode, MeshAttachment, MeshVertices,
-    RegionAttachment, SkeletonData, Timeline,
+    AnimationData, Attachment, BlendMode, MeshAttachment, MeshVertices, RegionAttachment,
+    SkeletonData, Timeline,
 };
 use crate::origin::QuadBounds;
 use crate::vertex::SpriteVertex;
@@ -179,13 +179,8 @@ impl Skeleton {
             let parent_idx = self.bones[i].parent_index;
             let (left, right) = self.bones.split_at_mut(i);
             let bone = &mut right[0];
-            let parent = parent_idx.and_then(|p_idx| {
-                if p_idx < i {
-                    Some(&left[p_idx])
-                } else {
-                    None
-                }
-            });
+            let parent =
+                parent_idx.and_then(|p_idx| if p_idx < i { Some(&left[p_idx]) } else { None });
             bone.update_world_transform(parent);
         }
     }
@@ -194,11 +189,16 @@ impl Skeleton {
     pub fn get_attachment(&self, slot_idx: usize) -> Option<&Attachment> {
         let slot = self.slots.get(slot_idx)?;
         let att_name = slot.current_attachment_name.as_deref()?;
-        self.data.find_attachment(self.current_skin_name.as_deref(), slot_idx, att_name)
+        self.data
+            .find_attachment(self.current_skin_name.as_deref(), slot_idx, att_name)
     }
 
     /// Compute world vertices for a RegionAttachment quad.
-    pub fn compute_region_vertices(&self, slot_idx: usize, region: &RegionAttachment) -> [SpriteVertex; 4] {
+    pub fn compute_region_vertices(
+        &self,
+        slot_idx: usize,
+        region: &RegionAttachment,
+    ) -> [SpriteVertex; 4] {
         let slot = &self.slots[slot_idx];
         let bone = &self.bones[slot.bone_index];
 
@@ -229,7 +229,11 @@ impl Skeleton {
     }
 
     /// Compute world vertices and triangles for a MeshAttachment (static or weighted skinned).
-    pub fn compute_mesh_vertices<'a>(&self, slot_idx: usize, mesh: &'a MeshAttachment) -> (Vec<SpriteVertex>, &'a [u32]) {
+    pub fn compute_mesh_vertices<'a>(
+        &self,
+        slot_idx: usize,
+        mesh: &'a MeshAttachment,
+    ) -> (Vec<SpriteVertex>, &'a [u32]) {
         let slot = &self.slots[slot_idx];
         let slot_bone = &self.bones[slot.bone_index];
 
@@ -326,7 +330,12 @@ impl Skeleton {
         if !has_points {
             QuadBounds::new(0.0, 0.0, 1.0, 1.0)
         } else {
-            QuadBounds::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
+            QuadBounds::new(
+                min_x,
+                min_y,
+                (max_x - min_x).max(1.0),
+                (max_y - min_y).max(1.0),
+            )
         }
     }
 }
@@ -402,14 +411,18 @@ impl AnimationState {
             match timeline {
                 Timeline::Rotate { bone_index, keys } => {
                     if let Some(bone) = skeleton.bones.get_mut(*bone_index) {
-                        if let Some(angle) = interpolate_scalar(keys, time, |k| k.time, |k| k.angle, |k| &k.curve) {
+                        if let Some(angle) =
+                            interpolate_scalar(keys, time, |k| k.time, |k| k.angle, |k| &k.curve)
+                        {
                             bone.rotation = angle;
                         }
                     }
                 }
                 Timeline::Translate { bone_index, keys } => {
                     if let Some(bone) = skeleton.bones.get_mut(*bone_index) {
-                        if let Some((x, y)) = interpolate_vec2(keys, time, |k| k.time, |k| (k.x, k.y), |k| &k.curve) {
+                        if let Some((x, y)) =
+                            interpolate_vec2(keys, time, |k| k.time, |k| (k.x, k.y), |k| &k.curve)
+                        {
                             bone.x = x;
                             bone.y = y;
                         }
@@ -417,7 +430,9 @@ impl AnimationState {
                 }
                 Timeline::Scale { bone_index, keys } => {
                     if let Some(bone) = skeleton.bones.get_mut(*bone_index) {
-                        if let Some((x, y)) = interpolate_vec2(keys, time, |k| k.time, |k| (k.x, k.y), |k| &k.curve) {
+                        if let Some((x, y)) =
+                            interpolate_vec2(keys, time, |k| k.time, |k| (k.x, k.y), |k| &k.curve)
+                        {
                             bone.scale_x = x;
                             bone.scale_y = y;
                         }
@@ -425,7 +440,9 @@ impl AnimationState {
                 }
                 Timeline::Shear { bone_index, keys } => {
                     if let Some(bone) = skeleton.bones.get_mut(*bone_index) {
-                        if let Some((x, y)) = interpolate_vec2(keys, time, |k| k.time, |k| (k.x, k.y), |k| &k.curve) {
+                        if let Some((x, y)) =
+                            interpolate_vec2(keys, time, |k| k.time, |k| (k.x, k.y), |k| &k.curve)
+                        {
                             bone.shear_x = x;
                             bone.shear_y = y;
                         }
@@ -451,7 +468,9 @@ impl AnimationState {
                         for &(s_idx, offset) in &k.offsets {
                             let current_pos = skeleton.draw_order.iter().position(|&x| x == s_idx);
                             if let Some(pos) = current_pos {
-                                let new_pos = (pos as i32 + offset).clamp(0, skeleton.draw_order.len() as i32 - 1) as usize;
+                                let new_pos = (pos as i32 + offset)
+                                    .clamp(0, skeleton.draw_order.len() as i32 - 1)
+                                    as usize;
                                 let item = skeleton.draw_order.remove(pos);
                                 skeleton.draw_order.insert(new_pos, item);
                             }
@@ -490,7 +509,9 @@ where
     }
 
     // Binary search for keyframe segment
-    let idx = keys.partition_point(|k| get_time(k) <= time).saturating_sub(1);
+    let idx = keys
+        .partition_point(|k| get_time(k) <= time)
+        .saturating_sub(1);
     let k0 = &keys[idx];
     let k1 = &keys[idx + 1];
 
@@ -533,7 +554,9 @@ where
         return Some(get_val(&keys[keys.len() - 1]));
     }
 
-    let idx = keys.partition_point(|k| get_time(k) <= time).saturating_sub(1);
+    let idx = keys
+        .partition_point(|k| get_time(k) <= time)
+        .saturating_sub(1);
     let k0 = &keys[idx];
     let k1 = &keys[idx + 1];
 

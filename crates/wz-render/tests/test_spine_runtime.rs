@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use wz_render::batch::SpriteBatch;
 use wz_render::spine::{
-    parse_skeleton_json, AnimationState, BoneWeight, MeshAttachment, MeshVertices,
-    Skeleton, SpineAtlas, SpineRenderer,
+    parse_skeleton_json, AnimationState, BoneWeight, MeshAttachment, MeshVertices, Skeleton,
+    SpineAtlas, SpineRenderer,
 };
 
 #[test]
@@ -65,11 +65,23 @@ fn test_spine_mesh_skinning_vertices() {
         path: "mesh1".into(),
         vertices: MeshVertices::Weighted(vec![
             // Vertex 0: 100% bone 1 (0, 0)
-            vec![BoneWeight { bone_index: 1, weight: 1.0, local_pos: [10.0, 10.0] }],
+            vec![BoneWeight {
+                bone_index: 1,
+                weight: 1.0,
+                local_pos: [10.0, 10.0],
+            }],
             // Vertex 1: 50% bone 1, 50% bone 2
             vec![
-                BoneWeight { bone_index: 1, weight: 0.5, local_pos: [0.0, 0.0] },
-                BoneWeight { bone_index: 2, weight: 0.5, local_pos: [0.0, 0.0] },
+                BoneWeight {
+                    bone_index: 1,
+                    weight: 0.5,
+                    local_pos: [0.0, 0.0],
+                },
+                BoneWeight {
+                    bone_index: 2,
+                    weight: 0.5,
+                    local_pos: [0.0, 0.0],
+                },
             ],
         ]),
         triangles: vec![0, 1, 0],

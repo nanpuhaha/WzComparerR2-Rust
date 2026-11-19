@@ -202,8 +202,15 @@ impl Default for MeshAttachment {
 pub enum Attachment {
     Region(RegionAttachment),
     Mesh(MeshAttachment),
-    BoundingBox { name: String, vertices: Vec<f32> },
-    Clipping { name: String, end_slot: usize, vertices: Vec<f32> },
+    BoundingBox {
+        name: String,
+        vertices: Vec<f32>,
+    },
+    Clipping {
+        name: String,
+        end_slot: usize,
+        vertices: Vec<f32>,
+    },
 }
 
 impl Attachment {
@@ -230,7 +237,12 @@ pub enum TimelineCurve {
     #[default]
     Linear,
     Stepped,
-    Bezier { cx1: f32, cy1: f32, cx2: f32, cy2: f32 },
+    Bezier {
+        cx1: f32,
+        cy1: f32,
+        cx2: f32,
+        cy2: f32,
+    },
 }
 
 impl TimelineCurve {
@@ -239,9 +251,7 @@ impl TimelineCurve {
         match self {
             Self::Linear => t,
             Self::Stepped => 0.0,
-            Self::Bezier { cx1, cy1, cx2, cy2 } => {
-                Self::solve_bezier(t, *cx1, *cy1, *cx2, *cy2)
-            }
+            Self::Bezier { cx1, cy1, cx2, cy2 } => Self::solve_bezier(t, *cx1, *cy1, *cx2, *cy2),
         }
     }
 
@@ -264,7 +274,9 @@ impl TimelineCurve {
                 break;
             }
             // dB_x/ds = 3*cx1*(1-4s+3s2) + 3*cx2*(2s-3s2) + 3s2
-            let dbx = 3.0 * cx1 * (1.0 - 4.0 * s + 3.0 * s2) + 3.0 * cx2 * (2.0 * s - 3.0 * s2) + 3.0 * s2;
+            let dbx = 3.0 * cx1 * (1.0 - 4.0 * s + 3.0 * s2)
+                + 3.0 * cx2 * (2.0 * s - 3.0 * s2)
+                + 3.0 * s2;
             if dbx.abs() < 1e-6 {
                 break;
             }
@@ -342,14 +354,38 @@ pub struct DrawOrderKey {
 /// Spine animation timeline variants.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Timeline {
-    Rotate { bone_index: usize, keys: Vec<RotateKey> },
-    Translate { bone_index: usize, keys: Vec<TranslateKey> },
-    Scale { bone_index: usize, keys: Vec<ScaleKey> },
-    Shear { bone_index: usize, keys: Vec<ShearKey> },
-    Color { slot_index: usize, keys: Vec<ColorKey> },
-    Attachment { slot_index: usize, keys: Vec<AttachmentKey> },
-    Deform { slot_index: usize, attachment_name: String, keys: Vec<DeformKey> },
-    DrawOrder { keys: Vec<DrawOrderKey> },
+    Rotate {
+        bone_index: usize,
+        keys: Vec<RotateKey>,
+    },
+    Translate {
+        bone_index: usize,
+        keys: Vec<TranslateKey>,
+    },
+    Scale {
+        bone_index: usize,
+        keys: Vec<ScaleKey>,
+    },
+    Shear {
+        bone_index: usize,
+        keys: Vec<ShearKey>,
+    },
+    Color {
+        slot_index: usize,
+        keys: Vec<ColorKey>,
+    },
+    Attachment {
+        slot_index: usize,
+        keys: Vec<AttachmentKey>,
+    },
+    Deform {
+        slot_index: usize,
+        attachment_name: String,
+        keys: Vec<DeformKey>,
+    },
+    DrawOrder {
+        keys: Vec<DrawOrderKey>,
+    },
 }
 
 /// Animation definition.
@@ -408,15 +444,25 @@ impl SkeletonData {
     }
 
     /// Find an attachment in the given skin, falling back to default skin.
-    pub fn find_attachment(&self, skin_name: Option<&str>, slot_index: usize, attachment_name: &str) -> Option<&Attachment> {
+    pub fn find_attachment(
+        &self,
+        skin_name: Option<&str>,
+        slot_index: usize,
+        attachment_name: &str,
+    ) -> Option<&Attachment> {
         if let Some(skin) = skin_name.and_then(|name| self.skins.get(name)) {
-            if let Some(att) = skin.attachments.get(&(slot_index, attachment_name.to_string())) {
+            if let Some(att) = skin
+                .attachments
+                .get(&(slot_index, attachment_name.to_string()))
+            {
                 return Some(att);
             }
         }
         if let Some(def_skin_name) = &self.default_skin {
             if let Some(skin) = self.skins.get(def_skin_name) {
-                return skin.attachments.get(&(slot_index, attachment_name.to_string()));
+                return skin
+                    .attachments
+                    .get(&(slot_index, attachment_name.to_string()));
             }
         }
         None
