@@ -192,6 +192,56 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+
+    /// Inspect a MapleStory map's metadata, layers, and objects.
+    MapInfo {
+        /// File or folder containing the map archive. If omitted, attempts to auto-detect platform MapleStory Data path.
+        input: Option<PathBuf>,
+
+        /// Numeric map ID to inspect (e.g. 100000000).
+        map_id: String,
+
+        /// Emit JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Render a MapleStory map to a PNG image file.
+    MapRender {
+        /// File or folder containing the map archive. If omitted, attempts to auto-detect platform MapleStory Data path.
+        input: Option<PathBuf>,
+
+        /// Numeric map ID to render (e.g. 100000000).
+        map_id: String,
+
+        /// Output PNG file path.
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// Camera X coordinate (center). Defaults to center of map.
+        #[arg(long)]
+        cam_x: Option<i32>,
+
+        /// Camera Y coordinate (center). Defaults to center of map.
+        #[arg(long)]
+        cam_y: Option<i32>,
+
+        /// Viewport width in pixels.
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+
+        /// Viewport height in pixels.
+        #[arg(long, default_value_t = 720)]
+        height: u32,
+
+        /// Zoom level (e.g. 1.0 = 100%, 0.5 = 50%).
+        #[arg(long, default_value_t = 1.0)]
+        zoom: f32,
+
+        /// Overlay foothold collision lines.
+        #[arg(long)]
+        show_footholds: bool,
+    },
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
@@ -400,6 +450,32 @@ fn main() {
             output, format, delay, frames, width, height, fps, loop_count,
         ),
         Command::ExportSpine { input, output } => run_export_spine(input, output),
+        Command::MapInfo {
+            input,
+            map_id,
+            json,
+        } => run_map_info(input, map_id, json),
+        Command::MapRender {
+            input,
+            map_id,
+            output,
+            cam_x,
+            cam_y,
+            width,
+            height,
+            zoom,
+            show_footholds,
+        } => run_map_render(
+            input,
+            map_id,
+            output,
+            cam_x,
+            cam_y,
+            width,
+            height,
+            zoom,
+            show_footholds,
+        ),
     };
 
     std::process::exit(code);
@@ -1160,5 +1236,205 @@ fn run_export_spine(input_path: PathBuf, output_dir: Option<PathBuf>) -> i32 {
         println!("Output directory specified: {}", out.display());
     }
 
+    0
+}
+
+fn run_map_info(input: Option<PathBuf>, map_id: String, json: bool) -> i32 {
+    let input_path = match resolve_input_path(input) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+
+    let mut st = match Structure::load(&input_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "error: failed to load structure from {}: {e}",
+                input_path.display()
+            );
+            return 1;
+        }
+    };
+
+    let catalog = wz_map::MapCatalog::from_structure(&st);
+    let summary = catalog.get(&map_id);
+
+    let map_img_node = if let Some(s) = summary {
+        s.img_node
+    } else {
+        let img_name = format!("{map_id}.img");
+        let mut found = None;
+        st.tree.walk(st.root, &mut |node_id, node_data| {
+            if found.is_some() {
+                return;
+            }
+            if node_data.image.is_some() && node_data.text == img_name {
+                found = Some(node_id);
+            }
+        });
+        match found {
+            Some(id) => id,
+            None => {
+                eprintln!("error: map {} not found in archive", map_id);
+                return 1;
+            }
+        }
+    };
+
+    let map_data = match wz_map::parse_map(&mut st, map_img_node, &map_id) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("error: failed to parse map {map_id}: {e}");
+            return 1;
+        }
+    };
+
+    if json {
+        match serde_json::to_string_pretty(&map_data) {
+            Ok(j) => println!("{j}"),
+            Err(e) => {
+                eprintln!("error: failed to serialize map json: {e}");
+                return 1;
+            }
+        }
+    } else {
+        println!("Map ID: {}", map_data.map_id);
+        if let Some(ref name) = map_data.info.map_name {
+            println!("Map Name: {name}");
+        }
+        if let Some(ref street) = map_data.info.street_name {
+            println!("Street Name: {street}");
+        }
+        if !map_data.info.bgm.is_empty() {
+            println!("BGM: {}", map_data.info.bgm);
+        }
+        if let Some(vr) = map_data.info.vr_rect {
+            println!(
+                "VR Bounds: ({}, {}) -> ({}, {}) [{}x{}]",
+                vr.left,
+                vr.top,
+                vr.right,
+                vr.bottom,
+                vr.width(),
+                vr.height()
+            );
+        }
+        let total_tiles: usize = map_data.layers.iter().map(|l| l.tiles.len()).sum();
+        let total_objs: usize = map_data.layers.iter().map(|l| l.objs.len()).sum();
+        println!("Backgrounds: {}", map_data.backs.len());
+        println!("Tiles: {total_tiles}");
+        println!("Objects: {total_objs}");
+        println!("Footholds: {}", map_data.footholds.len());
+        println!("Portals: {}", map_data.portals.len());
+        println!("Ladders/Ropes: {}", map_data.ladder_ropes.len());
+        println!("Life (NPC/Mob): {}", map_data.life.len());
+    }
+
+    0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_map_render(
+    input: Option<PathBuf>,
+    map_id: String,
+    output: PathBuf,
+    cam_x: Option<i32>,
+    cam_y: Option<i32>,
+    width: u32,
+    height: u32,
+    zoom: f32,
+    show_footholds: bool,
+) -> i32 {
+    let input_path = match resolve_input_path(input) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+
+    let mut st = match Structure::load(&input_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "error: failed to load structure from {}: {e}",
+                input_path.display()
+            );
+            return 1;
+        }
+    };
+
+    let catalog = wz_map::MapCatalog::from_structure(&st);
+    let summary = catalog.get(&map_id);
+
+    let map_img_node = if let Some(s) = summary {
+        s.img_node
+    } else {
+        let img_name = format!("{map_id}.img");
+        let mut found = None;
+        st.tree.walk(st.root, &mut |node_id, node_data| {
+            if found.is_some() {
+                return;
+            }
+            if node_data.image.is_some() && node_data.text == img_name {
+                found = Some(node_id);
+            }
+        });
+        match found {
+            Some(id) => id,
+            None => {
+                eprintln!("error: map {} not found in archive", map_id);
+                return 1;
+            }
+        }
+    };
+
+    let map_data = match wz_map::parse_map(&mut st, map_img_node, &map_id) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("error: failed to parse map {map_id}: {e}");
+            return 1;
+        }
+    };
+
+    let bounds = map_data.calculate_bounds();
+    let camera_x = cam_x.unwrap_or_else(|| (bounds.left + bounds.right) / 2);
+    let camera_y = cam_y.unwrap_or_else(|| (bounds.top + bounds.bottom) / 2);
+
+    let mut loader = wz_map::MapAssetLoader::new();
+    let mut renderer = wz_map::MapSoftwareRenderer::new();
+
+    let opts = wz_map::MapRenderOptions {
+        viewport_width: width,
+        viewport_height: height,
+        camera_x,
+        camera_y,
+        zoom,
+        show_footholds,
+        ..Default::default()
+    };
+
+    let png_bytes = match renderer.render_png(&map_data, &mut st, &mut loader, &opts) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("error: failed to render map PNG: {e}");
+            return 1;
+        }
+    };
+
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+
+    if let Err(e) = std::fs::write(&output, png_bytes) {
+        eprintln!(
+            "error: failed to write output file {}: {e}",
+            output.display()
+        );
+        return 1;
+    }
+
+    println!(
+        "Successfully rendered map {} to {}",
+        map_id,
+        output.display()
+    );
     0
 }

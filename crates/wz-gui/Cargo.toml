@@ -22,6 +22,7 @@ wz-model.workspace = true
 wz-diff.workspace = true
 wz-charasim.workspace = true
 wz-render.workspace = true
+wz-map.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

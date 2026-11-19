@@ -19,6 +19,8 @@ use crate::charasim_state::CharasimState;
 use crate::charasim_view::CharasimUi;
 use crate::diff_state::DiffState;
 use crate::diff_view;
+use crate::map_state::MapViewerState;
+use crate::map_view::MapViewerUi;
 use crate::spine_view::SpineViewerState;
 use crate::state::{ExplorerState, SoundPreviewInfo};
 use crate::viewport::CanvasViewport;
@@ -31,6 +33,7 @@ pub enum AppMode {
     Diff,
     CharaSim,
     SpineViewer,
+    MapViewer,
 }
 
 /// The sub-tab within the Explorer mode central pane.
@@ -64,6 +67,10 @@ pub struct WzGuiApp {
 
     // Spine Mode State
     pub spine_state: SpineViewerState,
+
+    // MapViewer Mode State
+    pub map_state: MapViewerState,
+    pub map_ui: MapViewerUi,
 }
 
 impl Default for WzGuiApp {
@@ -80,6 +87,8 @@ impl Default for WzGuiApp {
             charasim_state: CharasimState::default(),
             charasim_ui: CharasimUi::new(),
             spine_state: SpineViewerState::default(),
+            map_state: MapViewerState::default(),
+            map_ui: MapViewerUi::new(),
         }
     }
 }
@@ -132,6 +141,7 @@ impl WzGuiApp {
                 "👤 CharaSim Simulator",
             );
             ui.selectable_value(&mut self.app_mode, AppMode::SpineViewer, "🦴 Spine 2D");
+            ui.selectable_value(&mut self.app_mode, AppMode::MapViewer, "🗺️ Map Viewer");
 
             ui.separator();
 
@@ -157,6 +167,13 @@ impl WzGuiApp {
                 AppMode::SpineViewer => {
                     ui.label(
                         RichText::new("Spine 2D Skeletal Animation & Media Exporter")
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
+                AppMode::MapViewer => {
+                    ui.label(
+                        RichText::new("2D Map Simulator, Layer Compositor & BGM Player")
                             .small()
                             .color(Color32::GRAY),
                     );
@@ -667,6 +684,13 @@ impl WzGuiApp {
                     self.spine_state.selected_anim
                 ));
             }
+            AppMode::MapViewer => {
+                let map_name = self.map_state.selected_map_id.as_deref().unwrap_or("None");
+                let maps_count = self.map_state.catalog.len();
+                ui.label(format!(
+                    "MapViewer 2D Simulator | Active Map: {map_name} | Total Maps: {maps_count}"
+                ));
+            }
         });
     }
 }
@@ -786,6 +810,18 @@ impl eframe::App for WzGuiApp {
                     self.spine_state.ui(ui);
                 });
             }
+            AppMode::MapViewer => {
+                if let Some(ref st_lock) = self.state.structure {
+                    self.map_ui
+                        .render(&mut self.map_state, st_lock, &mut self.audio_player, ctx);
+                } else {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.add_space(20.0);
+                        ui.heading("No WZ archive loaded.");
+                        ui.label("Please open a MapleStory .wz file or Data folder in the top toolbar to explore maps.");
+                    });
+                }
+            }
         }
 
         // Request repaint while dump or diff or charasim animation is active
@@ -794,6 +830,7 @@ impl eframe::App for WzGuiApp {
             || self.diff_state.is_running()
             || self.charasim_state.is_playing
             || (self.app_mode == AppMode::SpineViewer && self.spine_state.anim_state.is_playing)
+            || (self.app_mode == AppMode::MapViewer && self.map_state.needs_render)
         {
             ctx.request_repaint();
         }

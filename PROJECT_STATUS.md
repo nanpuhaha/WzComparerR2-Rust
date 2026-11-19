@@ -19,8 +19,9 @@ crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and l
 crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and TooltipData engine
 crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
 crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine
-crates/wz-cli      the `wzd` binary: dump, info, tree
-crates/wz-gui      cross-platform desktop WZ suite (egui/eframe): Explorer, Diff comparator, CharaSim simulator
+crates/wz-map      2D map simulator, layer compositor, foothold/portal physics, and world renderer
+crates/wz-cli      the `wzd` binary: dump, info, tree, diff, export-media, export-spine, map-info, map-render
+crates/wz-gui      cross-platform desktop WZ suite (egui/eframe): Explorer, Diff comparator, CharaSim simulator, Spine 2D, MapViewer
 crates/wz-python   PyO3 bindings, module name `wz_core`
 crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
 ```
@@ -90,6 +91,8 @@ node crates/wz-wasm/test/smoke.test.mjs
 | Desktop GUI explorer (`wz-gui`) | working, headless-testable egui/eframe UI (M3) |
 | Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips (Phase 4) |
 | Real Data Pipeline & In-game Tooltip (`wz-charasim`) | working, live Character/Item/String catalog, dynamic Base.wz/zmap binding, weapon action mapping, 9-slice in-game visual renderer & clipboard copy (Phase 6) |
+| Spine 2D skeletal runtime & Media Exporter (`wz-render`) | working, JSON/binary Spine 2D runtime, weighted skinning, high-speed GIF/WebP/MP4/Spritesheet exporters (Phase 7) |
+| 2D Map Simulator & World Renderer (`wz-map`, `wz-gui`) | working, Map.wz tilesets, parallax back, objects, footholds, portals, ladders, life, BGM audio, and interactive desktop MapViewer tab (Phase 8) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -160,6 +163,15 @@ Phase 6 completes the live data pipeline and in-game graphic rendering suite for
 - **9-Slice In-Game Visual Tooltip Software Renderer**: Pure Rust CPU rasterizer (`TooltipVisualRenderer`, `TooltipNineSlice`) rendering authentic MapleStory tooltips as 32-bit RGBA bitmaps with rounded bevel borders, dark navy gradients, 7x7 Starforce stars (up to 25 stars), potential rank banners, slot icon borders, and crisp typography with PNG export.
 - **Clipboard Image Copy**: Direct cross-platform OS clipboard copy support (`copy_to_clipboard`) for both composited avatar images and rendered 9-slice in-game tooltip bitmaps via `arboard`.
 
+### 2D Map Simulator & World Renderer Engine (Phase 8)
+
+Phase 8 creates the pure-Rust, headless 2D map simulator and world rendering engine in `crates/wz-map`, along with CLI tools and the interactive desktop MapViewer tab:
+- **Map.wz Domain Model & Parser (`crates/wz-map`)**: Complete parsing of `MapID.img` nodes covering `info` (VR viewport bounds, BGM track, mapMark), `back` (parallax backgrounds, 8 tiling types, flip, alpha), layers 0..=7 (`tile` and `obj` sprites with z-order), `foothold` physics segments, `portal` nodes (types, script, target map), `ladderRope` vertical climbable paths, `life` (NPC/Mob spawns), and `miniMap`.
+- **Headless CPU Software Rasterizer & Compositor (`MapSoftwareRenderer`)**: Pure-software 32-bit RGBA blitter with subpixel camera transformation, parallax background scrolling, depth-sorted tile/object layer compositing, Bresenham line rasterizer for foothold collision overlays, ladder/rope caps, portal rings, life diamonds, and VR boundary rectangles. Direct PNG image encoding without GPU or OS windowing dependencies.
+- **Map BGM Audio Track Resolver (`bgm.rs`)**: Automatic resolution of `info/bgm` path strings (e.g. `Bgm00/SleepyWood`) into `Sound.wz` `Sound_DX8` nodes and raw PCM WAV/MP3 audio payload decoding.
+- **Interactive Desktop MapViewer Tab (`wz-gui`)**: Integrated `AppMode::MapViewer` with searchable map catalog, metadata inspector, interactive pan & zoom canvas, layer visibility toggles, minimap radar overlay, and looped background music player via `rodio`.
+- **CLI Commands (`wz-cli`)**: `wzd map-info` for headless map inspection and JSON export, and `wzd map-render` for offline command-line map rendering to PNG.
+
 ## BC7, and a lesson worth keeping
 
 BC7 was parsed but rejected on decode. It is now implemented as a port of
@@ -220,6 +232,7 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Header variants, including PKG2 probes | `crates/wz-core/src/header.rs` |
 | Load dispatch, KMST1125 | `crates/wz-core/src/structure.rs` |
 | Desktop GUI explorer | `crates/wz-gui/` |
+| 2D map simulator & renderer | `crates/wz-map/` |
 | Canvas decode and PNG encode | `crates/wz-core/src/png.rs` |
 | BC7 decoder | `crates/wz-core/src/bc7.rs`, tables in `bc7_tables.rs` |
 | Synthetic-archive round trip | `crates/wz-core/tests/end_to_end.rs` |

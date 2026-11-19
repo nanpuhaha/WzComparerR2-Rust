@@ -5016,6 +5016,7 @@ dependencies = [
  "wz-charasim",
  "wz-core",
  "wz-diff",
+ "wz-map",
  "wz-render",
 ]
 
@@ -5059,8 +5060,22 @@ dependencies = [
  "wz-charasim",
  "wz-core",
  "wz-diff",
+ "wz-map",
  "wz-model",
  "wz-render",
+]
+
+[[package]]
+name = "wz-map"
+version = "0.1.0"
+dependencies = [
+ "png 0.17.16",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wz-core",
+ "wz-model",
 ]
 
 [[package]]

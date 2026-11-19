@@ -125,12 +125,14 @@ impl Structure {
         crate::container::merge_ms_bytes(self, bytes, name)
     }
 
-    pub(crate) fn empty() -> Structure {
+    pub fn empty() -> Structure {
+        let mut tree = Tree::new();
+        let root = tree.alloc("root");
         Structure {
             files: Vec::new(),
             images: Vec::new(),
-            tree: Tree::new(),
-            root: NodeId(0),
+            tree,
+            root,
             key: KeyType::Bms,
             version: None,
             encryption: "None".to_string(),
