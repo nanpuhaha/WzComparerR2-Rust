@@ -1,0 +1,26 @@
+[package]
+name = "wz-charasim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Avatar simulator, Z-Map assembly layering, mix dye blending, and presentation-independent TooltipData engine for MapleStory WZ"
+
+[dependencies]
+wz-core.workspace = true
+wz-model.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror.workspace = true
+rayon = { workspace = true, optional = true }
+png.workspace = true
+
+[features]
+default = ["serde", "rayon"]
+serde = ["dep:serde", "dep:serde_json", "wz-model/serde"]
+rayon = ["dep:rayon"]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+flate2 = { workspace = true }

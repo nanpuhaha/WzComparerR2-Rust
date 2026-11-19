@@ -30,12 +30,16 @@ preserved in [LICENSE](LICENSE).
 | wasm32 build (web) + browser viewer | working, driven by a browser test suite |
 | Desktop GUI explorer (`wz-gui`) | working, lightweight cross-platform desktop UI |
 | Domain model (`wz-model`) | working, Item/Equip/Skill/String/Character entities and link resolvers |
+| Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips |
 
 ## Layout
 
 ```
 crates/wz-core     the reader: containers, crypto, PNG, sound, serialisers
 crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and link resolvers
+crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and TooltipData engine
+crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
+crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine
 crates/wz-cli      the `wzd` binary
 crates/wz-gui      desktop GUI explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`

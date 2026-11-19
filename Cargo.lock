@@ -4991,6 +4991,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
+name = "wz-charasim"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "png 0.17.16",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wz-core",
+ "wz-model",
+]
+
+[[package]]
 name = "wz-cli"
 version = "0.1.0"
 dependencies = [

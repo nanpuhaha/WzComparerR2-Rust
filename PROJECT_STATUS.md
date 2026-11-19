@@ -16,6 +16,9 @@ Python and JavaScript/WebAssembly.
 ```
 crates/wz-core     the reader: containers, crypto, canvas decoding, serialisers
 crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and link resolvers
+crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and TooltipData engine
+crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
+crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine
 crates/wz-cli      the `wzd` binary: dump, info, tree
 crates/wz-gui      cross-platform desktop WZ explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`
@@ -85,6 +88,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | MS bundles (`.ms`/`.mn`) | v2/SNOW 2.0 및 v4/ChaCha20 직접 파싱; 설치본 9,579개 이미지 검증 완료 |
 | `List.wz`, KMST1125 split archives | working (shard merging resolved in M1) |
 | Desktop GUI explorer (`wz-gui`) | working, headless-testable egui/eframe UI (M3) |
+| Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips (Phase 4) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -137,6 +141,14 @@ Deepened core architecture and unified front-end integration across CLI, desktop
 - Transparent Canvas Link Resolution: Integrated `_inlink`, `_outlink`, and `UOL` cycle-safe resolution directly into `Structure::canvas_page` / `canvas_rgba8` / `canvas_png`, providing valid pixel decoding to all front ends.
 - Decoupled Memory Serialization: Decoupled property tree XML/JSON formatting (`image_xml`, `image_json`) from the filesystem batch dumper, eliminating dummy filesystem options in WebAssembly and Python bindings.
 - Test Suite Hardening: Automated headless GUI suite (`wz-gui`), CLI selective dump filter parity, skip options, and error isolation suite (`wz-cli`), and Python smoke & parity suite (`wz-python`) with 100% byte-for-byte fidelity against native exports.
+
+### Avatar Simulation & Tooltip Engine (Phase 4)
+
+Implemented `crates/wz-charasim` providing full parity with WzComparerR2's character simulator and tooltip engines:
+- **Z-Map Layering & Hierarchical Anchor Alignment**: Official `zmap.img` layer prioritization with complete fallback table (80+ layers). Hierarchical vector anchor graph (`body.navel`, `body.neck`, `head.brow`, `body.hand`) correctly positions multi-layered modular avatar components (Skin, Head, Hair, Face, Cap, Coat, Pants, Shoes, Glove, Cape, Shield, Weapon). Automatic cap masking (`CpH1`/`Cp` vslot filtering).
+- **Mix Dye (믹스염색) & Custom Lens Blending**: High-speed Rayon-parallelized linear RGBA channel interpolation supporting any mix ratio (0% to 100%). Preset definitions (0..=7) and automatic color variant ID derivation.
+- **Headless Software Compositor**: Pure software Alpha Over blitter producing flattened RGBA8 bitmaps and PNG encoding directly in headless CLI, server, and WebAssembly targets without GPU or OS windowing dependencies.
+- **Presentation-Independent TooltipData Engine**: Strongly typed domain models for Gear, Item, Skill, and SetItem tooltips with Starforce auto-calculation, potential ranks, soul weapons, formula evaluation, and multi-format exporters (Plain text, Markdown, HTML, JSON).
 
 ## BC7, and a lesson worth keeping
 
