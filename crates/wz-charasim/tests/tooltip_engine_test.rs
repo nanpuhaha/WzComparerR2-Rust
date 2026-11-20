@@ -238,10 +238,7 @@ fn test_visual_tooltip_korean_gear_with_green_bonus_and_starforce() {
         )
         .with_additional_potential(
             PotentialGrade::Unique,
-            vec![
-                "공격력 : +9%".to_string(),
-                "올스탯 : +6%".to_string(),
-            ],
+            vec!["공격력 : +9%".to_string(), "올스탯 : +6%".to_string()],
         )
         .build();
 
@@ -255,23 +252,42 @@ fn test_visual_tooltip_korean_gear_with_green_bonus_and_starforce() {
 
     // Verify visual sections contain green bonus color segment
     let gear_section = &tooltip.sections[0];
-    let str_line = gear_section.lines.iter().find(|l| l.plain_text().contains("STR")).unwrap();
-    let bonus_seg = str_line.segments.iter().find(|s| s.text.contains("+45")).unwrap();
+    let str_line = gear_section
+        .lines
+        .iter()
+        .find(|l| l.plain_text().contains("STR"))
+        .unwrap();
+    let bonus_seg = str_line
+        .segments
+        .iter()
+        .find(|s| s.text.contains("+45"))
+        .unwrap();
     assert_eq!(bonus_seg.color, TooltipColors::BONUS_GREEN);
 
-    let starforce_seg = str_line.segments.iter().find(|s| s.text.contains("+80")).unwrap();
+    let starforce_seg = str_line
+        .segments
+        .iter()
+        .find(|s| s.text.contains("+80"))
+        .unwrap();
     assert_eq!(starforce_seg.color, TooltipColors::STARFORCE_YELLOW);
 
     // Render full visual tooltip with cosmic-text
     let renderer = TooltipVisualRenderer::new();
-    let rendered = renderer.render(&tooltip).expect("Korean gear tooltip rendering should succeed");
+    let rendered = renderer
+        .render(&tooltip)
+        .expect("Korean gear tooltip rendering should succeed");
 
     assert!(rendered.width >= 260);
     assert!(rendered.height >= 250);
-    assert_eq!(rendered.rgba.len(), (rendered.width * rendered.height * 4) as usize);
+    assert_eq!(
+        rendered.rgba.len(),
+        (rendered.width * rendered.height * 4) as usize
+    );
 
     // Verify PNG encoding
-    let png = rendered.to_png_bytes().expect("Should encode PNG successfully");
+    let png = rendered
+        .to_png_bytes()
+        .expect("Should encode PNG successfully");
     assert!(!png.is_empty());
     assert_eq!(&png[1..4], b"PNG");
 }
@@ -299,7 +315,10 @@ fn test_visual_tooltip_korean_skill_rendering() {
         id: 1121008,
         name: Some("인피니티 블레이드".to_string()),
         desc: Some("무수한 빛의 검을 소환하여 전방을 초토화한다.".to_string()),
-        h_desc: Some("MP #mpCon 소비, 최대 #mobCount명의 적을 #damage% 데미지로 #attackCount번 공격".to_string()),
+        h_desc: Some(
+            "MP #mpCon 소비, 최대 #mobCount명의 적을 #damage% 데미지로 #attackCount번 공격"
+                .to_string(),
+        ),
         max_level: 30,
         master_level: 10,
         action: None,
@@ -311,11 +330,15 @@ fn test_visual_tooltip_korean_skill_rendering() {
 
     let tooltip = SkillTooltipBuilder::new(skill).with_level(30).build();
     let renderer = TooltipVisualRenderer::new();
-    let rendered = renderer.render(&tooltip).expect("Korean skill tooltip rendering should succeed");
+    let rendered = renderer
+        .render(&tooltip)
+        .expect("Korean skill tooltip rendering should succeed");
 
     assert!(rendered.width >= 260);
     assert!(rendered.height >= 120);
 
-    let png = rendered.to_png_bytes().expect("Should encode PNG successfully");
+    let png = rendered
+        .to_png_bytes()
+        .expect("Should encode PNG successfully");
     assert!(!png.is_empty());
 }

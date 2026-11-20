@@ -138,10 +138,9 @@ pub fn setup_system_cjk_fonts(ctx: &egui::Context) {
         if path.exists() {
             if let Ok(font_bytes) = std::fs::read(path) {
                 let font_name = "system_cjk_font".to_owned();
-                fonts.font_data.insert(
-                    font_name.clone(),
-                    FontData::from_owned(font_bytes).into(),
-                );
+                fonts
+                    .font_data
+                    .insert(font_name.clone(), FontData::from_owned(font_bytes).into());
 
                 // Prepend to Proportional font family for default UI widgets
                 if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {

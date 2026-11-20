@@ -414,7 +414,11 @@ fn blit_glyph(
                         continue;
                     }
                     let final_a = ((color[3] as u32 * alpha_mask as u32) / 255) as u8;
-                    img.blend_pixel(dx as u32, dy as u32, [color[0], color[1], color[2], final_a]);
+                    img.blend_pixel(
+                        dx as u32,
+                        dy as u32,
+                        [color[0], color[1], color[2], final_a],
+                    );
                 }
             }
         }
@@ -439,7 +443,12 @@ fn blit_glyph(
                         img.blend_pixel(
                             dx as u32,
                             dy as u32,
-                            [image.data[idx], image.data[idx + 1], image.data[idx + 2], final_a],
+                            [
+                                image.data[idx],
+                                image.data[idx + 1],
+                                image.data[idx + 2],
+                                final_a,
+                            ],
                         );
                     }
                 }
@@ -466,7 +475,11 @@ fn blit_glyph(
                             continue;
                         }
                         let final_a = ((color[3] as u32 * avg_a as u32) / 255) as u8;
-                        img.blend_pixel(dx as u32, dy as u32, [color[0], color[1], color[2], final_a]);
+                        img.blend_pixel(
+                            dx as u32,
+                            dy as u32,
+                            [color[0], color[1], color[2], final_a],
+                        );
                     }
                 }
             }
@@ -485,7 +498,13 @@ pub struct TextRunStyle {
 }
 
 impl TextRunStyle {
-    pub const fn new(font_size: f32, line_height: f32, color: [u8; 4], bold: bool, shadow: bool) -> Self {
+    pub const fn new(
+        font_size: f32,
+        line_height: f32,
+        color: [u8; 4],
+        bold: bool,
+        shadow: bool,
+    ) -> Self {
         Self {
             font_size,
             line_height,
@@ -554,7 +573,11 @@ impl TooltipVisualRenderer {
         let mut swash_cache = self.swash_cache.borrow_mut();
 
         let cjk_family = get_cjk_family(&font_system);
-        let weight = if style.bold { Weight::BOLD } else { Weight::NORMAL };
+        let weight = if style.bold {
+            Weight::BOLD
+        } else {
+            Weight::NORMAL
+        };
         let attrs = Attrs::new().family(cjk_family).weight(weight);
 
         let metrics = Metrics::new(style.font_size, style.line_height);
@@ -617,13 +640,7 @@ impl TooltipVisualRenderer {
             }
             let color = [seg.color.r, seg.color.g, seg.color.b, 255];
             let style = TextRunStyle::new(font_size, line_height, color, seg.bold, true);
-            let width = self.draw_text_run(
-                img,
-                cur_x,
-                y,
-                &seg.text,
-                style,
-            );
+            let width = self.draw_text_run(img, cur_x, y, &seg.text, style);
             cur_x += width.ceil() as i32;
         }
     }
@@ -709,13 +726,16 @@ impl TooltipVisualRenderer {
                 for r in 0..rows {
                     let row_start_idx = r * 15;
                     let row_stars = (sf.max_stars as u32 - row_start_idx).min(15);
-                    let row_w = row_stars * star_w + ((row_stars.saturating_sub(1)) / 5) * group_gap;
+                    let row_w =
+                        row_stars * star_w + ((row_stars.saturating_sub(1)) / 5) * group_gap;
                     let start_x = ((width - row_w) / 2) as i32;
 
                     for i in 0..row_stars {
                         let global_idx = row_start_idx + i;
                         let group = i / 5;
-                        let sx = start_x + (i as i32 * star_w as i32) + (group as i32 * group_gap as i32);
+                        let sx = start_x
+                            + (i as i32 * star_w as i32)
+                            + (group as i32 * group_gap as i32);
                         let filled = global_idx < sf.stars as u32;
 
                         let custom_color = if sf.is_superior {
@@ -1081,7 +1101,10 @@ mod tests {
 
         // Verify non-zero alpha pixels exist (text rasterized successfully)
         let non_zero_pixels = rendered.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
-        assert!(non_zero_pixels > 500, "Should have rasterized glyphs and background");
+        assert!(
+            non_zero_pixels > 500,
+            "Should have rasterized glyphs and background"
+        );
 
         // Verify PNG encoding
         let png = rendered
