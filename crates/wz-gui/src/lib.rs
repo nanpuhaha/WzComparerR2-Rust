@@ -20,7 +20,7 @@ pub mod state;
 pub mod viewport;
 pub mod worker;
 
-pub use app::{AppMode, WzGuiApp};
+pub use app::{setup_system_cjk_fonts, AppMode, WzGuiApp};
 pub use audio::AudioPlayer;
 pub use charasim_state::{AvatarPreset, CharasimState};
 pub use charasim_view::CharasimUi;

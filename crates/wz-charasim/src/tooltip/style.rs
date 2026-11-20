@@ -38,10 +38,16 @@ impl TooltipColors {
     pub const WHITE: TooltipColor = TooltipColor::new(255, 255, 255);
     /// Orange (#FFAA00) - item title, primary highlight.
     pub const ORANGE: TooltipColor = TooltipColor::new(255, 170, 0);
-    /// Cyan / Sky Blue (#66FFFF) - bonus flame stats.
+    /// Bonus flame option green (#66FF00) - authentic in-game additional options.
+    pub const BONUS_GREEN: TooltipColor = TooltipColor::new(102, 255, 0);
+    /// Alias for backward compatibility.
     pub const BONUS_CYAN: TooltipColor = TooltipColor::new(102, 255, 255);
+    /// Scroll upgrade blue/cyan (#66FFFF).
+    pub const SCROLL_CYAN: TooltipColor = TooltipColor::new(102, 255, 255);
     /// Yellow (#FFFF00) - scroll upgrades & star force enhancement.
     pub const UPGRADE_YELLOW: TooltipColor = TooltipColor::new(255, 255, 0);
+    /// Star force enhancement gold (#FFCC00).
+    pub const STARFORCE_YELLOW: TooltipColor = TooltipColor::new(255, 204, 0);
     /// Lime Green (#99FF00) - set items, additional stats.
     pub const SET_GREEN: TooltipColor = TooltipColor::new(153, 255, 0);
     /// Red (#FF4444) - requirement unmet, warning, negative stats.

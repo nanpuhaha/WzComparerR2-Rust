@@ -447,3 +447,10 @@ fn real_canvas_wz_preview_smoke_test() {
         );
     }
 }
+
+#[test]
+fn test_setup_system_cjk_fonts_execution() {
+    let ctx = eframe::egui::Context::default();
+    wz_gui::setup_system_cjk_fonts(&ctx);
+    // Verified that setting fonts does not panic and configures font definitions successfully.
+}

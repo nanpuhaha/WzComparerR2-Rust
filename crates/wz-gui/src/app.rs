@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 
 use eframe::egui::{
-    self, Align, Button, CollapsingHeader, Color32, Layout, ProgressBar, RichText, ScrollArea,
-    SelectableLabel, SidePanel, TextEdit, TopBottomPanel, Ui,
+    self, Align, Button, CollapsingHeader, Color32, FontData, FontDefinitions, FontFamily, Layout,
+    ProgressBar, RichText, ScrollArea, SelectableLabel, SidePanel, TextEdit, TopBottomPanel, Ui,
 };
 use wz_core::node::Value;
 use wz_core::{Format, NodeId, Structure};
@@ -110,8 +110,59 @@ fn default_file_dialog() -> rfd::FileDialog {
     dialog
 }
 
+/// Automatically detects and registers OS system CJK fonts (Noto Sans, Apple SD 산돌고딕, 맑은 고딕)
+/// into egui's font definitions for crisp, high-fidelity Korean/CJK typography across all GUI panels.
+pub fn setup_system_cjk_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+
+    // Cross-platform font candidates for macOS, Windows, and Linux
+    let font_candidates = [
+        // macOS
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "/System/Library/Fonts/PingFang.ttc",
+        // Windows
+        "C:\\Windows\\Fonts\\malgun.ttf",
+        "C:\\Windows\\Fonts\\malgunbd.ttf",
+        "C:\\Windows\\Fonts\\gulim.ttc",
+        // Linux
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    ];
+
+    for path_str in font_candidates {
+        let path = std::path::Path::new(path_str);
+        if path.exists() {
+            if let Ok(font_bytes) = std::fs::read(path) {
+                let font_name = "system_cjk_font".to_owned();
+                fonts.font_data.insert(
+                    font_name.clone(),
+                    FontData::from_owned(font_bytes).into(),
+                );
+
+                // Prepend to Proportional font family for default UI widgets
+                if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
+                    prop.insert(0, font_name.clone());
+                }
+
+                // Append to Monospace font family as fallback
+                if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+                    mono.push(font_name);
+                }
+
+                ctx.set_fonts(fonts);
+                return;
+            }
+        }
+    }
+}
+
 impl WzGuiApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        setup_system_cjk_fonts(&cc.egui_ctx);
         let mut app = Self::default();
         if let Some(storage) = cc.storage {
             if let Some(recent) = eframe::get_value::<Vec<PathBuf>>(storage, "recent_files") {

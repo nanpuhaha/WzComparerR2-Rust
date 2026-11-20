@@ -99,6 +99,7 @@ pub struct GearTooltipBuilder {
     stars: u8,
     bonus_stats: Option<Vec<(String, i32)>>,
     upgrade_stats: Option<Vec<(String, i32)>>,
+    starforce_stats: Option<Vec<(String, i32)>>,
     upgrade_count: u8,
     potential: Option<PotentialInfo>,
     additional_potential: Option<PotentialInfo>,
@@ -113,6 +114,7 @@ impl GearTooltipBuilder {
             stars: 0,
             bonus_stats: None,
             upgrade_stats: None,
+            starforce_stats: None,
             upgrade_count: 0,
             potential: None,
             additional_potential: None,
@@ -135,6 +137,18 @@ impl GearTooltipBuilder {
     /// Set flame bonus stats.
     pub fn with_bonus_stats(mut self, stats: Vec<(String, i32)>) -> Self {
         self.bonus_stats = Some(stats);
+        self
+    }
+
+    /// Set scroll upgrade stats.
+    pub fn with_upgrade_stats(mut self, stats: Vec<(String, i32)>) -> Self {
+        self.upgrade_stats = Some(stats);
+        self
+    }
+
+    /// Set starforce bonus stats.
+    pub fn with_starforce_stats(mut self, stats: Vec<(String, i32)>) -> Self {
+        self.starforce_stats = Some(stats);
         self
     }
 
@@ -240,7 +254,12 @@ impl GearTooltipBuilder {
                     .as_ref()
                     .and_then(|us| us.iter().find(|(k, _)| k == name).map(|(_, v)| *v))
                     .unwrap_or(0);
-                stats.push(StatEntry::new(name, base, bonus, upgrade, 0, false));
+                let starforce = self
+                    .starforce_stats
+                    .as_ref()
+                    .and_then(|ss| ss.iter().find(|(k, _)| k == name).map(|(_, v)| *v))
+                    .unwrap_or(0);
+                stats.push(StatEntry::new(name, base, bonus, upgrade, starforce, false));
             }
         };
 
@@ -282,13 +301,19 @@ impl GearTooltipBuilder {
                 if st.bonus > 0 {
                     line.push_segment(TooltipTextSegment::colored(
                         format!(" +{}", st.bonus),
-                        TooltipColors::BONUS_CYAN,
+                        TooltipColors::BONUS_GREEN,
                     ));
                 }
                 if st.upgrade > 0 {
                     line.push_segment(TooltipTextSegment::colored(
                         format!(" +{}", st.upgrade),
-                        TooltipColors::UPGRADE_YELLOW,
+                        TooltipColors::SCROLL_CYAN,
+                    ));
+                }
+                if st.starforce > 0 {
+                    line.push_segment(TooltipTextSegment::colored(
+                        format!(" +{}", st.starforce),
+                        TooltipColors::STARFORCE_YELLOW,
                     ));
                 }
                 line.push_segment(TooltipTextSegment::plain(")"));

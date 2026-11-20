@@ -193,3 +193,129 @@ fn test_item_tooltip_end_to_end() {
     assert!(plain.contains("MP 500 회복"));
     assert!(plain.contains("상점 판매가 : 1000 메소"));
 }
+
+#[test]
+fn test_visual_tooltip_korean_gear_with_green_bonus_and_starforce() {
+    use wz_charasim::tooltip::{TooltipColors, TooltipVisualRenderer};
+
+    let stats = EquipStats {
+        inc_str: 50,
+        inc_dex: 50,
+        inc_pad: 180,
+        req_level: 160,
+        req_job: 1, // Warrior
+        attack_speed: Some(4),
+        ..Default::default()
+    };
+
+    let equip = Equip {
+        id: 1302000,
+        category: EquipCategory::Weapon,
+        name: Some("제네시스 세이버".to_string()),
+        desc: Some("검은 마법사의 힘이 깃든 궁극의 무기이다.".to_string()),
+        stats,
+        is_cash: false,
+        is_boss_reward: true,
+        is_superior: false,
+        is_trade_block: true,
+        icon: None,
+        icon_raw: None,
+    };
+
+    let tooltip = GearTooltipBuilder::new(equip)
+        .with_stars(22)
+        .with_upgrade_count(10)
+        .with_bonus_stats(vec![("STR".to_string(), 45), ("공격력".to_string(), 60)])
+        .with_upgrade_stats(vec![("STR".to_string(), 30), ("공격력".to_string(), 50)])
+        .with_starforce_stats(vec![("STR".to_string(), 80), ("공격력".to_string(), 90)])
+        .with_potential(
+            PotentialGrade::Legendary,
+            vec![
+                "보스 몬스터 공격 시 데미지 : +40%".to_string(),
+                "크리티컬 데미지 : +8%".to_string(),
+                "공격력 : +12%".to_string(),
+            ],
+        )
+        .with_additional_potential(
+            PotentialGrade::Unique,
+            vec![
+                "공격력 : +9%".to_string(),
+                "올스탯 : +6%".to_string(),
+            ],
+        )
+        .build();
+
+    // Verify data breakdown
+    let str_stat = tooltip.stats.iter().find(|s| s.stat_name == "STR").unwrap();
+    assert_eq!(str_stat.base, 50);
+    assert_eq!(str_stat.bonus, 45);
+    assert_eq!(str_stat.upgrade, 30);
+    assert_eq!(str_stat.starforce, 80);
+    assert_eq!(str_stat.total, 205);
+
+    // Verify visual sections contain green bonus color segment
+    let gear_section = &tooltip.sections[0];
+    let str_line = gear_section.lines.iter().find(|l| l.plain_text().contains("STR")).unwrap();
+    let bonus_seg = str_line.segments.iter().find(|s| s.text.contains("+45")).unwrap();
+    assert_eq!(bonus_seg.color, TooltipColors::BONUS_GREEN);
+
+    let starforce_seg = str_line.segments.iter().find(|s| s.text.contains("+80")).unwrap();
+    assert_eq!(starforce_seg.color, TooltipColors::STARFORCE_YELLOW);
+
+    // Render full visual tooltip with cosmic-text
+    let renderer = TooltipVisualRenderer::new();
+    let rendered = renderer.render(&tooltip).expect("Korean gear tooltip rendering should succeed");
+
+    assert!(rendered.width >= 260);
+    assert!(rendered.height >= 250);
+    assert_eq!(rendered.rgba.len(), (rendered.width * rendered.height * 4) as usize);
+
+    // Verify PNG encoding
+    let png = rendered.to_png_bytes().expect("Should encode PNG successfully");
+    assert!(!png.is_empty());
+    assert_eq!(&png[1..4], b"PNG");
+}
+
+#[test]
+fn test_visual_tooltip_korean_skill_rendering() {
+    use wz_charasim::tooltip::TooltipVisualRenderer;
+
+    let mut properties = std::collections::HashMap::new();
+    properties.insert("x".to_string(), wz_core::node::Value::Int(30));
+
+    let lvl_info = SkillLevelInfo {
+        level: 30,
+        mp_cost: 45,
+        hp_cost: 0,
+        damage: 550,
+        attack_count: 6,
+        mob_count: 10,
+        time: 200,
+        range: 500,
+        properties,
+    };
+
+    let skill = Skill {
+        id: 1121008,
+        name: Some("인피니티 블레이드".to_string()),
+        desc: Some("무수한 빛의 검을 소환하여 전방을 초토화한다.".to_string()),
+        h_desc: Some("MP #mpCon 소비, 최대 #mobCount명의 적을 #damage% 데미지로 #attackCount번 공격".to_string()),
+        max_level: 30,
+        master_level: 10,
+        action: None,
+        icon: None,
+        icon_mouse_over: None,
+        icon_disabled: None,
+        levels: vec![lvl_info],
+    };
+
+    let tooltip = SkillTooltipBuilder::new(skill).with_level(30).build();
+    let renderer = TooltipVisualRenderer::new();
+    let rendered = renderer.render(&tooltip).expect("Korean skill tooltip rendering should succeed");
+
+    assert!(rendered.width >= 260);
+    assert!(rendered.height >= 120);
+
+    let png = rendered.to_png_bytes().expect("Should encode PNG successfully");
+    assert!(!png.is_empty());
+}
