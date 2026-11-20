@@ -625,7 +625,11 @@ impl MapGpuRenderer {
 
         self.prepare_batch(map, st, loader, opts)?;
 
-        let target = self.offscreen.as_ref().unwrap();
+        let target = self.offscreen.as_ref().ok_or_else(|| {
+            MapError::Render(wz_render::RenderError::ReadbackFailed(
+                "missing offscreen target".to_string(),
+            ))
+        })?;
         self.render_to_view(&target.view, opts);
 
         target

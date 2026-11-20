@@ -366,7 +366,7 @@ fn collect_relative_files(base_dir: &Path) -> Result<HashMap<String, (u32, u64)>
             } else if path.is_file() {
                 let rel = path
                     .strip_prefix(base_dir)
-                    .unwrap()
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
                     .to_string_lossy()
                     .replace('\\', "/");
                 let bytes = fs::read(&path)?;

@@ -40,8 +40,8 @@ impl PatchHeader {
 
         let mut ver_buf = [0u8; 8];
         reader.read_exact(&mut ver_buf)?;
-        let version_from = u32::from_le_bytes(ver_buf[0..4].try_into().unwrap());
-        let version_to = u32::from_le_bytes(ver_buf[4..8].try_into().unwrap());
+        let version_from = u32::from_le_bytes([ver_buf[0], ver_buf[1], ver_buf[2], ver_buf[3]]);
+        let version_to = u32::from_le_bytes([ver_buf[4], ver_buf[5], ver_buf[6], ver_buf[7]]);
 
         let mut len_buf = [0u8; 4];
         reader.read_exact(&mut len_buf)?;

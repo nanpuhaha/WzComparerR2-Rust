@@ -93,10 +93,18 @@ impl PatchPreamble {
             // Checksums and sizes
             let mut meta_buf = [0u8; 24]; // old_crc(4) + old_size(8) + new_crc(4) + new_size(8)
             reader.read_exact(&mut meta_buf)?;
-            let old_checksum = u32::from_le_bytes(meta_buf[0..4].try_into().unwrap());
-            let old_size = u64::from_le_bytes(meta_buf[4..12].try_into().unwrap());
-            let new_checksum = u32::from_le_bytes(meta_buf[12..16].try_into().unwrap());
-            let new_size = u64::from_le_bytes(meta_buf[16..24].try_into().unwrap());
+            let old_checksum = u32::from_le_bytes(meta_buf[0..4].try_into().map_err(|e| {
+                PatcherError::PreambleError(format!("Invalid old_checksum slice: {e}"))
+            })?);
+            let old_size = u64::from_le_bytes(meta_buf[4..12].try_into().map_err(|e| {
+                PatcherError::PreambleError(format!("Invalid old_size slice: {e}"))
+            })?);
+            let new_checksum = u32::from_le_bytes(meta_buf[12..16].try_into().map_err(|e| {
+                PatcherError::PreambleError(format!("Invalid new_checksum slice: {e}"))
+            })?);
+            let new_size = u64::from_le_bytes(meta_buf[16..24].try_into().map_err(|e| {
+                PatcherError::PreambleError(format!("Invalid new_size slice: {e}"))
+            })?);
 
             entries.push(PreambleEntry {
                 path,

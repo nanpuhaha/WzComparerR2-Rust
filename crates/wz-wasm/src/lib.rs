@@ -86,19 +86,29 @@ impl WzArchive {
     /// Detected client version, or `undefined`.
     #[wasm_bindgen(getter)]
     pub fn version(&self) -> Option<u32> {
-        self.inner.lock().unwrap().version
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .version
     }
 
     /// Keystream name: `"None"`, `"BMS"`, `"KMS"` or `"GMS"`.
     #[wasm_bindgen(getter)]
     pub fn encryption(&self) -> String {
-        self.inner.lock().unwrap().encryption.clone()
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .encryption
+            .clone()
     }
 
     /// Number of images in the archive.
     #[wasm_bindgen(getter, js_name = "imageCount")]
     pub fn image_count(&self) -> usize {
-        self.inner.lock().unwrap().image_count
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .image_count
     }
 
     /// Header label, e.g. `"PKG1 (v95)"`.
@@ -106,7 +116,7 @@ impl WzArchive {
     pub fn header_label(&self) -> Option<String> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .files
             .first()
             .and_then(|f| f.header.as_ref())
@@ -116,7 +126,10 @@ impl WzArchive {
     /// Image names, in archive order.
     #[wasm_bindgen(js_name = "imageNames")]
     pub fn image_names(&self) -> Array {
-        let wz = self.inner.lock().unwrap();
+        let wz = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Array::from_iter(wz.images().map(|(_, m)| JsValue::from_str(&m.name)))
     }
 
@@ -126,7 +139,10 @@ impl WzArchive {
     /// declaration order, matching the XML output.
     #[wasm_bindgen(js_name = "flattenImage")]
     pub fn flatten_image(&self, image_index: usize) -> Result<Array, JsValue> {
-        let mut wz = self.inner.lock().unwrap();
+        let mut wz = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entries = wz.flatten_image_nodes(image_index).map_err(to_js_err)?;
         let out = Array::new();
         for entry in entries {
@@ -174,7 +190,10 @@ impl WzArchive {
         node_path: &str,
         page: u32,
     ) -> Result<Uint8Array, JsValue> {
-        let mut wz = self.inner.lock().unwrap();
+        let mut wz = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let node = locate(&mut wz, image_index, node_path)?;
         let png = wz.canvas_png(image_index, node, page).map_err(to_js_err)?;
         Ok(Uint8Array::from(png.as_slice()))
@@ -186,7 +205,10 @@ impl WzArchive {
     /// `"mp3"`.
     #[wasm_bindgen(js_name = "soundBytes")]
     pub fn sound_bytes(&self, image_index: usize, node_path: &str) -> Result<Array, JsValue> {
-        let mut wz = self.inner.lock().unwrap();
+        let mut wz = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let node = locate(&mut wz, image_index, node_path)?;
         let (bytes, ext) = wz.sound_bytes(image_index, node).map_err(to_js_err)?;
         let out = Array::new();
@@ -201,7 +223,10 @@ impl WzArchive {
         options: Option<Options>,
         format_fn: fn(&mut Structure, usize, Option<&str>) -> wz_core::Result<String>,
     ) -> Result<String, JsValue> {
-        let mut wz = self.inner.lock().unwrap();
+        let mut wz = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         check_checksum(&wz, image_index, options.as_ref())?;
         format_fn(&mut wz, image_index, None).map_err(to_js_err)
     }

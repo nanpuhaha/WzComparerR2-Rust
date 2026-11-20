@@ -911,9 +911,11 @@ pub fn read_list_wz(path: &Path) -> Result<Vec<String>> {
 
     // The obfuscation key is whichever legacy IV XORs this byte to `'d'`.
     let mut keys = Keystream::new(KeyType::Bms);
-    if (check ^ KeyType::Gms.iv().unwrap()[0]) == b'd' {
+    let gms_iv = KeyType::Gms.iv().map(|iv| iv[0]).unwrap_or(0);
+    let kms_iv = KeyType::Kms.iv().map(|iv| iv[0]).unwrap_or(0);
+    if (check ^ gms_iv) == b'd' {
         keys = Keystream::new(KeyType::Gms);
-    } else if (check ^ KeyType::Kms.iv().unwrap()[0]) == b'd' {
+    } else if (check ^ kms_iv) == b'd' {
         keys = Keystream::new(KeyType::Kms);
     }
 

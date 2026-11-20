@@ -234,7 +234,9 @@ fn worker_loop(
             WorkerCommand::LoadImageProperties { img_id } => {
                 if let Some(ref st_lock) = current_structure {
                     let res = {
-                        let mut st = st_lock.write().unwrap();
+                        let mut st = st_lock
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         st.extract_image(img_id)
                     };
                     match res {
@@ -262,7 +264,9 @@ fn worker_loop(
             } => {
                 if let Some(ref st_lock) = current_structure {
                     let res = {
-                        let mut st = st_lock.write().unwrap();
+                        let mut st = st_lock
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let fmt = st.canvas_format_name(canvas_node);
                         let origin = st.canvas_origin(canvas_node);
                         st.canvas_rgba8(img_id, canvas_node, page)
@@ -295,7 +299,9 @@ fn worker_loop(
             WorkerCommand::LoadSoundAsset { img_id, sound_node } => {
                 if let Some(ref st_lock) = current_structure {
                     let res = {
-                        let st = st_lock.read().unwrap();
+                        let st = st_lock
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let name = st.tree.get(sound_node).text.clone();
                         st.sound_bytes(img_id, sound_node)
                             .map(|(bytes, ext)| (name, bytes, ext))
@@ -327,7 +333,9 @@ fn worker_loop(
             } => {
                 if let Some(ref st_lock) = current_structure {
                     let total_imgs = {
-                        let st = st_lock.read().unwrap();
+                        let st = st_lock
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         st.image_count
                     };
 
@@ -345,7 +353,9 @@ fn worker_loop(
 
                     options.output_root = output_dir;
                     let dump_result = {
-                        let mut st = st_lock.write().unwrap();
+                        let mut st = st_lock
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let mut dumper = options.into_dumper(&mut st);
                         dumper.dump_all()
                     };

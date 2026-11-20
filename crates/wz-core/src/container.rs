@@ -742,16 +742,22 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
 #[cfg(unix)]
 pub fn raise_fd_limit() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| unsafe {
-        let mut rlim = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlim) == 0 {
-            let target = 10240.min(rlim.rlim_max);
-            if rlim.rlim_cur < target {
-                rlim.rlim_cur = target;
-                let _ = libc::setrlimit(libc::RLIMIT_NOFILE, &rlim);
+    ONCE.call_once(|| {
+        // SAFETY: `getrlimit` and `setrlimit` are standard POSIX libc system calls.
+        // `&mut rlim` points to a valid, stack-allocated, zero-initialized `libc::rlimit` struct.
+        // Calling getrlimit/setrlimit does not dereference invalid memory or cause data races,
+        // and bumping `rlim_cur` up to min(10240, rlim_max) strictly respects operating system limits.
+        unsafe {
+            let mut rlim = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlim) == 0 {
+                let target = 10240.min(rlim.rlim_max);
+                if rlim.rlim_cur < target {
+                    rlim.rlim_cur = target;
+                    let _ = libc::setrlimit(libc::RLIMIT_NOFILE, &rlim);
+                }
             }
         }
     });

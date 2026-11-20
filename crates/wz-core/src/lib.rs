@@ -40,7 +40,7 @@
 pub(crate) mod archive;
 pub mod audit;
 pub mod bc7;
-pub mod bc7_tables;
+pub(crate) mod bc7_tables;
 pub mod cache;
 pub mod container;
 pub mod crypto;

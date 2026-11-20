@@ -796,7 +796,12 @@ fn run_dump(args: DumpArgs) -> i32 {
                 if ctx.cancelled() {
                     break;
                 }
-                let next = { queue.lock().unwrap().next() };
+                let next = {
+                    queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .next()
+                };
                 let path = match next {
                     Some(p) => p,
                     None => break,
@@ -1718,7 +1723,7 @@ fn run_patch_apply(
         pb.set_style(
             indicatif::ProgressStyle::default_bar()
                 .template("[{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} ({percent}%) {msg}")
-                .unwrap(),
+                .unwrap_or_else(|_| indicatif::ProgressStyle::default_bar()),
         );
 
         let apply_result = if let Some(rb_path) = rollback_patch {

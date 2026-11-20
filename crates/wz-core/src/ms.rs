@@ -327,8 +327,16 @@ fn read_header_v4(f: &mut Slice, file_name: &str, rand_byte_count: usize) -> Res
     let header_key = chacha20_header_key(&file_name_with_salt);
     let mut block = f.read_vec(8)?;
     chacha20_xor(&header_key, &[0; 12], 0, &mut block);
-    let hash = i32::from_le_bytes(block[0..4].try_into().unwrap());
-    let entry_count = i32::from_le_bytes(block[4..8].try_into().unwrap());
+    let hash = i32::from_le_bytes(
+        block[0..4]
+            .try_into()
+            .map_err(|_| Error::invalid("invalid ms header hash slice"))?,
+    );
+    let entry_count = i32::from_le_bytes(
+        block[4..8]
+            .try_into()
+            .map_err(|_| Error::invalid("invalid ms header entry count slice"))?,
+    );
 
     let salt_sum = salt_bytes.chunks_exact(2).fold(0i32, |sum, pair| {
         sum.wrapping_add(u16::from_le_bytes([pair[0], pair[1]]) as i32)
@@ -595,7 +603,8 @@ fn image_key_v4(header: &MsHeader, entry: &MsEntry) -> ([u8; 32], [u8; 12], u32)
     }
     let mut nonce = [0u8; 12];
     nonce[4..12].copy_from_slice(&nonce_data[0..8]);
-    let counter = u32::from_le_bytes(nonce_data[8..12].try_into().unwrap());
+    let counter =
+        u32::from_le_bytes([nonce_data[8], nonce_data[9], nonce_data[10], nonce_data[11]]);
     (key, nonce, counter)
 }
 
@@ -639,11 +648,11 @@ fn chacha20_block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64] {
         u32::from_le_bytes(*b"te k"),
     ]);
     for (i, chunk) in key.chunks_exact(4).enumerate() {
-        state[4 + i] = u32::from_le_bytes(chunk.try_into().unwrap());
+        state[4 + i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
     state[12] = counter;
     for (i, chunk) in nonce.chunks_exact(4).enumerate() {
-        state[13 + i] = u32::from_le_bytes(chunk.try_into().unwrap());
+        state[13 + i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
 
     let mut working = state;
@@ -752,7 +761,11 @@ impl<'a> MsV4Reader<'a> {
 
     fn read_i32(&mut self) -> Result<i32> {
         let bytes = self.read_vec(4)?;
-        Ok(i32::from_le_bytes(bytes.try_into().unwrap()))
+        let arr: [u8; 4] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::invalid("expected 4 bytes for i32"))?;
+        Ok(i32::from_le_bytes(arr))
     }
 }
 

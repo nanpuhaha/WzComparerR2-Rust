@@ -31,8 +31,12 @@ impl PatchInstruction {
             OPCODE_COPY_OLD => {
                 let mut buf = [0u8; 16];
                 reader.read_exact(&mut buf)?;
-                let src_offset = u64::from_le_bytes(buf[0..8].try_into().unwrap());
-                let length = u64::from_le_bytes(buf[8..16].try_into().unwrap());
+                let src_offset = u64::from_le_bytes([
+                    buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7],
+                ]);
+                let length = u64::from_le_bytes([
+                    buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
+                ]);
                 Ok(Self::CopyOld { src_offset, length })
             }
             OPCODE_NEW_DATA => {
