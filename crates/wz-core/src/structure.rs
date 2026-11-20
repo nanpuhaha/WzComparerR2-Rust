@@ -463,8 +463,13 @@ impl Structure {
             if candidate.is_file() {
                 Some(candidate)
             } else {
-                std::fs::read_dir(&target_dir).ok()?.filter_map(|e| e.ok().map(|e| e.path()))
-                    .find(|p| p.extension().map_or(false, |ext| ext.eq_ignore_ascii_case("wz")))
+                std::fs::read_dir(&target_dir)
+                    .ok()?
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .find(|p| {
+                        p.extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("wz"))
+                    })
             }
         } else {
             let with_ext = target_dir.with_extension("wz");
@@ -956,6 +961,21 @@ pub type MsHeaderInfo = MsHeader;
 /// Placeholder for `MsEntry` re-export so downstream code can name it.
 pub type MsEntryInfo = MsEntry;
 
+/// Attempt to detect the base `Data` directory of a MapleStory installation
+/// from any archive or sub-file path inside it.
+pub fn detect_maple_data_dir(p: &Path) -> Option<PathBuf> {
+    for ancestor in p.ancestors() {
+        let name = ancestor.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name.eq_ignore_ascii_case("data") {
+            return Some(ancestor.to_path_buf());
+        }
+        if ancestor.join("Base.wz").is_file() || ancestor.join("base.wz").is_file() {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1021,19 +1041,3 @@ mod tests {
         assert!(!Structure::is_lua_image(&mk("Item.img")));
     }
 }
-
-/// Attempt to detect the base `Data` directory of a MapleStory installation
-/// from any archive or sub-file path inside it.
-pub fn detect_maple_data_dir(p: &Path) -> Option<PathBuf> {
-    for ancestor in p.ancestors() {
-        let name = ancestor.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name.eq_ignore_ascii_case("data") {
-            return Some(ancestor.to_path_buf());
-        }
-        if ancestor.join("Base.wz").is_file() || ancestor.join("base.wz").is_file() {
-            return Some(ancestor.to_path_buf());
-        }
-    }
-    None
-}
-

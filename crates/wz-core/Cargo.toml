@@ -25,3 +25,6 @@ serde_json = { workspace = true }
 [[bench]]
 name = "streaming_audit_bench"
 harness = false
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

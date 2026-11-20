@@ -292,8 +292,8 @@ pub fn compute_dir_entry_name_key_1208(shared_hash: u64, file_pos: u32) -> u64 {
         mix_xor_right_31_rotate_right_27(position_hash.wrapping_add(shared_hash) ^ KMST1208_MAGIC8);
     let rotated =
         mix_rotate_xor_left_18_41(shared_hash ^ position_hash.rotate_left(32) ^ KMST1208_MAGIC9);
-    let value = 0x56E9_5F80_4A4C_D699u64
-        .wrapping_mul(mixed ^ rotated ^ ((rotated ^ (mixed >> 3)) >> 27));
+    let value =
+        0x56E9_5F80_4A4C_D699u64.wrapping_mul(mixed ^ rotated ^ ((rotated ^ (mixed >> 3)) >> 27));
     xor_shift_right64(value, 31)
 }
 
@@ -306,12 +306,9 @@ pub fn compute_entry_field_key_1208(
 ) -> u32 {
     let mixed = ((shared_hash >> 7) ^ (shared_hash >> 32)) as u32;
     let term1 = (hash1 ^ (hash_version >> 32)) as u32;
-    let term2 = xor_shift_right64(
-        (294_617_447i32.wrapping_mul(file_pos) as u32) as u64,
-        12,
-    ) as u32;
+    let term2 = xor_shift_right64((294_617_447i32.wrapping_mul(file_pos) as u32) as u64, 12) as u32;
     let mut key = mixed.wrapping_add(term1).wrapping_add(term2);
-    let rot = (((hash1 >> 32) as u32 ^ (mixed >> 5)) & 0x1F) as u32;
+    let rot = ((hash1 >> 32) as u32 ^ (mixed >> 5)) & 0x1F;
     key = key.rotate_right(rot);
     key = 1_021_519_063u32.wrapping_mul(key);
     let value = 277_150_939u32
@@ -1200,8 +1197,13 @@ mod tests {
         )
         .expect("parse PKG2 dir tree");
 
-        eprintln!("First entry: name={}, offset={}, size={}, cs={}", 
-            bindings[0].entry.name, bindings[0].entry.offset, bindings[0].entry.data_len, bindings[0].entry.checksum);
+        eprintln!(
+            "First entry: name={}, offset={}, size={}, cs={}",
+            bindings[0].entry.name,
+            bindings[0].entry.offset,
+            bindings[0].entry.data_len,
+            bindings[0].entry.checksum
+        );
         assert_eq!(
             bindings.len(),
             149,

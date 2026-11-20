@@ -63,7 +63,7 @@ pub use audit::{AuditEngine, AuditFailure, AuditOptions, AuditReport};
 pub use cache::{CacheStats, CacheWeight, MemoryCache, SharedMemoryCache};
 pub use container::{
     default_maple_path, existing_default_maple_path, is_shard, load_directory, plan_inputs,
-    InputPlan, PlannedInput,
+    raise_fd_limit, InputPlan, PlannedInput,
 };
 pub use crypto::KeyType;
 pub use dumper::{DumpOptions, Dumper, Format, LinkType};

@@ -326,7 +326,8 @@ impl AuditEngine {
 
                 match value {
                     Some(Value::Canvas(canvas)) => {
-                        let has_outlink = structure.child_string(current_node, "_outlink").is_some();
+                        let has_outlink =
+                            structure.child_string(current_node, "_outlink").is_some();
                         let fmt_str = format!("{:?}", canvas.format);
                         *report.canvas_formats.entry(fmt_str).or_default() += 1;
 

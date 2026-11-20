@@ -665,6 +665,7 @@ pub(crate) fn merge_structure_into(
 /// automatically merges KMST1125 numeric shards and companion packages, and
 /// consolidates all package families under a unified hierarchical tree.
 pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
+    raise_fd_limit();
     let dir = dir.as_ref();
     if !dir.is_dir() {
         return Err(Error::not_found(format!(
@@ -733,8 +734,35 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
     Ok(root_struct)
 }
 
+/// Ensure the process has enough file descriptors to open multi-archive and sharded WZ structures.
+///
+/// On macOS the default soft limit is 256, which is easily exhausted when loading
+/// large or sharded directory structures (such as real MapleStory installations with 800+ files).
+/// This function attempts to bump the soft limit to at least 10,240 (or the hard limit).
+#[cfg(unix)]
+pub fn raise_fd_limit() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let mut rlim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlim) == 0 {
+            let target = 10240.min(rlim.rlim_max);
+            if rlim.rlim_cur < target {
+                rlim.rlim_cur = target;
+                let _ = libc::setrlimit(libc::RLIMIT_NOFILE, &rlim);
+            }
+        }
+    });
+}
+
+#[cfg(not(unix))]
+pub fn raise_fd_limit() {}
+
 /// Load an archive or container from `path`.
 pub fn load_path(path: impl AsRef<Path>) -> Result<Structure> {
+    raise_fd_limit();
     let path = path.as_ref();
     if !path.exists() {
         return Err(Error::not_found(format!(
