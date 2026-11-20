@@ -626,3 +626,52 @@ fn dump_asset_layout_flag_flat_and_one_level() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_wzd_audit_command_markdown() {
+    let output = wzd_bin()
+        .args(["audit", sample_wz().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("# WZ Real Data Compatibility Audit Report"));
+    assert!(stdout.contains("PASS (Clean)"));
+}
+
+#[test]
+fn test_wzd_audit_command_json() {
+    let output = wzd_bin()
+        .args(["audit", sample_wz().to_str().unwrap(), "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json output");
+    assert_eq!(json["archives_scanned"], 1);
+    assert_eq!(json["archives_failed"], 0);
+    assert_eq!(json["images_failed"], 0);
+    assert_eq!(json["canvas_failures"], 0);
+}
+
+#[test]
+fn test_wzd_audit_command_file_output() {
+    let dir = tmp_dir("audit-out");
+    let report_file = dir.join("report.txt");
+    let status = wzd_bin()
+        .args([
+            "audit",
+            sample_wz().to_str().unwrap(),
+            "--format",
+            "text",
+            "-o",
+            report_file.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(report_file.is_file());
+    let text = std::fs::read_to_string(&report_file).unwrap();
+    assert!(text.contains("Status: CLEAN"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
