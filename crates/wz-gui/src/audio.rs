@@ -118,7 +118,7 @@ impl AudioPlayer {
         };
 
         if self.loop_playback {
-            sink.append(decoder.repeat_infinite());
+            sink.append(decoder.buffered().repeat_infinite());
         } else {
             sink.append(decoder);
         }
@@ -131,6 +131,28 @@ impl AudioPlayer {
         } else {
             "Playing".to_string()
         };
+    }
+
+    /// Play a BGM track with seamless looping, keeping uninterrupted playback if the track is identical.
+    pub fn play_bgm_seamless(
+        &mut self,
+        track_name: &str,
+        bytes: Vec<u8>,
+        ext: &str,
+    ) -> Result<(), String> {
+        // If currently playing the same track, do not restart to ensure seamless continuity
+        if self.is_playing && !self.is_paused && self.current_name.eq_ignore_ascii_case(track_name) {
+            return Ok(());
+        }
+
+        self.stop();
+        self.current_node = None;
+        self.current_name = track_name.to_string();
+        self.cached_bytes = Some(bytes);
+        self.cached_ext = ext.to_string();
+        self.loop_playback = true;
+        self.play();
+        Ok(())
     }
 
     /// Pause audio playback.

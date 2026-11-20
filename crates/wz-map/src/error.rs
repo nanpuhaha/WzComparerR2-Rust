@@ -20,6 +20,9 @@ pub enum MapError {
     #[error("Asset not found: {0}")]
     AssetNotFound(String),
 
+    #[error("Render error: {0}")]
+    Render(#[from] wz_render::error::RenderError),
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 }

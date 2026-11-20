@@ -12,7 +12,8 @@ pub use atlas::{SpineAtlas, SpineAtlasPage, SpineAtlasRegion};
 pub use binary_parser::parse_skeleton_binary;
 pub use data::{
     AnimationData, Attachment, BlendMode, BoneData, BoneWeight, MeshAttachment, MeshVertices,
-    RegionAttachment, SkeletonData, SkinData, SlotData, Timeline, TimelineCurve, TransformMode,
+    RegionAttachment, SkeletonData, SkinData, SlotData, SpineVersion, Timeline, TimelineCurve,
+    TransformMode,
 };
 pub use json_parser::parse_skeleton_json;
 pub use renderer::SpineRenderer;

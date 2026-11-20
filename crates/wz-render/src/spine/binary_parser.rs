@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::data::{
     AnimationData, Attachment, AttachmentKey, BlendMode, BoneData, ColorKey, MeshAttachment,
     MeshVertices, RegionAttachment, RotateKey, ScaleKey, ShearKey, SkeletonData, SkinData,
-    SlotData, Timeline, TimelineCurve, TransformMode, TranslateKey,
+    SlotData, SpineVersion, Timeline, TimelineCurve, TransformMode, TranslateKey,
 };
 use crate::error::{RenderError, Result};
 
@@ -132,6 +132,26 @@ impl<'a> SpineBinaryReader<'a> {
         let a = self.read_byte()? as f32 / 255.0;
         Ok([r, g, b, a])
     }
+
+    /// Read a timeline curve. Supports Spine 3.8 and Spine 4.0/4.1 curve definitions:
+    /// 0 = linear, 1 = stepped, 2 = bezier (cx1, cy1, cx2, cy2).
+    pub fn read_curve(&mut self, is_v4: bool) -> Result<TimelineCurve> {
+        if !is_v4 || self.is_eof() {
+            return Ok(TimelineCurve::Linear);
+        }
+        let curve_type = self.read_byte().unwrap_or(0);
+        match curve_type {
+            1 => Ok(TimelineCurve::Stepped),
+            2 => {
+                let cx1 = self.read_f32().unwrap_or(0.0);
+                let cy1 = self.read_f32().unwrap_or(0.0);
+                let cx2 = self.read_f32().unwrap_or(1.0);
+                let cy2 = self.read_f32().unwrap_or(1.0);
+                Ok(TimelineCurve::Bezier { cx1, cy1, cx2, cy2 })
+            }
+            _ => Ok(TimelineCurve::Linear),
+        }
+    }
 }
 
 /// Parse a Spine 2D skeleton from raw binary (.skel) data.
@@ -149,6 +169,7 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
     let _hash = reader.read_i32()?; // Or 64-bit depending on version
     let version = reader.read_string()?.unwrap_or_else(|| "3.8".into());
     skeleton.version = version;
+    let is_v4 = SpineVersion::parse(&skeleton.version).is_v4();
 
     skeleton.x = reader.read_f32().unwrap_or(0.0);
     skeleton.y = reader.read_f32().unwrap_or(0.0);
@@ -438,12 +459,9 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                         for _ in 0..frame_count {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let color = reader.read_color().unwrap_or([1.0, 1.0, 1.0, 1.0]);
+                            let curve = reader.read_curve(is_v4)?;
                             animation.duration = animation.duration.max(time);
-                            keys.push(ColorKey {
-                                time,
-                                color,
-                                curve: TimelineCurve::Linear,
-                            });
+                            keys.push(ColorKey { time, color, curve });
                         }
                         animation.timelines.push(Timeline::Color {
                             slot_index: slot_idx,
@@ -470,12 +488,9 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                         for _ in 0..frame_count {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let angle = reader.read_f32().unwrap_or(0.0);
+                            let curve = reader.read_curve(is_v4)?;
                             animation.duration = animation.duration.max(time);
-                            keys.push(RotateKey {
-                                time,
-                                angle,
-                                curve: TimelineCurve::Linear,
-                            });
+                            keys.push(RotateKey { time, angle, curve });
                         }
                         animation.timelines.push(Timeline::Rotate {
                             bone_index: bone_idx,
@@ -489,13 +504,9 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let x = reader.read_f32().unwrap_or(0.0);
                             let y = reader.read_f32().unwrap_or(0.0);
+                            let curve = reader.read_curve(is_v4)?;
                             animation.duration = animation.duration.max(time);
-                            keys.push(TranslateKey {
-                                time,
-                                x,
-                                y,
-                                curve: TimelineCurve::Linear,
-                            });
+                            keys.push(TranslateKey { time, x, y, curve });
                         }
                         animation.timelines.push(Timeline::Translate {
                             bone_index: bone_idx,
@@ -509,13 +520,9 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let x = reader.read_f32().unwrap_or(1.0);
                             let y = reader.read_f32().unwrap_or(1.0);
+                            let curve = reader.read_curve(is_v4)?;
                             animation.duration = animation.duration.max(time);
-                            keys.push(ScaleKey {
-                                time,
-                                x,
-                                y,
-                                curve: TimelineCurve::Linear,
-                            });
+                            keys.push(ScaleKey { time, x, y, curve });
                         }
                         animation.timelines.push(Timeline::Scale {
                             bone_index: bone_idx,
@@ -529,13 +536,9 @@ pub fn parse_skeleton_binary(data: &[u8]) -> Result<SkeletonData> {
                             let time = reader.read_f32().unwrap_or(0.0);
                             let x = reader.read_f32().unwrap_or(0.0);
                             let y = reader.read_f32().unwrap_or(0.0);
+                            let curve = reader.read_curve(is_v4)?;
                             animation.duration = animation.duration.max(time);
-                            keys.push(ShearKey {
-                                time,
-                                x,
-                                y,
-                                curve: TimelineCurve::Linear,
-                            });
+                            keys.push(ShearKey { time, x, y, curve });
                         }
                         animation.timelines.push(Timeline::Shear {
                             bone_index: bone_idx,

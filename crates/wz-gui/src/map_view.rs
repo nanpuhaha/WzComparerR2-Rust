@@ -244,6 +244,11 @@ impl MapViewerUi {
                     .checkbox(&mut state.render_opts.show_vr_bound, "🟨 Map Boundary (VR)")
                     .changed();
 
+                ui.separator();
+                changed |= ui
+                    .checkbox(&mut state.use_gpu, "⚡ GPU Acceleration (wgpu)")
+                    .changed();
+
                 if changed {
                     state.needs_render = true;
                 }

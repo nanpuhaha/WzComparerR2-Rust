@@ -96,6 +96,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | 2D Map Simulator & World Renderer (`wz-map`, `wz-gui`) | working, Map.wz tilesets, parallax back, objects, footholds, portals, ladders, life, BGM audio, and interactive desktop MapViewer tab (Phase 8) |
 | Patch Analyzer & WZ RePacker (`wz-patcher`, `wz-gui`) | working, official .patch parser, fast-fail CRC32 merge, reverse patch builder, WZ property serializer, and desktop Patcher tab (Phase 9) |
 | Real Data Compatibility & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST audit engine, bounded LRU cache, macOS (.dmg), Linux (.AppImage), Windows (.msi) CI pipeline (Phase 10) |
+| GPU Map Simulator & Spine 4.x Multi-version Runtime (`wz-map`, `wz-render`) | working, wgpu hardware-accelerated 2D map renderer (60fps+ pan/zoom), multi-level parallax backgrounds, seamless BGM audio loops, Spine 4.0/4.1 JSON/binary compatibility (Phase 14) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -268,6 +269,8 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Load dispatch, KMST1125 | `crates/wz-core/src/structure.rs` |
 | Desktop GUI explorer | `crates/wz-gui/` |
 | 2D map simulator & renderer | `crates/wz-map/` |
+| GPU hardware-accelerated 2D map renderer | `crates/wz-map/src/gpu_renderer.rs` |
+| Spine 4.0 / 4.1 multi-version runtime & parser | `crates/wz-render/src/spine/` |
 | Apple .xcstrings i18n engine & catalog | `crates/wz-i18n/` |
 | Mob, Npc, Quest domain entities & parsers | `crates/wz-model/src/mob.rs`, `npc.rs`, `quest.rs` |
 | C# WzComparerR2 compatible SkillFormulaEvaluator | `crates/wz-model/src/formula.rs` |

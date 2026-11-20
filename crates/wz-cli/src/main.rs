@@ -1562,7 +1562,22 @@ fn run_map_render(
         ..Default::default()
     };
 
-    let png_bytes = match renderer.render_png(&map_data, &mut st, &mut loader, &opts) {
+    let png_bytes = match (|| -> Result<Vec<u8>, String> {
+        // Attempt GPU hardware-accelerated offscreen render first
+        if let Ok(mut gpu_renderer) = wz_map::MapGpuRenderer::new_headless() {
+            if let Ok(rgba) = gpu_renderer.render_rgba(&map_data, &mut st, &mut loader, &opts) {
+                if let Ok(png) =
+                    wz_render::headless::OffscreenTarget::encode_to_png(width, height, &rgba)
+                {
+                    return Ok(png);
+                }
+            }
+        }
+        // Fallback to CPU software rasterizer
+        renderer
+            .render_png(&map_data, &mut st, &mut loader, &opts)
+            .map_err(|e| e.to_string())
+    })() {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: failed to render map PNG: {e}");

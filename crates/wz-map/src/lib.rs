@@ -14,14 +14,16 @@ pub mod asset_loader;
 pub mod bgm;
 pub mod catalog;
 pub mod error;
+pub mod gpu_renderer;
 pub mod model;
 pub mod parser;
 pub mod renderer;
 
 pub use asset_loader::{MapAssetLoader, MapSprite};
-pub use bgm::{load_bgm_audio, resolve_bgm_node};
+pub use bgm::{is_same_bgm, load_bgm_audio, load_bgm_track, resolve_bgm_node, MapBgmTrack};
 pub use catalog::{MapCatalog, MapSummary};
 pub use error::{MapError, Result};
+pub use gpu_renderer::MapGpuRenderer;
 pub use model::*;
 pub use parser::parse_map;
 pub use renderer::{MapRenderOptions, MapSoftwareRenderer};

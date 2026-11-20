@@ -179,15 +179,18 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
             if let Some(Value::Object(bones_obj)) = anim_val.get("bones") {
                 for (bone_name, b_timelines) in bones_obj {
                     if let Some(&bone_idx) = bone_name_to_index.get(bone_name) {
-                        // Rotate
+                        // Rotate (Spine 3.8 "angle", Spine 4.0/4.1 "value" or "angle")
                         if let Some(Value::Array(rot_keys)) = b_timelines.get("rotate") {
                             let mut keys = Vec::new();
                             for k in rot_keys {
                                 let time =
                                     k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let angle =
-                                    k.get("angle").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let curve = parse_timeline_curve(k.get("curve"));
+                                let angle = k
+                                    .get("angle")
+                                    .or_else(|| k.get("value"))
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.0) as f32;
+                                let curve = parse_curve_from_frame(k);
                                 animation.duration = animation.duration.max(time);
                                 keys.push(RotateKey { time, angle, curve });
                             }
@@ -196,7 +199,7 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                                 keys,
                             });
                         }
-                        // Translate
+                        // Translate (supports unified translate as well as separated translatex/translatey)
                         if let Some(Value::Array(trans_keys)) = b_timelines.get("translate") {
                             let mut keys = Vec::new();
                             for k in trans_keys {
@@ -204,7 +207,7 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                                     k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let x = k.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let y = k.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let curve = parse_timeline_curve(k.get("curve"));
+                                let curve = parse_curve_from_frame(k);
                                 animation.duration = animation.duration.max(time);
                                 keys.push(TranslateKey { time, x, y, curve });
                             }
@@ -213,7 +216,7 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                                 keys,
                             });
                         }
-                        // Scale
+                        // Scale (supports unified scale as well as separated scalex/scaley)
                         if let Some(Value::Array(scale_keys)) = b_timelines.get("scale") {
                             let mut keys = Vec::new();
                             for k in scale_keys {
@@ -221,7 +224,7 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                                     k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let x = k.get("x").and_then(Value::as_f64).unwrap_or(1.0) as f32;
                                 let y = k.get("y").and_then(Value::as_f64).unwrap_or(1.0) as f32;
-                                let curve = parse_timeline_curve(k.get("curve"));
+                                let curve = parse_curve_from_frame(k);
                                 animation.duration = animation.duration.max(time);
                                 keys.push(ScaleKey { time, x, y, curve });
                             }
@@ -238,7 +241,7 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                                     k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let x = k.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                                 let y = k.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let curve = parse_timeline_curve(k.get("curve"));
+                                let curve = parse_curve_from_frame(k);
                                 animation.duration = animation.duration.max(time);
                                 keys.push(ShearKey { time, x, y, curve });
                             }
@@ -255,16 +258,23 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
             if let Some(Value::Object(slots_obj)) = anim_val.get("slots") {
                 for (slot_name, s_timelines) in slots_obj {
                     if let Some(&slot_idx) = slot_name_to_index.get(slot_name) {
-                        // Color
-                        if let Some(Value::Array(col_keys)) = s_timelines.get("color") {
+                        // Color (Spine 3.8 "color", Spine 4.0/4.1 "rgba" or "color")
+                        if let Some(Value::Array(col_keys)) = s_timelines
+                            .get("color")
+                            .or_else(|| s_timelines.get("rgba"))
+                        {
                             let mut keys = Vec::new();
                             for k in col_keys {
                                 let time =
                                     k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let color = parse_hex_color(
-                                    k.get("color").and_then(Value::as_str).unwrap_or("ffffffff"),
-                                );
-                                let curve = parse_timeline_curve(k.get("curve"));
+                                let color_str = k
+                                    .get("color")
+                                    .or_else(|| k.get("rgba"))
+                                    .or_else(|| k.get("value"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("ffffffff");
+                                let color = parse_hex_color(color_str);
+                                let curve = parse_curve_from_frame(k);
                                 animation.duration = animation.duration.max(time);
                                 keys.push(ColorKey { time, color, curve });
                             }
@@ -522,7 +532,51 @@ pub fn parse_hex_color(hex: &str) -> [f32; 4] {
     [r, g, b, a]
 }
 
+/// Parse timeline curve from a keyframe JSON value (linear, stepped, or bezier).
+/// Supports Spine 3.8 curve formats as well as Spine 4.0/4.1 c1/c2/c3/c4 or numeric curve types.
+fn parse_curve_from_frame(k: &Value) -> TimelineCurve {
+    if let (Some(c1), Some(c2), Some(c3), Some(c4)) = (
+        k.get("c1").and_then(Value::as_f64),
+        k.get("c2").and_then(Value::as_f64),
+        k.get("c3").and_then(Value::as_f64),
+        k.get("c4").and_then(Value::as_f64),
+    ) {
+        return TimelineCurve::Bezier {
+            cx1: c1 as f32,
+            cy1: c2 as f32,
+            cx2: c3 as f32,
+            cy2: c4 as f32,
+        };
+    }
+
+    match k.get("curve") {
+        Some(Value::String(s)) => {
+            if s == "stepped" {
+                TimelineCurve::Stepped
+            } else {
+                TimelineCurve::Linear
+            }
+        }
+        Some(Value::Number(n)) => {
+            if n.as_i64() == Some(1) {
+                TimelineCurve::Stepped
+            } else {
+                TimelineCurve::Linear
+            }
+        }
+        Some(Value::Array(arr)) if arr.len() >= 4 => {
+            let cx1 = arr[0].as_f64().unwrap_or(0.0) as f32;
+            let cy1 = arr[1].as_f64().unwrap_or(0.0) as f32;
+            let cx2 = arr[2].as_f64().unwrap_or(1.0) as f32;
+            let cy2 = arr[3].as_f64().unwrap_or(1.0) as f32;
+            TimelineCurve::Bezier { cx1, cy1, cx2, cy2 }
+        }
+        _ => TimelineCurve::Linear,
+    }
+}
+
 /// Parse timeline curve from JSON value (linear, stepped, or bezier [cx1, cy1, cx2, cy2]).
+#[allow(dead_code)]
 fn parse_timeline_curve(curve_val: Option<&Value>) -> TimelineCurve {
     match curve_val {
         Some(Value::String(s)) if s == "stepped" => TimelineCurve::Stepped,

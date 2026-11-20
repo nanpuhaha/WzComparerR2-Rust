@@ -2,8 +2,8 @@ use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use std::sync::{Arc, RwLock};
 use wz_core::Structure;
 use wz_map::{
-    load_bgm_audio, parse_map, MapAssetLoader, MapCatalog, MapData, MapRenderOptions,
-    MapSoftwareRenderer, MapSummary,
+    load_bgm_audio, parse_map, MapAssetLoader, MapCatalog, MapData, MapGpuRenderer,
+    MapRenderOptions, MapSoftwareRenderer, MapSummary,
 };
 
 use crate::audio::AudioPlayer;
@@ -20,7 +20,11 @@ pub struct MapViewerState {
     pub search_query: String,
     /// Active render options for the map simulator.
     pub render_opts: MapRenderOptions,
-    /// Software map compositor and rasterizer.
+    /// Hardware-accelerated wgpu map renderer.
+    pub gpu_renderer: Option<MapGpuRenderer>,
+    /// Whether to use GPU hardware acceleration (defaults to true).
+    pub use_gpu: bool,
+    /// Software map compositor and rasterizer (fallback).
     pub renderer: MapSoftwareRenderer,
     /// Texture asset cache loader.
     pub asset_loader: MapAssetLoader,
@@ -44,6 +48,8 @@ impl Default for MapViewerState {
             current_map: None,
             search_query: String::new(),
             render_opts: MapRenderOptions::default(),
+            gpu_renderer: None,
+            use_gpu: true,
             renderer: MapSoftwareRenderer::new(),
             asset_loader: MapAssetLoader::new(),
             viewport_texture: None,
@@ -108,18 +114,15 @@ impl MapViewerState {
                     self.render_opts.camera_y = (bounds.top + bounds.bottom) / 2;
                     self.render_opts.zoom = 1.0;
 
-                    // Handle BGM auto-playback
+                    // Handle BGM auto-playback with seamless looping
                     if self.auto_play_bgm && !map_data.info.bgm.is_empty() {
                         match load_bgm_audio(&st, &map_data.info.bgm) {
                             Ok((audio_bytes, ext)) => {
-                                let _ = audio.load_sound(
-                                    summary.img_node,
+                                let _ = audio.play_bgm_seamless(
                                     &map_data.info.bgm,
                                     audio_bytes,
                                     ext,
                                 );
-                                audio.set_loop(true);
-                                audio.play();
                             }
                             Err(e) => {
                                 audio.status_text = format!("BGM load failed: {e}");
@@ -150,17 +153,66 @@ impl MapViewerState {
         };
 
         if let Ok(mut st) = st_lock.write() {
-            let rgba =
-                self.renderer
-                    .render_rgba(map, &mut st, &mut self.asset_loader, &self.render_opts);
+            let color_img = if self.use_gpu {
+                if self.gpu_renderer.is_none() {
+                    self.gpu_renderer = MapGpuRenderer::new_headless().ok();
+                }
 
-            let color_img = ColorImage::from_rgba_unmultiplied(
-                [
-                    self.render_opts.viewport_width as usize,
-                    self.render_opts.viewport_height as usize,
-                ],
-                rgba,
-            );
+                if let Some(ref mut gpu) = self.gpu_renderer {
+                    match gpu.render_rgba(map, &mut st, &mut self.asset_loader, &self.render_opts) {
+                        Ok(rgba) => ColorImage::from_rgba_unmultiplied(
+                            [
+                                self.render_opts.viewport_width as usize,
+                                self.render_opts.viewport_height as usize,
+                            ],
+                            &rgba,
+                        ),
+                        Err(_) => {
+                            let rgba = self.renderer.render_rgba(
+                                map,
+                                &mut st,
+                                &mut self.asset_loader,
+                                &self.render_opts,
+                            );
+                            ColorImage::from_rgba_unmultiplied(
+                                [
+                                    self.render_opts.viewport_width as usize,
+                                    self.render_opts.viewport_height as usize,
+                                ],
+                                rgba,
+                            )
+                        }
+                    }
+                } else {
+                    let rgba = self.renderer.render_rgba(
+                        map,
+                        &mut st,
+                        &mut self.asset_loader,
+                        &self.render_opts,
+                    );
+                    ColorImage::from_rgba_unmultiplied(
+                        [
+                            self.render_opts.viewport_width as usize,
+                            self.render_opts.viewport_height as usize,
+                        ],
+                        rgba,
+                    )
+                }
+            } else {
+                let rgba = self.renderer.render_rgba(
+                    map,
+                    &mut st,
+                    &mut self.asset_loader,
+                    &self.render_opts,
+                );
+                ColorImage::from_rgba_unmultiplied(
+                    [
+                        self.render_opts.viewport_width as usize,
+                        self.render_opts.viewport_height as usize,
+                    ],
+                    rgba,
+                )
+            };
 
             self.viewport_texture =
                 Some(ctx.load_texture("map_viewport_texture", color_img, TextureOptions::LINEAR));

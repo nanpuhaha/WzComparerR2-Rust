@@ -2,6 +2,35 @@
 
 use std::collections::HashMap;
 
+/// Spine version classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpineVersion {
+    #[default]
+    V3_8,
+    V4_0,
+    V4_1,
+    Other,
+}
+
+impl SpineVersion {
+    pub fn parse(s: &str) -> Self {
+        let trimmed = s.trim();
+        if trimmed.starts_with("4.1") {
+            Self::V4_1
+        } else if trimmed.starts_with("4.0") {
+            Self::V4_0
+        } else if trimmed.starts_with("3.8") || trimmed.starts_with("3.") {
+            Self::V3_8
+        } else {
+            Self::Other
+        }
+    }
+
+    pub fn is_v4(&self) -> bool {
+        matches!(self, Self::V4_0 | Self::V4_1)
+    }
+}
+
 /// Blending mode for Spine slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BlendMode {
@@ -433,6 +462,11 @@ impl Default for SkeletonData {
 }
 
 impl SkeletonData {
+    /// Return the classified Spine version enumeration.
+    pub fn version_enum(&self) -> SpineVersion {
+        SpineVersion::parse(&self.version)
+    }
+
     /// Find bone index by name.
     pub fn find_bone_index(&self, name: &str) -> Option<usize> {
         self.bones.iter().position(|b| b.name == name)
