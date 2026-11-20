@@ -1,10 +1,10 @@
 //! Parser for Nexon .patch archive files.
 
-use std::collections::HashMap;
-use std::io::{Cursor, Read, Write};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
+use std::collections::HashMap;
+use std::io::{Cursor, Read, Write};
 
 use crate::error::{PatcherError, Result};
 use crate::format::{PatchAction, PatchHeader, PatchInstruction, PatchPreamble};
@@ -125,9 +125,18 @@ mod tests {
         });
 
         let instructions = vec![
-            PatchInstruction::CopyOld { src_offset: 0, length: 50 },
-            PatchInstruction::NewData { length: 10, data: vec![0xAA; 10] },
-            PatchInstruction::CopyOld { src_offset: 50, length: 50 },
+            PatchInstruction::CopyOld {
+                src_offset: 0,
+                length: 50,
+            },
+            PatchInstruction::NewData {
+                length: 10,
+                data: vec![0xAA; 10],
+            },
+            PatchInstruction::CopyOld {
+                src_offset: 50,
+                length: 50,
+            },
             PatchInstruction::EndOfFile,
         ];
         let comp = compress_instructions(&instructions).unwrap();

@@ -1,13 +1,12 @@
 use std::fs;
 use wz_core::node::Value;
 use wz_core::Structure;
-use wz_patcher::{
-    ParsedPatch, PatchAnalyzer, PatchEngine, RePacker, ReversePatcherBuilder,
-};
+use wz_patcher::{ParsedPatch, PatchAnalyzer, PatchEngine, RePacker, ReversePatcherBuilder};
 
 #[test]
 fn test_wz_patcher_full_lifecycle() {
-    let test_dir = std::env::temp_dir().join(format!("wz_patcher_lifecycle_{}", std::process::id()));
+    let test_dir =
+        std::env::temp_dir().join(format!("wz_patcher_lifecycle_{}", std::process::id()));
     let _ = fs::remove_dir_all(&test_dir);
     fs::create_dir_all(&test_dir).unwrap();
 
@@ -20,7 +19,8 @@ fn test_wz_patcher_full_lifecycle() {
     fs::create_dir_all(&target_dir).unwrap();
 
     // 1. Populate v100 files
-    let base_v100 = b"MapleStory Base WZ archive file v100. Unchanged header portion. Old Data Section.";
+    let base_v100 =
+        b"MapleStory Base WZ archive file v100. Unchanged header portion. Old Data Section.";
     let skill_v100 = b"Skill 0001000 - Old warrior slash damage = 100%.";
     let deleted_v100 = b"Obsolete sound file to be removed in v101.";
 
@@ -58,8 +58,8 @@ fn test_wz_patcher_full_lifecycle() {
     assert_eq!(summary.version_from, 100);
     assert_eq!(summary.version_to, 101);
     assert_eq!(summary.modified_count, 2); // Base.wz and Skill.wz
-    assert_eq!(summary.added_count, 1);    // NewItem.wz
-    assert_eq!(summary.deleted_count, 1);  // OldSound.wz
+    assert_eq!(summary.added_count, 1); // NewItem.wz
+    assert_eq!(summary.deleted_count, 1); // OldSound.wz
 
     let md_report = analyzer.to_markdown();
     assert!(md_report.contains("Official KMST 100 to 101 Update"));
@@ -93,7 +93,10 @@ fn test_wz_patcher_full_lifecycle() {
     // Verify client files match v101 exactly
     assert_eq!(fs::read(target_dir.join("Base.wz")).unwrap(), base_v101);
     assert_eq!(fs::read(target_dir.join("Skill.wz")).unwrap(), skill_v101);
-    assert_eq!(fs::read(target_dir.join("NewItem.wz")).unwrap(), new_item_v101);
+    assert_eq!(
+        fs::read(target_dir.join("NewItem.wz")).unwrap(),
+        new_item_v101
+    );
     assert!(!target_dir.join("OldSound.wz").exists());
 
     // 5. Generate reverse patch (rollback): v101 -> v100
@@ -115,7 +118,10 @@ fn test_wz_patcher_full_lifecycle() {
     // Verify client files rolled back to v100 exactly!
     assert_eq!(fs::read(target_dir.join("Base.wz")).unwrap(), base_v100);
     assert_eq!(fs::read(target_dir.join("Skill.wz")).unwrap(), skill_v100);
-    assert_eq!(fs::read(target_dir.join("OldSound.wz")).unwrap(), deleted_v100);
+    assert_eq!(
+        fs::read(target_dir.join("OldSound.wz")).unwrap(),
+        deleted_v100
+    );
     assert!(!target_dir.join("NewItem.wz").exists());
 
     // Clean up
@@ -174,4 +180,151 @@ fn test_wz_repacker_nested_properties_round_trip() {
     }
     assert!(found_bgm);
     assert!(found_vrtop);
+}
+
+#[test]
+fn test_wz_repacker_multilingual_and_canvas_subprops() {
+    use wz_core::node::Vec2;
+    use wz_core::png::{PngInfo, TextureFormat};
+
+    let mut structure = Structure::empty();
+    let root = structure.root;
+
+    // Create Item.img
+    let item_img = structure.tree.add_child(root, "02000000.img");
+    structure.tree.get_mut(item_img).image = Some(0);
+
+    // Multilingual strings (UTF-16 encoding path)
+    let info_id = structure.tree.add_child(item_img, "info");
+    let name_id = structure.tree.add_child(info_id, "name");
+    structure.tree.get_mut(name_id).value = Some(Value::Text("하얀 포션".to_string()));
+
+    let desc_id = structure.tree.add_child(info_id, "desc");
+    structure.tree.get_mut(desc_id).value =
+        Some(Value::Text("HP를 300 회복시켜 주는 포션이다.".to_string()));
+
+    // Canvas with origin vector and delay sub-properties
+    let icon_id = structure.tree.add_child(item_img, "icon");
+    structure.tree.get_mut(icon_id).value = Some(Value::Canvas(PngInfo {
+        width: 32,
+        height: 32,
+        data_len: 0,
+        format: TextureFormat::Argb8888,
+        scale: 0,
+        pages: 0,
+        unknown1: 0,
+        offset: 0,
+    }));
+
+    let origin_id = structure.tree.add_child(icon_id, "origin");
+    structure.tree.get_mut(origin_id).value = Some(Value::Vector(Vec2 { x: 16, y: 32 }));
+
+    let delay_id = structure.tree.add_child(icon_id, "delay");
+    structure.tree.get_mut(delay_id).value = Some(Value::Int(120));
+
+    // UOL reference
+    let icon_raw_id = structure.tree.add_child(item_img, "iconRaw");
+    structure.tree.get_mut(icon_raw_id).value = Some(Value::Uol("icon".to_string()));
+
+    // Pack to bytes
+    let client_version = 776;
+    let bytes = RePacker::pack_to_bytes(&structure, client_version).unwrap();
+
+    // Reload and verify
+    let mut loaded = Structure::from_bytes(bytes, "test_utf16.wz").unwrap();
+    loaded.extract_image(0).unwrap();
+
+    let loaded_root = loaded.tree.get(loaded.root);
+    let loaded_img = loaded.tree.get(loaded_root.children[0]);
+    assert_eq!(loaded_img.text, "02000000.img");
+
+    // Check name and desc
+    let mut found_name = false;
+    let mut found_desc = false;
+    let mut found_canvas_origin = false;
+    let mut found_canvas_delay = false;
+    let mut found_uol = false;
+
+    for &child_id in &loaded_img.children {
+        let child = loaded.tree.get(child_id);
+        if child.text == "info" {
+            for &sub_id in &child.children {
+                let sub = loaded.tree.get(sub_id);
+                if sub.text == "name" {
+                    assert_eq!(sub.value, Some(Value::Text("하얀 포션".to_string())));
+                    found_name = true;
+                } else if sub.text == "desc" {
+                    assert_eq!(
+                        sub.value,
+                        Some(Value::Text("HP를 300 회복시켜 주는 포션이다.".to_string()))
+                    );
+                    found_desc = true;
+                }
+            }
+        } else if child.text == "icon" {
+            assert!(matches!(child.value, Some(Value::Canvas(_))));
+            for &sub_id in &child.children {
+                let sub = loaded.tree.get(sub_id);
+                if sub.text == "origin" {
+                    assert_eq!(sub.value, Some(Value::Vector(Vec2 { x: 16, y: 32 })));
+                    found_canvas_origin = true;
+                } else if sub.text == "delay" {
+                    assert_eq!(sub.value, Some(Value::Int(120)));
+                    found_canvas_delay = true;
+                }
+            }
+        } else if child.text == "iconRaw" {
+            assert_eq!(child.value, Some(Value::Uol("icon".to_string())));
+            found_uol = true;
+        }
+    }
+
+    assert!(found_name);
+    assert!(found_desc);
+    assert!(found_canvas_origin);
+    assert!(found_canvas_delay);
+    assert!(found_uol);
+}
+
+#[test]
+fn test_wz_repacker_nested_subdirectories() {
+    let mut structure = Structure::empty();
+    let root = structure.root;
+
+    // Root -> Character (dir) -> Cap (dir) -> 01000000.img (image)
+    let char_dir = structure.tree.add_child(root, "Character");
+    let cap_dir = structure.tree.add_child(char_dir, "Cap");
+    let img_id = structure.tree.add_child(cap_dir, "01000000.img");
+    structure.tree.get_mut(img_id).image = Some(0);
+
+    let prop = structure.tree.add_child(img_id, "islot");
+    structure.tree.get_mut(prop).value = Some(Value::Text("Cp".to_string()));
+
+    let client_version = 776;
+    let bytes = RePacker::pack_to_bytes(&structure, client_version).unwrap();
+
+    let mut loaded = Structure::from_bytes(bytes, "nested.wz").unwrap();
+    let loaded_root = loaded.tree.get(loaded.root);
+    assert_eq!(loaded_root.children.len(), 1);
+
+    let loaded_char = loaded.tree.get(loaded_root.children[0]);
+    assert_eq!(loaded_char.text, "Character");
+    assert_eq!(loaded_char.children.len(), 1);
+
+    let cap_id = loaded_char.children[0];
+    let loaded_cap = loaded.tree.get(cap_id);
+    assert_eq!(loaded_cap.text, "Cap");
+    assert_eq!(loaded_cap.children.len(), 1);
+
+    let img_id = loaded_cap.children[0];
+    let loaded_img_node = loaded.tree.get(img_id);
+    assert_eq!(loaded_img_node.text, "01000000.img");
+
+    loaded.extract_image(0).unwrap();
+    let extracted_img = loaded.tree.get(img_id);
+    assert_eq!(extracted_img.children.len(), 1);
+    let islot_id = extracted_img.children[0];
+    let islot_node = loaded.tree.get(islot_id);
+    assert_eq!(islot_node.text, "islot");
+    assert_eq!(islot_node.value, Some(Value::Text("Cp".to_string())));
 }

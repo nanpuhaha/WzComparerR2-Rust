@@ -16,19 +16,15 @@ pub enum PatcherError {
     CorruptHeader(String),
 
     #[error("Invalid patch magic signature: expected {expected:?}, found {found:?}")]
-    InvalidMagic {
-        expected: Vec<u8>,
-        found: Vec<u8>,
-    },
+    InvalidMagic { expected: Vec<u8>, found: Vec<u8> },
 
     #[error("Preamble parsing error: {0}")]
     PreambleError(String),
 
-    #[error("Fast-fail pre-check failed: {count} prerequisite files mismatch or missing:\n{details}")]
-    FastFailValidationFailed {
-        count: usize,
-        details: String,
-    },
+    #[error(
+        "Fast-fail pre-check failed: {count} prerequisite files mismatch or missing:\n{details}"
+    )]
+    FastFailValidationFailed { count: usize, details: String },
 
     #[error("Checksum mismatch for '{file}': expected 0x{expected:08X}, got 0x{actual:08X}")]
     ChecksumMismatch {

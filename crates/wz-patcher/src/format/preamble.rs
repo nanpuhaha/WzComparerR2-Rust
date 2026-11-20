@@ -1,8 +1,8 @@
 //! Preamble block holding the file update manifest and CRC checksums.
 
-use std::io::{Read, Write};
-use serde::{Deserialize, Serialize};
 use crate::error::{PatcherError, Result};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 
 /// Update action for a single file entry in the patch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +22,10 @@ impl PatchAction {
             0 => Ok(Self::Modify),
             1 => Ok(Self::Add),
             2 => Ok(Self::Delete),
-            other => Err(PatcherError::PreambleError(format!("Invalid action opcode: {}", other))),
+            other => Err(PatcherError::PreambleError(format!(
+                "Invalid action opcode: {}",
+                other
+            ))),
         }
     }
 }
@@ -52,7 +55,9 @@ pub struct PatchPreamble {
 
 impl PatchPreamble {
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     pub fn with_entries(entries: Vec<PreambleEntry>) -> Self {
@@ -112,7 +117,10 @@ impl PatchPreamble {
         for entry in &self.entries {
             let path_bytes = entry.path.as_bytes();
             if path_bytes.len() > u16::MAX as usize {
-                return Err(PatcherError::PreambleError(format!("Path too long: {}", entry.path)));
+                return Err(PatcherError::PreambleError(format!(
+                    "Path too long: {}",
+                    entry.path
+                )));
             }
             writer.write_all(&(path_bytes.len() as u16).to_le_bytes())?;
             writer.write_all(path_bytes)?;

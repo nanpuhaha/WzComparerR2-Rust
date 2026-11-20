@@ -246,6 +246,8 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Load dispatch, KMST1125 | `crates/wz-core/src/structure.rs` |
 | Desktop GUI explorer | `crates/wz-gui/` |
 | 2D map simulator & renderer | `crates/wz-map/` |
+| Nexon official .patch parser & binary merge engine | `crates/wz-patcher/src/patcher/` |
+| WZ property serializer & PKG1 repacker | `crates/wz-patcher/src/repacker/` |
 | Canvas decode and PNG encode | `crates/wz-core/src/png.rs` |
 | BC7 decoder | `crates/wz-core/src/bc7.rs`, tables in `bc7_tables.rs` |
 | Synthetic-archive round trip | `crates/wz-core/tests/end_to_end.rs` |

@@ -92,7 +92,9 @@ impl PatcherState {
         let engine = wz_patcher::PatchEngine::new(patch);
         match engine.validate_pre_conditions(target) {
             Ok(()) => {
-                self.status_message = "Pre-check passed: All target files match expected prerequisite CRCs!".to_string();
+                self.status_message =
+                    "Pre-check passed: All target files match expected prerequisite CRCs!"
+                        .to_string();
                 self.pre_check_result = Some(true);
             }
             Err(e) => {
@@ -154,10 +156,15 @@ impl PatcherState {
             }
         };
 
-        self.repack_status = format!("Repacking to {} (ver: {})...", output.display(), self.repack_version);
+        self.repack_status = format!(
+            "Repacking to {} (ver: {})...",
+            output.display(),
+            self.repack_version
+        );
         match wz_patcher::RePacker::save_to_disk(&structure, output, self.repack_version) {
             Ok(()) => {
-                self.repack_status = format!("Successfully saved repacked WZ to {}", output.display());
+                self.repack_status =
+                    format!("Successfully saved repacked WZ to {}", output.display());
             }
             Err(e) => {
                 self.repack_status = format!("Repacking failed: {e}");

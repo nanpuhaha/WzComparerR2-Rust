@@ -1,7 +1,7 @@
 //! Binary delta instructions (patch parts).
 
-use std::io::{Read, Write};
 use crate::error::{PatcherError, Result};
+use std::io::{Read, Write};
 
 /// Opcode constants
 pub const OPCODE_COPY_OLD: u8 = 0x01;
@@ -13,19 +13,11 @@ pub const OPCODE_END_OF_FILE: u8 = 0xFF;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatchInstruction {
     /// Copy unchanged data from source file at `src_offset` for `length` bytes.
-    CopyOld {
-        src_offset: u64,
-        length: u64,
-    },
+    CopyOld { src_offset: u64, length: u64 },
     /// Insert new data payload directly.
-    NewData {
-        length: u64,
-        data: Vec<u8>,
-    },
+    NewData { length: u64, data: Vec<u8> },
     /// Fill target with zeros or skip forward.
-    Skip {
-        length: u64,
-    },
+    Skip { length: u64 },
     /// Marks the end of instructions for the current file.
     EndOfFile,
 }
@@ -94,8 +86,14 @@ mod tests {
     #[test]
     fn test_instructions_round_trip() {
         let instructions = vec![
-            PatchInstruction::CopyOld { src_offset: 100, length: 50 },
-            PatchInstruction::NewData { length: 4, data: vec![1, 2, 3, 4] },
+            PatchInstruction::CopyOld {
+                src_offset: 100,
+                length: 50,
+            },
+            PatchInstruction::NewData {
+                length: 4,
+                data: vec![1, 2, 3, 4],
+            },
             PatchInstruction::Skip { length: 16 },
             PatchInstruction::EndOfFile,
         ];

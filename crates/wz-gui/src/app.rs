@@ -149,7 +149,11 @@ impl WzGuiApp {
             );
             ui.selectable_value(&mut self.app_mode, AppMode::SpineViewer, "🦴 Spine 2D");
             ui.selectable_value(&mut self.app_mode, AppMode::MapViewer, "🗺️ Map Viewer");
-            ui.selectable_value(&mut self.app_mode, AppMode::Patcher, "📦 Patcher & RePacker");
+            ui.selectable_value(
+                &mut self.app_mode,
+                AppMode::Patcher,
+                "📦 Patcher & RePacker",
+            );
 
             ui.separator();
 
@@ -188,9 +192,11 @@ impl WzGuiApp {
                 }
                 AppMode::Patcher => {
                     ui.label(
-                        RichText::new("Nexon Official .patch Analyzer, Fast-Fail Merge & WZ RePacker")
-                            .small()
-                            .color(Color32::GRAY),
+                        RichText::new(
+                            "Nexon Official .patch Analyzer, Fast-Fail Merge & WZ RePacker",
+                        )
+                        .small()
+                        .color(Color32::GRAY),
                     );
                 }
             }

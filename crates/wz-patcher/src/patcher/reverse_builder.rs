@@ -23,7 +23,9 @@ pub fn generate_delta_instructions(old_bytes: &[u8], new_bytes: &[u8]) -> Vec<Pa
     if old_bytes.len() >= MIN_COPY_BLOCK {
         let mut i = 0;
         while i + MIN_COPY_BLOCK <= old_bytes.len() {
-            old_index.entry(&old_bytes[i..i + MIN_COPY_BLOCK]).or_insert(i);
+            old_index
+                .entry(&old_bytes[i..i + MIN_COPY_BLOCK])
+                .or_insert(i);
             i += 8; // step 8 bytes
         }
     }
@@ -94,7 +96,8 @@ impl ReversePatcherBuilder {
         let old_files = collect_relative_files(old_dir)?;
         let new_files = collect_relative_files(new_dir)?;
 
-        let all_paths: HashSet<String> = old_files.keys().chain(new_files.keys()).cloned().collect();
+        let all_paths: HashSet<String> =
+            old_files.keys().chain(new_files.keys()).cloned().collect();
         let mut sorted_paths: Vec<String> = all_paths.into_iter().collect();
         sorted_paths.sort();
 

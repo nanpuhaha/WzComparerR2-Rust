@@ -25,10 +25,7 @@ pub enum PackageNode {
         children: Vec<PackageNode>,
     },
     /// An image payload (.img).
-    Image {
-        name: String,
-        payload: Vec<u8>,
-    },
+    Image { name: String, payload: Vec<u8> },
 }
 
 impl PackageNode {
@@ -97,24 +94,30 @@ struct Slot {
 fn plan_positions(
     nodes: &[PackageNode],
     cursor: &mut u64,
-    dir_positions: &mut Vec<u64>,
+    dir_positions: &mut Vec<(u64, usize)>,
+    dir_targets: &mut Vec<u64>,
     image_positions: &mut Vec<u64>,
 ) {
     let mut temp = Vec::new();
     write_vint_wide(nodes.len() as i32, &mut temp);
     *cursor += temp.len() as u64;
 
+    let mut subdirs = Vec::new();
+
     for n in nodes {
         match n {
-            PackageNode::Directory { name, .. } => {
+            PackageNode::Directory { name, children } => {
                 let mut entry = Vec::new();
                 entry.push(TYPE_DIRECTORY);
                 write_masked_ascii(name, &mut entry);
                 write_vint_wide(0, &mut entry);
                 write_vint_wide(0, &mut entry);
                 *cursor += entry.len() as u64;
-                dir_positions.push(*cursor);
+                let dir_id = dir_targets.len();
+                dir_targets.push(0); // placeholder
+                dir_positions.push((*cursor, dir_id));
                 *cursor += 4; // hashed u32
+                subdirs.push((dir_id, children));
             }
             PackageNode::Image { name, payload } => {
                 let mut entry = Vec::new();
@@ -129,10 +132,15 @@ fn plan_positions(
         }
     }
 
-    for n in nodes {
-        if let PackageNode::Directory { children, .. } = n {
-            plan_positions(children, cursor, dir_positions, image_positions);
-        }
+    for (dir_id, children) in subdirs {
+        dir_targets[dir_id] = *cursor;
+        plan_positions(
+            children,
+            cursor,
+            dir_positions,
+            dir_targets,
+            image_positions,
+        );
     }
 }
 
@@ -210,12 +218,14 @@ pub fn build_pkg1_archive(
     let dir_end = dir_start + PackageNode::listing_len_recursive(nodes) as u64;
 
     let mut dir_positions = Vec::new();
+    let mut dir_targets = Vec::new();
     let mut image_positions = Vec::new();
     let mut cursor_plan = dir_start;
     plan_positions(
         nodes,
         &mut cursor_plan,
         &mut dir_positions,
+        &mut dir_targets,
         &mut image_positions,
     );
 
@@ -226,12 +236,11 @@ pub fn build_pkg1_archive(
         )));
     }
 
-    // Sub-directories point to locations inside the listing
+    // Sub-directories point to their own child listing start offset inside the directory section
     let dir_slots: Vec<Slot> = dir_positions
         .iter()
-        .enumerate()
-        .map(|(i, &pos)| {
-            let target = dir_start + i as u64;
+        .map(|&(pos, dir_id)| {
+            let target = dir_targets[dir_id];
             Slot {
                 offset_pos: pos,
                 hashed: solve_hashed(header_len, hv, pos, target),

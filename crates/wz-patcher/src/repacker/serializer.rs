@@ -18,9 +18,37 @@ pub fn write_vint(v: i32, out: &mut Vec<u8>) {
     }
 }
 
+/// Emit a WZ encoded string (ASCII single-byte or UTF-16 double-byte).
+pub fn write_wz_string(text: &str, out: &mut Vec<u8>) {
+    if text.is_empty() {
+        out.push(0x00);
+        return;
+    }
+    if text.is_ascii() {
+        write_masked_ascii(text, out);
+    } else {
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        if utf16.len() < 127 {
+            out.push(utf16.len() as u8);
+        } else {
+            out.push(127);
+            out.extend_from_slice(&(utf16.len() as i32).to_le_bytes());
+        }
+        for (i, &u) in utf16.iter().enumerate() {
+            let masked = u ^ (0xAAAAu16).wrapping_add(i as u16);
+            out.extend_from_slice(&masked.to_le_bytes());
+        }
+    }
+}
+
 /// Emit WZ masked ASCII string.
 pub fn write_masked_ascii(text: &str, out: &mut Vec<u8>) {
-    out.push((text.len() as i8).wrapping_neg() as u8);
+    if text.len() <= 127 {
+        out.push((text.len() as i8).wrapping_neg() as u8);
+    } else {
+        out.push(0x80); // -128 escape
+        out.extend_from_slice(&(text.len() as i32).to_le_bytes());
+    }
     for (i, b) in text.bytes().enumerate() {
         out.push(b ^ (0xAAu8).wrapping_add(i as u8));
     }
@@ -35,7 +63,7 @@ pub fn write_type_tag(name: &str, out: &mut Vec<u8>) {
 /// A `0x00`-flagged property key/name.
 pub fn write_prop_key(name: &str, out: &mut Vec<u8>) {
     out.push(0x00);
-    write_masked_ascii(name, out);
+    write_wz_string(name, out);
 }
 
 /// The WZ image checksum: the sum of every byte modulo 2^32.
@@ -126,7 +154,7 @@ impl<'a> PropertySerializer<'a> {
                 Value::Text(s) => {
                     out.push(0x08);
                     out.push(0x00); // inline string
-                    write_masked_ascii(s, out);
+                    write_wz_string(s, out);
                 }
                 Value::Vector(v) => {
                     self.wrap_extended_object(out, |body| {
@@ -151,20 +179,38 @@ impl<'a> PropertySerializer<'a> {
                         write_type_tag("UOL", body);
                         body.push(0x00); // reserved
                         body.push(0x00); // inline string
-                        write_masked_ascii(target, body);
+                        write_wz_string(target, body);
                     });
                 }
                 Value::Canvas(png_info) => {
                     self.wrap_extended_object(out, |body| {
                         write_type_tag("Canvas", body);
                         body.push(0x00); // reserved
-                        body.push(0x00); // no sub-property
+
+                        if !child.children.is_empty() {
+                            body.push(0x01); // has sub-property
+                            body.extend_from_slice(&[0x00, 0x00]); // 2 reserved bytes
+                            let count_pos = body.len();
+                            body.push(0x80);
+                            body.extend_from_slice(&[0, 0, 0, 0]);
+                            let mut valid = 0usize;
+                            for &sub_id in &child.children {
+                                let sub = self.structure.tree.get(sub_id);
+                                let _ = self.serialize_child_entry(sub, body);
+                                valid += 1;
+                            }
+                            let count_bytes = (valid as i32).to_le_bytes();
+                            body[count_pos + 1..count_pos + 5].copy_from_slice(&count_bytes);
+                        } else {
+                            body.push(0x00); // no sub-property
+                        }
+
                         write_vint(png_info.width, body);
                         write_vint(png_info.height, body);
                         write_vint(png_info.format as i32, body);
-                        body.push(0x00); // scale
-                        write_vint(0, body); // pages
-                        write_vint(0, body); // unknown1
+                        body.push(png_info.scale as u8); // scale
+                        write_vint(png_info.pages as i32, body); // pages
+                        write_vint(png_info.unknown1, body); // unknown1
                         body.extend_from_slice(&[0, 0]); // reserved
 
                         // If raw pixels are missing, write minimal dummy zlib block

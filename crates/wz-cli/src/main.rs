@@ -1540,7 +1540,10 @@ fn run_patch_info(patch_file: &Path, json: bool) -> i32 {
     let mut file = match std::fs::File::open(patch_file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("error: failed to open patch file {}: {e}", patch_file.display());
+            eprintln!(
+                "error: failed to open patch file {}: {e}",
+                patch_file.display()
+            );
             return 1;
         }
     };
@@ -1548,7 +1551,10 @@ fn run_patch_info(patch_file: &Path, json: bool) -> i32 {
     let parsed = match wz_patcher::ParsedPatch::read_from(&mut file) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("error: failed to parse patch file {}: {e}", patch_file.display());
+            eprintln!(
+                "error: failed to parse patch file {}: {e}",
+                patch_file.display()
+            );
             return 1;
         }
     };
@@ -1573,7 +1579,10 @@ fn run_patch_apply(patch_file: &Path, target: &Path, dry_run: bool) -> i32 {
     let mut file = match std::fs::File::open(patch_file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("error: failed to open patch file {}: {e}", patch_file.display());
+            eprintln!(
+                "error: failed to open patch file {}: {e}",
+                patch_file.display()
+            );
             return 1;
         }
     };
@@ -1581,7 +1590,10 @@ fn run_patch_apply(patch_file: &Path, target: &Path, dry_run: bool) -> i32 {
     let parsed = match wz_patcher::ParsedPatch::read_from(&mut file) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("error: failed to parse patch file {}: {e}", patch_file.display());
+            eprintln!(
+                "error: failed to parse patch file {}: {e}",
+                patch_file.display()
+            );
             return 1;
         }
     };
@@ -1589,10 +1601,15 @@ fn run_patch_apply(patch_file: &Path, target: &Path, dry_run: bool) -> i32 {
     let engine = wz_patcher::PatchEngine::new(&parsed);
 
     if dry_run {
-        println!("Performing fast-fail pre-check on target directory: {}", target.display());
+        println!(
+            "Performing fast-fail pre-check on target directory: {}",
+            target.display()
+        );
         match engine.validate_pre_conditions(target) {
             Ok(()) => {
-                println!("Pre-check succeeded: All prerequisite files match expected CRCs and sizes.");
+                println!(
+                    "Pre-check succeeded: All prerequisite files match expected CRCs and sizes."
+                );
                 0
             }
             Err(e) => {
@@ -1688,7 +1705,10 @@ fn run_patch_create(
     let mut out_file = match std::fs::File::create(output) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("error: failed to create output file {}: {e}", output.display());
+            eprintln!(
+                "error: failed to create output file {}: {e}",
+                output.display()
+            );
             return 1;
         }
     };
@@ -1703,10 +1723,7 @@ fn run_patch_create(
 }
 
 fn run_wz_pack(input: &Path, output: &Path, version: u32) -> i32 {
-    println!(
-        "Loading source WZ archive from {}...",
-        input.display()
-    );
+    println!("Loading source WZ archive from {}...", input.display());
 
     let structure = match Structure::load(input) {
         Ok(s) => s,
@@ -1727,6 +1744,9 @@ fn run_wz_pack(input: &Path, output: &Path, version: u32) -> i32 {
         return 1;
     }
 
-    println!("Successfully saved repacked WZ archive to: {}", output.display());
+    println!(
+        "Successfully saved repacked WZ archive to: {}",
+        output.display()
+    );
     0
 }

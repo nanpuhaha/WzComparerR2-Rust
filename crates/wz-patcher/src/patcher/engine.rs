@@ -159,7 +159,8 @@ impl<'a> PatchEngine<'a> {
                     }
 
                     let instructions = self.patch.get_instructions(&entry.path)?;
-                    let tmp_path = dest_path.with_extension("patch_tmp");
+                    let file_name = dest_path.file_name().unwrap_or_default().to_string_lossy();
+                    let tmp_path = dest_path.with_file_name(format!("{}.patch_tmp", file_name));
 
                     // Execute instructions into temporary file
                     let mut old_file_opt = if entry.action == PatchAction::Modify {
@@ -307,9 +308,18 @@ mod tests {
 
         // 2. Build instructions
         let base_instructions = vec![
-            PatchInstruction::CopyOld { src_offset: 0, length: 10 },
-            PatchInstruction::NewData { length: 13, data: b" Updated v101".to_vec() },
-            PatchInstruction::NewData { length: 8, data: b" Content".to_vec() },
+            PatchInstruction::CopyOld {
+                src_offset: 0,
+                length: 10,
+            },
+            PatchInstruction::NewData {
+                length: 13,
+                data: b" Updated v101".to_vec(),
+            },
+            PatchInstruction::NewData {
+                length: 8,
+                data: b" Content".to_vec(),
+            },
             PatchInstruction::EndOfFile,
         ];
         let new_file_instructions = vec![
@@ -321,7 +331,10 @@ mod tests {
         ];
 
         let mut payloads = HashMap::new();
-        payloads.insert("Base.wz".to_string(), compress_instructions(&base_instructions).unwrap());
+        payloads.insert(
+            "Base.wz".to_string(),
+            compress_instructions(&base_instructions).unwrap(),
+        );
         payloads.insert(
             "New.wz".to_string(),
             compress_instructions(&new_file_instructions).unwrap(),
@@ -369,7 +382,10 @@ mod tests {
         assert_eq!(report.files_deleted, 1);
 
         // 4. Verify filesystem
-        assert_eq!(fs::read(temp_dir.join("Base.wz")).unwrap(), expected_new_base);
+        assert_eq!(
+            fs::read(temp_dir.join("Base.wz")).unwrap(),
+            expected_new_base
+        );
         assert_eq!(fs::read(temp_dir.join("New.wz")).unwrap(), new_file_content);
         assert!(!temp_dir.join("Old.wz").exists());
 

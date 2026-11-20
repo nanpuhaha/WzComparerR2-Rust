@@ -1,7 +1,7 @@
 //! Patch archive header definition.
 
-use std::io::{Read, Write};
 use crate::error::{PatcherError, Result};
+use std::io::{Read, Write};
 
 /// Nexon official .patch header magic: "WzPatch\x1A"
 pub const WZ_PATCH_MAGIC: [u8; 8] = [b'W', b'z', b'P', b'a', b't', b'c', b'h', 0x1A];

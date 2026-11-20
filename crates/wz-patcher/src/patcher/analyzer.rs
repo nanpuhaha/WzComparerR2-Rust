@@ -1,8 +1,8 @@
 //! Patch file statistical analyzer and summary report generator.
 
-use serde::{Deserialize, Serialize};
 use crate::format::PatchAction;
 use crate::patcher::parser::ParsedPatch;
+use serde::{Deserialize, Serialize};
 
 /// Statistical summary of a patch archive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
