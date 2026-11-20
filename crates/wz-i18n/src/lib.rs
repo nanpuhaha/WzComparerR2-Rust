@@ -18,8 +18,9 @@ pub mod macros;
 pub mod manager;
 
 pub use catalog::{CatalogError, Localization, StringCatalog, StringEntry, StringUnit, XcStrings};
-pub use language::{Language, LanguageParseError};
+pub use language::{Language, LanguageParseError, LocaleInfo};
 pub use manager::{
-    current_language, global, set_language, translate, translate_with_named_args,
-    translate_with_positional_args, I18nManager, DEFAULT_LOCALIZABLE_XCSTRINGS,
+    available_locales, current_language, current_locale, global, load_locale_json, register_locale,
+    set_language, set_locale, translate, translate_with_named_args, translate_with_positional_args,
+    I18nManager, DEFAULT_LOCALIZABLE_XCSTRINGS,
 };

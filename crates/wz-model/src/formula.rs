@@ -612,4 +612,108 @@ mod tests {
         // attackCount = 4
         assert_eq!(formatted, "MP 12 소비, 5명의 적에게 150% 데미지로 4번 공격");
     }
+
+    #[test]
+    fn test_eval_division_by_zero_safety() {
+        let eval = SkillFormulaEvaluator::new();
+        let mut vars = HashMap::new();
+        vars.insert("x".to_string(), 5.0);
+
+        // MapleStory / WzComparerR2 safe division specification:
+        // Returns 0.0 on division or modulo by zero rather than crashing or failing with error.
+        let res = eval.eval("100 / 0", 1, &vars).unwrap();
+        assert_eq!(res, 0.0);
+
+        // Variable subtraction resulting in zero
+        let res2 = eval.eval("100 / (x - 5)", 1, &vars).unwrap();
+        assert_eq!(res2, 0.0);
+
+        // Modulo by zero safe handling
+        let res3 = eval.eval("100 % 0", 1, &vars).unwrap();
+        assert_eq!(res3, 0.0);
+    }
+
+    #[test]
+    fn test_eval_deeply_nested_and_operator_precedence() {
+        let eval = SkillFormulaEvaluator::new();
+        let mut vars = HashMap::new();
+        vars.insert("x".to_string(), 10.0);
+        vars.insert("y".to_string(), 2.0);
+
+        // Precedence: * and / before + and -
+        assert_eq!(eval.eval("2 + 3 * 4", 1, &vars).unwrap(), 14.0);
+        assert_eq!(eval.eval("(2 + 3) * 4", 1, &vars).unwrap(), 20.0);
+
+        // Power operator (right-associative)
+        assert_eq!(eval.eval("2 ^ 3 ^ 2", 1, &vars).unwrap(), 512.0);
+
+        // Deeply nested floor and ceiling: u(d(x / 4) + slv * y)
+        // x = 10 -> x / 4 = 2.5 -> d(2.5) = 2.0
+        // slv = 3, y = 2 -> 3 * 2 = 6.0
+        // 2.0 + 6.0 = 8.0 -> u(8.0) = 8.0
+        assert_eq!(eval.eval("u(d(x / 4) + slv * y)", 3, &vars).unwrap(), 8.0);
+
+        // Fractional float rounding
+        assert_eq!(eval.eval_int("10.4", 1, &vars).unwrap(), 10);
+        assert_eq!(eval.eval_int("10.5", 1, &vars).unwrap(), 11);
+        assert_eq!(eval.eval_int("10.6", 1, &vars).unwrap(), 11);
+    }
+
+    #[test]
+    fn test_eval_malformed_syntax_zero_panic_guarantee() {
+        let eval = SkillFormulaEvaluator::new();
+        let vars = HashMap::new();
+
+        let malicious_inputs = [
+            "",
+            "   ",
+            "(",
+            ")",
+            "((((((",
+            "1 + * 2",
+            "///",
+            "u(",
+            "d(slv /",
+            "unknown_func(1, 2, 3)",
+            "10 + (20 * 3",
+            ")+-(*&^%$#@",
+            "한글수식 * 2",
+            "99999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        ];
+
+        for input in malicious_inputs {
+            let res = eval.eval(input, 1, &vars);
+            // Must return Ok or Err, NEVER PANIC
+            assert!(
+                res.is_err() || res.is_ok(),
+                "Evaluation of '{input}' crashed or behaved unexpectedly"
+            );
+        }
+    }
+
+    #[test]
+    fn test_format_description_complex_tags_and_edge_cases() {
+        let eval = SkillFormulaEvaluator::new();
+        let mut formulas = HashMap::new();
+        formulas.insert("damage".to_string(), "250+15*slv".to_string());
+        formulas.insert("prop".to_string(), "50+u(slv/2)".to_string());
+        formulas.insert("cooltime".to_string(), "120-2*slv".to_string());
+
+        let vars = HashMap::new();
+
+        // 1. Unclosed tags should remain preserved as literal text rather than crashing
+        let unclosed = "MP #damage 소비하고 #prop 미완성 태그";
+        let res_unclosed = eval.format_description(unclosed, 10, &formulas, &vars);
+        assert_eq!(res_unclosed, "MP 400 소비하고 55 미완성 태그");
+
+        // 2. Trailing percent variations (#damage#% and #damage%)
+        let template_pct = "#damage#% 및 #damage% 추가 데미지";
+        let res_pct = eval.format_description(template_pct, 10, &formulas, &vars);
+        assert_eq!(res_pct, "400% 및 400% 추가 데미지");
+
+        // 3. Color tags (#c...#) stripping or retention
+        let template_color = "#c#스킬 사용 시 #damage#% 공격#";
+        let res_color = eval.format_description(template_color, 10, &formulas, &vars);
+        assert!(res_color.contains("400% 공격"));
+    }
 }

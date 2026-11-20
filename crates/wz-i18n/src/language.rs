@@ -4,6 +4,35 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
+/// Metadata describing an interface locale (can be standard or dynamically registered).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LocaleInfo {
+    /// Standard language/region code (e.g. "ko", "en", "es", "de").
+    pub code: String,
+    /// Native display name (e.g. "한국어", "English", "Español", "Deutsch").
+    pub name: String,
+    /// Flag emoji (e.g. "🇰🇷", "🇪🇸", "🇩🇪", or "🌐" as default).
+    pub flag: String,
+}
+
+impl LocaleInfo {
+    /// Creates a new locale description.
+    #[must_use]
+    pub fn new(code: impl Into<String>, name: impl Into<String>, flag: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            name: name.into(),
+            flag: flag.into(),
+        }
+    }
+
+    /// Formatted UI label: "{flag} {name}".
+    #[must_use]
+    pub fn label(&self) -> String {
+        format!("{} {}", self.flag, self.name)
+    }
+}
+
 /// Supported interface languages for WzDumper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Language {
@@ -68,6 +97,16 @@ impl Language {
             Self::ZhHans => "🇨🇳",
             Self::ZhHant => "🇹🇼",
             Self::Ja => "🇯🇵",
+        }
+    }
+
+    /// Converts this language into a standard `LocaleInfo` structure.
+    #[must_use]
+    pub fn to_locale_info(&self) -> LocaleInfo {
+        LocaleInfo {
+            code: self.code().to_string(),
+            name: self.native_name().to_string(),
+            flag: self.flag_emoji().to_string(),
         }
     }
 

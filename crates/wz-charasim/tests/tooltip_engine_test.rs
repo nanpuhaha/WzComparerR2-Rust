@@ -342,3 +342,123 @@ fn test_visual_tooltip_korean_skill_rendering() {
         .expect("Should encode PNG successfully");
     assert!(!png.is_empty());
 }
+
+#[test]
+fn test_tooltip_word_wrap_boundary_and_no_overflow() {
+    use wz_charasim::tooltip::renderer::TooltipVisualRenderer;
+
+    let long_desc = "이 장비는 태초의 혼돈 속에서 벼려진 신비로운 고대의 마법 검으로, ".repeat(10);
+    let item = Item {
+        id: 2000000,
+        category: ItemCategory::Consume,
+        name: Some("신비로운 고대의 비약".to_string()),
+        desc: Some(long_desc),
+        slot_max: 100,
+        price: 1000,
+        unit_price: 0.0,
+        req_level: 0,
+        is_trade_block: true,
+        is_not_sale: false,
+        is_quest: false,
+        icon: None,
+        icon_raw: None,
+        spec: std::collections::HashMap::new(),
+    };
+
+    let tooltip = ItemTooltipBuilder::new(item).build();
+    let fixed_width = 290;
+    let renderer = TooltipVisualRenderer::with_width(fixed_width);
+    let rendered = renderer.render(&tooltip).expect("Word-wrap rendering");
+
+    // Exact bounding invariant: width must strictly equal specified width
+    assert_eq!(rendered.width, fixed_width);
+    // Height must dynamically expand to accommodate multi-line wrapped text
+    assert!(
+        rendered.height >= 200,
+        "Height was {}px; must expand for 10x repeated long Korean description",
+        rendered.height
+    );
+
+    // Verify buffer integrity (width * height * 4 == rgba.len())
+    assert_eq!(
+        rendered.rgba.len(),
+        (rendered.width * rendered.height * 4) as usize
+    );
+}
+
+#[test]
+fn test_bonus_green_and_starforce_pixel_verification() {
+    use wz_charasim::tooltip::renderer::TooltipVisualRenderer;
+
+    let stats = EquipStats {
+        inc_str: 100,
+        inc_pad: 300,
+        req_level: 200,
+        req_job: 1,
+        ..Default::default()
+    };
+
+    let equip = Equip {
+        id: 1212000,
+        category: EquipCategory::Weapon,
+        name: Some("제네시스 무기".to_string()),
+        desc: Some("검은 마법사의 힘이 깃든 무기".to_string()),
+        stats,
+        is_cash: false,
+        is_boss_reward: true,
+        is_superior: false,
+        is_trade_block: true,
+        icon: None,
+        icon_raw: None,
+    };
+
+    let tooltip = GearTooltipBuilder::new(equip)
+        .with_stars(22)
+        .with_upgrade_count(10)
+        .with_bonus_stats(vec![("STR".to_string(), 45), ("공격력".to_string(), 85)])
+        .build();
+
+    let renderer = TooltipVisualRenderer::with_width(300);
+    let rendered = renderer
+        .render(&tooltip)
+        .expect("Render gear with starforce and bonus");
+
+    // Pixel-level audit:
+    // 1. Verify existence of Rebirth Flame Bonus Green: R=0x66, G=0xFF, B=0x00 (#66FF00)
+    let mut found_bonus_green = false;
+    // 2. Verify existence of Starforce Yellow: R=0xFF, G=0xCC, B=0x00 (#FFCC00)
+    let mut found_starforce_yellow = false;
+    // 3. Verify existence of 1px drop shadow / border dark pixels: Alpha > 0 and RGB < 50
+    let mut found_shadow = false;
+
+    for chunk in rendered.rgba.chunks_exact(4) {
+        let (r, g, b, a) = (chunk[0], chunk[1], chunk[2], chunk[3]);
+        if a > 200 {
+            // Check bonus green (approximate due to anti-aliasing / font blending)
+            if g >= 240 && (80..=130).contains(&r) && b <= 20 {
+                found_bonus_green = true;
+            }
+            // Check starforce yellow
+            if r >= 240 && (180..=220).contains(&g) && b <= 30 {
+                found_starforce_yellow = true;
+            }
+            // Check drop shadow / dark outline
+            if r <= 30 && g <= 30 && b <= 30 {
+                found_shadow = true;
+            }
+        }
+    }
+
+    assert!(
+        found_bonus_green,
+        "Pixel buffer must contain #66FF00 bonus green stats"
+    );
+    assert!(
+        found_starforce_yellow,
+        "Pixel buffer must contain #FFCC00 starforce stars"
+    );
+    assert!(
+        found_shadow,
+        "Pixel buffer must contain drop shadow / outline pixels"
+    );
+}

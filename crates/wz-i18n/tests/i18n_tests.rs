@@ -10,6 +10,10 @@ use wz_i18n::{
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+fn lock_test() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn test_embedded_catalog_integrity() {
     let catalog =
@@ -47,7 +51,7 @@ fn test_embedded_catalog_integrity() {
 
 #[test]
 fn test_language_switch_and_translations() {
-    let _guard = TEST_LOCK.lock().unwrap();
+    let _guard = lock_test();
 
     // Test Korean (Default)
     set_language(Language::Ko);
@@ -121,7 +125,7 @@ fn test_fallback_behavior() {
 
 #[test]
 fn test_variable_interpolation() {
-    let _guard = TEST_LOCK.lock().unwrap();
+    let _guard = lock_test();
 
     set_language(Language::Ko);
     let msg_ko = t!("dump.progress", current = 10, total = 100, file = "Item.wz");
@@ -158,7 +162,7 @@ fn test_variable_interpolation() {
 
 #[test]
 fn test_multithreaded_concurrency() {
-    let _guard = TEST_LOCK.lock().unwrap();
+    let _guard = lock_test();
 
     let mut handles = vec![];
     for i in 0..16 {
@@ -206,4 +210,101 @@ fn test_catalog_merge() {
         base.get("custom.plugin_key", Language::En),
         Some("Plugin Feature")
     );
+}
+
+#[test]
+fn test_dynamic_language_plug_and_play() {
+    let _guard = lock_test();
+
+    // 1. Initially verify Spanish ("es") does not exist and falls back to source/English
+    wz_i18n::set_locale("es");
+    assert_eq!(wz_i18n::current_locale(), "es");
+    // "common.ok" should fallback to Korean ("확인")
+    assert_eq!(t!("common.ok"), "확인");
+
+    // 2. Drop in a simple Spanish dictionary JSON (no xcstrings boilerplate)
+    let spanish_json = r#"{
+      "common.ok": "Aceptar",
+      "common.cancel": "Cancelar",
+      "tab.explorer": "📂 Explorador WZ",
+      "custom.spanish_only": "Solo en español"
+    }"#;
+
+    let count = wz_i18n::load_locale_json("es", spanish_json, Some("Español"), Some("🇪🇸"))
+        .expect("load spanish json");
+    assert_eq!(count, 4);
+
+    // 3. Verify immediate real-time translation with t! macro
+    assert_eq!(t!("common.ok"), "Aceptar");
+    assert_eq!(t!("common.cancel"), "Cancelar");
+    assert_eq!(t!("tab.explorer"), "📂 Explorador WZ");
+    assert_eq!(t!("custom.spanish_only"), "Solo en español");
+
+    // 4. Verify un-translated keys still safely fallback to Korean
+    assert_eq!(t!("action.dump"), "덤프...");
+
+    // 5. Verify dynamic locale appears in available_locales()
+    let locales = wz_i18n::available_locales();
+    assert!(
+        locales
+            .iter()
+            .any(|l| l.code == "es" && l.name == "Español" && l.flag == "🇪🇸"),
+        "Dynamic locale 'es' must be registered and visible in available_locales()"
+    );
+
+    // Reset to Korean
+    wz_i18n::set_language(Language::Ko);
+}
+
+#[test]
+fn test_corrupted_locale_json_resilience() {
+    let _guard = lock_test();
+
+    // Malformed JSON should return an Err without corrupting existing catalog
+    let broken_json = r#"{ "broken_key": "unclosed string... "#;
+    let res = wz_i18n::load_locale_json("broken", broken_json, None, None);
+    assert!(res.is_err(), "Must return Err for malformed JSON syntax");
+
+    // Existing translations must remain 100% intact
+    wz_i18n::set_language(Language::Ko);
+    assert_eq!(t!("common.ok"), "확인");
+}
+
+#[test]
+fn test_multithreaded_high_concurrency_stress() {
+    let _guard = lock_test();
+
+    let mut handles = Vec::new();
+    for thread_idx in 0..8 {
+        handles.push(thread::spawn(move || {
+            let languages = [
+                Language::Ko,
+                Language::En,
+                Language::ZhHans,
+                Language::ZhHant,
+                Language::Ja,
+            ];
+
+            for iter in 0..1000 {
+                let lang = languages[(thread_idx + iter) % languages.len()];
+                wz_i18n::set_language(lang);
+
+                // Concurrently read and format strings
+                let ok_str = t!("common.ok");
+                assert!(
+                    ok_str == "확인" || ok_str == "OK" || ok_str == "确定" || ok_str == "確定",
+                    "Unexpected translation value under race conditions: {ok_str}"
+                );
+
+                let formatted = t!("dump.progress", current = 42, total = 100, file = "Item.wz");
+                assert!(formatted.contains("42"));
+            }
+        }));
+    }
+
+    for h in handles {
+        h.join().expect("thread join must not panic or deadlock");
+    }
+
+    wz_i18n::set_language(Language::Ko);
 }

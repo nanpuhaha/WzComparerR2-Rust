@@ -211,28 +211,101 @@ impl StringCatalog {
     /// 4. Returns `None` if completely missing
     #[must_use]
     pub fn get(&self, key: &str, lang: Language) -> Option<&str> {
+        self.get_by_code(key, lang.code())
+    }
+
+    /// Retrieves a translation for `key` under an arbitrary language code string `lang_code`.
+    ///
+    /// Applies multi-tier fallback:
+    /// 1. Target language code exact match
+    /// 2. Source language fallback (default "ko")
+    /// 3. English fallback ("en")
+    /// 4. Returns `None` if completely missing
+    #[must_use]
+    pub fn get_by_code(&self, key: &str, lang_code: &str) -> Option<&str> {
         let lang_map = self.translations.get(key)?;
 
-        // 1. Target language
-        if let Some(val) = lang_map.get(lang.code()) {
+        // 1. Target language exact match
+        if let Some(val) = lang_map.get(lang_code) {
             return Some(val.as_str());
         }
 
         // 2. Source language fallback
-        if lang != self.source_language {
-            if let Some(val) = lang_map.get(self.source_language.code()) {
+        let src_code = self.source_language.code();
+        if lang_code != src_code {
+            if let Some(val) = lang_map.get(src_code) {
                 return Some(val.as_str());
             }
         }
 
         // 3. English fallback
-        if lang != Language::En && self.source_language != Language::En {
-            if let Some(val) = lang_map.get(Language::En.code()) {
+        if lang_code != "en" && src_code != "en" {
+            if let Some(val) = lang_map.get("en") {
                 return Some(val.as_str());
             }
         }
 
         None
+    }
+
+    /// Loads and merges a simple key-value dictionary JSON string for a given language code.
+    ///
+    /// Format:
+    /// ```json
+    /// {
+    ///   "menu.file": "Archivo",
+    ///   "menu.help": "Ayuda"
+    /// }
+    /// ```
+    ///
+    /// Allows easy drop-in of custom language packs without understanding Apple String Catalog metadata.
+    /// Returns the number of translation keys inserted or updated.
+    pub fn load_simple_json(
+        &mut self,
+        lang_code: &str,
+        json_str: &str,
+    ) -> Result<usize, serde_json::Error> {
+        let dict: HashMap<String, String> = serde_json::from_str(json_str)?;
+        let count = dict.len();
+
+        for (k, v) in dict {
+            // Update fast lookup table
+            self.translations
+                .entry(k.clone())
+                .or_default()
+                .insert(lang_code.to_string(), v.clone());
+
+            // Mirror into raw XcStrings structure for fidelity
+            let entry = self.raw.strings.entry(k).or_default();
+            entry.localizations.insert(
+                lang_code.to_string(),
+                Localization {
+                    string_unit: Some(StringUnit {
+                        state: "translated".to_string(),
+                        value: v,
+                    }),
+                    variations: None,
+                    substitutions: None,
+                },
+            );
+        }
+
+        Ok(count)
+    }
+
+    /// Returns a sorted list of all language codes available across all keys in the catalog.
+    #[must_use]
+    pub fn available_language_codes(&self) -> Vec<String> {
+        let mut codes = std::collections::HashSet::new();
+        codes.insert(self.source_language.code().to_string());
+        for lang_map in self.translations.values() {
+            for c in lang_map.keys() {
+                codes.insert(c.clone());
+            }
+        }
+        let mut res: Vec<String> = codes.into_iter().collect();
+        res.sort();
+        res
     }
 
     /// Retrieves developer comment associated with `key`.
