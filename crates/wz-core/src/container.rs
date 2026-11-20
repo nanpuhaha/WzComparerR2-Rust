@@ -742,19 +742,26 @@ pub fn load_path(path: impl AsRef<Path>) -> Result<Structure> {
             path.display()
         )));
     }
-    if path.is_dir() {
-        return load_directory(path);
+    let mut s = if path.is_dir() {
+        let mut loaded = load_directory(path)?;
+        loaded.base_dir = Some(path.to_path_buf());
+        return Ok(loaded);
+    } else {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        match ext.as_str() {
+            "img" => load_img(path)?,
+            "ms" | "mn" => load_ms(path)?,
+            _ => load_wz(path)?,
+        }
+    };
+    if s.base_dir.is_none() {
+        s.base_dir = crate::structure::detect_maple_data_dir(path);
     }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    match ext.as_str() {
-        "img" => load_img(path),
-        "ms" | "mn" => load_ms(path),
-        _ => load_wz(path),
-    }
+    Ok(s)
 }
 
 /// Load an archive from bytes already in memory.
@@ -895,6 +902,7 @@ pub fn load_img_from_slice(file: Slice) -> Result<Structure> {
         image_count: 1,
         skip_checksums: true,
         ms_image_cache: std::sync::Mutex::new(None),
+        base_dir: None,
     })
 }
 
@@ -976,6 +984,7 @@ pub fn wz_from_slice(mut file: Slice, path: &Path) -> Result<Structure> {
         image_count,
         skip_checksums: false,
         ms_image_cache: std::sync::Mutex::new(None),
+        base_dir: crate::structure::detect_maple_data_dir(path),
     })
 }
 

@@ -72,6 +72,12 @@ pub struct AuditReport {
     pub canvases_verified: usize,
     /// Number of Canvas nodes that failed pixel decoding.
     pub canvas_failures: usize,
+    /// Number of outlink canvas references discovered.
+    pub outlinks_found: usize,
+    /// Number of outlink canvas references verified against target archives.
+    pub outlinks_verified: usize,
+    /// Number of outlink canvas references that failed to resolve.
+    pub outlink_failures: usize,
     /// Distribution of Canvas pixel formats (e.g., "BC7", "ARGB8888").
     pub canvas_formats: BTreeMap<String, usize>,
     /// Number of Sound_DX8 nodes verified.
@@ -90,6 +96,7 @@ impl AuditReport {
         self.archives_failed == 0
             && self.images_failed == 0
             && self.canvas_failures == 0
+            && self.outlink_failures == 0
             && self.sound_failures == 0
             && self.failures.is_empty()
     }
@@ -123,6 +130,11 @@ impl AuditReport {
             md,
             "- **Canvases Verified**: {} (Failed: {})",
             self.canvases_verified, self.canvas_failures
+        );
+        let _ = writeln!(
+            md,
+            "- **Outlinks Found**: {} (Verified: {}, Failed: {})",
+            self.outlinks_found, self.outlinks_verified, self.outlink_failures
         );
         let _ = writeln!(
             md,
@@ -314,21 +326,41 @@ impl AuditEngine {
 
                 match value {
                     Some(Value::Canvas(canvas)) => {
-                        report.canvases_verified += 1;
+                        let has_outlink = structure.child_string(current_node, "_outlink").is_some();
                         let fmt_str = format!("{:?}", canvas.format);
                         *report.canvas_formats.entry(fmt_str).or_default() += 1;
 
-                        if options.verify_canvas {
-                            if let Err(err) = structure.canvas_rgba8(img_idx, current_node, 0) {
-                                report.canvas_failures += 1;
-                                report.failures.push(AuditFailure {
-                                    archive: archive_name.to_string(),
-                                    image: img_name.clone(),
-                                    node_path: Some(text.clone()),
-                                    error: format!("Canvas decode failed: {err}"),
-                                });
-                                if options.stop_on_first_error {
-                                    return;
+                        if has_outlink {
+                            report.outlinks_found += 1;
+                            if options.verify_links {
+                                report.outlinks_verified += 1;
+                                if let Err(err) = structure.canvas_rgba8(img_idx, current_node, 0) {
+                                    report.outlink_failures += 1;
+                                    report.failures.push(AuditFailure {
+                                        archive: archive_name.to_string(),
+                                        image: img_name.clone(),
+                                        node_path: Some(text.clone()),
+                                        error: format!("Outlink resolution failed: {err}"),
+                                    });
+                                    if options.stop_on_first_error {
+                                        return;
+                                    }
+                                }
+                            }
+                        } else {
+                            report.canvases_verified += 1;
+                            if options.verify_canvas {
+                                if let Err(err) = structure.canvas_rgba8(img_idx, current_node, 0) {
+                                    report.canvas_failures += 1;
+                                    report.failures.push(AuditFailure {
+                                        archive: archive_name.to_string(),
+                                        image: img_name.clone(),
+                                        node_path: Some(text.clone()),
+                                        error: format!("Canvas decode failed: {err}"),
+                                    });
+                                    if options.stop_on_first_error {
+                                        return;
+                                    }
                                 }
                             }
                         }

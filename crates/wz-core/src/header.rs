@@ -93,6 +93,7 @@ impl Header {
             Header::Pkg1(h) => Some(h.encver as u32),
             Header::Pkg2(_) => None,
             Header::Pkg2Random(h) => match h.header_size {
+                383 => Some(1208),
                 353 => Some(1206),
                 163 => Some(1205),
                 200 => Some(1204),
@@ -188,6 +189,10 @@ const KMST1206_HASH1: [usize; 8] = [0x4F, 0x4C, 0x15E, 0xE6, 0x155, 0x34, 0x51, 
 const KMST1206_HASH2: [usize; 8] = [0xFF, 0x111, 0x98, 0x23, 0x1C, 0x39, 0xB0, 0x13D];
 const KMST1206_DATA: [usize; 4] = [0x27, 0x32, 0x1E, 0x12F];
 
+const KMST1208_HASH1: [usize; 8] = [0xA1, 0xBF, 0x6C, 0x150, 0x82, 0x62, 0x135, 0x10];
+const KMST1208_HASH2: [usize; 8] = [0x10D, 0xBE, 0xE3, 0x78, 0x85, 0x35, 0x158, 0x81];
+const KMST1208_DATA: [usize; 4] = [0xC3, 0x104, 0x121, 0xFD];
+
 fn gather_u32(buf: &[u8], offsets: &[usize]) -> u32 {
     (buf[offsets[0]] as u32)
         | ((buf[offsets[1]] as u32) << 8)
@@ -207,12 +212,30 @@ fn gather_u64(buf: &[u8], offsets: &[usize]) -> u64 {
 }
 
 /// Scramble mask for the KMST1206 header: `(byte)(0x5A - 0x65 * offset)`.
-fn gather_mask(offsets: &[usize]) -> u64 {
+fn gather_mask_1206(offsets: &[usize]) -> u64 {
     let mut buf = [0u8; 8];
     for (i, &o) in offsets.iter().enumerate() {
         buf[i] = (0x5Au8).wrapping_sub(0x65u8.wrapping_mul(o as u8));
     }
     u64::from_le_bytes(buf)
+}
+
+/// Scramble mask for the KMST1208 header: `(byte)((0x61 * (offset >> 2)) ^ (0xF0 - 0x0B * offset))`.
+fn gather_mask_1208(offsets: &[usize]) -> u64 {
+    let mut buf = [0u8; 8];
+    for (i, &o) in offsets.iter().enumerate() {
+        let t1 = 0x61u8.wrapping_mul((o >> 2) as u8);
+        let t2 = 0xF0u8.wrapping_sub(0x0Bu8.wrapping_mul(o as u8));
+        buf[i] = t1 ^ t2;
+    }
+    u64::from_le_bytes(buf)
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum MaskMode {
+    None,
+    Kmst1206,
+    Kmst1208,
 }
 
 fn try_random_header_64(
@@ -221,7 +244,7 @@ fn try_random_header_64(
     hash1_offsets: &[usize],
     hash2_offsets: &[usize],
     data_offsets: &[usize],
-    masked: bool,
+    mask_mode: MaskMode,
 ) -> Result<Header> {
     let file_size = file.file_len();
     if file_size < header_len as u64 {
@@ -233,17 +256,26 @@ fn try_random_header_64(
     }
     let buf = file.read_vec_at(0, header_len)?;
     let mut data_size = gather_u32(&buf, data_offsets);
-    if masked {
-        data_size ^= gather_mask(data_offsets) as u32;
+    match mask_mode {
+        MaskMode::Kmst1206 => data_size ^= gather_mask_1206(data_offsets) as u32,
+        MaskMode::Kmst1208 => data_size ^= gather_mask_1208(data_offsets) as u32,
+        MaskMode::None => {}
     }
     if data_size as u64 != expected {
         return Err(Error::invalid("randomised header data size mismatch"));
     }
     let mut hash1 = gather_u64(&buf, hash1_offsets);
     let mut hash2 = gather_u64(&buf, hash2_offsets);
-    if masked {
-        hash1 ^= gather_mask(hash1_offsets);
-        hash2 ^= gather_mask(hash2_offsets);
+    match mask_mode {
+        MaskMode::Kmst1206 => {
+            hash1 ^= gather_mask_1206(hash1_offsets);
+            hash2 ^= gather_mask_1206(hash2_offsets);
+        }
+        MaskMode::Kmst1208 => {
+            hash1 ^= gather_mask_1208(hash1_offsets);
+            hash2 ^= gather_mask_1208(hash2_offsets);
+        }
+        MaskMode::None => {}
     }
     Ok(Header::Pkg2Random(Pkg2RandomHeader {
         header_size: header_len as i32,
@@ -280,6 +312,17 @@ fn try_random_header_32(file: &mut Slice) -> Result<Header> {
     }))
 }
 
+fn probe_kmst1208(f: &mut Slice) -> Result<Header> {
+    try_random_header_64(
+        f,
+        383,
+        &KMST1208_HASH1,
+        &KMST1208_HASH2,
+        &KMST1208_DATA,
+        MaskMode::Kmst1208,
+    )
+}
+
 fn probe_kmst1206(f: &mut Slice) -> Result<Header> {
     try_random_header_64(
         f,
@@ -287,7 +330,7 @@ fn probe_kmst1206(f: &mut Slice) -> Result<Header> {
         &KMST1206_HASH1,
         &KMST1206_HASH2,
         &KMST1206_DATA,
-        true,
+        MaskMode::Kmst1206,
     )
 }
 
@@ -298,7 +341,7 @@ fn probe_kmst1205(f: &mut Slice) -> Result<Header> {
         &KMST1205_HASH1,
         &KMST1205_HASH2,
         &KMST1205_DATA,
-        false,
+        MaskMode::None,
     )
 }
 
@@ -309,7 +352,7 @@ fn probe_kmst1204(f: &mut Slice) -> Result<Header> {
         &KMST1204_HASH1,
         &KMST1204_HASH2,
         &KMST1204_DATA,
-        false,
+        MaskMode::None,
     )
 }
 
@@ -320,7 +363,7 @@ fn probe_kmst1202(f: &mut Slice) -> Result<Header> {
         &KMST1202_HASH1,
         &KMST1202_HASH2,
         &KMST1202_DATA,
-        false,
+        MaskMode::None,
     )
 }
 
@@ -345,7 +388,8 @@ pub fn parse(file: &mut Slice) -> Result<Header> {
 
     // No literal signature: a randomised header whose length identifies the
     // client version. Probe the newest layout first.
-    const PROBES: [fn(&mut Slice) -> Result<Header>; 5] = [
+    const PROBES: [fn(&mut Slice) -> Result<Header>; 6] = [
+        probe_kmst1208,
         probe_kmst1206,
         probe_kmst1205,
         probe_kmst1204,

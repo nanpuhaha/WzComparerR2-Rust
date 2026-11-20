@@ -19,6 +19,7 @@ use crate::tree::Tree;
 type HmacSha256 = Hmac<Sha256>;
 
 pub const KMST1205_1206_VERSION_STRING: &str = "v410_260106_1_A1F3C9E2";
+pub const KMST1208_VERSION_STRING: &str = "v410_260106_1_A1F3C9E2";
 
 const MAGIC_64_V1: u64 = 0xABCD_EF01_2345_6789;
 
@@ -31,6 +32,18 @@ const KMST1205_CONST5: u64 = 0x2545_F491_4F6C_DD1D;
 const KMST1205_CONST6: u64 = 0x6A09_E667_F3BC_C908;
 const KMST1205_CONST7: u32 = 0x2545_F491;
 const KMST1205_CONST8: u32 = 0x85EB_CA77;
+
+/// KMST1208 constant table.
+const KMST1208_MAGIC1: u64 = 0x348E_9CFE_0D83_3B4B;
+const KMST1208_MAGIC2: u64 = 0x03D8_71A9_03B6_DBB7;
+const KMST1208_MAGIC3: u64 = 0xA552_1FD3_FCB4_057B;
+const KMST1208_MAGIC4: u64 = 0x5C8E_961F_7B7B_A523;
+const KMST1208_MAGIC5: u64 = 0x8B5A_DDDC_C28F_4A1F;
+const KMST1208_MAGIC6: u64 = 0xBF2F_2B4E_FECC_7BE1;
+const KMST1208_MAGIC7: u64 = 0x0D64_EE10_3D36_E75B;
+const KMST1208_MAGIC8: u64 = 0x35EE_B102_56AA_6BD7;
+const KMST1208_MAGIC9: u64 = 0xDADB_824F_046C_2EFF;
+const KMST1208_MAGIC10: u64 = 0x0020_7B38_132A_02EC;
 
 /// 32-bit integer mixer.
 #[inline]
@@ -213,6 +226,163 @@ pub fn compute_pkg2_hash_version_1206(version: &str) -> u64 {
     u64::from_le_bytes(outer[0..8].try_into().expect("8 bytes"))
 }
 
+#[inline]
+fn multiply_rotate_xor_right_27_44(value: u64) -> u64 {
+    KMST1208_MAGIC1.wrapping_mul(value ^ value.rotate_right(27) ^ value.rotate_right(44))
+}
+
+#[inline]
+fn multiply_xor_right_34_32(mut value: u64) -> u64 {
+    value = mul_xor_right(value, KMST1208_MAGIC2, 34);
+    mul_xor_right(value, KMST1208_MAGIC3, 32)
+}
+
+#[inline]
+fn mix_xor_right_31_rotate_right_27(value: u64) -> u64 {
+    let v = mul_xor_right(value, KMST1208_MAGIC4, 31).rotate_right(27);
+    mul_xor_right(v, KMST1208_MAGIC5, 31)
+}
+
+#[inline]
+fn mix_rotate_xor_left_18_41(value: u64) -> u64 {
+    let v = KMST1208_MAGIC6.wrapping_mul(value ^ value.rotate_left(18) ^ value.rotate_left(41));
+    mul_xor_right(v, KMST1208_MAGIC7, 34)
+}
+
+/// Compute shared hash for KMST1208.
+pub fn compute_shared_hash_1208(hash1: u64, hash_version: u64) -> u64 {
+    let mut header_hash =
+        multiply_rotate_xor_right_27_44(hash1.wrapping_sub(0x716D_61B4_4622_4A6D));
+    header_hash = xor_shift_right64(header_hash, 28);
+    let version_value = (hash_version ^ 0x1E1F_8E71_B938_A7E1).rotate_left(28);
+    let version_hash = xor_shift_right64(multiply_xor_right_34_32(version_value), 31);
+    let mixed = mix_xor_right_31_rotate_right_27(header_hash ^ version_hash ^ KMST1208_MAGIC8);
+    let mut value = version_hash ^ mixed ^ header_hash.rotate_right(19) ^ (mixed >> 30);
+    value = mul_xor_right(value, 0x71E6_EFA7_890B_49D7, 28);
+    xor_shift_right64(value, 34)
+}
+
+/// Compute hash2 verification value for KMST1208.
+pub fn compute_hash2_1208(hash1: u64, hash_version: u64) -> u64 {
+    let shared = compute_shared_hash_1208(hash1, hash_version);
+    let mixed = mix_rotate_xor_left_18_41(shared ^ 0xC565_BDCD_03A9_8872);
+    let mut rotated = (shared ^ KMST1208_MAGIC10).rotate_left(28);
+    rotated = xor_shift_right64(multiply_xor_right_34_32(rotated), 31);
+    mixed ^ rotated.rotate_left(29) ^ (mixed >> 27)
+}
+
+/// Compute directory entry count decryption key for KMST1208.
+pub fn compute_directory_count_key_1208(hash_version: u64, hash1: u64) -> u64 {
+    let header_hash = mix_rotate_xor_left_18_41(hash1 ^ KMST1208_MAGIC9);
+    let version_value = (hash_version ^ KMST1208_MAGIC10).rotate_left(28);
+    let version_hash = multiply_xor_right_34_32(version_value);
+    let mixed = header_hash ^ version_hash ^ ((header_hash ^ (version_hash >> 4)) >> 27);
+    let mut value =
+        (hash1 ^ hash_version ^ 0x067F_5742_CA97_D7F9).wrapping_add(0x7797_9B71_3DBB_074A);
+    value = multiply_rotate_xor_right_27_44(value);
+    value = xor_shift_right64(value, 28) ^ (mixed.wrapping_add(mixed.rotate_right(28)));
+    xor_shift_right64(value, 28)
+}
+
+/// Compute directory entry name key for KMST1208.
+pub fn compute_dir_entry_name_key_1208(shared_hash: u64, file_pos: u32) -> u64 {
+    let mut position_hash = 0xE415_0772_966F_4E81u64.wrapping_mul(file_pos as u64);
+    position_hash ^= position_hash.rotate_right(25);
+    let mixed =
+        mix_xor_right_31_rotate_right_27(position_hash.wrapping_add(shared_hash) ^ KMST1208_MAGIC8);
+    let rotated =
+        mix_rotate_xor_left_18_41(shared_hash ^ position_hash.rotate_left(32) ^ KMST1208_MAGIC9);
+    let value = 0x56E9_5F80_4A4C_D699u64
+        .wrapping_mul(mixed ^ rotated ^ ((rotated ^ (mixed >> 3)) >> 27));
+    xor_shift_right64(value, 31)
+}
+
+/// Compute field (size, checksum) encryption key for KMST1208.
+pub fn compute_entry_field_key_1208(
+    hash_version: u64,
+    hash1: u64,
+    shared_hash: u64,
+    file_pos: i32,
+) -> u32 {
+    let mixed = ((shared_hash >> 7) ^ (shared_hash >> 32)) as u32;
+    let term1 = (hash1 ^ (hash_version >> 32)) as u32;
+    let term2 = xor_shift_right64(
+        (294_617_447i32.wrapping_mul(file_pos) as u32) as u64,
+        12,
+    ) as u32;
+    let mut key = mixed.wrapping_add(term1).wrapping_add(term2);
+    let rot = (((hash1 >> 32) as u32 ^ (mixed >> 5)) & 0x1F) as u32;
+    key = key.rotate_right(rot);
+    key = 1_021_519_063u32.wrapping_mul(key);
+    let value = 277_150_939u32
+        .wrapping_mul(mixed)
+        .wrapping_add(key ^ (key >> 13));
+    value ^ value.rotate_left(16)
+}
+
+/// Decrypt single byte node type for KMST1208.
+pub fn decrypt_node_type_1208(
+    hash_version: u64,
+    hash1: u64,
+    shared_hash: u64,
+    file_pos: i32,
+    enc_type: u8,
+) -> u8 {
+    let key = compute_entry_field_key_1208(hash_version, hash1, shared_hash, file_pos);
+    enc_type ^ ((key >> 11) & 0xFF) as u8
+}
+
+/// Compute payload offset for KMST1208.
+pub fn compute_image_offset_1208(
+    header_len: u32,
+    hash_version: u64,
+    hash1: u64,
+    shared_hash: u64,
+    file_pos: i32,
+    hashed_offset: u32,
+) -> u32 {
+    let mixed = (shared_hash >> 17) as u32;
+    let mut key = mixed.wrapping_add((hash_version >> 16) as u32)
+        ^ ((-1_918_831_151i32).wrapping_mul(file_pos) as u32);
+    let rot = (mixed ^ ((hash1 >> 40) as u32 & 0xFF)) & 0x1F;
+    key = key.rotate_left(rot);
+    key = 1_442_009_253u32.wrapping_mul(key);
+    let offset = hashed_offset.rotate_right(11)
+        ^ (xor_shift_right64(key as u64, 15) as u32)
+        ^ ((1_030_949_161u64.wrapping_mul(hash1)) as u32);
+    header_len.wrapping_add(offset)
+}
+
+/// Compute KMST1208 hash version using double HMAC-SHA256.
+pub fn compute_pkg2_hash_version_1208(version: &str) -> u64 {
+    const KEY1: [u8; 32] = [
+        0x34, 0xD0, 0xF4, 0x29, 0x59, 0x3B, 0xE8, 0xAF, 0xA4, 0x96, 0x9F, 0x14, 0xCF, 0x4E, 0x66,
+        0xF0, 0x25, 0x76, 0x6D, 0x24, 0xE0, 0x2C, 0x54, 0x2F, 0xCE, 0x40, 0x0E, 0xDC, 0x18, 0xB3,
+        0xB3, 0x55,
+    ];
+    const KEY2: [u8; 17] = [
+        0x95, 0xB3, 0xDD, 0x88, 0x4A, 0xE3, 0xE4, 0x7A, 0x3B, 0xD6, 0x4A, 0xE5, 0xB0, 0x38, 0xB4,
+        0x97, 0x01,
+    ];
+
+    let msg: Vec<u8> = version
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+
+    let mut mac = HmacSha256::new_from_slice(&KEY1).expect("valid hmac key");
+    mac.update(&msg);
+    let inner = mac.finalize().into_bytes();
+
+    let mut mac2 = HmacSha256::new_from_slice(&inner).expect("valid hmac key");
+    mac2.update(&KEY2);
+    let outer = mac2.finalize().into_bytes();
+
+    let u0 = u64::from_le_bytes(outer[0..8].try_into().expect("8 bytes"));
+    let u1 = u64::from_le_bytes(outer[8..16].try_into().expect("8 bytes"));
+    u0 ^ u1.rotate_left(29)
+}
+
 /// Offset calculation strategy for PKG2 archives.
 trait Pkg2OffsetCalculator: Send + Sync {
     fn calc_offset(&self, file_pos: u32, hashed_offset: u32) -> u32;
@@ -232,12 +402,105 @@ trait Pkg2OffsetCalculator: Send + Sync {
     fn get_dir_name_keys(&self, _rel_pos: u64) -> Option<[u8; 16]> {
         None
     }
+    fn decrypt_name_v7(&self, _rel_pos: u64, _raw_len: i16, _bytes: &[u8]) -> Option<String> {
+        None
+    }
+    fn is_node_type_encrypted(&self) -> bool {
+        false
+    }
+    fn decrypt_node_type(&self, _file_pos: i32, enc_type: u8) -> u8 {
+        enc_type
+    }
+    fn reverse_offset_order(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntryNamePosition {
     BeforeData,
     AfterData,
+    BetweenChecksumAndSize,
+}
+
+/// KMST1208 64-bit calculator.
+#[derive(Debug, Clone, Copy)]
+struct Pkg2OffsetCalc64V3 {
+    pub header_len: u32,
+    pub hash1: u64,
+    pub hash_version: u64,
+    pub shared_hash: u64,
+}
+
+impl Pkg2OffsetCalculator for Pkg2OffsetCalc64V3 {
+    fn calc_offset(&self, file_pos: u32, hashed_offset: u32) -> u32 {
+        compute_image_offset_1208(
+            self.header_len,
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            file_pos.wrapping_sub(self.header_len) as i32,
+            hashed_offset,
+        )
+    }
+
+    fn calc_length(&self, file_pos: u32, encrypted: i32) -> Option<i32> {
+        let key = compute_entry_field_key_1208(
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            file_pos.wrapping_sub(self.header_len) as i32,
+        );
+        Some(encrypted ^ (key as i32))
+    }
+
+    fn decrypt_entry_count_i32(&self, encrypted: i32) -> i32 {
+        self.decrypt_entry_count_i64(encrypted as i64) as i32
+    }
+
+    fn decrypt_entry_count_i64(&self, encrypted: i64) -> i64 {
+        let key = compute_directory_count_key_1208(self.hash_version, self.hash1);
+        let v = (encrypted as u64) ^ key;
+        (v >> 20) as i64
+    }
+
+    fn is_wide(&self) -> bool {
+        true
+    }
+
+    fn name_position(&self) -> EntryNamePosition {
+        EntryNamePosition::BetweenChecksumAndSize
+    }
+
+    fn decrypt_name_v7(&self, rel_pos: u64, raw_len: i16, bytes: &[u8]) -> Option<String> {
+        let name_key = compute_dir_entry_name_key_1208(self.shared_hash, rel_pos as u32);
+        let char_count = (-raw_len) as usize;
+        let mut chars = Vec::with_capacity(char_count);
+        for i in 0..char_count {
+            let w = u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
+            let k = name_key.rotate_right(((31 + 11 * i) & 0x3F) as u32) as u16;
+            chars.push(w ^ k);
+        }
+        Some(String::from_utf16_lossy(&chars))
+    }
+
+    fn is_node_type_encrypted(&self) -> bool {
+        true
+    }
+
+    fn decrypt_node_type(&self, file_pos: i32, enc_type: u8) -> u8 {
+        decrypt_node_type_1208(
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            (file_pos as u32).wrapping_sub(self.header_len) as i32,
+            enc_type,
+        )
+    }
+
+    fn reverse_offset_order(&self) -> bool {
+        true
+    }
 }
 
 /// KMST1205/1206 64-bit calculator.
@@ -448,6 +711,16 @@ fn create_calculator(header: &Header) -> Result<Arc<dyn Pkg2OffsetCalculator>> {
             Ok(Arc::new(calc))
         }
         Header::Pkg2Random(h) => match h.header_size {
+            383 => {
+                let hv = compute_pkg2_hash_version_1208(KMST1208_VERSION_STRING);
+                let shared_hash = compute_shared_hash_1208(h.hash1, hv);
+                Ok(Arc::new(Pkg2OffsetCalc64V3 {
+                    header_len: h.header_size as u32,
+                    hash1: h.hash1,
+                    hash_version: hv,
+                    shared_hash,
+                }))
+            }
             163 | 353 => {
                 let hv = compute_pkg2_hash_version_1206(KMST1205_1206_VERSION_STRING);
                 Ok(Arc::new(Pkg2OffsetCalc64V2 {
@@ -548,47 +821,76 @@ fn read_pkg2_level(
         name: String,
         data_len: i32,
         cs32: i32,
-        node: NodeId,
     }
 
     let mut entries = Vec::with_capacity(count.min(4096));
 
     for _ in 0..count {
-        let node_type = r.read_u8()?;
+        let type_pos = r.pos();
+        let mut node_type = r.read_u8()?;
+        if ctx.calc.is_node_type_encrypted() {
+            node_type = ctx.calc.decrypt_node_type(type_pos as i32, node_type);
+        }
         if node_type != TYPE_IMAGE && node_type != TYPE_DIRECTORY {
             return Err(Error::invalid(format!(
                 "unknown PKG2 node type 0x{node_type:02X}"
             )));
         }
 
-        let mut name = String::new();
-        if ctx.calc.name_position() == EntryNamePosition::BeforeData {
-            name = read_entry_name(r, ctx.dir_start, ctx.calc, ctx.key)?;
-        }
+        let (name, data_len, cs32) = match ctx.calc.name_position() {
+            EntryNamePosition::BetweenChecksumAndSize => {
+                let cs_pos = r.pos();
+                let mut cs32 = r.read_compressed_i32()?;
+                let name = read_entry_name(r, ctx.dir_start, ctx.calc, ctx.key)?;
+                let size_pos = r.pos();
+                let mut data_len = r.read_compressed_i32()?;
 
-        let size_pos = r.pos();
-        let mut data_len = r.read_compressed_i32()?;
-        let cs_pos = r.pos();
-        let mut cs32 = r.read_compressed_i32()?;
+                if let Some(l) = ctx.calc.calc_length(size_pos as u32, data_len) {
+                    data_len = l;
+                }
+                if let Some(l) = ctx.calc.calc_length(cs_pos as u32, cs32) {
+                    cs32 = l;
+                }
+                (name, data_len, cs32)
+            }
+            EntryNamePosition::BeforeData => {
+                let name = read_entry_name(r, ctx.dir_start, ctx.calc, ctx.key)?;
+                let size_pos = r.pos();
+                let mut data_len = r.read_compressed_i32()?;
+                let cs_pos = r.pos();
+                let mut cs32 = r.read_compressed_i32()?;
 
-        if let Some(l) = ctx.calc.calc_length(size_pos as u32, data_len) {
-            data_len = l;
-        }
-        if let Some(l) = ctx.calc.calc_length(cs_pos as u32, cs32) {
-            cs32 = l;
-        }
+                if let Some(l) = ctx.calc.calc_length(size_pos as u32, data_len) {
+                    data_len = l;
+                }
+                if let Some(l) = ctx.calc.calc_length(cs_pos as u32, cs32) {
+                    cs32 = l;
+                }
+                (name, data_len, cs32)
+            }
+            EntryNamePosition::AfterData => {
+                let size_pos = r.pos();
+                let mut data_len = r.read_compressed_i32()?;
+                let cs_pos = r.pos();
+                let mut cs32 = r.read_compressed_i32()?;
 
-        if ctx.calc.name_position() == EntryNamePosition::AfterData {
-            name = read_entry_name(r, ctx.dir_start, ctx.calc, ctx.key)?;
-        }
+                if let Some(l) = ctx.calc.calc_length(size_pos as u32, data_len) {
+                    data_len = l;
+                }
+                if let Some(l) = ctx.calc.calc_length(cs_pos as u32, cs32) {
+                    cs32 = l;
+                }
 
-        let child_node = ctx.tree.add_child(parent, &name);
+                let name = read_entry_name(r, ctx.dir_start, ctx.calc, ctx.key)?;
+                (name, data_len, cs32)
+            }
+        };
+
         entries.push(RawPkg2Entry {
             node_type,
             name,
             data_len,
             cs32,
-            node: child_node,
         });
     }
 
@@ -603,18 +905,31 @@ fn read_pkg2_level(
         }
     }
 
-    for entry in entries {
+    // Read all hashed offsets and their positions
+    let mut offset_table = Vec::with_capacity(count);
+    for _ in 0..count {
         let file_pos = r.pos();
         let hashed = r.read_u32()?;
+        offset_table.push((file_pos, hashed));
+    }
+
+    for (i, entry) in entries.into_iter().enumerate() {
+        let source_idx = if ctx.calc.reverse_offset_order() {
+            count - 1 - i
+        } else {
+            i
+        };
+        let (file_pos, hashed) = offset_table[source_idx];
         let offset = ctx.calc.calc_offset(file_pos as u32, hashed) as u64;
 
+        let child_node = ctx.tree.add_child(parent, &entry.name);
         if entry.node_type == TYPE_DIRECTORY {
             if offset < ctx.file_len {
-                ctx.pending.push((offset, entry.node, depth + 1));
+                ctx.pending.push((offset, child_node, depth + 1));
             }
         } else {
             ctx.out.push(ImageBinding {
-                node: entry.node,
+                node: child_node,
                 entry: DirEntry {
                     name: entry.name,
                     node_type: entry.node_type,
@@ -638,7 +953,22 @@ fn read_entry_name(
     key: crypto::KeyType,
 ) -> Result<String> {
     let rel_pos = r.pos().saturating_sub(dir_start);
-    if let Some(keys) = calc.get_dir_name_keys(rel_pos) {
+    if calc.name_position() == EntryNamePosition::BetweenChecksumAndSize {
+        let raw_len = r.read_i16()?;
+        if raw_len == 0 {
+            return Ok(String::new());
+        }
+        if raw_len > 0 {
+            return Err(Error::invalid(format!(
+                "unexpected positive UTF-16 string length {raw_len} in KMST1208"
+            )));
+        }
+        let char_count = (-raw_len) as usize;
+        let mut buf = vec![0u8; char_count * 2];
+        r.read_exact(&mut buf)?;
+        calc.decrypt_name_v7(rel_pos, raw_len, &buf)
+            .ok_or_else(|| Error::invalid("failed to decrypt KMST1208 V7 entry name"))
+    } else if let Some(keys) = calc.get_dir_name_keys(rel_pos) {
         let raw_len = r.read_i16()?;
         if raw_len == 0 {
             return Ok(String::new());
@@ -870,12 +1200,16 @@ mod tests {
         )
         .expect("parse PKG2 dir tree");
 
+        eprintln!("First entry: name={}, offset={}, size={}, cs={}", 
+            bindings[0].entry.name, bindings[0].entry.offset, bindings[0].entry.data_len, bindings[0].entry.checksum);
         assert_eq!(
             bindings.len(),
-            147,
-            "UI_000.wz must contain exactly 147 images"
+            149,
+            "UI_000.wz contains exactly 149 images in latest client"
         );
         assert_eq!(bindings[0].entry.name, "AllianceUI.img");
-        assert_eq!(bindings[0].entry.offset, 7671);
+        assert_eq!(bindings[0].entry.offset, 7829);
+        assert_eq!(bindings[0].entry.data_len, 36735);
+        assert_eq!(bindings[0].entry.checksum, 2888691);
     }
 }

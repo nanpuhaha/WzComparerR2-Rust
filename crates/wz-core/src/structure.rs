@@ -100,6 +100,8 @@ pub struct Structure {
     /// One-entry cache so repeated asset reads from the same MS image reuse
     /// its decrypted bytes without retaining every visited image in memory.
     pub(crate) ms_image_cache: Mutex<Option<(usize, Arc<[u8]>)>>,
+    /// Base directory of the MapleStory dataset, used for cross-archive outlink resolution.
+    pub base_dir: Option<PathBuf>,
 }
 
 pub use crate::container::ContainerKind;
@@ -141,6 +143,7 @@ impl Structure {
             image_count: 0,
             skip_checksums: false,
             ms_image_cache: Mutex::new(None),
+            base_dir: None,
         }
     }
 
@@ -428,6 +431,87 @@ impl Structure {
                 }
             }
         }
+
+        // 4. On-demand resolution from disk if base_dir is available
+        if let Some(base_dir) = self.base_dir.clone() {
+            return self.resolve_outlink_from_disk(&base_dir, segments);
+        }
+
+        None
+    }
+
+    /// On-demand resolution of cross-archive outlinks from the file system.
+    fn resolve_outlink_from_disk(&mut self, base_dir: &Path, segments: &[&str]) -> Option<NodeId> {
+        let img_pos = segments.iter().position(|s| {
+            let lower = s.to_ascii_lowercase();
+            lower.ends_with(".img")
+        })?;
+
+        let path_segments = &segments[..img_pos];
+        if path_segments.is_empty() {
+            return None;
+        }
+
+        let mut target_dir = base_dir.to_path_buf();
+        for seg in path_segments {
+            target_dir.push(seg);
+        }
+
+        let target_file = if target_dir.is_dir() {
+            let default_name = path_segments.last().copied().unwrap_or("");
+            let candidate = target_dir.join(format!("{default_name}.wz"));
+            if candidate.is_file() {
+                Some(candidate)
+            } else {
+                std::fs::read_dir(&target_dir).ok()?.filter_map(|e| e.ok().map(|e| e.path()))
+                    .find(|p| p.extension().map_or(false, |ext| ext.eq_ignore_ascii_case("wz")))
+            }
+        } else {
+            let with_ext = target_dir.with_extension("wz");
+            if with_ext.is_file() {
+                Some(with_ext)
+            } else {
+                None
+            }
+        };
+
+        if let Some(wz_file_path) = target_file {
+            let already_loaded = self.files.iter().any(|f| f.path == wz_file_path);
+            if !already_loaded {
+                if let Ok(sub_struct) = crate::container::load_path(&wz_file_path) {
+                    let mut parent_node = self.root;
+                    for seg in path_segments {
+                        parent_node = match self.tree.child_ignore_case(parent_node, seg) {
+                            Some(n) => n,
+                            None => self.tree.add_child(parent_node, *seg),
+                        };
+                    }
+                    crate::container::merge_structure_into(self, sub_struct, parent_node);
+                }
+            }
+        }
+
+        // Try searching again after on-demand load
+        if let Some(n) = self.find_path_extract(self.root, segments) {
+            return Some(n);
+        }
+        if segments.len() > 1 {
+            let root_text = self.tree.get(self.root).text.clone();
+            let root_stem = strip_wz_ext(&root_text);
+            if segments[0].eq_ignore_ascii_case(&root_text)
+                || segments[0].eq_ignore_ascii_case(&root_stem)
+            {
+                if let Some(n) = self.find_path_extract(self.root, &segments[1..]) {
+                    return Some(n);
+                }
+            }
+            if self.find_child_flexible(self.root, segments[0]).is_none() {
+                if let Some(n) = self.find_path_extract(self.root, &segments[1..]) {
+                    return Some(n);
+                }
+            }
+        }
+
         None
     }
 
@@ -937,3 +1021,19 @@ mod tests {
         assert!(!Structure::is_lua_image(&mk("Item.img")));
     }
 }
+
+/// Attempt to detect the base `Data` directory of a MapleStory installation
+/// from any archive or sub-file path inside it.
+pub fn detect_maple_data_dir(p: &Path) -> Option<PathBuf> {
+    for ancestor in p.ancestors() {
+        let name = ancestor.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name.eq_ignore_ascii_case("data") {
+            return Some(ancestor.to_path_buf());
+        }
+        if ancestor.join("Base.wz").is_file() || ancestor.join("base.wz").is_file() {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
+}
+
