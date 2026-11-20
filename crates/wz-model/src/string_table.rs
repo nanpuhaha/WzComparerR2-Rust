@@ -30,6 +30,7 @@ pub struct StringTable {
     pub mobs: HashMap<u32, StringEntry>,
     pub npcs: HashMap<u32, StringEntry>,
     pub maps: HashMap<u32, StringEntry>,
+    pub quests: HashMap<u32, StringEntry>,
 }
 
 impl StringTable {
@@ -68,6 +69,11 @@ impl StringTable {
         self.maps.get(&id)
     }
 
+    /// Retrieve quest string info.
+    pub fn get_quest(&self, id: u32) -> Option<&StringEntry> {
+        self.quests.get(&id)
+    }
+
     /// Extract strings from a loaded `String.wz` structure.
     pub fn load_from_structure(structure: &Structure) -> Result<Self> {
         let mut table = Self::new();
@@ -87,6 +93,7 @@ impl StringTable {
                 "mob.img" => self.index_mob_img(tree, img_id),
                 "npc.img" => self.index_npc_img(tree, img_id),
                 "map.img" => self.index_map_img(tree, img_id),
+                "quest.img" | "questinfo.img" => self.index_quest_img(tree, img_id),
                 _ => {}
             }
         }
@@ -161,6 +168,16 @@ impl StringTable {
         }
     }
 
+    fn index_quest_img(&mut self, tree: &Tree, img_id: NodeId) {
+        // Quest.img/<quest_id> or QuestInfo.img/<quest_id>
+        for &quest_id_node in &tree.get(img_id).children {
+            if let Ok(id) = tree.get(quest_id_node).text.parse::<u32>() {
+                let entry = self.parse_entry(tree, quest_id_node, id);
+                self.quests.insert(id, entry);
+            }
+        }
+    }
+
     fn parse_entry(&self, tree: &Tree, node: NodeId, id: u32) -> StringEntry {
         let mut entry = StringEntry {
             id,
@@ -209,5 +226,14 @@ mod tests {
         let entry = st.get_item(2000000).expect("Item should be indexed");
         assert_eq!(entry.name.as_deref(), Some("Red Potion"));
         assert_eq!(entry.desc.as_deref(), Some("Restores 50 HP"));
+
+        let quest_img = tree.add_child(root, "Quest.img");
+        let q1000 = tree.add_child(quest_img, "1000");
+        let qname = tree.add_child(q1000, "name");
+        tree.get_mut(qname).value = Some(Value::Text("First Quest".to_string()));
+
+        st.index_tree(&tree, root);
+        let q_entry = st.get_quest(1000).expect("Quest should be indexed");
+        assert_eq!(q_entry.name.as_deref(), Some("First Quest"));
     }
 }

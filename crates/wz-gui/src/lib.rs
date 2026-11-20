@@ -11,6 +11,7 @@ pub mod charasim_state;
 pub mod charasim_view;
 pub mod diff_state;
 pub mod diff_view;
+pub mod inspector_view;
 pub mod map_state;
 pub mod map_view;
 pub mod patcher_state;

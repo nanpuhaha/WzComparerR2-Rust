@@ -38,7 +38,7 @@ preserved in [LICENSE](LICENSE).
 
 ```
 crates/wz-core     the reader: containers, crypto, PNG, sound, serialisers
-crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and link resolvers
+crates/wz-model    domain entities (Item, Equip, Skill, Mob, Npc, Quest, String, Character), SkillFormulaEvaluator, and link resolvers
 crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and TooltipData engine
 crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
 crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine

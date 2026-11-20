@@ -1,35 +1,60 @@
 //! Skill tooltip builder with dynamic formula evaluation.
 
+use std::collections::HashMap;
+
 use super::data::{
     TooltipCategory, TooltipData, TooltipIcon, TooltipLine, TooltipSection, TooltipTitle,
 };
 use super::style::TooltipColors;
+use wz_model::formula::SkillFormulaEvaluator;
 use wz_model::skill::{Skill, SkillLevelInfo};
 
-/// Replaces `#param` tokens in skill description strings with their numerical level values.
+/// Replaces `#param` tokens and evaluates dynamic formulas (e.g. `x*u(slv/2)`, `d(slv/3)`)
+/// in skill description strings compatible with C# WzComparerR2.
 pub fn format_skill_formula(template: &str, level_info: &SkillLevelInfo) -> String {
-    let mut result = template.to_string();
+    let evaluator = SkillFormulaEvaluator::new();
 
-    // Standard attributes
-    result = result.replace("#mpCon", &level_info.mp_cost.to_string());
-    result = result.replace("#mpCost", &level_info.mp_cost.to_string());
-    result = result.replace("#hpCon", &level_info.hp_cost.to_string());
-    result = result.replace("#hpCost", &level_info.hp_cost.to_string());
-    result = result.replace("#damage", &level_info.damage.to_string());
-    result = result.replace("#attackCount", &level_info.attack_count.to_string());
-    result = result.replace("#mobCount", &level_info.mob_count.to_string());
-    result = result.replace("#time", &level_info.time.to_string());
-    result = result.replace("#range", &level_info.range.to_string());
+    let mut variables = HashMap::new();
+    let mut formulas = HashMap::new();
 
-    // Arbitrary properties (x, y, v, pad, subTime, etc.)
+    // Standard numerical attributes
+    variables.insert("mpCon".to_string(), level_info.mp_cost as f64);
+    variables.insert("mpCost".to_string(), level_info.mp_cost as f64);
+    variables.insert("hpCon".to_string(), level_info.hp_cost as f64);
+    variables.insert("hpCost".to_string(), level_info.hp_cost as f64);
+    variables.insert("damage".to_string(), level_info.damage as f64);
+    variables.insert("attackCount".to_string(), level_info.attack_count as f64);
+    variables.insert("mobCount".to_string(), level_info.mob_count as f64);
+    variables.insert("time".to_string(), level_info.time as f64);
+    variables.insert("range".to_string(), level_info.range as f64);
+
+    // Arbitrary properties from level_info
     for (prop_name, val) in &level_info.properties {
-        let token = format!("#{prop_name}");
-        if result.contains(&token) {
-            result = result.replace(&token, &val.to_dump_string());
+        match val {
+            wz_core::node::Value::Int(n) => {
+                variables.insert(prop_name.clone(), *n as f64);
+            }
+            wz_core::node::Value::Long(n) => {
+                variables.insert(prop_name.clone(), *n as f64);
+            }
+            wz_core::node::Value::Float(f) => {
+                variables.insert(prop_name.clone(), *f as f64);
+            }
+            wz_core::node::Value::Double(d) => {
+                variables.insert(prop_name.clone(), *d);
+            }
+            wz_core::node::Value::Text(s) => {
+                if let Ok(num) = s.parse::<f64>() {
+                    variables.insert(prop_name.clone(), num);
+                } else {
+                    formulas.insert(prop_name.clone(), s.clone());
+                }
+            }
+            _ => {}
         }
     }
 
-    result
+    evaluator.format_description(template, level_info.level, &formulas, &variables)
 }
 
 /// Builder for constructing structured `TooltipData` from Skill entities.
@@ -166,6 +191,29 @@ mod tests {
 
         let result = format_skill_formula(template, &lvl);
         assert_eq!(result, "MP 30 소비, 6명의 적에게 280% 데미지로 4번 공격");
+
+        // Advanced dynamic formula and template tags test
+        let mut props = HashMap::new();
+        props.insert(
+            "cooltime".to_string(),
+            wz_core::node::Value::Text("60-d(slv/2)".to_string()),
+        );
+        props.insert("x".to_string(), wz_core::node::Value::Int(15));
+        let dynamic_lvl = SkillLevelInfo {
+            level: 10,
+            mp_cost: 0,
+            hp_cost: 0,
+            damage: 0,
+            attack_count: 0,
+            mob_count: 0,
+            time: 0,
+            range: 0,
+            properties: props,
+        };
+        let adv_template = "#h1#공격력 #x% 증가, 재사용 대기시간 #cooltime#초";
+        let adv_result = format_skill_formula(adv_template, &dynamic_lvl);
+        // slv=10: cooltime = 60 - floor(10/2) = 55
+        assert_eq!(adv_result, "공격력 15% 증가, 재사용 대기시간 55초");
     }
 
     #[test]

@@ -20,6 +20,7 @@ use crate::charasim_state::CharasimState;
 use crate::charasim_view::CharasimUi;
 use crate::diff_state::DiffState;
 use crate::diff_view;
+use crate::inspector_view;
 use crate::map_state::MapViewerState;
 use crate::map_view::MapViewerUi;
 use crate::patcher_state::PatcherState;
@@ -46,6 +47,9 @@ pub enum GuiTab {
     #[default]
     Preview,
     Properties,
+    MobInspector,
+    NpcInspector,
+    QuestInspector,
     DumpSettings,
 }
 
@@ -473,6 +477,21 @@ impl WzGuiApp {
             );
             ui.selectable_value(
                 &mut self.selected_tab,
+                GuiTab::MobInspector,
+                format!("👾 {}", t!("explorer.subtab.mob_inspector")),
+            );
+            ui.selectable_value(
+                &mut self.selected_tab,
+                GuiTab::NpcInspector,
+                format!("👤 {}", t!("explorer.subtab.npc_inspector")),
+            );
+            ui.selectable_value(
+                &mut self.selected_tab,
+                GuiTab::QuestInspector,
+                format!("📜 {}", t!("explorer.subtab.quest_inspector")),
+            );
+            ui.selectable_value(
+                &mut self.selected_tab,
                 GuiTab::DumpSettings,
                 format!("📦 {}", t!("explorer.subtab.dump_settings")),
             );
@@ -502,6 +521,15 @@ impl WzGuiApp {
             }
             GuiTab::Properties => {
                 self.render_properties_inspector(ui);
+            }
+            GuiTab::MobInspector => {
+                inspector_view::render_mob_inspector(ui, &mut self.state, &mut self.viewport);
+            }
+            GuiTab::NpcInspector => {
+                inspector_view::render_npc_inspector(ui, &mut self.state, &mut self.viewport);
+            }
+            GuiTab::QuestInspector => {
+                inspector_view::render_quest_inspector(ui, &mut self.state);
             }
             GuiTab::DumpSettings => {
                 self.render_dump_settings(ui);

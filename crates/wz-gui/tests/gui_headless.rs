@@ -454,3 +454,64 @@ fn test_setup_system_cjk_fonts_execution() {
     wz_gui::setup_system_cjk_fonts(&ctx);
     // Verified that setting fonts does not panic and configures font definitions successfully.
 }
+
+#[test]
+fn test_inspector_tabs_and_entity_lookup() {
+    use std::sync::{Arc, RwLock};
+    use wz_core::node::Value;
+    use wz_core::Structure;
+    use wz_gui::app::GuiTab;
+    use wz_gui::inspector_view::find_entity_node;
+
+    // Verify GuiTab variant states
+    let mob_tab = GuiTab::MobInspector;
+    let npc_tab = GuiTab::NpcInspector;
+    let quest_tab = GuiTab::QuestInspector;
+    assert_ne!(mob_tab, npc_tab);
+    assert_ne!(npc_tab, quest_tab);
+
+    // Build a mock structure with Mob, NPC, and Quest nodes
+    let mut structure = Structure::empty();
+    let root = structure.root;
+
+    // Mob: 0100100.img -> info -> level, maxHP
+    let mob_img = structure.tree.add_child(root, "0100100.img");
+    let mob_info = structure.tree.add_child(mob_img, "info");
+    let lv_node = structure.tree.add_child(mob_info, "level");
+    structure.tree.get_mut(lv_node).value = Some(Value::Int(10));
+    let hp_node = structure.tree.add_child(mob_info, "maxHP");
+    structure.tree.get_mut(hp_node).value = Some(Value::Int(500));
+
+    // NPC: 9010000.img -> info -> script
+    let npc_img = structure.tree.add_child(root, "9010000.img");
+    let npc_info = structure.tree.add_child(npc_img, "info");
+    let script_node = structure.tree.add_child(npc_info, "script");
+    structure.tree.get_mut(script_node).value = Some(Value::Text("admin".to_string()));
+
+    // Quest: 1000 -> info -> name
+    let quest_node = structure.tree.add_child(root, "1000");
+    let q_info = structure.tree.add_child(quest_node, "info");
+    let q_name = structure.tree.add_child(q_info, "name");
+    structure.tree.get_mut(q_name).value = Some(Value::Text("모험의 시작".to_string()));
+
+    // Test find_entity_node ascending from leaf
+    assert_eq!(find_entity_node(&structure.tree, lv_node), mob_img);
+    assert_eq!(find_entity_node(&structure.tree, mob_img), mob_img);
+    assert_eq!(find_entity_node(&structure.tree, script_node), npc_img);
+    assert_eq!(find_entity_node(&structure.tree, q_name), quest_node);
+
+    // Verify parsing inside state context
+    let mut state = ExplorerState {
+        structure: Some(Arc::new(RwLock::new(structure))),
+        ..Default::default()
+    };
+
+    state.select_node(mob_img);
+    assert_eq!(state.selected_node, Some(mob_img));
+
+    state.select_node(npc_img);
+    assert_eq!(state.selected_node, Some(npc_img));
+
+    state.select_node(quest_node);
+    assert_eq!(state.selected_node, Some(quest_node));
+}

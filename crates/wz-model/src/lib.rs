@@ -1,7 +1,7 @@
 //! MapleStory domain model crate for WzComparerR2-Rust.
 //!
-//! Provides strongly-typed domain entities (Item, Equip, Skill, StringTable, Character),
-//! UOL and canvas link resolution, coordinate alignment, and Z-Map layering rules.
+//! Provides strongly-typed domain entities (Item, Equip, Skill, Mob, Npc, Quest, StringTable, Character),
+//! UOL and canvas link resolution, coordinate alignment, formula evaluation, and Z-Map layering rules.
 //!
 //! Designed to operate 100% headless across CLI, server, and WebAssembly targets.
 
@@ -10,7 +10,11 @@
 pub mod character;
 pub mod equip;
 pub mod error;
+pub mod formula;
 pub mod item;
+pub mod mob;
+pub mod npc;
+pub mod quest;
 pub mod resolver;
 pub mod skill;
 pub mod string_table;
@@ -19,7 +23,11 @@ pub mod util;
 pub use character::{AvatarPart, AvatarPartType, Character, ComposedSprite, PartFrame, ZMap};
 pub use equip::{Equip, EquipCategory, EquipStats};
 pub use error::{ModelError, Result};
+pub use formula::{FormulaError, SkillFormulaEvaluator};
 pub use item::{Item, ItemCategory};
+pub use mob::Mob;
+pub use npc::Npc;
+pub use quest::{Quest, QuestRequirement, QuestReward};
 pub use resolver::{LinkResolver, MAX_LINK_DEPTH};
 pub use skill::{Skill, SkillLevelInfo};
 pub use string_table::{StringEntry, StringTable};

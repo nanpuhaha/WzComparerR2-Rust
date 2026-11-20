@@ -5,7 +5,8 @@ use wz_core::node::Value;
 use wz_core::tree::Tree;
 use wz_model::{
     format_bool, format_float, AvatarPart, AvatarPartType, Character, Equip, EquipCategory, Item,
-    ItemCategory, LinkResolver, PartFrame, StringTable, ZMap,
+    ItemCategory, LinkResolver, Mob, Npc, PartFrame, Quest, SkillFormulaEvaluator, StringTable,
+    ZMap,
 };
 
 #[test]
@@ -185,4 +186,109 @@ fn test_csharp_formatting_parity() {
     assert_eq!(format_float(0.123456789), "0.12345679");
     assert_eq!(format_bool(true), "True");
     assert_eq!(format_bool(false), "False");
+}
+
+#[test]
+fn test_mob_and_npc_with_string_table_integration() {
+    let mut tree = Tree::new();
+    let root = tree.alloc("root");
+
+    // String.wz Mob.img & Npc.img
+    let mob_str_img = tree.add_child(root, "Mob.img");
+    let snail_str = tree.add_child(mob_str_img, "100100");
+    let name_node = tree.add_child(snail_str, "name");
+    tree.get_mut(name_node).value = Some(Value::Text("달팽이".to_string()));
+
+    let npc_str_img = tree.add_child(root, "Npc.img");
+    let roger_str = tree.add_child(npc_str_img, "2000");
+    let roger_name = tree.add_child(roger_str, "name");
+    tree.get_mut(roger_name).value = Some(Value::Text("로저".to_string()));
+
+    let mut string_table = StringTable::new();
+    string_table.index_tree(&tree, root);
+
+    // Mob node
+    let mob_node = tree.add_child(root, "0100100.img");
+    let mob_info = tree.add_child(mob_node, "info");
+    let lv = tree.add_child(mob_info, "level");
+    tree.get_mut(lv).value = Some(Value::Int(1));
+    let hp = tree.add_child(mob_info, "maxHP");
+    tree.get_mut(hp).value = Some(Value::Int(8));
+    let boss = tree.add_child(mob_info, "boss");
+    tree.get_mut(boss).value = Some(Value::Int(0));
+
+    let mob = Mob::from_wz_node(&tree, mob_node, Some(&string_table)).unwrap();
+    assert_eq!(mob.id, 100100);
+    assert_eq!(mob.name.as_deref(), Some("달팽이"));
+    assert_eq!(mob.level, 1);
+    assert_eq!(mob.max_hp, 8);
+    assert!(!mob.boss);
+
+    // NPC node
+    let npc_node = tree.add_child(root, "2000.img");
+    let npc_info = tree.add_child(npc_node, "info");
+    let script = tree.add_child(npc_info, "script");
+    tree.get_mut(script).value = Some(Value::Text("q2000s".to_string()));
+
+    let npc = Npc::from_wz_node(&tree, npc_node, Some(&string_table)).unwrap();
+    assert_eq!(npc.id, 2000);
+    assert_eq!(npc.name.as_deref(), Some("로저"));
+    assert_eq!(npc.script.as_deref(), Some("q2000s"));
+}
+
+#[test]
+fn test_quest_and_skill_formula_integration() {
+    let mut tree = Tree::new();
+    let root = tree.alloc("root");
+
+    let quest_str_img = tree.add_child(root, "Quest.img");
+    let q_entry = tree.add_child(quest_str_img, "2001");
+    let q_name = tree.add_child(q_entry, "name");
+    tree.get_mut(q_name).value = Some(Value::Text("로저의 사과".to_string()));
+
+    let mut string_table = StringTable::new();
+    string_table.index_tree(&tree, root);
+
+    let quest_node = tree.add_child(root, "2001");
+    let info = tree.add_child(quest_node, "info");
+    let lvmin = tree.add_child(info, "lvmin");
+    tree.get_mut(lvmin).value = Some(Value::Int(2));
+
+    let check = tree.add_child(quest_node, "Check");
+    let check1 = tree.add_child(check, "1");
+    let item_list = tree.add_child(check1, "item");
+    let req_item = tree.add_child(item_list, "0");
+    let item_id = tree.add_child(req_item, "id");
+    tree.get_mut(item_id).value = Some(Value::Int(2010000));
+    let item_cnt = tree.add_child(req_item, "count");
+    tree.get_mut(item_cnt).value = Some(Value::Int(1));
+
+    let quest = Quest::from_wz_node(&tree, quest_node, Some(&string_table)).unwrap();
+    assert_eq!(quest.id, 2001);
+    assert_eq!(quest.name.as_deref(), Some("로저의 사과"));
+    assert_eq!(quest.min_level, 2);
+    assert_eq!(quest.check_end.items, vec![(2010000, 1)]);
+
+    // SkillFormulaEvaluator test
+    let eval = SkillFormulaEvaluator::new();
+    let mut vars = HashMap::new();
+    vars.insert("x".to_string(), 15.0);
+
+    // Formula: x * u(slv / 2)
+    let val = eval.eval("x*u(slv/2)", 4, &vars).unwrap();
+    assert_eq!(val, 30.0); // 15 * ceil(4/2) = 15 * 2 = 30
+
+    // Formula: d(slv / 3)
+    let floor_val = eval.eval("d(slv/3)", 8, &vars).unwrap();
+    assert_eq!(floor_val, 2.0); // floor(8/3) = 2
+
+    // Template with #damage#% and #h1#
+    let mut formulas = HashMap::new();
+    formulas.insert("damage".to_string(), "100+x*slv".to_string());
+    formulas.insert("mpCon".to_string(), "10+d(slv/3)".to_string());
+
+    let template = "#h1#MP #mpCon 소비, #damage#% 데미지로 공격";
+    let formatted = eval.format_description(template, 2, &formulas, &vars);
+    // slv=2: mpCon = 10 + floor(2/3) = 10, damage = 100 + 15*2 = 130 -> 130%
+    assert_eq!(formatted, "MP 10 소비, 130% 데미지로 공격");
 }

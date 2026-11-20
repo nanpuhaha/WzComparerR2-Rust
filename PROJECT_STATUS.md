@@ -269,6 +269,9 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Desktop GUI explorer | `crates/wz-gui/` |
 | 2D map simulator & renderer | `crates/wz-map/` |
 | Apple .xcstrings i18n engine & catalog | `crates/wz-i18n/` |
+| Mob, Npc, Quest domain entities & parsers | `crates/wz-model/src/mob.rs`, `npc.rs`, `quest.rs` |
+| C# WzComparerR2 compatible SkillFormulaEvaluator | `crates/wz-model/src/formula.rs` |
+| GUI Mob, Npc, Quest inspectors | `crates/wz-gui/src/inspector_view.rs` |
 | Nexon official .patch parser & binary merge engine | `crates/wz-patcher/src/patcher/` |
 | WZ property serializer & PKG1 repacker | `crates/wz-patcher/src/repacker/` |
 | Canvas decode and PNG encode | `crates/wz-core/src/png.rs` |
