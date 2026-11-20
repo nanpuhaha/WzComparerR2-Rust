@@ -311,6 +311,43 @@ enum Command {
         #[arg(long, default_value_t = 776)]
         version: u32,
     },
+
+    /// Exhaustively audit and verify compatibility across large-scale WZ datasets (50GB+ KMS/KMST).
+    Audit {
+        /// File or directory containing WZ/MS/MN archives to audit. If omitted, attempts to auto-detect platform MapleStory Data path.
+        input: Option<PathBuf>,
+
+        /// Output report file path (stdout if omitted).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Report format: "markdown", "json", or "text".
+        #[arg(long, value_enum, default_value_t = AuditFormatArg::Markdown)]
+        format: AuditFormatArg,
+
+        /// Verify Canvas bitmaps by decoding them to RGBA8 pixels.
+        #[arg(long, default_value_t = true)]
+        verify_canvas: bool,
+
+        /// Verify Sound_DX8 audio nodes by extracting their audio stream.
+        #[arg(long)]
+        verify_sound: bool,
+
+        /// Verify link resolution (UOL / _inlink / _outlink).
+        #[arg(long)]
+        verify_links: bool,
+
+        /// Stop immediately on the first encountered error.
+        #[arg(long)]
+        fail_fast: bool,
+    },
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
+enum AuditFormatArg {
+    Markdown,
+    Json,
+    Text,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
@@ -573,6 +610,23 @@ fn main() {
             output,
             version,
         } => run_wz_pack(&input, &output, version),
+        Command::Audit {
+            input,
+            output,
+            format,
+            verify_canvas,
+            verify_sound,
+            verify_links,
+            fail_fast,
+        } => run_audit(
+            input.as_deref(),
+            output.as_deref(),
+            format,
+            verify_canvas,
+            verify_sound,
+            verify_links,
+            fail_fast,
+        ),
     };
 
     std::process::exit(code);
@@ -1749,4 +1803,88 @@ fn run_wz_pack(input: &Path, output: &Path, version: u32) -> i32 {
         output.display()
     );
     0
+}
+
+fn run_audit(
+    input: Option<&Path>,
+    output: Option<&Path>,
+    format: AuditFormatArg,
+    verify_canvas: bool,
+    verify_sound: bool,
+    verify_links: bool,
+    fail_fast: bool,
+) -> i32 {
+    let target = match input {
+        Some(p) => p.to_path_buf(),
+        None => match wz_core::existing_default_maple_path() {
+            Some(p) => p,
+            None => {
+                eprintln!("error: no input provided and default MapleStory Data path not found");
+                return 2;
+            }
+        },
+    };
+
+    if !target.exists() {
+        eprintln!("error: {} does not exist", target.display());
+        return 2;
+    }
+
+    eprintln!("Starting compatibility audit on: {}", target.display());
+    let options = wz_core::AuditOptions {
+        verify_canvas,
+        verify_sound,
+        verify_links,
+        stop_on_first_error: fail_fast,
+    };
+
+    let engine = wz_core::AuditEngine::new();
+    let report = match engine.run(&target, &options) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: audit execution failed: {e}");
+            return 1;
+        }
+    };
+
+    let content = match format {
+        AuditFormatArg::Markdown => report.to_markdown(),
+        AuditFormatArg::Json => match report.to_json() {
+            Ok(j) => j,
+            Err(e) => {
+                eprintln!("error: serializing JSON: {e}");
+                return 1;
+            }
+        },
+        AuditFormatArg::Text => {
+            format!(
+                "Scanned: {} archives, {} images, {} nodes. Canvases: {} (failures: {}), Sounds: {} (failures: {}). Elapsed: {:.2}s. Status: {}",
+                report.archives_scanned,
+                report.images_scanned,
+                report.total_nodes,
+                report.canvases_verified,
+                report.canvas_failures,
+                report.sounds_verified,
+                report.sound_failures,
+                report.elapsed_secs,
+                if report.is_clean() { "CLEAN" } else { "DIRTY" }
+            )
+        }
+    };
+
+    if let Some(out_path) = output {
+        if let Err(e) = std::fs::write(out_path, &content) {
+            eprintln!("error: writing report to {}: {e}", out_path.display());
+            return 1;
+        }
+        eprintln!("Audit report written to {}", out_path.display());
+    } else {
+        println!("{content}");
+    }
+
+    if report.is_clean() {
+        0
+    } else {
+        1
+    }
 }

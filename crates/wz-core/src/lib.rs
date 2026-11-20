@@ -38,8 +38,10 @@
 #![warn(missing_debug_implementations)]
 
 pub(crate) mod archive;
+pub mod audit;
 pub mod bc7;
 pub mod bc7_tables;
+pub mod cache;
 pub mod container;
 pub mod crypto;
 pub mod dumper;
@@ -57,6 +59,8 @@ pub mod sound;
 pub mod structure;
 pub mod tree;
 
+pub use audit::{AuditEngine, AuditFailure, AuditOptions, AuditReport};
+pub use cache::{CacheStats, CacheWeight, MemoryCache, SharedMemoryCache};
 pub use container::{
     default_maple_path, existing_default_maple_path, is_shard, load_directory, plan_inputs,
     InputPlan, PlannedInput,

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Product Id="*"
+             Name="WzDumper"
+             Language="1033"
+             Version="0.1.0.0"
+             Manufacturer="nanpuhaha"
+             UpgradeCode="7E99A758-F18A-4560-A778-F719E87DB905">
+        
+        <Package InstallerVersion="300"
+                 Compressed="yes"
+                 InstallScope="perMachine"
+                 Description="Pure-Rust MapleStory WZ Explorer and Dumper" />
+
+        <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+        <MediaTemplate EmbedCab="yes" />
+
+        <Feature Id="ProductFeature" Title="WzDumper" Level="1">
+            <ComponentGroupRef Id="ProductComponents" />
+            <ComponentRef Id="ApplicationShortcut" />
+        </Feature>
+
+        <Directory Id="TARGETDIR" Name="SourceDir">
+            <Directory Id="ProgramFilesFolder">
+                <Directory Id="INSTALLFOLDER" Name="WzDumper" />
+            </Directory>
+            <Directory Id="ProgramMenuFolder">
+                <Directory Id="ApplicationProgramsFolder" Name="WzDumper" />
+            </Directory>
+        </Directory>
+
+        <DirectoryRef Id="ApplicationProgramsFolder">
+            <Component Id="ApplicationShortcut" Guid="42D450DF-3D56-4AC5-93DF-CA45227DF442">
+                <Shortcut Id="ApplicationStartMenuShortcut"
+                          Name="WzDumper"
+                          Description="MapleStory WZ Explorer"
+                          Target="[INSTALLFOLDER]wz-gui.exe"
+                          WorkingDirectory="INSTALLFOLDER" />
+                <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+                <RegistryValue Root="HKCU" Key="Software\WzDumper" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+        </DirectoryRef>
+    </Product>
+
+    <Fragment>
+        <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+            <Component Id="WzGuiExecutable" Guid="3E46985C-1FA4-46CD-A03C-9154E86915E1">
+                <File Id="WzGuiEXE" Source="$(var.SourceDir)\wz-gui.exe" KeyPath="yes" Checksum="yes" />
+            </Component>
+            <Component Id="WzdExecutable" Guid="1E38127D-51B4-4B2B-A630-B147614EF472">
+                <File Id="WzdEXE" Source="$(var.SourceDir)\wzd.exe" KeyPath="yes" Checksum="yes" />
+            </Component>
+        </ComponentGroup>
+    </Fragment>
+</Wix>

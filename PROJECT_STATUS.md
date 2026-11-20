@@ -95,6 +95,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | Spine 2D skeletal runtime & Media Exporter (`wz-render`) | working, JSON/binary Spine 2D runtime, weighted skinning, high-speed GIF/WebP/MP4/Spritesheet exporters (Phase 7) |
 | 2D Map Simulator & World Renderer (`wz-map`, `wz-gui`) | working, Map.wz tilesets, parallax back, objects, footholds, portals, ladders, life, BGM audio, and interactive desktop MapViewer tab (Phase 8) |
 | Patch Analyzer & WZ RePacker (`wz-patcher`, `wz-gui`) | working, official .patch parser, fast-fail CRC32 merge, reverse patch builder, WZ property serializer, and desktop Patcher tab (Phase 9) |
+| Real Data Compatibility & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST audit engine, bounded LRU cache, macOS (.dmg), Linux (.AppImage), Windows (.msi) CI pipeline (Phase 10) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -184,6 +185,18 @@ Phase 9 implements the pure-Rust, headless patch processing, binary delta merge,
 - **WZ Property Serializer & PKG1 Archive RePacker (`repacker/`)**: Pure-Rust serialization of in-memory `WzNode` property trees (`Property` 0x73, `Canvas`, `Sound_DX8`, `Vector2D`, `Convex2D`, `UOL`, primitives) and PKG1 container assembly (`PackageWriter`, `RePacker`) with client version hash calculation, wide vint directory layout planning, solved hash slots, and contiguous payload packing. Fully round-trip verified against `wz-core`.
 - **Interactive Desktop Patcher & RePacker Tab (`wz-gui`)**: Integrated `AppMode::Patcher` with `.patch` file browsing, target folder selection, fast-fail verification, real-time progress bar, searchable file change grid, and WZ archive repacking/export panel.
 - **CLI Commands (`wz-cli`)**: `wzd patch-info`, `wzd patch-apply`, `wzd patch-create`, and `wzd wz-pack`.
+
+### Large-Scale WZ Audit & 3-OS Production Release (Phase 10)
+
+Phase 10 establishes exhaustive real-data compatibility verification across modern 50GB+ MapleStory WZ/MS/MN client datasets (KMS/KMST 1132+), builds a bounded memory LRU caching engine to eliminate OOM risks, and implements official production installers for macOS, Linux, and Windows:
+- **Exhaustive Real-Data Compatibility Audit Engine (`wz-core::audit`)**: High-throughput, zero-leak streaming verification engine scanning complete client trees (PKG1, randomized PKG2, MS v2, MS v4 ChaCha20, split archives). Verifies property trees, 8-format Canvas decoders (BC7, DXT1/3/5, ARGB8888/4444/1555, RGB565, RGBA32F), and Sound_DX8 payloads. Exports structured JSON and comprehensive Markdown audit summaries.
+- **Bounded LRU Memory Cache Engine (`wz-core::cache`)**: O(1) doubly-linked list arena and hashmap-based Least-Recently-Used cache supporting both count budgets (`max_entries`) and byte-capacity budgets (`max_bytes`). Automatically calculates dynamic memory weights (`CacheWeight`) and evicts oldest items to prevent memory bloat during deep directory and canvas browsing. Thread-safe wrapper `SharedMemoryCache` enables lock-free read patterns.
+- **CLI Compatibility Command (`wz-cli`)**: `wzd audit <dir>` providing automated dataset validation with `--verify-canvas`, `--verify-sound`, `--verify-links`, `--report-format {markdown,json,text}`, and `--fail-fast` options.
+- **3-OS Official Production Packaging (`packaging/`)**:
+  - **macOS (.dmg)**: Standard `.app` application bundle with `Info.plist` (High DPI, Apple Silicon / Intel) and automated `build-dmg.sh` generating `.dmg` disk images with `/Applications` drag-and-drop link.
+  - **Linux (.AppImage)**: Portable AppDir layout conforming to XDG Desktop standards with `wz-gui.desktop`, `AppRun` launcher, and `build-appimage.sh` for universal Linux desktop execution.
+  - **Windows (.msi)**: Clean, Windows-independent WiX Toolset installer definition (`wz-gui.wxs`) and `build-msi.ps1` generating `.msi` packages with Start Menu and desktop shortcuts.
+- **Continuous Integration Deployment (`.github/workflows/ci.yml`)**: Release and publish-release jobs updated to build and publish `.dmg`, `.AppImage`, and `.msi` official installer artifacts directly into GitHub Releases.
 
 ## BC7, and a lesson worth keeping
 

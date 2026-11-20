@@ -1,4 +1,5 @@
 /target
+/dist/
 **/*.rs.bk
 
 # Python binding build output. The `.pyd`/`.so` is copied in by hand so it can be

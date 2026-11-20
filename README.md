@@ -31,6 +31,7 @@ preserved in [LICENSE](LICENSE).
 | Desktop GUI suite (`wz-gui`) | working, Explorer, Diff comparator, and CharaSim simulator (egui/eframe) |
 | Domain model (`wz-model`) | working, Item/Equip/Skill/String/Character entities and link resolvers |
 | Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips |
+| Real Data Compatibility & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST audit engine, bounded LRU cache, macOS (.dmg), Linux (.AppImage), Windows (.msi) CI pipeline (Phase 10) |
 
 ## Layout
 
@@ -94,6 +95,7 @@ wzd dump Client/ -o out/ -j 8              # a whole folder, 8 workers
 wzd dump Client/ -o out/ --dry-run        # list what would be dumped
 wzd info Sample.wz --json                 # header and counts only
 wzd tree Sample.wz                         # directory tree
+wzd audit Client/ -o audit.md              # exhaustive 50GB+ compatibility audit (Markdown/JSON)
 ```
 
 폴더 입력은 core의 공통 목록을 사용해 깊이 5까지 `.wz`, `.img`, `.ms`, `.mn`을

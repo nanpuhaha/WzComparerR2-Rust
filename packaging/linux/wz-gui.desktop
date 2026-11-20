@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=WzDumper
+Comment=Pure-Rust MapleStory WZ Explorer and Viewer
+Exec=wz-gui
+Icon=wz-gui
+Categories=Development;Utility;
+Terminal=false
+StartupWMClass=wz-gui

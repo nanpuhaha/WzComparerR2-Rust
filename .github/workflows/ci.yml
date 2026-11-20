@@ -484,19 +484,43 @@ jobs:
         shell: bash
         run: "./dist/${{ matrix.artifact }} --version"
 
-      - name: Upload CLI binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: dist/${{ matrix.artifact }}
-          if-no-files-found: error
+      # Build native installer packages:
+      # - macOS: .dmg disk image (via packaging/macos/build-dmg.sh)
+      # - Linux: .AppImage portable executable (via packaging/linux/build-appimage.sh)
+      # - Windows: .msi installer / zip package (via packaging/windows/build-msi.ps1)
+      - name: Package native installer (macOS DMG)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          chmod +x packaging/macos/build-dmg.sh
+          ./packaging/macos/build-dmg.sh "dist/${{ matrix.gui_artifact }}" dist aarch64
 
-      - name: Upload GUI binary
+      - name: Package native installer (Linux AppImage)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x packaging/linux/build-appimage.sh packaging/linux/AppRun
+          ./packaging/linux/build-appimage.sh "dist/${{ matrix.gui_artifact }}" dist x86_64
+
+      - name: Package native installer (Windows MSI)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/windows/build-msi.ps1 -SourceDir dist -OutDir dist -Arch x86_64
+
+      - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.gui_artifact }}
-          path: dist/${{ matrix.gui_artifact }}
-          if-no-files-found: error
+          name: release-${{ matrix.target }}
+          path: |
+            dist/${{ matrix.artifact }}
+            dist/${{ matrix.gui_artifact }}
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.msi
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: warn
 
   # ------------------------------------------------------------- publish-release
   # Publishes the binaries built across all 3 platforms to GitHub Releases.
@@ -581,6 +605,11 @@ jobs:
           files: |
             dist/wzd-*
             dist/wz-gui-*
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.msi
+            dist/*.zip
+            dist/*.tar.gz
           prerelease: ${{ steps.release_info.outputs.prerelease == 'true' }}
           generate_release_notes: ${{ steps.release_info.outputs.is_nightly != 'true' }}
           body: ${{ steps.release_info.outputs.body }}
