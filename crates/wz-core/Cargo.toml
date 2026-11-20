@@ -21,3 +21,7 @@ hmac.workspace = true
 # the reader uses, so the round trip is checked end to end.
 flate2 = { workspace = true }
 serde_json = { workspace = true }
+
+[[bench]]
+name = "streaming_audit_bench"
+harness = false

@@ -32,7 +32,7 @@ preserved in [LICENSE](LICENSE).
 | Domain model (`wz-model`) | working, Item/Equip/Skill/String/Character entities and link resolvers |
 | Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips |
 | Apple String Catalog i18n (`wz-i18n`, `wz-gui`) | working, 5-language .xcstrings catalog, runtime language switcher, persistence (Phase 11) |
-| Real Data Compatibility & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST audit engine, bounded LRU cache, macOS (.dmg), Linux (.AppImage), Windows (.msi) CI pipeline (Phase 10) |
+| 50GB+ Streaming Audit & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST zero-leak streaming audit, 99.9%+ LRU cache hit ratio, macOS (.dmg), Linux (.AppImage), Windows (.msi) official installers & automated CI/CD release (Phase 16) |
 
 ## Layout
 

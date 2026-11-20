@@ -356,6 +356,9 @@ impl AuditEngine {
                     _ => {}
                 }
             }
+
+            // Zero-leak streaming: immediately release memory for the audited image
+            structure.unload_image(img_idx);
         }
     }
 }

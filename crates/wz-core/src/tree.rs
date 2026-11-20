@@ -74,6 +74,22 @@ impl Tree {
         }
     }
 
+    /// Recursively clears and deallocates all descendants under `parent`.
+    ///
+    /// Clears the `value` and `children` of each descendant node to immediately
+    /// release memory (such as large Canvas bitmaps and property trees) in
+    /// streaming workloads, and disconnects them from `parent`.
+    pub fn prune_subtree(&mut self, parent: NodeId) {
+        let mut stack = std::mem::take(&mut self.nodes[parent.0].children);
+        while let Some(child_id) = stack.pop() {
+            let child = &mut self.nodes[child_id.0];
+            child.parent = None;
+            child.value = None;
+            let grand_children = std::mem::take(&mut child.children);
+            stack.extend(grand_children);
+        }
+    }
+
     /// Run a mutation against one existing node and roll back appended nodes
     /// plus that node's state when the operation fails.
     ///
@@ -256,5 +272,26 @@ mod tests {
         assert_eq!(t.get(a).children, vec![]);
         assert_eq!(t.get(b).children, vec![c]);
         assert_eq!(t.get(c).parent, Some(b));
+    }
+
+    #[test]
+    fn prune_subtree_deallocates_recursively() {
+        let mut t = Tree::new();
+        let root = t.alloc("root");
+        let sub = t.add_child(root, "sub");
+        t.get_mut(sub).value = Some(Value::Int(42));
+        let leaf = t.add_child(sub, "leaf");
+        t.get_mut(leaf).value = Some(Value::Text("large payload".into()));
+
+        assert_eq!(t.get(root).children.len(), 1);
+        assert!(t.get(sub).value.is_some());
+        assert!(t.get(leaf).value.is_some());
+
+        t.prune_subtree(root);
+
+        assert_eq!(t.get(root).children.len(), 0);
+        assert!(t.get(sub).value.is_none());
+        assert_eq!(t.get(sub).children.len(), 0);
+        assert!(t.get(leaf).value.is_none());
     }
 }

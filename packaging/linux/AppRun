@@ -7,4 +7,9 @@ export PATH="${HERE}/usr/bin:${PATH}"
 export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
 export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS}"
 
+# Ensure robust cross-platform graphics backend selection
+if [ -z "${WGPU_BACKEND:-}" ]; then
+    export WGPU_BACKEND="vulkan,gl"
+fi
+
 exec "${HERE}/usr/bin/wz-gui" "$@"
