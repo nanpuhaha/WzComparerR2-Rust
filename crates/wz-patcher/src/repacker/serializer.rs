@@ -3,6 +3,7 @@
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use std::io::Write;
+use wz_core::crypto::{self, KeyType, Keystream};
 use wz_core::node::{NodeData, NodeId, Value};
 use wz_core::Structure;
 
@@ -18,30 +19,46 @@ pub fn write_vint(v: i32, out: &mut Vec<u8>) {
     }
 }
 
-/// Emit a WZ encoded string (ASCII single-byte or UTF-16 double-byte).
-pub fn write_wz_string(text: &str, out: &mut Vec<u8>) {
+/// Emit a WZ encoded string with region encryption key (ASCII single-byte or UTF-16 double-byte).
+pub fn write_wz_string_with_key(text: &str, key: KeyType, out: &mut Vec<u8>) {
     if text.is_empty() {
         out.push(0x00);
         return;
     }
     if text.is_ascii() {
-        write_masked_ascii(text, out);
+        let mut masked = crypto::encode_ascii_string(text);
+        if key != KeyType::Bms && key != KeyType::Unknown {
+            Keystream::new(key).apply(&mut masked, 0);
+        }
+        if masked.len() <= 127 {
+            out.push((masked.len() as i8).wrapping_neg() as u8);
+        } else {
+            out.push(0x80); // -128 escape
+            out.extend_from_slice(&(masked.len() as i32).to_le_bytes());
+        }
+        out.extend_from_slice(&masked);
     } else {
-        let utf16: Vec<u16> = text.encode_utf16().collect();
-        if utf16.len() < 127 {
-            out.push(utf16.len() as u8);
+        let char_count = text.encode_utf16().count();
+        let mut masked = crypto::encode_utf16_string(text);
+        if key != KeyType::Bms && key != KeyType::Unknown {
+            Keystream::new(key).apply(&mut masked, 0);
+        }
+        if char_count < 127 {
+            out.push(char_count as u8);
         } else {
             out.push(127);
-            out.extend_from_slice(&(utf16.len() as i32).to_le_bytes());
+            out.extend_from_slice(&(char_count as i32).to_le_bytes());
         }
-        for (i, &u) in utf16.iter().enumerate() {
-            let masked = u ^ (0xAAAAu16).wrapping_add(i as u16);
-            out.extend_from_slice(&masked.to_le_bytes());
-        }
+        out.extend_from_slice(&masked);
     }
 }
 
-/// Emit WZ masked ASCII string.
+/// Emit a standard WZ encoded string (defaulting to BMS / no AES encryption).
+pub fn write_wz_string(text: &str, out: &mut Vec<u8>) {
+    write_wz_string_with_key(text, KeyType::Bms, out);
+}
+
+/// Emit WZ masked ASCII string (used for PKG1 directory headers and unencrypted tags).
 pub fn write_masked_ascii(text: &str, out: &mut Vec<u8>) {
     if text.len() <= 127 {
         out.push((text.len() as i8).wrapping_neg() as u8);
@@ -54,16 +71,26 @@ pub fn write_masked_ascii(text: &str, out: &mut Vec<u8>) {
     }
 }
 
-/// A `0x73`-tagged object type name (e.g. `Property`, `Canvas`, `Shape2D#Vector2D`).
-pub fn write_type_tag(name: &str, out: &mut Vec<u8>) {
+/// A `0x73`-tagged object type name with encryption key (e.g. `Property`, `Canvas`, `Shape2D#Vector2D`).
+pub fn write_type_tag_with_key(name: &str, key: KeyType, out: &mut Vec<u8>) {
     out.push(0x73);
-    write_masked_ascii(name, out);
+    write_wz_string_with_key(name, key, out);
 }
 
-/// A `0x00`-flagged property key/name.
-pub fn write_prop_key(name: &str, out: &mut Vec<u8>) {
+/// A `0x73`-tagged object type name (default BMS).
+pub fn write_type_tag(name: &str, out: &mut Vec<u8>) {
+    write_type_tag_with_key(name, KeyType::Bms, out);
+}
+
+/// A `0x00`-flagged property key/name with encryption key.
+pub fn write_prop_key_with_key(name: &str, key: KeyType, out: &mut Vec<u8>) {
     out.push(0x00);
-    write_wz_string(name, out);
+    write_wz_string_with_key(name, key, out);
+}
+
+/// A `0x00`-flagged property key/name (default BMS).
+pub fn write_prop_key(name: &str, out: &mut Vec<u8>) {
+    write_prop_key_with_key(name, KeyType::Bms, out);
 }
 
 /// The WZ image checksum: the sum of every byte modulo 2^32.
@@ -74,11 +101,26 @@ pub fn compute_image_checksum(bytes: &[u8]) -> i32 {
 /// Serializes an in-memory WZ image or sub-property tree into standard WZ binary payload.
 pub struct PropertySerializer<'a> {
     structure: &'a Structure,
+    key: KeyType,
 }
 
 impl<'a> PropertySerializer<'a> {
+    /// Create a new serializer with default (BMS) encryption.
     pub fn new(structure: &'a Structure) -> Self {
-        Self { structure }
+        Self {
+            structure,
+            key: KeyType::Bms,
+        }
+    }
+
+    /// Create a new serializer with a specific regional encryption key (KMS, GMS, MSEA, BMS).
+    pub fn with_key(structure: &'a Structure, key: KeyType) -> Self {
+        Self { structure, key }
+    }
+
+    /// The encryption key configured for this serializer.
+    pub fn key(&self) -> KeyType {
+        self.key
     }
 
     /// Serialize an image root node (which typically contains a `Property` object) into binary payload.
@@ -92,7 +134,7 @@ impl<'a> PropertySerializer<'a> {
 
     /// Serialize a Property object body: tag "Property" + [0, 0] + vint(child_count) + key/values
     pub fn serialize_property_body(&self, node: &NodeData, out: &mut Vec<u8>) -> Result<()> {
-        write_type_tag("Property", out);
+        write_type_tag_with_key("Property", self.key, out);
         out.extend_from_slice(&[0x00, 0x00]); // two reserved bytes
 
         let count_pos = out.len();
@@ -117,7 +159,7 @@ impl<'a> PropertySerializer<'a> {
 
     /// Serialize a single child key-value entry.
     fn serialize_child_entry(&self, child: &NodeData, out: &mut Vec<u8>) -> Result<()> {
-        write_prop_key(&child.text, out);
+        write_prop_key_with_key(&child.text, self.key, out);
 
         if let Some(ref val) = child.value {
             match val {
@@ -154,21 +196,21 @@ impl<'a> PropertySerializer<'a> {
                 Value::Text(s) => {
                     out.push(0x08);
                     out.push(0x00); // inline string
-                    write_wz_string(s, out);
+                    write_wz_string_with_key(s, self.key, out);
                 }
                 Value::Vector(v) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("Shape2D#Vector2D", body);
+                        write_type_tag_with_key("Shape2D#Vector2D", self.key, body);
                         write_vint(v.x, body);
                         write_vint(v.y, body);
                     });
                 }
                 Value::Convex(points) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("Shape2D#Convex2D", body);
+                        write_type_tag_with_key("Shape2D#Convex2D", self.key, body);
                         write_vint(points.len() as i32, body);
                         for p in points {
-                            write_type_tag("Shape2D#Vector2D", body);
+                            write_type_tag_with_key("Shape2D#Vector2D", self.key, body);
                             write_vint(p.x, body);
                             write_vint(p.y, body);
                         }
@@ -176,15 +218,15 @@ impl<'a> PropertySerializer<'a> {
                 }
                 Value::Uol(target) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("UOL", body);
+                        write_type_tag_with_key("UOL", self.key, body);
                         body.push(0x00); // reserved
                         body.push(0x00); // inline string
-                        write_wz_string(target, body);
+                        write_wz_string_with_key(target, self.key, body);
                     });
                 }
                 Value::Canvas(png_info) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("Canvas", body);
+                        write_type_tag_with_key("Canvas", self.key, body);
                         body.push(0x00); // reserved
 
                         if !child.children.is_empty() {
@@ -213,13 +255,22 @@ impl<'a> PropertySerializer<'a> {
                         write_vint(png_info.unknown1, body); // unknown1
                         body.extend_from_slice(&[0, 0]); // reserved
 
-                        // If raw pixels are missing, write minimal dummy zlib block
+                        // Prepare compressed zlib data
                         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
                         let _ = encoder.write_all(&[0u8; 16]);
                         let zlib_data = encoder.finish().unwrap_or_default();
 
-                        let mut payload = vec![0x00u8]; // version byte
-                        payload.extend_from_slice(&zlib_data);
+                        let mut payload = vec![0x00u8]; // format byte
+                        if self.key == KeyType::Bms || self.key == KeyType::Unknown {
+                            payload.extend_from_slice(&zlib_data);
+                        } else {
+                            // Apply chunked encryption
+                            let mut encrypted = zlib_data.clone();
+                            Keystream::new(self.key).apply(&mut encrypted, 0);
+                            let chunk_len = encrypted.len() as i32;
+                            payload.extend_from_slice(&chunk_len.to_le_bytes());
+                            payload.extend_from_slice(&encrypted);
+                        }
 
                         body.extend_from_slice(&(payload.len() as u32).to_le_bytes());
                         body.extend_from_slice(&payload);
@@ -227,7 +278,7 @@ impl<'a> PropertySerializer<'a> {
                 }
                 Value::Raw(blob) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("RawData", body);
+                        write_type_tag_with_key("RawData", self.key, body);
                         body.push(0x00); // version 0
                         write_vint(blob.data_len as i32, body);
                         body.extend_from_slice(&vec![0u8; blob.data_len as usize]);
@@ -235,7 +286,7 @@ impl<'a> PropertySerializer<'a> {
                 }
                 Value::Sound(sound_info) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("Sound_DX8", body);
+                        write_type_tag_with_key("Sound_DX8", self.key, body);
                         body.push(0x01); // version 1
                         body.push(0x00); // no sub-prop
                         write_vint(sound_info.data_len as i32, body);
@@ -246,7 +297,7 @@ impl<'a> PropertySerializer<'a> {
                 }
                 Value::Video(blob) => {
                     self.wrap_extended_object(out, |body| {
-                        write_type_tag("Canvas#Video", body);
+                        write_type_tag_with_key("Canvas#Video", self.key, body);
                         write_vint(blob.data_len as i32, body);
                         body.extend_from_slice(&vec![0u8; blob.data_len as usize]);
                     });

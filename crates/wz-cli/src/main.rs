@@ -265,6 +265,10 @@ enum Command {
         /// Perform fast-fail integrity validation only without applying changes.
         #[arg(long)]
         dry_run: bool,
+
+        /// Generate a rollback reverse patch to the specified file before applying changes.
+        #[arg(long)]
+        rollback_patch: Option<PathBuf>,
     },
 
     /// Generate a forward or reverse .patch file between two client version folders.
@@ -298,18 +302,26 @@ enum Command {
         reverse: bool,
     },
 
-    /// Serialize and repack an existing WZ archive into a compliant PKG1 WZ file.
+    /// Serialize and repack an existing WZ archive into a compliant PKG1 WZ file or modern Data/ directory.
     WzPack {
-        /// Input WZ file to load and repack.
+        /// Input WZ file or directory to load and repack.
         input: PathBuf,
 
-        /// Output WZ package file path.
+        /// Output path: file path for PKG1 or directory path for data-dir format.
         #[arg(short, long)]
         output: PathBuf,
 
         /// Client version key (default: 776).
         #[arg(long, default_value_t = 776)]
         version: u32,
+
+        /// Cryptographic key applied to string and canvas payloads (BMS, KMS, GMS, MSEA).
+        #[arg(long, default_value = "BMS")]
+        key: String,
+
+        /// Output format: "pkg1" (monolithic .wz) or "data-dir" (modern KMS Data/ folder).
+        #[arg(long, default_value = "pkg1")]
+        format: String,
     },
 
     /// Exhaustively audit and verify compatibility across large-scale WZ datasets (50GB+ KMS/KMST).
@@ -587,7 +599,8 @@ fn main() {
             patch_file,
             target,
             dry_run,
-        } => run_patch_apply(&patch_file, &target, dry_run),
+            rollback_patch,
+        } => run_patch_apply(&patch_file, &target, dry_run, rollback_patch.as_deref()),
         Command::PatchCreate {
             old,
             new,
@@ -609,7 +622,9 @@ fn main() {
             input,
             output,
             version,
-        } => run_wz_pack(&input, &output, version),
+            key,
+            format,
+        } => run_wz_pack(&input, &output, version, &key, &format),
         Command::Audit {
             input,
             output,
@@ -1644,7 +1659,12 @@ fn run_patch_info(patch_file: &Path, json: bool) -> i32 {
     0
 }
 
-fn run_patch_apply(patch_file: &Path, target: &Path, dry_run: bool) -> i32 {
+fn run_patch_apply(
+    patch_file: &Path,
+    target: &Path,
+    dry_run: bool,
+    rollback_patch: Option<&Path>,
+) -> i32 {
     let mut file = match std::fs::File::open(patch_file) {
         Ok(f) => f,
         Err(e) => {
@@ -1701,10 +1721,23 @@ fn run_patch_apply(patch_file: &Path, target: &Path, dry_run: bool) -> i32 {
                 .unwrap(),
         );
 
-        let report = match engine.apply(target, |p| {
-            pb.set_position(p.current_index as u64);
-            pb.set_message(format!("{:?} {}", p.action, p.file_path));
-        }) {
+        let apply_result = if let Some(rb_path) = rollback_patch {
+            println!(
+                "Generating rollback reverse patch to: {}",
+                rb_path.display()
+            );
+            engine.apply_with_rollback(target, rb_path, |p| {
+                pb.set_position(p.current_index as u64);
+                pb.set_message(format!("{:?} {}", p.action, p.file_path));
+            })
+        } else {
+            engine.apply(target, |p| {
+                pb.set_position(p.current_index as u64);
+                pb.set_message(format!("{:?} {}", p.action, p.file_path));
+            })
+        };
+
+        let report = match apply_result {
             Ok(r) => r,
             Err(e) => {
                 pb.finish_and_clear();
@@ -1791,7 +1824,7 @@ fn run_patch_create(
     0
 }
 
-fn run_wz_pack(input: &Path, output: &Path, version: u32) -> i32 {
+fn run_wz_pack(input: &Path, output: &Path, version: u32, key_str: &str, format_str: &str) -> i32 {
     println!("Loading source WZ archive from {}...", input.display());
 
     let structure = match Structure::load(input) {
@@ -1802,22 +1835,54 @@ fn run_wz_pack(input: &Path, output: &Path, version: u32) -> i32 {
         }
     };
 
-    println!(
-        "Repacking WZ archive for client version {} -> {}...",
-        version,
-        output.display()
-    );
+    let key = wz_core::KeyType::from_name(key_str).unwrap_or_else(|| {
+        eprintln!("warning: unknown key '{}', defaulting to BMS", key_str);
+        wz_core::KeyType::Bms
+    });
 
-    if let Err(e) = wz_patcher::RePacker::save_to_disk(&structure, output, version) {
-        eprintln!("error: failed to repack and save WZ: {e}");
-        return 1;
+    if format_str.eq_ignore_ascii_case("data-dir") || format_str.eq_ignore_ascii_case("dir") {
+        println!(
+            "Packaging WZ structure into Data/ directory with key {} -> {}...",
+            key.name(),
+            output.display()
+        );
+
+        match wz_patcher::RePacker::save_to_data_dir(&structure, output, key) {
+            Ok(report) => {
+                println!(
+                    "Successfully saved Data/ directory:\n  Images: {}\n  Directories: {}\n  Total Bytes: {}",
+                    report.images_saved,
+                    report.directories_created,
+                    report.total_bytes
+                );
+                0
+            }
+            Err(e) => {
+                eprintln!("error: failed to save Data/ directory: {e}");
+                1
+            }
+        }
+    } else {
+        println!(
+            "Repacking WZ archive for client version {} with key {} -> {}...",
+            version,
+            key.name(),
+            output.display()
+        );
+
+        if let Err(e) =
+            wz_patcher::RePacker::save_to_disk_with_key(&structure, output, version, key)
+        {
+            eprintln!("error: failed to repack and save WZ: {e}");
+            return 1;
+        }
+
+        println!(
+            "Successfully saved repacked WZ archive to: {}",
+            output.display()
+        );
+        0
     }
-
-    println!(
-        "Successfully saved repacked WZ archive to: {}",
-        output.display()
-    );
-    0
 }
 
 fn run_audit(

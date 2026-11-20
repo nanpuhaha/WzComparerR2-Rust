@@ -186,6 +186,164 @@ impl ReversePatcherBuilder {
         // Reverse patch transforms new_dir into old_dir
         Self::build_patch(new_dir, old_dir, version_new, version_old, notice)
     }
+
+    /// Synthesizes a reverse rollback patch directly from a forward patch and the current (pre-patch) client directory.
+    pub fn build_reverse_from_forward_patch(
+        forward_patch: &ParsedPatch,
+        client_dir: &Path,
+        notice: impl Into<String>,
+    ) -> Result<ParsedPatch> {
+        let mut preamble = PatchPreamble::new();
+        let mut payloads = HashMap::new();
+
+        for entry in &forward_patch.preamble.entries {
+            match entry.action {
+                PatchAction::Modify => {
+                    let file_path = client_dir.join(&entry.path);
+                    let old_data = if file_path.exists() {
+                        fs::read(&file_path)?
+                    } else {
+                        return Err(crate::error::PatcherError::PreambleError(format!(
+                            "Target file to modify does not exist: {}",
+                            file_path.display()
+                        )));
+                    };
+
+                    let instructions = forward_patch.get_instructions(&entry.path)?;
+                    let new_data = apply_instructions_to_buffer(&old_data, &instructions);
+                    let new_crc = crc32(&new_data);
+
+                    if new_crc != entry.new_checksum {
+                        return Err(crate::error::PatcherError::ChecksumMismatch {
+                            file: entry.path.clone(),
+                            expected: entry.new_checksum,
+                            actual: new_crc,
+                        });
+                    }
+
+                    // Reverse delta: new_data -> old_data
+                    let reverse_instructions = generate_delta_instructions(&new_data, &old_data);
+                    let comp_payload = compress_instructions(&reverse_instructions)?;
+
+                    preamble.add_entry(PreambleEntry {
+                        path: entry.path.clone(),
+                        action: PatchAction::Modify,
+                        old_checksum: entry.new_checksum,
+                        old_size: entry.new_size,
+                        new_checksum: entry.old_checksum,
+                        new_size: entry.old_size,
+                    });
+                    payloads.insert(entry.path.clone(), comp_payload);
+                }
+                PatchAction::Add => {
+                    // Forward adds the file; reverse must delete it upon rollback
+                    preamble.add_entry(PreambleEntry {
+                        path: entry.path.clone(),
+                        action: PatchAction::Delete,
+                        old_checksum: entry.new_checksum,
+                        old_size: entry.new_size,
+                        new_checksum: 0,
+                        new_size: 0,
+                    });
+                }
+                PatchAction::Delete => {
+                    // Forward deletes the file; reverse must restore (Add) the original file
+                    let file_path = client_dir.join(&entry.path);
+                    let old_data = if file_path.exists() {
+                        fs::read(&file_path)?
+                    } else {
+                        return Err(crate::error::PatcherError::PreambleError(format!(
+                            "Target file to delete not found for rollback recording: {}",
+                            file_path.display()
+                        )));
+                    };
+
+                    let instructions = vec![
+                        PatchInstruction::NewData {
+                            length: old_data.len() as u64,
+                            data: old_data,
+                        },
+                        PatchInstruction::EndOfFile,
+                    ];
+                    let comp_payload = compress_instructions(&instructions)?;
+
+                    preamble.add_entry(PreambleEntry {
+                        path: entry.path.clone(),
+                        action: PatchAction::Add,
+                        old_checksum: 0,
+                        old_size: 0,
+                        new_checksum: entry.old_checksum,
+                        new_size: entry.old_size,
+                    });
+                    payloads.insert(entry.path.clone(), comp_payload);
+                }
+            }
+        }
+
+        let header = PatchHeader::new(
+            forward_patch.header.version_to,
+            forward_patch.header.version_from,
+            notice,
+        );
+
+        Ok(ParsedPatch {
+            header,
+            preamble,
+            payloads,
+        })
+    }
+}
+
+/// Applies parsed patch instructions to a byte slice in memory to produce the transformed output.
+pub fn apply_instructions_to_buffer(
+    old_bytes: &[u8],
+    instructions: &[PatchInstruction],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    for inst in instructions {
+        match inst {
+            PatchInstruction::CopyOld { src_offset, length } => {
+                let start = *src_offset as usize;
+                let end = start + *length as usize;
+                if start <= old_bytes.len() && end <= old_bytes.len() {
+                    out.extend_from_slice(&old_bytes[start..end]);
+                }
+            }
+            PatchInstruction::NewData { length: _, data } => {
+                out.extend_from_slice(data);
+            }
+            PatchInstruction::Skip { length } => {
+                out.resize(out.len() + *length as usize, 0);
+            }
+            PatchInstruction::EndOfFile => break,
+        }
+    }
+    out
+}
+
+/// High-level reverse patch generation helper.
+pub struct ReversePatcher;
+
+impl ReversePatcher {
+    /// Create a rollback .patch archive from an existing forward patch and the current pre-patch client folder.
+    pub fn create_rollback_patch(
+        forward_patch: &ParsedPatch,
+        client_dir: &Path,
+        output_rollback_patch: &Path,
+        notice: impl Into<String>,
+    ) -> Result<ParsedPatch> {
+        let rev_patch = ReversePatcherBuilder::build_reverse_from_forward_patch(
+            forward_patch,
+            client_dir,
+            notice,
+        )?;
+        if let Some(parent) = output_rollback_patch.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out_file = fs::File::create(output_rollback_patch)?;
+        rev_patch.write_to(&mut out_file)?;
+        Ok(rev_patch)
+    }
 }
 
 /// Recursively collect relative paths of all files in directory along with (CRC32, size).

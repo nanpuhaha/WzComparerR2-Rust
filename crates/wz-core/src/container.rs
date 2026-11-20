@@ -710,12 +710,19 @@ pub fn load_directory(dir: impl AsRef<Path>) -> Result<Structure> {
                 };
             }
 
-            let last_comp = rel_dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if !stem.eq_ignore_ascii_case(last_comp) {
-                cur_node = match root_struct.tree.child_ignore_case(cur_node, stem) {
-                    Some(n) => n,
-                    None => root_struct.tree.add_child(cur_node, stem),
-                };
+            let is_img = file_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("img"));
+
+            if !is_img {
+                let last_comp = rel_dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if !stem.eq_ignore_ascii_case(last_comp) {
+                    cur_node = match root_struct.tree.child_ignore_case(cur_node, stem) {
+                        Some(n) => n,
+                        None => root_struct.tree.add_child(cur_node, stem),
+                    };
+                }
             }
             cur_node
         };

@@ -8,6 +8,7 @@ use crate::crc::crc32;
 use crate::error::{PatcherError, Result};
 use crate::format::{PatchAction, PatchInstruction};
 use crate::patcher::parser::ParsedPatch;
+use crate::patcher::reverse_builder::ReversePatcherBuilder;
 
 /// Progress callback notification data.
 #[derive(Debug, Clone)]
@@ -263,6 +264,39 @@ impl<'a> PatchEngine<'a> {
             files_deleted,
             total_bytes_written,
         })
+    }
+
+    /// Apply the patch to the target directory while atomically generating a rollback reverse patch first.
+    pub fn apply_with_rollback<F>(
+        &self,
+        target_dir: &Path,
+        rollback_output: &Path,
+        progress: F,
+    ) -> Result<PatchReport>
+    where
+        F: FnMut(PatchProgress),
+    {
+        // 1. Generate rollback patch from pre-patch state
+        let rollback_notice = format!(
+            "Rollback patch: v{} to v{}",
+            self.patch.header.version_to, self.patch.header.version_from
+        );
+        let rollback_patch = ReversePatcherBuilder::build_reverse_from_forward_patch(
+            self.patch,
+            target_dir,
+            rollback_notice,
+        )?;
+
+        // 2. Persist rollback patch to disk
+        if let Some(parent) = rollback_output.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut f = File::create(rollback_output)?;
+        rollback_patch.write_to(&mut f)?;
+        drop(f);
+
+        // 3. Apply the forward patch
+        self.apply(target_dir, progress)
     }
 }
 

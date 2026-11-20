@@ -17,9 +17,11 @@ pub use format::{
     PatchAction, PatchHeader, PatchInstruction, PatchPreamble, PreambleEntry, WZ_PATCH_MAGIC,
 };
 pub use patcher::{
-    generate_delta_instructions, ParsedPatch, PatchAnalyzer, PatchEngine, PatchEntrySummary,
-    PatchProgress, PatchReport, PatchSummary, ReversePatcherBuilder,
+    apply_instructions_to_buffer, generate_delta_instructions, ParsedPatch, PatchAnalyzer,
+    PatchEngine, PatchEntrySummary, PatchProgress, PatchReport, PatchSummary, ReversePatcher,
+    ReversePatcherBuilder,
 };
 pub use repacker::{
-    build_pkg1_archive, PackageNode, PropertySerializer, RePacker, DEFAULT_HEADER_LEN,
+    build_pkg1_archive, build_pkg1_archive_with_key, DataDirOptions, DataDirectorySaver,
+    DataSaveReport, PackageNode, PropertySerializer, RePacker, DEFAULT_HEADER_LEN,
 };

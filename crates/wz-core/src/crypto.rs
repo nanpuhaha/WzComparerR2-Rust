@@ -6,13 +6,14 @@
 //! differs per region. There is no real confidentiality here — it only exists
 //! to make casual hex-editing harder.
 //!
-//! Three legacy keystreams exist:
+//! Four legacy keystreams exist:
 //!
 //! | name | IV            | used by                        |
 //! |------|---------------|--------------------------------|
 //! | BMS  | *(none)*      | unencrypted / pre-AES builds  |
 //! | KMS  | `b9 7d 63 e9` | Korean MapleStory              |
 //! | GMS  | `4d 23 c7 2b` | Global MapleStory              |
+//! | MSEA | `b9 7d 63 e9` | MapleStory South East Asia     |
 //!
 //! Ported from `Wz_Crypto` / `MathHelper` in WzComparerR2.
 
@@ -31,6 +32,8 @@ pub enum KeyType {
     Kms,
     /// `iv = 4d 23 c7 2b`
     Gms,
+    /// `iv = b9 7d 63 e9` (MapleSEA)
+    Msea,
 }
 
 impl KeyType {
@@ -41,6 +44,7 @@ impl KeyType {
             KeyType::Bms => "BMS",
             KeyType::Kms => "KMS",
             KeyType::Gms => "GMS",
+            KeyType::Msea => "MSEA",
         }
     }
 
@@ -48,13 +52,14 @@ impl KeyType {
     pub fn iv(self) -> Option<[u8; 4]> {
         match self {
             KeyType::Bms | KeyType::Unknown => None,
-            KeyType::Kms => Some([0xb9, 0x7d, 0x63, 0xe9]),
+            KeyType::Kms | KeyType::Msea => Some([0xb9, 0x7d, 0x63, 0xe9]),
             KeyType::Gms => Some([0x4d, 0x23, 0xc7, 0x2b]),
         }
     }
 
     /// All key types in the order WzComparerR2 tries them during detection.
-    pub const DETECTION_ORDER: [KeyType; 3] = [KeyType::Bms, KeyType::Kms, KeyType::Gms];
+    pub const DETECTION_ORDER: [KeyType; 4] =
+        [KeyType::Bms, KeyType::Kms, KeyType::Gms, KeyType::Msea];
 
     /// Parse a name as produced by [`KeyType::name`].
     pub fn from_name(s: &str) -> Option<KeyType> {
@@ -62,6 +67,7 @@ impl KeyType {
             "BMS" => Some(KeyType::Bms),
             "KMS" => Some(KeyType::Kms),
             "GMS" => Some(KeyType::Gms),
+            "MSEA" => Some(KeyType::Msea),
             _ => None,
         }
     }
@@ -160,6 +166,14 @@ pub fn decode_ascii_string(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Encode an ASCII string by applying `(0xAA + i)` mask.
+pub fn encode_ascii_string(text: &str) -> Vec<u8> {
+    text.bytes()
+        .enumerate()
+        .map(|(i, b)| b ^ (0xAAu8).wrapping_add(i as u8))
+        .collect()
+}
+
 /// XOR each byte with `(0xAA + i)`, in place — the raw form of
 /// [`decode_ascii_string`], used during key-type detection.
 pub fn apply_ascii_mask(bytes: &mut [u8]) {
@@ -177,6 +191,16 @@ pub fn decode_utf16_string(bytes: &[u8]) -> String {
         .map(|(i, c)| u16::from_le_bytes([c[0], c[1]]) ^ (0xAAAAu16).wrapping_add(i as u16))
         .collect();
     String::from_utf16_lossy(&units)
+}
+
+/// Encode a string as UTF-16 by applying `(0xAAAA + i)` mask.
+pub fn encode_utf16_string(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, u) in text.encode_utf16().enumerate() {
+        let masked = u ^ (0xAAAAu16).wrapping_add(i as u16);
+        out.extend_from_slice(&masked.to_le_bytes());
+    }
+    out
 }
 
 /// XOR each UTF-16 code unit with `(0xAAAA + i)`, in place — the raw form of
@@ -301,11 +325,17 @@ mod tests {
     fn kms_and_gms_keystreams_differ() {
         let mut a = Keystream::new(KeyType::Kms);
         let mut b = Keystream::new(KeyType::Gms);
+        let mut c = Keystream::new(KeyType::Msea);
         let mut buf_a = vec![0u8; 64];
         let mut buf_b = vec![0u8; 64];
+        let mut buf_c = vec![0u8; 64];
         a.apply(&mut buf_a, 0);
         b.apply(&mut buf_b, 0);
+        c.apply(&mut buf_c, 0);
         assert_ne!(buf_a, buf_b);
+        assert_eq!(buf_a, buf_c); // MSEA shares KMS's IV
+        assert_eq!(KeyType::from_name("MSEA"), Some(KeyType::Msea));
+        assert_eq!(KeyType::Msea.name(), "MSEA");
         // ...and neither is all-zero.
         assert!(buf_a.iter().any(|&x| x != 0));
     }

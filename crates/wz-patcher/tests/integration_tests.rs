@@ -328,3 +328,85 @@ fn test_wz_repacker_nested_subdirectories() {
     assert_eq!(islot_node.text, "islot");
     assert_eq!(islot_node.value, Some(Value::Text("Cp".to_string())));
 }
+
+#[test]
+fn test_rollback_patch_atomic_generation_and_execution() {
+    let test_dir = std::env::temp_dir().join(format!("wz_rollback_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&test_dir);
+    fs::create_dir_all(&test_dir).unwrap();
+
+    let client_dir = test_dir.join("client");
+    let target_dir = test_dir.join("v201_source");
+    fs::create_dir_all(&client_dir).unwrap();
+    fs::create_dir_all(&target_dir).unwrap();
+
+    // 1. Initial V200 client state
+    let base_v200 = b"Base.wz version 200 initial data content for rollback testing.";
+    let skill_v200 = b"Skill.wz version 200: Beginner Three Snails damage 40.";
+    let old_v200 = b"Deprecated.wz to be removed in v201.";
+
+    fs::write(client_dir.join("Base.wz"), base_v200).unwrap();
+    fs::write(client_dir.join("Skill.wz"), skill_v200).unwrap();
+    fs::write(client_dir.join("Deprecated.wz"), old_v200).unwrap();
+
+    // 2. Target V201 state
+    let base_v201 = b"Base.wz version 200 initial data content MODIFIED for v201 release.";
+    let skill_v201 = b"Skill.wz version 201: Beginner Three Snails damage 100 with snail shell!";
+    let new_v201 = b"SixthJob.wz brand new skill animations and sound effects.";
+
+    fs::write(target_dir.join("Base.wz"), base_v201).unwrap();
+    fs::write(target_dir.join("Skill.wz"), skill_v201).unwrap();
+    fs::write(target_dir.join("SixthJob.wz"), new_v201).unwrap();
+
+    // 3. Build forward patch (v200 -> v201)
+    let forward_patch = ReversePatcherBuilder::build_patch(
+        &client_dir,
+        &target_dir,
+        200,
+        201,
+        "Upgrade v200 to v201",
+    )
+    .unwrap();
+
+    // 4. Apply forward patch with ATOMIC rollback generation
+    let rollback_patch_path = test_dir.join("rollback_201_to_200.patch");
+    let engine = PatchEngine::new(&forward_patch);
+    let report = engine
+        .apply_with_rollback(&client_dir, &rollback_patch_path, |_| {})
+        .unwrap();
+
+    assert_eq!(report.files_modified, 2);
+    assert_eq!(report.files_added, 1);
+    assert_eq!(report.files_deleted, 1);
+    assert!(rollback_patch_path.exists());
+
+    // Verify client is now upgraded to v201
+    assert_eq!(fs::read(client_dir.join("Base.wz")).unwrap(), base_v201);
+    assert_eq!(fs::read(client_dir.join("Skill.wz")).unwrap(), skill_v201);
+    assert_eq!(fs::read(client_dir.join("SixthJob.wz")).unwrap(), new_v201);
+    assert!(!client_dir.join("Deprecated.wz").exists());
+
+    // 5. Execute generated rollback patch!
+    let mut rollback_file = fs::File::open(&rollback_patch_path).unwrap();
+    let parsed_rollback = ParsedPatch::read_from(&mut rollback_file).unwrap();
+    assert_eq!(parsed_rollback.header.version_from, 201);
+    assert_eq!(parsed_rollback.header.version_to, 200);
+
+    let rollback_engine = PatchEngine::new(&parsed_rollback);
+    let rollback_report = rollback_engine.apply(&client_dir, |_| {}).unwrap();
+
+    assert_eq!(rollback_report.files_modified, 2);
+    assert_eq!(rollback_report.files_added, 1); // Deprecated.wz restored
+    assert_eq!(rollback_report.files_deleted, 1); // SixthJob.wz removed
+
+    // Verify client is 100% rolled back to v200!
+    assert_eq!(fs::read(client_dir.join("Base.wz")).unwrap(), base_v200);
+    assert_eq!(fs::read(client_dir.join("Skill.wz")).unwrap(), skill_v200);
+    assert_eq!(
+        fs::read(client_dir.join("Deprecated.wz")).unwrap(),
+        old_v200
+    );
+    assert!(!client_dir.join("SixthJob.wz").exists());
+
+    let _ = fs::remove_dir_all(&test_dir);
+}

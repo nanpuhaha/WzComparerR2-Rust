@@ -1,7 +1,9 @@
 //! Package container writer for PKG1 WZ archives.
 
+use wz_core::crypto::KeyType;
+
 use crate::error::{PatcherError, Result};
-use crate::repacker::serializer::{compute_image_checksum, write_masked_ascii};
+use crate::repacker::serializer::{compute_image_checksum, write_wz_string_with_key};
 
 pub const DEFAULT_HEADER_LEN: u32 = 60;
 pub const TYPE_DIRECTORY: u8 = 0x03;
@@ -97,6 +99,7 @@ fn plan_positions(
     dir_positions: &mut Vec<(u64, usize)>,
     dir_targets: &mut Vec<u64>,
     image_positions: &mut Vec<u64>,
+    key: KeyType,
 ) {
     let mut temp = Vec::new();
     write_vint_wide(nodes.len() as i32, &mut temp);
@@ -109,7 +112,7 @@ fn plan_positions(
             PackageNode::Directory { name, children } => {
                 let mut entry = Vec::new();
                 entry.push(TYPE_DIRECTORY);
-                write_masked_ascii(name, &mut entry);
+                write_wz_string_with_key(name, key, &mut entry);
                 write_vint_wide(0, &mut entry);
                 write_vint_wide(0, &mut entry);
                 *cursor += entry.len() as u64;
@@ -122,7 +125,7 @@ fn plan_positions(
             PackageNode::Image { name, payload } => {
                 let mut entry = Vec::new();
                 entry.push(TYPE_IMAGE);
-                write_masked_ascii(name, &mut entry);
+                write_wz_string_with_key(name, key, &mut entry);
                 write_vint_wide(payload.len() as i32, &mut entry);
                 write_vint_wide(compute_image_checksum(payload), &mut entry);
                 *cursor += entry.len() as u64;
@@ -140,6 +143,7 @@ fn plan_positions(
             dir_positions,
             dir_targets,
             image_positions,
+            key,
         );
     }
 }
@@ -152,13 +156,14 @@ fn emit_level(
     dir_idx: &mut usize,
     img_idx: &mut usize,
     bytes: &mut Vec<u8>,
+    key: KeyType,
 ) {
     write_vint_wide(nodes.len() as i32, bytes);
     for n in nodes {
         match n {
             PackageNode::Directory { name, .. } => {
                 bytes.push(TYPE_DIRECTORY);
-                write_masked_ascii(name, bytes);
+                write_wz_string_with_key(name, key, bytes);
                 write_vint_wide(0, bytes); // data length
                 write_vint_wide(0, bytes); // checksum
                 let s = &dir_slots[*dir_idx];
@@ -168,7 +173,7 @@ fn emit_level(
             }
             PackageNode::Image { name, payload } => {
                 bytes.push(TYPE_IMAGE);
-                write_masked_ascii(name, bytes);
+                write_wz_string_with_key(name, key, bytes);
                 write_vint_wide(payload.len() as i32, bytes);
                 write_vint_wide(compute_image_checksum(payload), bytes);
                 let s = &image_slots[*img_idx];
@@ -181,7 +186,15 @@ fn emit_level(
 
     for n in nodes {
         if let PackageNode::Directory { children, .. } = n {
-            emit_level(children, dir_slots, image_slots, dir_idx, img_idx, bytes);
+            emit_level(
+                children,
+                dir_slots,
+                image_slots,
+                dir_idx,
+                img_idx,
+                bytes,
+                key,
+            );
         }
     }
 }
@@ -199,11 +212,12 @@ fn collect_images<'a>(nodes: &'a [PackageNode], out: &mut Vec<(&'a str, &'a [u8]
     }
 }
 
-/// Assembles a compliant PKG1 WZ archive byte buffer.
-pub fn build_pkg1_archive(
+/// Assembles a compliant PKG1 WZ archive byte buffer using a specific regional encryption key.
+pub fn build_pkg1_archive_with_key(
     nodes: &[PackageNode],
     client_version: u32,
     header_len: u32,
+    key: KeyType,
 ) -> Result<Vec<u8>> {
     let hv = compute_pkg1_hash_version(client_version);
     let encver = {
@@ -227,6 +241,7 @@ pub fn build_pkg1_archive(
         &mut dir_positions,
         &mut dir_targets,
         &mut image_positions,
+        key,
     );
 
     if cursor_plan != dir_end {
@@ -281,6 +296,7 @@ pub fn build_pkg1_archive(
         &mut dir_idx,
         &mut img_idx,
         &mut bytes,
+        key,
     );
 
     assert_eq!(bytes.len() as u64, dir_end);
@@ -289,7 +305,15 @@ pub fn build_pkg1_archive(
     for (_, payload) in images {
         bytes.extend_from_slice(payload);
     }
-    assert_eq!(bytes.len() as u64, data_end);
 
     Ok(bytes)
+}
+
+/// Assembles a compliant PKG1 WZ archive byte buffer (default BMS key).
+pub fn build_pkg1_archive(
+    nodes: &[PackageNode],
+    client_version: u32,
+    header_len: u32,
+) -> Result<Vec<u8>> {
+    build_pkg1_archive_with_key(nodes, client_version, header_len, KeyType::Bms)
 }

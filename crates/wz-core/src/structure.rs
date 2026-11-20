@@ -219,30 +219,37 @@ impl Structure {
 
         let mut slice = self.image_slice(img)?;
         let mut ctx = ImageContext::new(key);
-        // Fall back to the file-wide key when this image's own key is unknown.
-        match image::parse_image(&mut self.tree, root, &mut slice, &mut ctx) {
-            Ok(()) => {
-                self.images[img].extracted = true;
-                Ok(())
-            }
-            Err(e) => {
-                if key == self.key {
-                    return Err(e);
-                }
-                // Retry with the file-wide key before giving up.
-                let mut slice = self.image_slice(img)?;
-                let mut ctx = ImageContext::new(self.key);
-                image::parse_image(&mut self.tree, root, &mut slice, &mut ctx).map_err(|e2| {
-                    Error::invalid(format!(
-                        "{e2} (also failed with key {}: {e})",
-                        self.key.name()
-                    ))
-                })?;
+        if image::parse_image(&mut self.tree, root, &mut slice, &mut ctx).is_ok() {
+            self.images[img].extracted = true;
+            return Ok(());
+        }
+
+        if key != self.key {
+            let mut slice = self.image_slice(img)?;
+            let mut ctx = ImageContext::new(self.key);
+            if image::parse_image(&mut self.tree, root, &mut slice, &mut ctx).is_ok() {
                 self.images[img].key = self.key;
                 self.images[img].extracted = true;
-                Ok(())
+                return Ok(());
             }
         }
+
+        for candidate in KeyType::DETECTION_ORDER {
+            if candidate == key || candidate == self.key {
+                continue;
+            }
+            let mut slice = self.image_slice(img)?;
+            let mut ctx = ImageContext::new(candidate);
+            if image::parse_image(&mut self.tree, root, &mut slice, &mut ctx).is_ok() {
+                self.images[img].key = candidate;
+                self.images[img].extracted = true;
+                return Ok(());
+            }
+        }
+
+        let mut slice = self.image_slice(img)?;
+        let mut ctx = ImageContext::new(key);
+        image::parse_image(&mut self.tree, root, &mut slice, &mut ctx)
     }
 
     /// Parse an image only if its name matches, else return it unparsed.
