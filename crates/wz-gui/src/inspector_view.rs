@@ -3,10 +3,10 @@
 //! Provides dedicated inspection panels with formatted stats, badges,
 //! actions/animations, requirements, rewards, and raw property tables.
 
-use eframe::egui::{Color32, Grid, RichText, ScrollArea, Ui};
+use eframe::egui::{Color32, Frame, Grid, RichText, ScrollArea, Stroke, Ui};
 use wz_core::node::NodeId;
 use wz_core::tree::Tree;
-use wz_model::{Mob, Npc, Quest};
+use wz_model::{DialogueScript, Mob, Npc, Quest, ScriptSegment};
 
 use crate::state::ExplorerState;
 use crate::viewport::CanvasViewport;
@@ -360,6 +360,11 @@ pub fn render_npc_inspector(
 
         ui.add_space(12.0);
 
+        // Dialogue Interaction Simulator
+        render_npc_dialogue_simulator(ui, state, &npc, &st_guard.tree, entity_node);
+
+        ui.add_space(12.0);
+
         // Raw Properties
         ui.collapsing("⚙️ 원본 속성 (Raw Info)", |ui| {
             Grid::new("npc_raw_info_grid")
@@ -378,6 +383,226 @@ pub fn render_npc_inspector(
                 });
         });
     });
+}
+
+/// Render the interactive NPC dialogue script inspector and branch simulator.
+pub fn render_npc_dialogue_simulator(
+    ui: &mut Ui,
+    state: &mut ExplorerState,
+    npc: &Npc,
+    tree: &Tree,
+    entity_node: NodeId,
+) {
+    ui.heading("💬 대화 인터랙션 시뮬레이터 (Dialogue Interaction Simulator)");
+    ui.add_space(4.0);
+
+    // Build dialogue script from WZ say child nodes, script property, or default fallback
+    let mut raw_pages: Vec<String> = Vec::new();
+    if let Some(say_node) = tree.child(entity_node, "say") {
+        for &child_id in &tree.get(say_node).children {
+            if let Some(ref val) = tree.get(child_id).value {
+                if let Some(s) = wz_model::util::value_as_str(val) {
+                    raw_pages.push(s.to_string());
+                }
+            }
+        }
+    }
+
+    let script = if !raw_pages.is_empty() {
+        let refs: Vec<&str> = raw_pages.iter().map(|s| s.as_str()).collect();
+        DialogueScript::parse_multipage(&refs, Some(npc.id))
+    } else {
+        let default_body = if let Some(ref sc) = npc.script {
+            format!(
+                "안녕하세요, #b#h 0##k님! 저는 #r{}#k입니다.\n스크립트 식별자: #e{}#n\n#L0#1. 마을에 대해 묻는다.#l\n#L1#2. 퀘스트를 요청한다.#l\n#L2#3. 대화를 종료한다.#l",
+                npc.name.as_deref().unwrap_or("NPC"),
+                sc
+            )
+        } else {
+            format!(
+                "안녕하세요, #b#h 0##k님! 저는 #r{}#k입니다.\n#d{}#k\n#L0#1. 말을 건넨다.#l\n#L1#2. 소지품을 정리한다.#l\n#L2#3. 떠난다.#l",
+                npc.name.as_deref().unwrap_or("NPC"),
+                npc.desc.as_deref().unwrap_or("즐거운 메이플 월드의 하루가 되시길 바랍니다.")
+            )
+        };
+        DialogueScript::parse_raw(&default_body)
+    };
+
+    let total_pages = script.pages.len();
+    let curr_page_idx = state
+        .dialogue_session
+        .current_page
+        .min(total_pages.saturating_sub(1));
+
+    // Simulation control toolbar
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "페이지: {curr} / {total_pages}",
+                curr = curr_page_idx + 1
+            ))
+            .strong()
+            .color(Color32::from_rgb(180, 220, 255)),
+        );
+
+        if !state.dialogue_session.history.is_empty() && ui.button("◀ 이전 (Back)").clicked() {
+            state.dialogue_session.go_back();
+        }
+
+        if ui.button("🔄 처음으로 (Reset)").clicked() {
+            state.dialogue_session.reset();
+        }
+
+        ui.add(
+            eframe::egui::Slider::new(&mut state.player_context.level, 1..=200).text("모의 레벨"),
+        );
+    });
+
+    ui.add_space(4.0);
+
+    // Dialogue Balloon View
+    Frame::none()
+        .fill(Color32::from_rgb(30, 32, 40))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(60, 70, 90)))
+        .inner_margin(10.0)
+        .rounding(6.0)
+        .show(ui, |ui| {
+            if let Some(page) = script.pages.get(curr_page_idx) {
+                // Speaker header
+                let speaker_name = npc
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("NPC #{}", npc.id));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("👤 {speaker_name}"))
+                            .strong()
+                            .color(Color32::from_rgb(255, 200, 100)),
+                    );
+                });
+                ui.separator();
+
+                // Rich text segments
+                ui.horizontal_wrapped(|ui| {
+                    for seg in &page.segments {
+                        match seg {
+                            ScriptSegment::Text { text, style } => {
+                                let mut rt = RichText::new(text).color(Color32::from_rgb(
+                                    style.color_rgb[0],
+                                    style.color_rgb[1],
+                                    style.color_rgb[2],
+                                ));
+                                if style.bold {
+                                    rt = rt.strong();
+                                }
+                                ui.label(rt);
+                            }
+                            ScriptSegment::PlayerName => {
+                                ui.colored_label(Color32::from_rgb(80, 200, 255), "[모험가]");
+                            }
+                            ScriptSegment::ItemIcon { item_id } => {
+                                ui.colored_label(
+                                    Color32::from_rgb(255, 200, 80),
+                                    format!("[아이콘 #{item_id}]"),
+                                );
+                            }
+                            ScriptSegment::MapName { map_id } => {
+                                ui.colored_label(
+                                    Color32::from_rgb(140, 220, 140),
+                                    format!("[맵 #{map_id}]"),
+                                );
+                            }
+                            ScriptSegment::MobName { mob_id } => {
+                                ui.colored_label(
+                                    Color32::from_rgb(255, 120, 120),
+                                    format!("[몬스터 #{mob_id}]"),
+                                );
+                            }
+                            ScriptSegment::ItemName { item_id } => {
+                                ui.colored_label(
+                                    Color32::from_rgb(240, 200, 100),
+                                    format!("[아이템 #{item_id}]"),
+                                );
+                            }
+                            ScriptSegment::ItemCount { item_id } => {
+                                ui.colored_label(
+                                    Color32::from_rgb(180, 180, 180),
+                                    format!("[수량 #{item_id}]"),
+                                );
+                            }
+                        }
+                    }
+                });
+
+                // Interactive choices
+                if !page.choices.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("선택지:").color(Color32::from_rgb(160, 160, 180)));
+
+                    let mut clicked_choice_id = None;
+                    for choice in &page.choices {
+                        let can_pick = state
+                            .dialogue_session
+                            .can_select_choice(choice, Some(&state.player_context));
+                        let btn = ui.add_enabled(
+                            can_pick,
+                            eframe::egui::Button::new(
+                                RichText::new(format!("🔘 {}", choice.label)).color(if can_pick {
+                                    Color32::from_rgb(120, 200, 255)
+                                } else {
+                                    Color32::from_rgb(100, 100, 110)
+                                }),
+                            ),
+                        );
+                        if btn.clicked() {
+                            clicked_choice_id = Some(choice.id);
+                        }
+                    }
+
+                    if let Some(cid) = clicked_choice_id {
+                        let _ = state.dialogue_session.select_choice(
+                            &script,
+                            cid,
+                            Some(&state.player_context),
+                        );
+                    }
+                }
+            } else {
+                ui.label("대화 페이지 데이터가 없습니다.");
+            }
+        });
+
+    // Dialogue State Machine Flowchart Tree
+    ui.add_space(6.0);
+    ui.collapsing(
+        "🗺️ 대화 분기 흐름도 (Dialogue Flow Tree)",
+        |ui| {
+            for (i, page) in script.pages.iter().enumerate() {
+                let is_current = i == curr_page_idx;
+                ui.horizontal(|ui| {
+                    let mark = if is_current { "👉" } else { "  " };
+                    let choice_cnt = page.choices.len();
+                    ui.label(
+                        RichText::new(format!("{mark} [Page {i}] (선택지: {choice_cnt}개)"))
+                            .strong()
+                            .color(if is_current {
+                                Color32::from_rgb(255, 200, 80)
+                            } else {
+                                Color32::from_rgb(160, 160, 170)
+                            }),
+                    );
+
+                    for choice in &page.choices {
+                        let target_str = match choice.target_page {
+                            Some(tp) => format!("──(선택지 {})──> [Page {tp}]", choice.id),
+                            None => format!("──(선택지 {})──> [다음/종료]", choice.id),
+                        };
+                        ui.colored_label(Color32::from_rgb(120, 180, 220), target_str);
+                    }
+                });
+            }
+        },
+    );
 }
 
 /// Render the Quest (Quest.wz) inspector panel.

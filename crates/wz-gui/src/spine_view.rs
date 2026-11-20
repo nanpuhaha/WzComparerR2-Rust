@@ -18,6 +18,9 @@ pub struct SpineViewerState {
     pub show_export_dialog: bool,
     pub export_format: ExportFormat,
     pub export_status: Option<String>,
+    pub enable_physics: bool,
+    pub wind_force: f32,
+    pub gravity_scale: f32,
 }
 
 impl Default for SpineViewerState {
@@ -33,6 +36,9 @@ impl Default for SpineViewerState {
             show_export_dialog: false,
             export_format: ExportFormat::Gif,
             export_status: None,
+            enable_physics: true,
+            wind_force: 0.0,
+            gravity_scale: 1.0,
         }
     }
 }
@@ -74,6 +80,14 @@ impl SpineViewerState {
             self.anim_state.time_scale = self.playback_speed;
             self.anim_state.update(delta_sec);
             self.anim_state.apply(skel);
+
+            if self.enable_physics && !skel.physics_constraints.is_empty() {
+                for c in &mut skel.physics_constraints {
+                    c.wind = self.wind_force;
+                    c.gravity = self.gravity_scale * 50.0;
+                }
+                skel.update_with_physics(delta_sec);
+            }
         }
     }
 
@@ -144,7 +158,40 @@ impl SpineViewerState {
 
             ui.add(Slider::new(&mut self.playback_speed, 0.1..=3.0).text("Speed"));
             ui.checkbox(&mut self.show_bones, "Show Bones");
+            ui.checkbox(&mut self.enable_physics, "Physics (4.2+)");
         });
+
+        if self.enable_physics {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("물리 시뮬레이션:").color(Color32::from_rgb(140, 200, 255)));
+                ui.add(Slider::new(&mut self.wind_force, -50.0..=50.0).text("바람(Wind)"));
+                ui.add(Slider::new(&mut self.gravity_scale, 0.0..=5.0).text("중력 배율(Gravity)"));
+
+                if ui.button("물리 리셋").clicked() {
+                    skeleton.reset_physics();
+                }
+            });
+
+            if !skeleton.physics_constraints.is_empty() {
+                let phys_count = skeleton.physics_constraints.len();
+                ui.collapsing(
+                    format!("🌀 물리 제약조건 목록 ({phys_count})"),
+                    |ui| {
+                        for (idx, c) in skeleton.physics_constraints.iter().enumerate() {
+                            let b_name = skeleton
+                                .bones
+                                .get(c.bone_index)
+                                .map(|b| b.name.as_str())
+                                .unwrap_or("unknown");
+                            ui.label(format!(
+                                "[#{idx}] 본: {b_name} | Mix: {:.2} | Inertia: {:.2} | Strength: {:.2} | Damping: {:.2}",
+                                c.mix, c.inertia, c.strength, c.damping
+                            ));
+                        }
+                    },
+                );
+            }
+        }
 
         // Timeline slider
         let anim_duration = self

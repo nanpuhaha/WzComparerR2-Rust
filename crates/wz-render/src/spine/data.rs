@@ -9,13 +9,16 @@ pub enum SpineVersion {
     V3_8,
     V4_0,
     V4_1,
+    V4_2,
     Other,
 }
 
 impl SpineVersion {
     pub fn parse(s: &str) -> Self {
         let trimmed = s.trim();
-        if trimmed.starts_with("4.1") {
+        if trimmed.starts_with("4.2") {
+            Self::V4_2
+        } else if trimmed.starts_with("4.1") {
             Self::V4_1
         } else if trimmed.starts_with("4.0") {
             Self::V4_0
@@ -27,7 +30,7 @@ impl SpineVersion {
     }
 
     pub fn is_v4(&self) -> bool {
-        matches!(self, Self::V4_0 | Self::V4_1)
+        matches!(self, Self::V4_0 | Self::V4_1 | Self::V4_2)
     }
 }
 
@@ -272,6 +275,11 @@ pub enum TimelineCurve {
         cx2: f32,
         cy2: f32,
     },
+    /// Split Bezier curve with independent X and Y control points (Spine 4.2+).
+    SplitBezier {
+        x_curve: [f32; 4], // cx1, cy1, cx2, cy2 for X
+        y_curve: [f32; 4], // cx1, cy1, cx2, cy2 for Y
+    },
 }
 
 impl TimelineCurve {
@@ -281,6 +289,26 @@ impl TimelineCurve {
             Self::Linear => t,
             Self::Stepped => 0.0,
             Self::Bezier { cx1, cy1, cx2, cy2 } => Self::solve_bezier(t, *cx1, *cy1, *cx2, *cy2),
+            Self::SplitBezier { x_curve, .. } => {
+                Self::solve_bezier(t, x_curve[0], x_curve[1], x_curve[2], x_curve[3])
+            }
+        }
+    }
+
+    /// Evaluate 2D interpolation factors for multi-dimensional timelines (e.g. Translate/Scale).
+    pub fn interpolate2(&self, t: f32) -> (f32, f32) {
+        match self {
+            Self::Linear => (t, t),
+            Self::Stepped => (0.0, 0.0),
+            Self::Bezier { cx1, cy1, cx2, cy2 } => {
+                let v = Self::solve_bezier(t, *cx1, *cy1, *cx2, *cy2);
+                (v, v)
+            }
+            Self::SplitBezier { x_curve, y_curve } => {
+                let fx = Self::solve_bezier(t, x_curve[0], x_curve[1], x_curve[2], x_curve[3]);
+                let fy = Self::solve_bezier(t, y_curve[0], y_curve[1], y_curve[2], y_curve[3]);
+                (fx, fy)
+            }
         }
     }
 
@@ -380,6 +408,19 @@ pub struct DrawOrderKey {
     pub offsets: Vec<(usize, i32)>, // (slot_index, offset)
 }
 
+/// Keyframe for a Spine 4.2+ physics constraint timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhysicsConstraintKey {
+    pub time: f32,
+    pub mix: f32,
+    pub inertia: f32,
+    pub strength: f32,
+    pub damping: f32,
+    pub wind: f32,
+    pub gravity: f32,
+    pub curve: TimelineCurve,
+}
+
 /// Spine animation timeline variants.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Timeline {
@@ -415,6 +456,11 @@ pub enum Timeline {
     DrawOrder {
         keys: Vec<DrawOrderKey>,
     },
+    /// Spine 4.2+ Physics constraint timeline.
+    PhysicsConstraint {
+        constraint_index: usize,
+        keys: Vec<PhysicsConstraintKey>,
+    },
 }
 
 /// Animation definition.
@@ -423,6 +469,40 @@ pub struct AnimationData {
     pub name: String,
     pub duration: f32,
     pub timelines: Vec<Timeline>,
+}
+
+/// Spine 4.2+ Physics constraint blueprint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhysicsConstraintData {
+    pub index: usize,
+    pub name: String,
+    pub order: usize,
+    pub bone_index: usize,
+    pub inertia: f32,
+    pub strength: f32,
+    pub damping: f32,
+    pub mass: f32,
+    pub wind: f32,
+    pub gravity: f32,
+    pub mix: f32,
+}
+
+impl Default for PhysicsConstraintData {
+    fn default() -> Self {
+        Self {
+            index: 0,
+            name: String::new(),
+            order: 0,
+            bone_index: 0,
+            inertia: 0.0,
+            strength: 1.0,
+            damping: 0.1,
+            mass: 1.0,
+            wind: 0.0,
+            gravity: 0.0,
+            mix: 1.0,
+        }
+    }
 }
 
 /// Complete parsed Spine skeleton definition.
@@ -437,6 +517,7 @@ pub struct SkeletonData {
     pub fps: f32,
     pub bones: Vec<BoneData>,
     pub slots: Vec<SlotData>,
+    pub physics_constraints: Vec<PhysicsConstraintData>,
     pub skins: HashMap<String, SkinData>,
     pub default_skin: Option<String>,
     pub animations: HashMap<String, AnimationData>,
@@ -454,6 +535,7 @@ impl Default for SkeletonData {
             fps: 30.0,
             bones: Vec::new(),
             slots: Vec::new(),
+            physics_constraints: Vec::new(),
             skins: HashMap::new(),
             default_skin: None,
             animations: HashMap::new(),
@@ -475,6 +557,11 @@ impl SkeletonData {
     /// Find slot index by name.
     pub fn find_slot_index(&self, name: &str) -> Option<usize> {
         self.slots.iter().position(|s| s.name == name)
+    }
+
+    /// Find physics constraint index by name (Spine 4.2+).
+    pub fn find_physics_constraint_index(&self, name: &str) -> Option<usize> {
+        self.physics_constraints.iter().position(|c| c.name == name)
     }
 
     /// Find an attachment in the given skin, falling back to default skin.

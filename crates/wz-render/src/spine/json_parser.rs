@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use super::data::{
     AnimationData, Attachment, AttachmentKey, BlendMode, BoneData, BoneWeight, ColorKey,
-    DrawOrderKey, MeshAttachment, MeshVertices, RegionAttachment, RotateKey, ScaleKey, ShearKey,
-    SkeletonData, SkinData, SlotData, Timeline, TimelineCurve, TransformMode, TranslateKey,
+    DrawOrderKey, MeshAttachment, MeshVertices, PhysicsConstraintData, PhysicsConstraintKey,
+    RegionAttachment, RotateKey, ScaleKey, ShearKey, SkeletonData, SkinData, SlotData, Timeline,
+    TimelineCurve, TransformMode, TranslateKey,
 };
 use crate::error::{RenderError, Result};
 
@@ -123,6 +124,51 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                 attachment_name,
                 color,
                 blend_mode,
+            });
+        }
+    }
+
+    // 3.5 Spine 4.2+ Physics Constraints
+    let mut physics_name_to_index: HashMap<String, usize> = HashMap::new();
+    if let Some(Value::Array(phys_arr)) = root
+        .get("physics")
+        .or_else(|| root.get("physicsConstraints"))
+    {
+        for (idx, p_val) in phys_arr.iter().enumerate() {
+            let name = p_val
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            physics_name_to_index.insert(name.clone(), idx);
+
+            let bone_name = p_val.get("bone").and_then(Value::as_str).unwrap_or("");
+            let bone_index = bone_name_to_index.get(bone_name).copied().unwrap_or(0);
+            let order = p_val
+                .get("order")
+                .and_then(Value::as_u64)
+                .unwrap_or(idx as u64) as usize;
+
+            let inertia = p_val.get("inertia").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let strength = p_val.get("strength").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let damping = p_val.get("damping").and_then(Value::as_f64).unwrap_or(0.1) as f32;
+            let mass = p_val.get("mass").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let wind = p_val.get("wind").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let gravity = p_val.get("gravity").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            let mix = p_val.get("mix").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+
+            skeleton.physics_constraints.push(PhysicsConstraintData {
+                index: idx,
+                name,
+                order,
+                bone_index,
+                inertia,
+                strength,
+                damping,
+                mass,
+                wind,
+                gravity,
+                mix,
             });
         }
     }
@@ -329,6 +375,53 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                 animation.timelines.push(Timeline::DrawOrder { keys });
             }
 
+            // Physics timelines (Spine 4.2+)
+            if let Some(Value::Object(phys_obj)) = anim_val
+                .get("physics")
+                .or_else(|| anim_val.get("physicsConstraints"))
+            {
+                for (phys_name, p_keys_val) in phys_obj {
+                    if let Some(&p_idx) = physics_name_to_index.get(phys_name) {
+                        if let Some(Value::Array(keys_arr)) = p_keys_val.as_array() {
+                            let mut keys = Vec::new();
+                            for k in keys_arr {
+                                let time =
+                                    k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let mix =
+                                    k.get("mix").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                                let inertia =
+                                    k.get("inertia").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let strength =
+                                    k.get("strength").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                                let damping =
+                                    k.get("damping").and_then(Value::as_f64).unwrap_or(0.1) as f32;
+                                let wind =
+                                    k.get("wind").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let gravity =
+                                    k.get("gravity").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                                let curve = parse_curve_from_frame(k);
+
+                                animation.duration = animation.duration.max(time);
+                                keys.push(PhysicsConstraintKey {
+                                    time,
+                                    mix,
+                                    inertia,
+                                    strength,
+                                    damping,
+                                    wind,
+                                    gravity,
+                                    curve,
+                                });
+                            }
+                            animation.timelines.push(Timeline::PhysicsConstraint {
+                                constraint_index: p_idx,
+                                keys,
+                            });
+                        }
+                    }
+                }
+            }
+
             skeleton.animations.insert(anim_name.clone(), animation);
         }
     }
@@ -518,7 +611,7 @@ fn parse_mesh_vertices(vert_arr: &[Value], uv_vertex_count: usize) -> MeshVertic
 }
 
 /// Parse hex color "RRGGBBAA" or "RRGGBB" into [r, g, b, a] in [0.0, 1.0].
-pub fn parse_hex_color(hex: &str) -> [f32; 4] {
+pub(crate) fn parse_hex_color(hex: &str) -> [f32; 4] {
     let clean = hex.trim_start_matches('#');
     let r = u8::from_str_radix(clean.get(0..2).unwrap_or("ff"), 16).unwrap_or(255) as f32 / 255.0;
     let g = u8::from_str_radix(clean.get(2..4).unwrap_or("ff"), 16).unwrap_or(255) as f32 / 255.0;
@@ -531,8 +624,8 @@ pub fn parse_hex_color(hex: &str) -> [f32; 4] {
     [r, g, b, a]
 }
 
-/// Parse timeline curve from a keyframe JSON value (linear, stepped, or bezier).
-/// Supports Spine 3.8 curve formats as well as Spine 4.0/4.1 c1/c2/c3/c4 or numeric curve types.
+/// Parse timeline curve from a keyframe JSON value (linear, stepped, bezier, or split bezier).
+/// Supports Spine 3.8 curve formats, Spine 4.0/4.1 c1/c2/c3/c4, and Spine 4.2+ SplitBezier.
 fn parse_curve_from_frame(k: &Value) -> TimelineCurve {
     if let (Some(c1), Some(c2), Some(c3), Some(c4)) = (
         k.get("c1").and_then(Value::as_f64),
@@ -563,22 +656,21 @@ fn parse_curve_from_frame(k: &Value) -> TimelineCurve {
                 TimelineCurve::Linear
             }
         }
-        Some(Value::Array(arr)) if arr.len() >= 4 => {
-            let cx1 = arr[0].as_f64().unwrap_or(0.0) as f32;
-            let cy1 = arr[1].as_f64().unwrap_or(0.0) as f32;
-            let cx2 = arr[2].as_f64().unwrap_or(1.0) as f32;
-            let cy2 = arr[3].as_f64().unwrap_or(1.0) as f32;
-            TimelineCurve::Bezier { cx1, cy1, cx2, cy2 }
+        Some(Value::Array(arr)) if arr.len() >= 8 => {
+            let x_curve = [
+                arr[0].as_f64().unwrap_or(0.0) as f32,
+                arr[1].as_f64().unwrap_or(0.0) as f32,
+                arr[2].as_f64().unwrap_or(1.0) as f32,
+                arr[3].as_f64().unwrap_or(1.0) as f32,
+            ];
+            let y_curve = [
+                arr[4].as_f64().unwrap_or(0.0) as f32,
+                arr[5].as_f64().unwrap_or(0.0) as f32,
+                arr[6].as_f64().unwrap_or(1.0) as f32,
+                arr[7].as_f64().unwrap_or(1.0) as f32,
+            ];
+            TimelineCurve::SplitBezier { x_curve, y_curve }
         }
-        _ => TimelineCurve::Linear,
-    }
-}
-
-/// Parse timeline curve from JSON value (linear, stepped, or bezier [cx1, cy1, cx2, cy2]).
-#[allow(dead_code)]
-fn parse_timeline_curve(curve_val: Option<&Value>) -> TimelineCurve {
-    match curve_val {
-        Some(Value::String(s)) if s == "stepped" => TimelineCurve::Stepped,
         Some(Value::Array(arr)) if arr.len() >= 4 => {
             let cx1 = arr[0].as_f64().unwrap_or(0.0) as f32;
             let cy1 = arr[1].as_f64().unwrap_or(0.0) as f32;

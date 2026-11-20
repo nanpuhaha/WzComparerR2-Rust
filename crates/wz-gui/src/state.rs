@@ -100,6 +100,11 @@ pub struct ExplorerState {
     pub recent_files: Vec<PathBuf>,
 
     pub dump: DumpState,
+
+    /// NPC / Quest dialogue interaction session state.
+    pub dialogue_session: wz_model::DialogueSession,
+    /// Player simulation context for testing dialogue branch conditions.
+    pub player_context: wz_model::PlayerContext,
 }
 
 impl Default for ExplorerState {
@@ -129,6 +134,8 @@ impl ExplorerState {
             loaded_sound: None,
             recent_files: Vec::new(),
             dump: DumpState::default(),
+            dialogue_session: wz_model::DialogueSession::new(),
+            player_context: wz_model::PlayerContext::new(10, 100),
         }
     }
 

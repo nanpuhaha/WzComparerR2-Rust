@@ -45,8 +45,9 @@ pub use origin::{compute_aligned_bounds, generate_quad_vertices, Origin, QuadBou
 pub use pipeline::{SpritePipeline, WgpuContext};
 pub use spine::{
     AnimationData, AnimationState, Attachment, BlendMode, Bone, BoneData, MeshAttachment,
-    MeshVertices, RegionAttachment, Skeleton, SkeletonData, Slot, SlotData, SpineAtlas,
-    SpineAtlasPage, SpineAtlasRegion, SpineRenderer, SpineWzAsset,
+    MeshVertices, PhysicsConstraint, PhysicsConstraintData, RegionAttachment, Skeleton,
+    SkeletonData, Slot, SlotData, SpineAtlas, SpineAtlasPage, SpineAtlasRegion, SpineRenderer,
+    SpineWzAsset,
 };
 pub use text::{CachedGlyph, TextMetrics, TextOptions, TextRenderer};
 pub use vertex::SpriteVertex;

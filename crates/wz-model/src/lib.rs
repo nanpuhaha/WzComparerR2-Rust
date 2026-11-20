@@ -8,6 +8,7 @@
 #![warn(missing_debug_implementations)]
 
 pub mod character;
+pub mod dialogue;
 pub mod equip;
 pub mod error;
 pub mod formula;
@@ -21,6 +22,10 @@ pub mod string_table;
 pub mod util;
 
 pub use character::{AvatarPart, AvatarPartType, Character, ComposedSprite, PartFrame, ZMap};
+pub use dialogue::{
+    DialogueChoice, DialoguePage, DialogueScript, DialogueSession, PlayerContext, ScriptCondition,
+    ScriptSegment, TextStyle, MAX_CHOICES_PER_PAGE, MAX_DIALOGUE_DEPTH,
+};
 pub use equip::{Equip, EquipCategory, EquipStats};
 pub use error::{ModelError, Result};
 pub use formula::{FormulaError, SkillFormulaEvaluator};

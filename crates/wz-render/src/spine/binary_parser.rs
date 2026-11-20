@@ -10,14 +10,14 @@ use super::data::{
 use crate::error::{RenderError, Result};
 
 /// Binary reader helper for Spine binary format.
-pub struct SpineBinaryReader<'a> {
+pub(crate) struct SpineBinaryReader<'a> {
     data: &'a [u8],
     pos: usize,
     strings: Vec<String>,
 }
 
 impl<'a> SpineBinaryReader<'a> {
-    pub fn new(data: &'a [u8]) -> Self {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
         Self {
             data,
             pos: 0,
@@ -25,11 +25,11 @@ impl<'a> SpineBinaryReader<'a> {
         }
     }
 
-    pub fn is_eof(&self) -> bool {
+    pub(crate) fn is_eof(&self) -> bool {
         self.pos >= self.data.len()
     }
 
-    pub fn read_byte(&mut self) -> Result<u8> {
+    pub(crate) fn read_byte(&mut self) -> Result<u8> {
         if self.pos < self.data.len() {
             let b = self.data[self.pos];
             self.pos += 1;
@@ -41,21 +41,21 @@ impl<'a> SpineBinaryReader<'a> {
         }
     }
 
-    pub fn read_bool(&mut self) -> Result<bool> {
+    pub(crate) fn read_bool(&mut self) -> Result<bool> {
         Ok(self.read_byte()? != 0)
     }
 
-    pub fn read_i8(&mut self) -> Result<i8> {
+    pub(crate) fn read_i8(&mut self) -> Result<i8> {
         Ok(self.read_byte()? as i8)
     }
 
-    pub fn read_i16(&mut self) -> Result<i16> {
+    pub(crate) fn read_i16(&mut self) -> Result<i16> {
         let b0 = self.read_byte()? as i16;
         let b1 = self.read_byte()? as i16;
         Ok((b0 << 8) | b1)
     }
 
-    pub fn read_i32(&mut self) -> Result<i32> {
+    pub(crate) fn read_i32(&mut self) -> Result<i32> {
         let b0 = self.read_byte()? as i32;
         let b1 = self.read_byte()? as i32;
         let b2 = self.read_byte()? as i32;
@@ -63,13 +63,13 @@ impl<'a> SpineBinaryReader<'a> {
         Ok((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
     }
 
-    pub fn read_f32(&mut self) -> Result<f32> {
+    pub(crate) fn read_f32(&mut self) -> Result<f32> {
         let bits = self.read_i32()? as u32;
         Ok(f32::from_bits(bits))
     }
 
     /// Read Spine variable-length integer (optimize positive).
-    pub fn read_varint(&mut self, optimize_positive: bool) -> Result<i32> {
+    pub(crate) fn read_varint(&mut self, optimize_positive: bool) -> Result<i32> {
         let mut b = self.read_byte()? as i32;
         let mut result = b & 0x7F;
         if (b & 0x80) != 0 {
@@ -94,7 +94,7 @@ impl<'a> SpineBinaryReader<'a> {
         Ok(result)
     }
 
-    pub fn read_string(&mut self) -> Result<Option<String>> {
+    pub(crate) fn read_string(&mut self) -> Result<Option<String>> {
         let len = self.read_varint(true)?;
         if len == 0 {
             return Ok(None);
@@ -111,7 +111,7 @@ impl<'a> SpineBinaryReader<'a> {
         Ok(Some(s))
     }
 
-    pub fn read_string_ref(&mut self) -> Result<Option<String>> {
+    pub(crate) fn read_string_ref(&mut self) -> Result<Option<String>> {
         let idx = self.read_varint(true)?;
         if idx == 0 {
             Ok(None)
@@ -125,7 +125,7 @@ impl<'a> SpineBinaryReader<'a> {
         }
     }
 
-    pub fn read_color(&mut self) -> Result<[f32; 4]> {
+    pub(crate) fn read_color(&mut self) -> Result<[f32; 4]> {
         let r = self.read_byte()? as f32 / 255.0;
         let g = self.read_byte()? as f32 / 255.0;
         let b = self.read_byte()? as f32 / 255.0;
@@ -135,7 +135,7 @@ impl<'a> SpineBinaryReader<'a> {
 
     /// Read a timeline curve. Supports Spine 3.8 and Spine 4.0/4.1 curve definitions:
     /// 0 = linear, 1 = stepped, 2 = bezier (cx1, cy1, cx2, cy2).
-    pub fn read_curve(&mut self, is_v4: bool) -> Result<TimelineCurve> {
+    pub(crate) fn read_curve(&mut self, is_v4: bool) -> Result<TimelineCurve> {
         if !is_v4 || self.is_eof() {
             return Ok(TimelineCurve::Linear);
         }
@@ -148,6 +148,21 @@ impl<'a> SpineBinaryReader<'a> {
                 let cx2 = self.read_f32().unwrap_or(1.0);
                 let cy2 = self.read_f32().unwrap_or(1.0);
                 Ok(TimelineCurve::Bezier { cx1, cy1, cx2, cy2 })
+            }
+            3 => {
+                let x_curve = [
+                    self.read_f32().unwrap_or(0.0),
+                    self.read_f32().unwrap_or(0.0),
+                    self.read_f32().unwrap_or(1.0),
+                    self.read_f32().unwrap_or(1.0),
+                ];
+                let y_curve = [
+                    self.read_f32().unwrap_or(0.0),
+                    self.read_f32().unwrap_or(0.0),
+                    self.read_f32().unwrap_or(1.0),
+                    self.read_f32().unwrap_or(1.0),
+                ];
+                Ok(TimelineCurve::SplitBezier { x_curve, y_curve })
             }
             _ => Ok(TimelineCurve::Linear),
         }

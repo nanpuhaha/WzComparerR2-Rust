@@ -12,10 +12,10 @@ pub use atlas::{SpineAtlas, SpineAtlasPage, SpineAtlasRegion};
 pub use binary_parser::parse_skeleton_binary;
 pub use data::{
     AnimationData, Attachment, BlendMode, BoneData, BoneWeight, MeshAttachment, MeshVertices,
-    RegionAttachment, SkeletonData, SkinData, SlotData, SpineVersion, Timeline, TimelineCurve,
-    TransformMode,
+    PhysicsConstraintData, PhysicsConstraintKey, RegionAttachment, SkeletonData, SkinData,
+    SlotData, SpineVersion, Timeline, TimelineCurve, TransformMode,
 };
 pub use json_parser::parse_skeleton_json;
 pub use renderer::SpineRenderer;
-pub use runtime::{AnimationState, Bone, Skeleton, Slot};
+pub use runtime::{AnimationState, Bone, PhysicsConstraint, Skeleton, Slot};
 pub use wz_loader::SpineWzAsset;
