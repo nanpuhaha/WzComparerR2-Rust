@@ -198,6 +198,15 @@ Phase 10 establishes exhaustive real-data compatibility verification across mode
   - **Windows (.msi)**: Clean, Windows-independent WiX Toolset installer definition (`wz-gui.wxs`) and `build-msi.ps1` generating `.msi` packages with Start Menu and desktop shortcuts.
 - **Continuous Integration Deployment (`.github/workflows/ci.yml`)**: Release and publish-release jobs updated to build and publish `.dmg`, `.AppImage`, and `.msi` official installer artifacts directly into GitHub Releases.
 
+### Apple String Catalog (xcstrings) i18n Engine & Runtime Language Selector (Phase 11)
+
+Phase 11 establishes the universal internationalization (i18n) engine in `crates/wz-i18n`, standardizing translation keys, metadata, comments, and variable substitutions on Apple's `.xcstrings` (String Catalog) specification across 5 core languages, paired with dynamic runtime language switching and persistence in the desktop GUI:
+- **Apple String Catalog Specification Parser & Engine (`crates/wz-i18n`)**: Complete native parser and data model for Apple `.xcstrings` v1.0 JSON format covering `sourceLanguage`, `comment`, `extractionState`, and language-keyed `stringUnit` entries. Provides zero external file dependency via compile-time embedded `Localizable.xcstrings`.
+- **5-Language Internationalization Core (`Language`)**: Native support for Korean (`ko`, source base), English (`en`), Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), and Japanese (`ja`). Implements robust language parsing, native script display names, and flag emojis.
+- **Dynamic Thread-Safe Manager & Fallback Engine (`I18nManager`)**: `RwLock`-based thread-safe manager supporting runtime language switching without restarting the process. Strict multi-tier fallback (Target -> Source `ko` -> `en` -> Raw Key) guarantees zero-breakage stability. Supports named (`{name}`) and positional (`{0}`) variable interpolation.
+- **Ergonomic Translation Macro (`t!`)**: Concise global macro supporting zero-overhead string translations, named variable substitutions (`t!("key", name = val)`), and positional arguments.
+- **Desktop GUI Language Selector & Storage Persistence (`wz-gui`)**: Integrated `🌐 Language` combo selector placed on the top right toolbar, enabling instant visual rerendering of all tabs, actions, dialogs, and inspectors across all 5 languages without window reload. Automatically persists and restores language selection via `eframe::Storage`.
+
 ## BC7, and a lesson worth keeping
 
 BC7 was parsed but rejected on decode. It is now implemented as a port of
@@ -259,6 +268,7 @@ Test counts move as work lands. Trust `cargo test`, not this table.
 | Load dispatch, KMST1125 | `crates/wz-core/src/structure.rs` |
 | Desktop GUI explorer | `crates/wz-gui/` |
 | 2D map simulator & renderer | `crates/wz-map/` |
+| Apple .xcstrings i18n engine & catalog | `crates/wz-i18n/` |
 | Nexon official .patch parser & binary merge engine | `crates/wz-patcher/src/patcher/` |
 | WZ property serializer & PKG1 repacker | `crates/wz-patcher/src/repacker/` |
 | Canvas decode and PNG encode | `crates/wz-core/src/png.rs` |

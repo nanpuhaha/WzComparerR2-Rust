@@ -31,6 +31,7 @@ preserved in [LICENSE](LICENSE).
 | Desktop GUI suite (`wz-gui`) | working, Explorer, Diff comparator, and CharaSim simulator (egui/eframe) |
 | Domain model (`wz-model`) | working, Item/Equip/Skill/String/Character entities and link resolvers |
 | Avatar simulator & TooltipData (`wz-charasim`) | working, headless Z-Map assembly, mix dye, and multi-format tooltips |
+| Apple String Catalog i18n (`wz-i18n`, `wz-gui`) | working, 5-language .xcstrings catalog, runtime language switcher, persistence (Phase 11) |
 | Real Data Compatibility & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST audit engine, bounded LRU cache, macOS (.dmg), Linux (.AppImage), Windows (.msi) CI pipeline (Phase 10) |
 
 ## Layout
@@ -41,6 +42,9 @@ crates/wz-model    domain entities (Item, Equip, Skill, String, Character) and l
 crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and TooltipData engine
 crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
 crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine
+crates/wz-map      2D map simulator, layer compositor, and world renderer
+crates/wz-patcher  Nexon official .patch parser, fast-fail delta merge, and WZ repacker
+crates/wz-i18n     Apple String Catalog (.xcstrings) i18n localization engine
 crates/wz-cli      the `wzd` binary
 crates/wz-gui      desktop GUI explorer (egui/eframe)
 crates/wz-python   PyO3 bindings, module name `wz_core`

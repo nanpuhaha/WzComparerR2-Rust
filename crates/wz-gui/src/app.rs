@@ -13,6 +13,7 @@ use eframe::egui::{
 };
 use wz_core::node::Value;
 use wz_core::{Format, NodeId, Structure};
+use wz_i18n::{current_language, set_language, t, Language};
 
 use crate::audio::AudioPlayer;
 use crate::charasim_state::CharasimState;
@@ -116,6 +117,9 @@ impl WzGuiApp {
             if let Some(recent) = eframe::get_value::<Vec<PathBuf>>(storage, "recent_files") {
                 app.state.recent_files = recent;
             }
+            if let Some(lang) = eframe::get_value::<Language>(storage, "app_language") {
+                set_language(lang);
+            }
         }
         app.state.open_default_maple_path();
         app
@@ -136,70 +140,82 @@ impl WzGuiApp {
         self.state.open_archive(path, None);
     }
 
-    /// Render top menu and action bar with integrated mode switcher.
+    /// Render top menu and action bar with integrated mode switcher and language selector.
     fn render_top_bar(&mut self, _ctx: &egui::Context, ui: &mut Ui) {
         ui.horizontal(|ui| {
             // Mode switcher tabs
-            ui.selectable_value(&mut self.app_mode, AppMode::Explorer, "📂 WZ Explorer");
-            ui.selectable_value(&mut self.app_mode, AppMode::Diff, "⚖️ Diff Comparator");
-            ui.selectable_value(
-                &mut self.app_mode,
-                AppMode::CharaSim,
-                "👤 CharaSim Simulator",
-            );
-            ui.selectable_value(&mut self.app_mode, AppMode::SpineViewer, "🦴 Spine 2D");
-            ui.selectable_value(&mut self.app_mode, AppMode::MapViewer, "🗺️ Map Viewer");
-            ui.selectable_value(
-                &mut self.app_mode,
-                AppMode::Patcher,
-                "📦 Patcher & RePacker",
-            );
+            ui.selectable_value(&mut self.app_mode, AppMode::Explorer, t!("tab.explorer"));
+            ui.selectable_value(&mut self.app_mode, AppMode::Diff, t!("tab.diff"));
+            ui.selectable_value(&mut self.app_mode, AppMode::CharaSim, t!("tab.charasim"));
+            ui.selectable_value(&mut self.app_mode, AppMode::SpineViewer, t!("tab.spine"));
+            ui.selectable_value(&mut self.app_mode, AppMode::MapViewer, t!("tab.map_viewer"));
+            ui.selectable_value(&mut self.app_mode, AppMode::Patcher, t!("tab.patcher"));
 
             ui.separator();
 
-            // Mode-specific toolbar buttons
-            match self.app_mode {
-                AppMode::Explorer => {
-                    self.render_explorer_top_bar(ui);
+            // Right-aligned global language selector
+            let mut cur_lang = current_language();
+            let prev_lang = cur_lang;
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("top_language_selector")
+                    .selected_text(cur_lang.label())
+                    .show_ui(ui, |ui| {
+                        for lang in Language::ALL {
+                            ui.selectable_value(&mut cur_lang, lang, lang.label());
+                        }
+                    });
+                if cur_lang != prev_lang {
+                    set_language(cur_lang);
                 }
-                AppMode::Diff => {
-                    ui.label(
-                        RichText::new("Parallel WZ Tree Diff & Hash Verifier")
-                            .small()
-                            .color(Color32::GRAY),
-                    );
-                }
-                AppMode::CharaSim => {
-                    ui.label(
-                        RichText::new("Avatar Assembly, Mix Dye & Tooltip Engine")
-                            .small()
-                            .color(Color32::GRAY),
-                    );
-                }
-                AppMode::SpineViewer => {
-                    ui.label(
-                        RichText::new("Spine 2D Skeletal Animation & Media Exporter")
-                            .small()
-                            .color(Color32::GRAY),
-                    );
-                }
-                AppMode::MapViewer => {
-                    ui.label(
-                        RichText::new("2D Map Simulator, Layer Compositor & BGM Player")
-                            .small()
-                            .color(Color32::GRAY),
-                    );
-                }
-                AppMode::Patcher => {
-                    ui.label(
-                        RichText::new(
-                            "Nexon Official .patch Analyzer, Fast-Fail Merge & WZ RePacker",
-                        )
-                        .small()
-                        .color(Color32::GRAY),
-                    );
-                }
-            }
+                ui.label(RichText::new("🌐").size(14.0));
+
+                ui.separator();
+
+                // Mode-specific toolbar buttons / subtitles placed between tabs and language selector
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    match self.app_mode {
+                        AppMode::Explorer => {
+                            self.render_explorer_top_bar(ui);
+                        }
+                        AppMode::Diff => {
+                            ui.label(
+                                RichText::new(t!("diff.subtitle"))
+                                    .small()
+                                    .color(Color32::GRAY),
+                            );
+                        }
+                        AppMode::CharaSim => {
+                            ui.label(
+                                RichText::new(t!("charasim.subtitle"))
+                                    .small()
+                                    .color(Color32::GRAY),
+                            );
+                        }
+                        AppMode::SpineViewer => {
+                            ui.label(
+                                RichText::new(t!("spine.subtitle"))
+                                    .small()
+                                    .color(Color32::GRAY),
+                            );
+                        }
+                        AppMode::MapViewer => {
+                            ui.label(
+                                RichText::new(t!("map.subtitle"))
+                                    .small()
+                                    .color(Color32::GRAY),
+                            );
+                        }
+                        AppMode::Patcher => {
+                            ui.label(
+                                RichText::new(t!("patcher.subtitle"))
+                                    .small()
+                                    .color(Color32::GRAY),
+                            );
+                        }
+                    }
+                });
+            });
         });
 
         // If dumping in explorer mode, display progress bar directly beneath toolbar
@@ -210,11 +226,11 @@ impl WzGuiApp {
             } else {
                 0.0
             };
-            let text = format!(
-                "Dumping {}/{} - {}",
-                self.state.dump.progress_current,
-                self.state.dump.progress_total,
-                self.state.dump.current_file
+            let text = t!(
+                "dump.progress",
+                current = self.state.dump.progress_current,
+                total = self.state.dump.progress_total,
+                file = &self.state.dump.current_file
             );
             ui.add(ProgressBar::new(progress).text(text).animate(true));
         }
@@ -222,7 +238,7 @@ impl WzGuiApp {
 
     /// Sub-toolbar for the Explorer mode.
     fn render_explorer_top_bar(&mut self, ui: &mut Ui) {
-        if ui.button("📂 Open .wz Archive").clicked() {
+        if ui.button(format!("📂 {}", t!("action.open_wz"))).clicked() {
             if let Some(path) = default_file_dialog()
                 .add_filter("WZ Files (*.wz, *.ms)", &["wz", "ms"])
                 .pick_file()
@@ -231,14 +247,17 @@ impl WzGuiApp {
             }
         }
 
-        if ui.button("📁 Open Data Folder").clicked() {
+        if ui
+            .button(format!("📁 {}", t!("action.open_folder")))
+            .clicked()
+        {
             if let Some(dir) = default_file_dialog().pick_folder() {
                 self.open_path(dir);
             }
         }
 
         if !self.state.recent_files.is_empty() {
-            ui.menu_button("🕘 Recent Files", |ui| {
+            ui.menu_button(format!("🕘 {}", t!("action.open_recent")), |ui| {
                 let recent: Vec<PathBuf> = self.state.recent_files.clone();
                 for path in recent {
                     let name = path
@@ -264,7 +283,10 @@ impl WzGuiApp {
 
         ui.separator();
 
-        if ui.button("🔍 Reset Zoom/Pan").clicked() {
+        if ui
+            .button(format!("🔍 {}", t!("action.reset_view")))
+            .clicked()
+        {
             self.viewport.reset_view();
         }
 
@@ -272,20 +294,24 @@ impl WzGuiApp {
 
         let dump_enabled = self.state.structure.is_some() && !self.state.dump.is_dumping;
         if ui
-            .add_enabled(dump_enabled, Button::new("📦 Dump Archive..."))
+            .add_enabled(
+                dump_enabled,
+                Button::new(format!("📦 {}", t!("action.dump"))),
+            )
             .clicked()
         {
             self.selected_tab = GuiTab::DumpSettings;
         }
 
-        if self.state.dump.is_dumping && ui.button("⏹ Cancel Dump").clicked() {
+        if self.state.dump.is_dumping && ui.button(format!("⏹ {}", t!("common.cancel"))).clicked()
+        {
             self.state.cancel_dump();
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if self.state.is_loading_archive {
                 ui.spinner();
-                ui.label("Loading archive...");
+                ui.label(t!("common.loading"));
             } else if let Some(ref path) = self.state.archive_path {
                 let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
                 ui.label(RichText::new(name).strong());
@@ -299,8 +325,10 @@ impl WzGuiApp {
         ui.add_space(4.0);
 
         ui.horizontal(|ui| {
-            ui.label("Filter:");
-            ui.add(TextEdit::singleline(&mut self.tree_filter).hint_text("Search name..."));
+            ui.label(format!("{}:", t!("common.filter")));
+            ui.add(
+                TextEdit::singleline(&mut self.tree_filter).hint_text(t!("explorer.tree_filter")),
+            );
         });
         ui.add_space(4.0);
 
@@ -313,9 +341,9 @@ impl WzGuiApp {
                         self.render_tree_node(ui, &st, root);
                     }
                 } else if self.state.is_loading_archive {
-                    ui.label("Parsing WZ structure...");
+                    ui.label(t!("common.loading"));
                 } else {
-                    ui.label("No WZ file opened.");
+                    ui.label(t!("explorer.no_node_selected"));
                 }
             });
     }
@@ -383,16 +411,20 @@ impl WzGuiApp {
     fn render_central_panel(&mut self, ui: &mut Ui) {
         // Tab bar
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.selected_tab, GuiTab::Preview, "🖼 Texture Preview");
+            ui.selectable_value(
+                &mut self.selected_tab,
+                GuiTab::Preview,
+                format!("🖼 {}", t!("explorer.subtab.preview")),
+            );
             ui.selectable_value(
                 &mut self.selected_tab,
                 GuiTab::Properties,
-                "📋 Node Properties",
+                format!("📋 {}", t!("explorer.subtab.properties")),
             );
             ui.selectable_value(
                 &mut self.selected_tab,
                 GuiTab::DumpSettings,
-                "📦 Export / Dump",
+                format!("📦 {}", t!("explorer.subtab.dump_settings")),
             );
 
             if let Some(path) = self.state.selected_path.as_str().strip_prefix("") {
@@ -589,18 +621,18 @@ impl WzGuiApp {
     /// Render dump options and run button.
     fn render_dump_settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui, |ui| {
-            ui.heading("Export / Dump Archive");
+            ui.heading(t!("dump.title"));
             ui.add_space(8.0);
 
             ui.horizontal(|ui| {
-                ui.label("Output Directory:");
+                ui.label(format!("{}:", t!("dump.output_dir")));
                 if let Some(ref dir) = self.state.dump.output_dir {
                     ui.monospace(dir.display().to_string());
                 } else {
-                    ui.label("Not selected");
+                    ui.label(t!("common.none"));
                 }
 
-                if ui.button("Browse...").clicked() {
+                if ui.button(t!("common.browse")).clicked() {
                     if let Some(dir) = default_file_dialog().pick_folder() {
                         self.state.dump.output_dir = Some(dir);
                     }
@@ -610,21 +642,15 @@ impl WzGuiApp {
             ui.add_space(8.0);
 
             ui.horizontal(|ui| {
-                ui.label("Format:");
+                ui.label(format!("{}:", t!("dump.format")));
                 ui.selectable_value(&mut self.state.dump.format, Format::Xml, "XML (Classic)");
                 ui.selectable_value(&mut self.state.dump.format, Format::Json, "JSON");
             });
 
             ui.add_space(8.0);
-            ui.checkbox(
-                &mut self.state.dump.only_assets,
-                "Only Assets (Extract raw PNG/MP3 without XML/JSON)",
-            );
-            ui.checkbox(
-                &mut self.state.dump.skip_canvas,
-                "Skip Canvas (Ignore images)",
-            );
-            ui.checkbox(&mut self.state.dump.skip_sound, "Skip Sound (Ignore audio)");
+            ui.checkbox(&mut self.state.dump.only_assets, t!("dump.assets_only"));
+            ui.checkbox(&mut self.state.dump.skip_canvas, t!("dump.skip_canvas"));
+            ui.checkbox(&mut self.state.dump.skip_sound, t!("dump.skip_sound"));
             ui.checkbox(
                 &mut self.state.dump.ignore_errors,
                 "Ignore Errors (Continue dumping on bad images)",
@@ -647,7 +673,8 @@ impl WzGuiApp {
             if ui
                 .add_enabled(
                     can_start,
-                    Button::new("🚀 Start Dump").min_size(egui::Vec2::new(120.0, 30.0)),
+                    Button::new(format!("🚀 {}", t!("dump.start")))
+                        .min_size(egui::Vec2::new(120.0, 30.0)),
                 )
                 .clicked()
             {
@@ -735,6 +762,7 @@ impl WzGuiApp {
 impl eframe::App for WzGuiApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "recent_files", &self.state.recent_files);
+        eframe::set_value(storage, "app_language", &current_language());
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -791,7 +819,7 @@ impl eframe::App for WzGuiApp {
                             .stroke(egui::Stroke::new(2.0_f32, egui::Color32::LIGHT_BLUE))
                             .show(ui, |ui| {
                                 ui.add_space(16.0);
-                                ui.heading("Drop a MapleStory WZ file or Data folder to open");
+                                ui.heading(t!("explorer.drop_hint"));
                                 ui.add_space(16.0);
                             });
                     });
@@ -854,8 +882,8 @@ impl eframe::App for WzGuiApp {
                 } else {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.add_space(20.0);
-                        ui.heading("No WZ archive loaded.");
-                        ui.label("Please open a MapleStory .wz file or Data folder in the top toolbar to explore maps.");
+                        ui.heading(t!("map.no_wz"));
+                        ui.label(t!("map.open_hint"));
                     });
                 }
             }

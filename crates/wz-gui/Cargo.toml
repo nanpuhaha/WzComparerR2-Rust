@@ -24,6 +24,7 @@ wz-charasim.workspace = true
 wz-render.workspace = true
 wz-map.workspace = true
 wz-patcher.workspace = true
+wz-i18n.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

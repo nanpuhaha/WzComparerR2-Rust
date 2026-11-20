@@ -10,6 +10,7 @@ members = [
     "crates/wz-patcher",
     "crates/wz-cli",
     "crates/wz-gui",
+    "crates/wz-i18n",
     "crates/wz-python",
     "crates/wz-wasm",
 ]
@@ -23,6 +24,7 @@ default-members = [
     "crates/wz-patcher",
     "crates/wz-cli",
     "crates/wz-gui",
+    "crates/wz-i18n",
 ]
 
 [workspace.package]
@@ -47,6 +49,7 @@ wz-diff = { path = "crates/wz-diff", version = "0.1.0" }
 wz-render = { path = "crates/wz-render", version = "0.1.0" }
 wz-map = { path = "crates/wz-map", version = "0.1.0" }
 wz-patcher = { path = "crates/wz-patcher", version = "0.1.0" }
+wz-i18n = { path = "crates/wz-i18n", version = "0.1.0" }
 
 wgpu = "24.0"
 cosmic-text = "0.12"
