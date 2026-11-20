@@ -242,6 +242,75 @@ enum Command {
         #[arg(long)]
         show_footholds: bool,
     },
+
+    /// Inspect metadata and file manifest in a MapleStory .patch file.
+    PatchInfo {
+        /// Path to .patch file.
+        patch_file: PathBuf,
+
+        /// Output report as JSON instead of human-readable text.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Apply an official .patch file to a MapleStory client directory.
+    PatchApply {
+        /// Path to .patch file.
+        patch_file: PathBuf,
+
+        /// Target client installation directory containing files to update.
+        #[arg(short, long)]
+        target: PathBuf,
+
+        /// Perform fast-fail integrity validation only without applying changes.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Generate a forward or reverse .patch file between two client version folders.
+    PatchCreate {
+        /// Source baseline directory (older version).
+        #[arg(long)]
+        old: PathBuf,
+
+        /// Target updated directory (newer version).
+        #[arg(long)]
+        new: PathBuf,
+
+        /// Output .patch file path.
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// Source version integer.
+        #[arg(long, default_value_t = 100)]
+        version_from: u32,
+
+        /// Target version integer.
+        #[arg(long, default_value_t = 101)]
+        version_to: u32,
+
+        /// Optional release notice / patch notes.
+        #[arg(long)]
+        notice: Option<String>,
+
+        /// Generate a reverse rollback patch instead of a forward patch.
+        #[arg(long)]
+        reverse: bool,
+    },
+
+    /// Serialize and repack an existing WZ archive into a compliant PKG1 WZ file.
+    WzPack {
+        /// Input WZ file to load and repack.
+        input: PathBuf,
+
+        /// Output WZ package file path.
+        #[arg(short, long)]
+        output: PathBuf,
+
+        /// Client version key (default: 776).
+        #[arg(long, default_value_t = 776)]
+        version: u32,
+    },
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
@@ -476,6 +545,34 @@ fn main() {
             zoom,
             show_footholds,
         ),
+        Command::PatchInfo { patch_file, json } => run_patch_info(&patch_file, json),
+        Command::PatchApply {
+            patch_file,
+            target,
+            dry_run,
+        } => run_patch_apply(&patch_file, &target, dry_run),
+        Command::PatchCreate {
+            old,
+            new,
+            output,
+            version_from,
+            version_to,
+            notice,
+            reverse,
+        } => run_patch_create(
+            &old,
+            &new,
+            &output,
+            version_from,
+            version_to,
+            notice.as_deref().unwrap_or(""),
+            reverse,
+        ),
+        Command::WzPack {
+            input,
+            output,
+            version,
+        } => run_wz_pack(&input, &output, version),
     };
 
     std::process::exit(code);
@@ -1436,5 +1533,200 @@ fn run_map_render(
         map_id,
         output.display()
     );
+    0
+}
+
+fn run_patch_info(patch_file: &Path, json: bool) -> i32 {
+    let mut file = match std::fs::File::open(patch_file) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: failed to open patch file {}: {e}", patch_file.display());
+            return 1;
+        }
+    };
+
+    let parsed = match wz_patcher::ParsedPatch::read_from(&mut file) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: failed to parse patch file {}: {e}", patch_file.display());
+            return 1;
+        }
+    };
+
+    let analyzer = wz_patcher::PatchAnalyzer::new(&parsed);
+    if json {
+        let summary = analyzer.analyze();
+        match serde_json::to_string_pretty(&summary) {
+            Ok(j) => println!("{j}"),
+            Err(e) => {
+                eprintln!("error: failed to serialize summary to JSON: {e}");
+                return 1;
+            }
+        }
+    } else {
+        println!("{}", analyzer.to_markdown());
+    }
+    0
+}
+
+fn run_patch_apply(patch_file: &Path, target: &Path, dry_run: bool) -> i32 {
+    let mut file = match std::fs::File::open(patch_file) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: failed to open patch file {}: {e}", patch_file.display());
+            return 1;
+        }
+    };
+
+    let parsed = match wz_patcher::ParsedPatch::read_from(&mut file) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: failed to parse patch file {}: {e}", patch_file.display());
+            return 1;
+        }
+    };
+
+    let engine = wz_patcher::PatchEngine::new(&parsed);
+
+    if dry_run {
+        println!("Performing fast-fail pre-check on target directory: {}", target.display());
+        match engine.validate_pre_conditions(target) {
+            Ok(()) => {
+                println!("Pre-check succeeded: All prerequisite files match expected CRCs and sizes.");
+                0
+            }
+            Err(e) => {
+                eprintln!("Pre-check failed:\n{e}");
+                1
+            }
+        }
+    } else {
+        println!(
+            "Applying patch v{} -> v{} to {}",
+            parsed.header.version_from,
+            parsed.header.version_to,
+            target.display()
+        );
+
+        let pb = indicatif::ProgressBar::new(parsed.preamble.entries.len() as u64);
+        pb.set_style(
+            indicatif::ProgressStyle::default_bar()
+                .template("[{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} ({percent}%) {msg}")
+                .unwrap(),
+        );
+
+        let report = match engine.apply(target, |p| {
+            pb.set_position(p.current_index as u64);
+            pb.set_message(format!("{:?} {}", p.action, p.file_path));
+        }) {
+            Ok(r) => r,
+            Err(e) => {
+                pb.finish_and_clear();
+                eprintln!("error: patch application failed:\n{e}");
+                return 1;
+            }
+        };
+
+        pb.finish_with_message("Done");
+        println!(
+            "Patch completed successfully:\n  Modified: {}\n  Added: {}\n  Deleted: {}\n  Bytes Written: {}",
+            report.files_modified,
+            report.files_added,
+            report.files_deleted,
+            report.total_bytes_written
+        );
+        0
+    }
+}
+
+fn run_patch_create(
+    old_dir: &Path,
+    new_dir: &Path,
+    output: &Path,
+    version_from: u32,
+    version_to: u32,
+    notice: &str,
+    reverse: bool,
+) -> i32 {
+    println!(
+        "Building {} patch between {} and {}...",
+        if reverse { "reverse" } else { "forward" },
+        old_dir.display(),
+        new_dir.display()
+    );
+
+    let patch = if reverse {
+        wz_patcher::ReversePatcherBuilder::build_reverse_patch(
+            old_dir,
+            new_dir,
+            version_to,
+            version_from,
+            notice,
+        )
+    } else {
+        wz_patcher::ReversePatcherBuilder::build_patch(
+            old_dir,
+            new_dir,
+            version_from,
+            version_to,
+            notice,
+        )
+    };
+
+    let patch = match patch {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: failed to create patch: {e}");
+            return 1;
+        }
+    };
+
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+
+    let mut out_file = match std::fs::File::create(output) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: failed to create output file {}: {e}", output.display());
+            return 1;
+        }
+    };
+
+    if let Err(e) = patch.write_to(&mut out_file) {
+        eprintln!("error: failed to write patch file: {e}");
+        return 1;
+    }
+
+    println!("Successfully generated patch at: {}", output.display());
+    0
+}
+
+fn run_wz_pack(input: &Path, output: &Path, version: u32) -> i32 {
+    println!(
+        "Loading source WZ archive from {}...",
+        input.display()
+    );
+
+    let structure = match Structure::load(input) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: failed to load WZ from {}: {e}", input.display());
+            return 1;
+        }
+    };
+
+    println!(
+        "Repacking WZ archive for client version {} -> {}...",
+        version,
+        output.display()
+    );
+
+    if let Err(e) = wz_patcher::RePacker::save_to_disk(&structure, output, version) {
+        eprintln!("error: failed to repack and save WZ: {e}");
+        return 1;
+    }
+
+    println!("Successfully saved repacked WZ archive to: {}", output.display());
     0
 }

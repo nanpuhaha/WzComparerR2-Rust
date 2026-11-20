@@ -1,0 +1,18 @@
+[package]
+name = "wz-patcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "MapleStory patch analyzer, binary merge engine, and WZ archive serializer / repacker"
+
+[dependencies]
+wz-core = { workspace = true }
+flate2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+rayon = { workspace = true }
+
+[dev-dependencies]

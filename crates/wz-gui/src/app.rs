@@ -21,6 +21,8 @@ use crate::diff_state::DiffState;
 use crate::diff_view;
 use crate::map_state::MapViewerState;
 use crate::map_view::MapViewerUi;
+use crate::patcher_state::PatcherState;
+use crate::patcher_view;
 use crate::spine_view::SpineViewerState;
 use crate::state::{ExplorerState, SoundPreviewInfo};
 use crate::viewport::CanvasViewport;
@@ -34,6 +36,7 @@ pub enum AppMode {
     CharaSim,
     SpineViewer,
     MapViewer,
+    Patcher,
 }
 
 /// The sub-tab within the Explorer mode central pane.
@@ -71,6 +74,9 @@ pub struct WzGuiApp {
     // MapViewer Mode State
     pub map_state: MapViewerState,
     pub map_ui: MapViewerUi,
+
+    // Patcher Mode State
+    pub patcher_state: PatcherState,
 }
 
 impl Default for WzGuiApp {
@@ -89,6 +95,7 @@ impl Default for WzGuiApp {
             spine_state: SpineViewerState::default(),
             map_state: MapViewerState::default(),
             map_ui: MapViewerUi::new(),
+            patcher_state: PatcherState::new(),
         }
     }
 }
@@ -142,6 +149,7 @@ impl WzGuiApp {
             );
             ui.selectable_value(&mut self.app_mode, AppMode::SpineViewer, "🦴 Spine 2D");
             ui.selectable_value(&mut self.app_mode, AppMode::MapViewer, "🗺️ Map Viewer");
+            ui.selectable_value(&mut self.app_mode, AppMode::Patcher, "📦 Patcher & RePacker");
 
             ui.separator();
 
@@ -174,6 +182,13 @@ impl WzGuiApp {
                 AppMode::MapViewer => {
                     ui.label(
                         RichText::new("2D Map Simulator, Layer Compositor & BGM Player")
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
+                AppMode::Patcher => {
+                    ui.label(
+                        RichText::new("Nexon Official .patch Analyzer, Fast-Fail Merge & WZ RePacker")
                             .small()
                             .color(Color32::GRAY),
                     );
@@ -691,6 +706,22 @@ impl WzGuiApp {
                     "MapViewer 2D Simulator | Active Map: {map_name} | Total Maps: {maps_count}"
                 ));
             }
+            AppMode::Patcher => {
+                let files_count = self
+                    .patcher_state
+                    .summary
+                    .as_ref()
+                    .map(|s| s.total_entries)
+                    .unwrap_or(0);
+                ui.label(format!(
+                    "Patcher & RePacker | Manifest Entries: {files_count} | Status: {}",
+                    if self.patcher_state.status_message.is_empty() {
+                        "Ready"
+                    } else {
+                        &self.patcher_state.status_message
+                    }
+                ));
+            }
         });
     }
 }
@@ -821,6 +852,11 @@ impl eframe::App for WzGuiApp {
                         ui.label("Please open a MapleStory .wz file or Data folder in the top toolbar to explore maps.");
                     });
                 }
+            }
+            AppMode::Patcher => {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    patcher_view::render_patcher_view(ui, &mut self.patcher_state);
+                });
             }
         }
 

@@ -5017,6 +5017,7 @@ dependencies = [
  "wz-core",
  "wz-diff",
  "wz-map",
+ "wz-patcher",
  "wz-render",
 ]
 
@@ -5062,6 +5063,7 @@ dependencies = [
  "wz-diff",
  "wz-map",
  "wz-model",
+ "wz-patcher",
  "wz-render",
 ]
 
@@ -5082,6 +5084,18 @@ dependencies = [
 name = "wz-model"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wz-core",
+]
+
+[[package]]
+name = "wz-patcher"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -20,8 +20,9 @@ crates/wz-charasim avatar simulator, Z-Map assembly layering, mix dye, and Toolt
 crates/wz-diff     parallel WZ tree diff and asset hash comparison engine
 crates/wz-render   cross-platform wgpu-based 2D renderer and animation engine
 crates/wz-map      2D map simulator, layer compositor, foothold/portal physics, and world renderer
-crates/wz-cli      the `wzd` binary: dump, info, tree, diff, export-media, export-spine, map-info, map-render
-crates/wz-gui      cross-platform desktop WZ suite (egui/eframe): Explorer, Diff comparator, CharaSim simulator, Spine 2D, MapViewer
+crates/wz-patcher  official Nexon .patch parser, binary merge engine, reverse patcher, and WZ repacker
+crates/wz-cli      the `wzd` binary: dump, info, tree, diff, export-media, export-spine, map-info, map-render, patch-info, patch-apply, patch-create, wz-pack
+crates/wz-gui      cross-platform desktop WZ suite (egui/eframe): Explorer, Diff comparator, CharaSim simulator, Spine 2D, MapViewer, Patcher & RePacker
 crates/wz-python   PyO3 bindings, module name `wz_core`
 crates/wz-wasm     wasm-bindgen bindings, for browsers and Node
 ```
@@ -93,6 +94,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | Real Data Pipeline & In-game Tooltip (`wz-charasim`) | working, live Character/Item/String catalog, dynamic Base.wz/zmap binding, weapon action mapping, 9-slice in-game visual renderer & clipboard copy (Phase 6) |
 | Spine 2D skeletal runtime & Media Exporter (`wz-render`) | working, JSON/binary Spine 2D runtime, weighted skinning, high-speed GIF/WebP/MP4/Spritesheet exporters (Phase 7) |
 | 2D Map Simulator & World Renderer (`wz-map`, `wz-gui`) | working, Map.wz tilesets, parallax back, objects, footholds, portals, ladders, life, BGM audio, and interactive desktop MapViewer tab (Phase 8) |
+| Patch Analyzer & WZ RePacker (`wz-patcher`, `wz-gui`) | working, official .patch parser, fast-fail CRC32 merge, reverse patch builder, WZ property serializer, and desktop Patcher tab (Phase 9) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -171,6 +173,17 @@ Phase 8 creates the pure-Rust, headless 2D map simulator and world rendering eng
 - **Map BGM Audio Track Resolver (`bgm.rs`)**: Automatic resolution of `info/bgm` path strings (e.g. `Bgm00/SleepyWood`) into `Sound.wz` `Sound_DX8` nodes and raw PCM WAV/MP3 audio payload decoding.
 - **Interactive Desktop MapViewer Tab (`wz-gui`)**: Integrated `AppMode::MapViewer` with searchable map catalog, metadata inspector, interactive pan & zoom canvas, layer visibility toggles, minimap radar overlay, and looped background music player via `rodio`.
 - **CLI Commands (`wz-cli`)**: `wzd map-info` for headless map inspection and JSON export, and `wzd map-render` for offline command-line map rendering to PNG.
+
+### Patch Analyzer & WZ RePacker Engine (Phase 9)
+
+Phase 9 implements the pure-Rust, headless patch processing, binary delta merge, reverse patching, and WZ package serialization suite in `crates/wz-patcher`, along with CLI commands and the desktop GUI Patcher tab:
+- **Nexon Official `.patch` Parser & Stream Decoder (`format/`, `patcher/parser.rs`)**: Complete parsing of official MapleStory `.patch` archives including the `WzPatch\x1A` magic header, source/target version integers, release notice text, preamble manifest, and per-file zlib-compressed binary instruction chunks.
+- **Fast-Fail Pre-Validation & Atomic Binary Delta Merge Engine (`patcher/engine.rs`)**: High-integrity binary merging engine executing `CopyOld`, `NewData`, and `Skip` delta instructions. Enforces strict fast-fail validation across all prerequisite target files before any write occurs, writes to `.tmp` files with post-application CRC32 and size verification, and performs atomic replacements.
+- **Reverse Patcher Builder (`patcher/reverse_builder.rs`)**: Generates forward or rollback reverse patches between any two client directory states using efficient block-matching delta algorithms.
+- **Statistical Patch Analyzer (`patcher/analyzer.rs`)**: Inspects patch archives to extract comprehensive statistics (modified/added/deleted counts, pre/post byte sizes, compression ratio, file delta matrix) and exports formatted Markdown or JSON reports.
+- **WZ Property Serializer & PKG1 Archive RePacker (`repacker/`)**: Pure-Rust serialization of in-memory `WzNode` property trees (`Property` 0x73, `Canvas`, `Sound_DX8`, `Vector2D`, `Convex2D`, `UOL`, primitives) and PKG1 container assembly (`PackageWriter`, `RePacker`) with client version hash calculation, wide vint directory layout planning, solved hash slots, and contiguous payload packing. Fully round-trip verified against `wz-core`.
+- **Interactive Desktop Patcher & RePacker Tab (`wz-gui`)**: Integrated `AppMode::Patcher` with `.patch` file browsing, target folder selection, fast-fail verification, real-time progress bar, searchable file change grid, and WZ archive repacking/export panel.
+- **CLI Commands (`wz-cli`)**: `wzd patch-info`, `wzd patch-apply`, `wzd patch-create`, and `wzd wz-pack`.
 
 ## BC7, and a lesson worth keeping
 
