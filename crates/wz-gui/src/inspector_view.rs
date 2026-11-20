@@ -461,11 +461,11 @@ pub fn render_npc_dialogue_simulator(
     ui.add_space(4.0);
 
     // Dialogue Balloon View
-    Frame::none()
+    Frame::NONE
         .fill(Color32::from_rgb(30, 32, 40))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(60, 70, 90)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(60, 70, 90)))
         .inner_margin(10.0)
-        .rounding(6.0)
+        .corner_radius(6.0)
         .show(ui, |ui| {
             if let Some(page) = script.pages.get(curr_page_idx) {
                 // Speaker header

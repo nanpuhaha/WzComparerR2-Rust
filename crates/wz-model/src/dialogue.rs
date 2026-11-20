@@ -163,12 +163,11 @@ impl DialogueScript {
         if let Some(page) = self.pages.get(v) {
             for choice in &page.choices {
                 if let Some(target) = choice.target_page {
-                    if target < visited.len() {
-                        if !visited[target] && self.has_cycle_util(target, visited, rec_stack) {
-                            return true;
-                        } else if rec_stack[target] {
-                            return true;
-                        }
+                    if target < visited.len()
+                        && ((!visited[target] && self.has_cycle_util(target, visited, rec_stack))
+                            || rec_stack[target])
+                    {
+                        return true;
                     }
                 }
             }

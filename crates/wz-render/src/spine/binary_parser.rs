@@ -45,6 +45,7 @@ impl<'a> SpineBinaryReader<'a> {
         Ok(self.read_byte()? != 0)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn read_i8(&mut self) -> Result<i8> {
         Ok(self.read_byte()? as i8)
     }

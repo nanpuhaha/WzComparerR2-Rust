@@ -382,7 +382,7 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
             {
                 for (phys_name, p_keys_val) in phys_obj {
                     if let Some(&p_idx) = physics_name_to_index.get(phys_name) {
-                        if let Some(Value::Array(keys_arr)) = p_keys_val.as_array() {
+                        if let Some(keys_arr) = p_keys_val.as_array() {
                             let mut keys = Vec::new();
                             for k in keys_arr {
                                 let time =

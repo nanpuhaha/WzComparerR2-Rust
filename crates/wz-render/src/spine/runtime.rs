@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use super::data::{
-    AnimationData, Attachment, BlendMode, MeshAttachment, MeshVertices, PhysicsConstraintData,
-    PhysicsConstraintKey, RegionAttachment, SkeletonData, Timeline,
+    AnimationData, Attachment, BlendMode, MeshAttachment, MeshVertices, RegionAttachment,
+    SkeletonData, Timeline,
 };
 use crate::origin::QuadBounds;
 use crate::vertex::SpriteVertex;

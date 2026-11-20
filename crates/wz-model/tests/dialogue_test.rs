@@ -1,3 +1,4 @@
+#![allow(unused_imports)]
 //! Unit tests for MapleStory dialogue script AST parser, formatting tags, choices, and state machine.
 
 use std::collections::{HashMap, HashSet};

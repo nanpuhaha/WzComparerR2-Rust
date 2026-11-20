@@ -1,3 +1,8 @@
+#![allow(
+    unused_variables,
+    clippy::manual_range_contains,
+    clippy::field_reassign_with_default
+)]
 //! Unit and integration tests for Spine 4.2+ physics constraints and SplitBezier curves.
 
 use std::sync::Arc;
@@ -179,6 +184,8 @@ fn test_semi_implicit_euler_physics_simulation() {
 
     // Simulate across multiple time steps and verify dampening toward target (100.0, 50.0)
     for _ in 0..120 {
+        bone.world_x = 100.0;
+        bone.world_y = 50.0;
         constraint.update(&mut bone, None, &phys_data, 1.0 / 60.0);
     }
 
