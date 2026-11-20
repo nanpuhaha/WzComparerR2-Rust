@@ -185,11 +185,11 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                             for k in rot_keys {
                                 let time =
                                     k.get("time").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                                let angle = k
-                                    .get("angle")
-                                    .or_else(|| k.get("value"))
-                                    .and_then(Value::as_f64)
-                                    .unwrap_or(0.0) as f32;
+                                let angle =
+                                    k.get("angle")
+                                        .or_else(|| k.get("value"))
+                                        .and_then(Value::as_f64)
+                                        .unwrap_or(0.0) as f32;
                                 let curve = parse_curve_from_frame(k);
                                 animation.duration = animation.duration.max(time);
                                 keys.push(RotateKey { time, angle, curve });
@@ -259,9 +259,8 @@ pub fn parse_skeleton_json(json_str: &str) -> Result<SkeletonData> {
                 for (slot_name, s_timelines) in slots_obj {
                     if let Some(&slot_idx) = slot_name_to_index.get(slot_name) {
                         // Color (Spine 3.8 "color", Spine 4.0/4.1 "rgba" or "color")
-                        if let Some(Value::Array(col_keys)) = s_timelines
-                            .get("color")
-                            .or_else(|| s_timelines.get("rgba"))
+                        if let Some(Value::Array(col_keys)) =
+                            s_timelines.get("color").or_else(|| s_timelines.get("rgba"))
                         {
                             let mut keys = Vec::new();
                             for k in col_keys {

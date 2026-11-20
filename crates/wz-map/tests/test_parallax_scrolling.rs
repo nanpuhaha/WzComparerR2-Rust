@@ -1,12 +1,9 @@
 use wz_core::Structure;
-use wz_map::{
-    BackItem, BackType, MapAssetLoader, MapData, MapGpuRenderer, MapRenderOptions,
-};
+use wz_map::{BackItem, BackType, MapAssetLoader, MapData, MapGpuRenderer, MapRenderOptions};
 
 #[test]
 fn test_parallax_background_multilevel_scrolling() {
-    let mut renderer =
-        MapGpuRenderer::new_headless().expect("headless GPU renderer should init");
+    let mut renderer = MapGpuRenderer::new_headless().expect("headless GPU renderer should init");
 
     let mut map = MapData::new("100000000");
 

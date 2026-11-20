@@ -208,6 +208,15 @@ Phase 11 establishes the universal internationalization (i18n) engine in `crates
 - **Ergonomic Translation Macro (`t!`)**: Concise global macro supporting zero-overhead string translations, named variable substitutions (`t!("key", name = val)`), and positional arguments.
 - **Desktop GUI Language Selector & Storage Persistence (`wz-gui`)**: Integrated `🌐 Language` combo selector placed on the top right toolbar, enabling instant visual rerendering of all tabs, actions, dialogs, and inspectors across all 5 languages without window reload. Automatically persists and restores language selection via `eframe::Storage`.
 
+### GPU Map Simulator (wgpu) & Spine 4.x Multi-Version Runtime (Phase 14)
+
+Phase 14 transitions `crates/wz-map` to pure hardware-accelerated 2D rendering via `crates/wz-render` (wgpu), delivers authentic multi-level parallax background scrolling, 0-delay seamless BGM audio looping, and implements a multi-version compatibility runtime for Spine 4.0 and 4.1 skeletal animations:
+- **Hardware-Accelerated 2D Map Simulator (`wz-map::MapGpuRenderer`)**: Replaces CPU software rasterization with a high-performance wgpu batch rendering pipeline. Batches tiles, objects, backgrounds, portals, ladders/ropes, life markers, footholds, and VR boundaries into dynamic GPU vertex buffers, achieving 60fps+ interactive panning and zooming (0.1x to 4.0x). Supports headless offscreen rendering (`OffscreenTarget`, `render_rgba()`) for CLI, CI, and server environments.
+- **Multi-Level Parallax Background Scrolling**: Exact parity with MapleStory's official background scroll formula ($X_{back} = x + \frac{camera\_x \times (rx + 100)}{100}$, $Y_{back} = y + \frac{camera\_y \times (ry + 100)}{100}$). Accurately calculates distant ($rx = -20$), mid ($rx = -60$), and close ($rx = -100$) parallax offsets and elapsed-time offsets for animated scrolling backgrounds (Types 4..=7). Generates dynamic tiling quads within the camera viewport.
+- **Seamless 0-Delay BGM Audio Looping (`bgm.rs`, `wz-gui::audio`)**: Pre-decodes audio samples into memory via `rodio::source::Buffered` and loops infinitely without decode latency. Implements `is_same_bgm()` path normalization to ensure continuous, uninterrupted BGM playback across map transitions.
+- **Spine 4.0 & 4.1 Multi-Version Runtime (`wz-render::spine`)**: Full compatibility layer supporting Spine 3.8, 4.0, and 4.1 in both JSON and Binary formats. Supports 4-point Bézier curves (`c1`..`c4` keys and inline arrays), dual-compatible `rotate` timelines (`value` and `angle`), unified `rgba` slot color timelines, and safe parsing of Spine 4.1 sequence attachments.
+- **GUI & CLI Integration**: Added `⚡ GPU Acceleration (wgpu)` toggle in `wz-gui` MapViewer tab with automatic fallback to CPU software rendering when no GPU adapter is present. Updated `wzd map-render` CLI command to utilize the headless GPU offscreen pipeline.
+
 ## BC7, and a lesson worth keeping
 
 BC7 was parsed but rejected on decode. It is now implemented as a port of

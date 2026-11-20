@@ -141,7 +141,8 @@ impl AudioPlayer {
         ext: &str,
     ) -> Result<(), String> {
         // If currently playing the same track, do not restart to ensure seamless continuity
-        if self.is_playing && !self.is_paused && self.current_name.eq_ignore_ascii_case(track_name) {
+        if self.is_playing && !self.is_paused && self.current_name.eq_ignore_ascii_case(track_name)
+        {
             return Ok(());
         }
 

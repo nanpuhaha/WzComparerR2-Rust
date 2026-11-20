@@ -118,11 +118,8 @@ impl MapViewerState {
                     if self.auto_play_bgm && !map_data.info.bgm.is_empty() {
                         match load_bgm_audio(&st, &map_data.info.bgm) {
                             Ok((audio_bytes, ext)) => {
-                                let _ = audio.play_bgm_seamless(
-                                    &map_data.info.bgm,
-                                    audio_bytes,
-                                    ext,
-                                );
+                                let _ =
+                                    audio.play_bgm_seamless(&map_data.info.bgm, audio_bytes, ext);
                             }
                             Err(e) => {
                                 audio.status_text = format!("BGM load failed: {e}");

@@ -35,10 +35,13 @@ pub struct MapGpuRenderer {
 impl MapGpuRenderer {
     /// Initialize a new GPU map renderer from existing device and queue.
     pub fn new(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Result<Self> {
-        let pipeline =
-            SpritePipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let mut atlas = TextureAtlas::new(&device, TextureAtlas::DEFAULT_SIZE, TextureAtlas::DEFAULT_PADDING)
-            .map_err(MapError::Render)?;
+        let pipeline = SpritePipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut atlas = TextureAtlas::new(
+            &device,
+            TextureAtlas::DEFAULT_SIZE,
+            TextureAtlas::DEFAULT_PADDING,
+        )
+        .map_err(MapError::Render)?;
 
         // Allocate and upload a 2x2 white pixel for drawing solid debug lines (footholds, bounds)
         let white_pixels = [255u8; 16];
@@ -107,7 +110,9 @@ impl MapGpuRenderer {
         }
 
         // Try allocating in current atlas
-        let alloc_res = self.atlas.allocate_and_upload(&self.queue, width, height, rgba);
+        let alloc_res = self
+            .atlas
+            .allocate_and_upload(&self.queue, width, height, rgba);
         match alloc_res {
             Ok(reg) => {
                 self.sprite_cache.insert(cache_key.to_string(), reg);
@@ -356,7 +361,9 @@ impl MapGpuRenderer {
                         let cur_y = spr_y + ky as f32 * step_y;
                         for kx in start_kx..=end_kx {
                             let cur_x = spr_x + kx as f32 * step_x;
-                            self.push_sprite_quad(cur_x, cur_y, spr_w, spr_h, &reg, back.flip, alpha);
+                            self.push_sprite_quad(
+                                cur_x, cur_y, spr_w, spr_h, &reg, back.flip, alpha,
+                            );
                         }
                     }
                 }
@@ -457,8 +464,7 @@ impl MapGpuRenderer {
         for portal in &map.portals {
             if let Some(sprite) = loader.get_portal_sprite(st, portal.pt) {
                 let key = format!("portal_{:?}", portal.pt);
-                let reg =
-                    self.ensure_sprite(&key, &sprite.rgba, sprite.width, sprite.height)?;
+                let reg = self.ensure_sprite(&key, &sprite.rgba, sprite.width, sprite.height)?;
                 let px = (portal.x - sprite.origin_x) as f32;
                 let py = (portal.y - sprite.origin_y) as f32;
                 self.push_sprite_quad(
@@ -541,11 +547,7 @@ impl MapGpuRenderer {
     }
 
     /// Render the current batch into a target texture view.
-    pub fn render_to_view(
-        &self,
-        target_view: &wgpu::TextureView,
-        opts: &MapRenderOptions,
-    ) {
+    pub fn render_to_view(&self, target_view: &wgpu::TextureView, opts: &MapRenderOptions) {
         let camera = Camera2D::new(
             [opts.camera_x as f32, opts.camera_y as f32],
             opts.viewport_width as f32,

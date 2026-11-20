@@ -75,7 +75,10 @@ fn test_spine_4_0_json_format_compatibility() {
     assert_eq!(skeleton.bones.len(), 2);
     assert_eq!(skeleton.slots.len(), 1);
 
-    let anim = skeleton.animations.get("idle").expect("animation 'idle' must exist");
+    let anim = skeleton
+        .animations
+        .get("idle")
+        .expect("animation 'idle' must exist");
     assert_eq!(anim.duration, 1.0);
 
     // Verify Rotate timeline with c1..c4 Bezier curve
@@ -171,7 +174,10 @@ fn test_spine_4_1_json_format_compatibility() {
     assert_eq!(skeleton.version_enum(), SpineVersion::V4_1);
     assert!(skeleton.version_enum().is_v4());
 
-    let anim = skeleton.animations.get("play").expect("animation 'play' must exist");
+    let anim = skeleton
+        .animations
+        .get("play")
+        .expect("animation 'play' must exist");
     for tl in &anim.timelines {
         if let Timeline::Scale { keys, .. } = tl {
             assert_eq!(keys[1].curve, TimelineCurve::Stepped);
@@ -205,7 +211,9 @@ fn test_spine_4_0_binary_format_compatibility() {
     data.push(5);
     data.extend_from_slice(b"root");
     // rotation, x, y, scaleX, scaleY, shearX, shearY, length
-    for &val in &[0.0f32, 10.0f32, 20.0f32, 1.0f32, 1.0f32, 0.0f32, 0.0f32, 50.0f32] {
+    for &val in &[
+        0.0f32, 10.0f32, 20.0f32, 1.0f32, 1.0f32, 0.0f32, 0.0f32, 50.0f32,
+    ] {
         data.extend_from_slice(&val.to_bits().to_be_bytes());
     }
     // transformMode: normal (0)
@@ -237,7 +245,7 @@ fn test_spine_4_0_binary_format_compatibility() {
     data.extend_from_slice(&0.0f32.to_bits().to_be_bytes());
     data.extend_from_slice(&0.0f32.to_bits().to_be_bytes());
     data.push(0); // linear
-    // Frame 1: time: 1.0, angle: 90.0, curve: bezier (2) + cx1, cy1, cx2, cy2
+                  // Frame 1: time: 1.0, angle: 90.0, curve: bezier (2) + cx1, cy1, cx2, cy2
     data.extend_from_slice(&1.0f32.to_bits().to_be_bytes());
     data.extend_from_slice(&90.0f32.to_bits().to_be_bytes());
     data.push(2); // bezier
@@ -253,7 +261,10 @@ fn test_spine_4_0_binary_format_compatibility() {
     assert_eq!(skeleton.bones[0].x, 10.0);
     assert_eq!(skeleton.bones[0].y, 20.0);
 
-    let anim = skeleton.animations.get("walk").expect("animation must exist");
+    let anim = skeleton
+        .animations
+        .get("walk")
+        .expect("animation must exist");
     if let Timeline::Rotate { keys, .. } = &anim.timelines[0] {
         assert_eq!(keys.len(), 2);
         assert_eq!(keys[0].curve, TimelineCurve::Linear);

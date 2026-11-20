@@ -6,7 +6,8 @@ use wz_map::{
 
 #[test]
 fn test_gpu_map_renderer_headless_pipeline() {
-    let mut renderer = MapGpuRenderer::new_headless().expect("headless GPU map renderer should init");
+    let mut renderer =
+        MapGpuRenderer::new_headless().expect("headless GPU map renderer should init");
 
     let mut map = MapData::new("100000000");
     map.info.vr_rect = Some(Rect::new(-400, -300, 400, 300));
