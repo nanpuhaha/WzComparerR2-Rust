@@ -13,6 +13,20 @@ $WxsPath = Join-Path $PSScriptRoot "wz-gui.wxs"
 
 Write-Host "Building MSI installer: $MsiPath from source in $SourceDir"
 
+# Normalize binary names if source contains architecture suffixes
+if (Test-Path (Join-Path $SourceDir "wz-gui-windows-*.exe")) {
+    $archGui = Get-ChildItem (Join-Path $SourceDir "wz-gui-windows-*.exe") | Select-Object -First 1
+    if ($archGui -and !(Test-Path (Join-Path $SourceDir "wz-gui.exe"))) {
+        Copy-Item $archGui.FullName (Join-Path $SourceDir "wz-gui.exe")
+    }
+}
+if (Test-Path (Join-Path $SourceDir "wzd-windows-*.exe")) {
+    $archCli = Get-ChildItem (Join-Path $SourceDir "wzd-windows-*.exe") | Select-Object -First 1
+    if ($archCli -and !(Test-Path (Join-Path $SourceDir "wzd.exe"))) {
+        Copy-Item $archCli.FullName (Join-Path $SourceDir "wzd.exe")
+    }
+}
+
 if (Get-Command candle.exe -ErrorAction SilentlyContinue) {
     Write-Host "WiX v3 detected (candle/light)..."
     $WixObj = Join-Path $OutDir "wz-gui.wixobj"

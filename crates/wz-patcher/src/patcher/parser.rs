@@ -9,6 +9,11 @@ use std::io::{Cursor, Read, Write};
 use crate::error::{PatcherError, Result};
 use crate::format::{PatchAction, PatchHeader, PatchInstruction, PatchPreamble};
 
+/// Maximum allowed compressed payload for a single file entry in .patch (256 MiB).
+pub const MAX_PATCH_COMPRESSED_PAYLOAD: usize = 256 * 1024 * 1024;
+/// Maximum allowed uncompressed instructions buffer for a single file entry (512 MiB).
+pub const MAX_PATCH_DECOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+
 /// In-memory parsed representation of a .patch file.
 #[derive(Debug, Clone)]
 pub struct ParsedPatch {
@@ -33,6 +38,12 @@ impl ParsedPatch {
             let mut len_buf = [0u8; 4];
             reader.read_exact(&mut len_buf)?;
             let comp_len = u32::from_le_bytes(len_buf) as usize;
+            if comp_len > MAX_PATCH_COMPRESSED_PAYLOAD {
+                return Err(PatcherError::InvalidFormat(format!(
+                    "Compressed payload size {} exceeds limit of {} bytes",
+                    comp_len, MAX_PATCH_COMPRESSED_PAYLOAD
+                )));
+            }
 
             let mut comp_data = vec![0u8; comp_len];
             reader.read_exact(&mut comp_data)?;
@@ -52,11 +63,19 @@ impl ParsedPatch {
             PatcherError::PreambleError(format!("No payload found for file: {}", path))
         })?;
 
-        let mut decoder = ZlibDecoder::new(Cursor::new(comp_data));
+        let decoder = ZlibDecoder::new(Cursor::new(comp_data));
+        let mut limited_reader = decoder.take(MAX_PATCH_DECOMPRESSED_BYTES + 1);
         let mut decompressed = Vec::new();
-        decoder
+        limited_reader
             .read_to_end(&mut decompressed)
             .map_err(|e| PatcherError::DecompressionFailed(e.to_string()))?;
+
+        if decompressed.len() as u64 > MAX_PATCH_DECOMPRESSED_BYTES {
+            return Err(PatcherError::DecompressionFailed(format!(
+                "Decompressed instruction payload exceeded {} bytes limit (decompression bomb protection)",
+                MAX_PATCH_DECOMPRESSED_BYTES
+            )));
+        }
 
         let mut cursor = Cursor::new(&decompressed);
         let mut instructions = Vec::new();
@@ -160,5 +179,28 @@ mod tests {
         assert_eq!(parsed.preamble, patch.preamble);
         let decoded_insts = parsed.get_instructions("Base.wz").unwrap();
         assert_eq!(decoded_insts, instructions);
+    }
+
+    #[test]
+    fn test_patch_parser_rejects_oversized_compressed_payload() {
+        let header = PatchHeader::new(100, 101, "Test");
+        let preamble = PatchPreamble::with_entries(vec![PreambleEntry {
+            path: "Test.wz".to_string(),
+            action: PatchAction::Modify,
+            old_checksum: 0,
+            old_size: 0,
+            new_checksum: 0,
+            new_size: 0,
+        }]);
+
+        let mut buf = Vec::new();
+        header.write_to(&mut buf).unwrap();
+        preamble.write_to(&mut buf).unwrap();
+        // Write oversized comp_len (e.g. 512 MiB > 256 MiB limit)
+        buf.extend_from_slice(&(512 * 1024 * 1024u32).to_le_bytes());
+
+        let mut cursor = Cursor::new(&buf);
+        let result = ParsedPatch::read_from(&mut cursor);
+        assert!(result.is_err());
     }
 }

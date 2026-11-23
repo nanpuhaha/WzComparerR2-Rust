@@ -3,7 +3,7 @@
     <Product Id="*"
              Name="WzDumper"
              Language="1033"
-             Version="0.1.0.0"
+             Version="1.0.0.0"
              Manufacturer="nanpuhaha"
              UpgradeCode="7E99A758-F18A-4560-A778-F719E87DB905">
         

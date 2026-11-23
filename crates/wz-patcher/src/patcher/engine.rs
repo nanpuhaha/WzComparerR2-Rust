@@ -10,6 +10,53 @@ use crate::format::{PatchAction, PatchInstruction};
 use crate::patcher::parser::ParsedPatch;
 use crate::patcher::reverse_builder::ReversePatcherBuilder;
 
+/// Validate that a relative patch path does not attempt path traversal or absolute access.
+pub fn validate_patch_path(path_str: &str) -> Result<()> {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        return Err(PatcherError::InvalidFormat("Empty patch path".into()));
+    }
+    // Block Windows drive prefix (e.g. C:, D:) or colons across all platforms
+    if trimmed.contains(':') {
+        return Err(PatcherError::InvalidFormat(format!(
+            "Drive prefix or colon forbidden: {}",
+            trimmed
+        )));
+    }
+    // Block traversal sequences and root slashes
+    if trimmed.contains("..") || trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err(PatcherError::InvalidFormat(format!(
+            "Illegal path components: {}",
+            trimmed
+        )));
+    }
+    let p = Path::new(trimmed);
+    if p.is_absolute() {
+        return Err(PatcherError::InvalidFormat(format!(
+            "Absolute patch path forbidden: {}",
+            trimmed
+        )));
+    }
+    for component in p.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                return Err(PatcherError::InvalidFormat(format!(
+                    "Path traversal forbidden: {}",
+                    trimmed
+                )));
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                return Err(PatcherError::InvalidFormat(format!(
+                    "Root or prefix patch path forbidden: {}",
+                    trimmed
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Progress callback notification data.
 #[derive(Debug, Clone)]
 pub struct PatchProgress {
@@ -55,6 +102,7 @@ impl<'a> PatchEngine<'a> {
         let mut mismatches = Vec::new();
 
         for entry in &self.patch.preamble.entries {
+            validate_patch_path(&entry.path)?;
             let file_path = target_dir.join(&entry.path);
 
             match entry.action {
@@ -136,6 +184,7 @@ impl<'a> PatchEngine<'a> {
         let total_files = self.patch.preamble.entries.len();
 
         for (idx, entry) in self.patch.preamble.entries.iter().enumerate() {
+            validate_patch_path(&entry.path)?;
             let percentage = ((idx as f32) / (total_files as f32)) * 100.0;
             on_progress(PatchProgress {
                 current_index: idx,
@@ -425,5 +474,19 @@ mod tests {
 
         // Cleanup
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_patch_engine_rejects_path_traversal() {
+        assert!(validate_patch_path("valid/sub/file.wz").is_ok());
+        assert!(validate_patch_path("Item.wz").is_ok());
+
+        assert!(validate_patch_path("").is_err());
+        assert!(validate_patch_path("   ").is_err());
+        assert!(validate_patch_path("../Item.wz").is_err());
+        assert!(validate_patch_path("a/../../Item.wz").is_err());
+        assert!(validate_patch_path("/etc/passwd").is_err());
+        assert!(validate_patch_path(r"C:\Windows\System32").is_err());
+        assert!(validate_patch_path(r"..\escaped.wz").is_err());
     }
 }

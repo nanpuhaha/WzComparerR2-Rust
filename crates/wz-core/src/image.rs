@@ -396,7 +396,12 @@ fn parse_object(
         "Canvas" => parse_canvas(tree, parent, r, ctx)?,
         "Shape2D#Convex2D" => {
             let n = r.read_compressed_i32()?;
-            let mut points = Vec::with_capacity(n.max(0) as usize);
+            if !(0..=65536).contains(&n) {
+                return Err(Error::invalid(format!(
+                    "Convex2D point count {n} exceeds limit"
+                )));
+            }
+            let mut points = Vec::with_capacity((n as usize).min(4096));
             for _ in 0..n {
                 // Each entry is a full nested object; the C# reads it into a
                 // throwaway node and insists it is a vector.

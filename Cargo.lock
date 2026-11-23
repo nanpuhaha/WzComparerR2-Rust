@@ -4992,7 +4992,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wz-charasim"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "cosmic-text",
@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "wz-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "indicatif",
@@ -5023,7 +5023,7 @@ dependencies = [
 
 [[package]]
 name = "wz-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aes",
  "flate2",
@@ -5037,7 +5037,7 @@ dependencies = [
 
 [[package]]
 name = "wz-diff"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rayon",
  "serde",
@@ -5050,7 +5050,7 @@ dependencies = [
 
 [[package]]
 name = "wz-gui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "crossbeam-channel",
@@ -5072,7 +5072,7 @@ dependencies = [
 
 [[package]]
 name = "wz-i18n"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5081,7 +5081,7 @@ dependencies = [
 
 [[package]]
 name = "wz-map"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "png 0.17.16",
@@ -5098,7 +5098,7 @@ dependencies = [
 
 [[package]]
 name = "wz-model"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5108,7 +5108,7 @@ dependencies = [
 
 [[package]]
 name = "wz-patcher"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "rayon",
@@ -5120,7 +5120,7 @@ dependencies = [
 
 [[package]]
 name = "wz-python"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "pyo3",
  "serde_json",
@@ -5129,7 +5129,7 @@ dependencies = [
 
 [[package]]
 name = "wz-render"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -5147,7 +5147,7 @@ dependencies = [
 
 [[package]]
 name = "wz-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",

@@ -123,6 +123,11 @@ impl TextureFormat {
     }
 }
 
+/// Maximum allowed single dimension (width or height) for a canvas.
+pub const MAX_CANVAS_DIMENSION: usize = 16384;
+/// Maximum allowed uncompressed RGBA pixel buffer size (256 MiB).
+pub const MAX_CANVAS_RGBA_BYTES: usize = 256 * 1024 * 1024;
+
 /// Everything read out of a `Canvas` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PngInfo {
@@ -179,6 +184,22 @@ impl PngInfo {
             return Err(Error::invalid(format!(
                 "canvas has degenerate size {}x{}",
                 w, h
+            )));
+        }
+        if (w as usize) > MAX_CANVAS_DIMENSION || (h as usize) > MAX_CANVAS_DIMENSION {
+            return Err(Error::invalid(format!(
+                "canvas dimensions {}x{} exceed maximum limit {}",
+                w, h, MAX_CANVAS_DIMENSION
+            )));
+        }
+        let total_px = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| Error::invalid("canvas dimensions overflow"))?;
+        if total_px > MAX_CANVAS_RGBA_BYTES {
+            return Err(Error::invalid(format!(
+                "canvas raw size {} bytes exceeds maximum allowed buffer size of {} bytes",
+                total_px, MAX_CANVAS_RGBA_BYTES
             )));
         }
         Ok((w as usize, h as usize))
@@ -250,14 +271,22 @@ impl Decoded {
         match self {
             Decoded::Rgba8 { data, .. } => (w, h, data.clone()),
             Decoded::Rgba16 { data, .. } => {
-                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                let px_bytes = (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|px| px.checked_mul(4))
+                    .unwrap_or(0);
+                let mut out = Vec::with_capacity(px_bytes);
                 for chunk in data.chunks_exact(2) {
                     out.push(chunk[0]);
                 }
                 (w, h, out)
             }
             Decoded::Rgba32F { data, .. } => {
-                let mut out = Vec::with_capacity((w * h * 4) as usize);
+                let px_bytes = (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|px| px.checked_mul(4))
+                    .unwrap_or(0);
+                let mut out = Vec::with_capacity(px_bytes);
                 for &val in data {
                     let clamped = (val.clamp(0.0, 1.0) * 255.0).round() as u8;
                     out.push(clamped);
@@ -449,8 +478,11 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
     let (w, h) = info.storage_size()?;
     use TextureFormat::*;
 
-    // Allocate the RGBA8 buffer once, then let each arm fill it.
-    let mut out = vec![0u8; w * h * 4];
+    let buf_len = w
+        .checked_mul(h)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| Error::invalid("canvas dimension overflow"))?;
+    let mut out = vec![0u8; buf_len];
     let r8 = |out: Vec<u8>| -> Result<Decoded> {
         Ok(Decoded::Rgba8 {
             width: w as i32,
@@ -1276,5 +1308,20 @@ mod tests {
         };
         let bytes = encode_png(&dec).unwrap();
         assert_eq!(&bytes[1..4], b"PNG");
+    }
+
+    #[test]
+    fn storage_size_rejects_oversized_canvas_dimensions() {
+        let bad_info = PngInfo {
+            width: 20000,
+            height: 20000,
+            data_len: 100,
+            format: TextureFormat::Argb8888,
+            scale: 0,
+            pages: 1,
+            unknown1: 0,
+            offset: 0,
+        };
+        assert!(bad_info.storage_size().is_err());
     }
 }

@@ -383,7 +383,14 @@ fn read_entries_v2(f: &mut Slice, header: &MsHeader) -> Result<(Vec<MsEntry>, u6
     let mut cipher = Snow2::new(&key, None);
 
     f.seek(header.entry_start);
-    let mut out = Vec::with_capacity(header.entry_count as usize);
+    if header.entry_count as u64 > f.remaining() / 48 {
+        return Err(Error::invalid(format!(
+            "MS v2 entry count {} cannot fit in the remaining {} bytes",
+            header.entry_count,
+            f.remaining()
+        )));
+    }
+    let mut out = Vec::with_capacity((header.entry_count as usize).min(4096));
     for _ in 0..header.entry_count {
         // Each record is 4 + name_len*2 + 4*7 + 16 bytes; read it as raw bytes
         // and decrypt the whole run at once so the cipher state stays in step.
@@ -462,7 +469,7 @@ fn read_entries_v4(f: &mut Slice, header: &MsHeader) -> Result<(Vec<MsEntry>, u6
     }
     let key = chacha20_entry_key(&header.file_name_with_salt);
     let mut reader = MsV4Reader::new(f, key);
-    let mut out = Vec::with_capacity(header.entry_count as usize);
+    let mut out = Vec::with_capacity((header.entry_count as usize).min(4096));
     for _ in 0..header.entry_count {
         let name_len = reader.read_i32()?;
         if name_len < 0 {

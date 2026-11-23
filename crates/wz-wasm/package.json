@@ -1,6 +1,6 @@
 {
   "name": "wz-wasm",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "WebAssembly / Node bindings for wz-core",
   "license": "MIT",
   "repository": {

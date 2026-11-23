@@ -15,6 +15,9 @@ pub enum PatcherError {
     #[error("Corrupt patch header: {0}")]
     CorruptHeader(String),
 
+    #[error("Invalid patch format: {0}")]
+    InvalidFormat(String),
+
     #[error("Invalid patch magic signature: expected {expected:?}, found {found:?}")]
     InvalidMagic { expected: Vec<u8>, found: Vec<u8> },
 
