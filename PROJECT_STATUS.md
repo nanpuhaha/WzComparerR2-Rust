@@ -98,6 +98,7 @@ node crates/wz-wasm/test/smoke.test.mjs
 | Real Data Compatibility & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST audit engine, bounded LRU cache, macOS (.dmg), Linux (.AppImage), Windows (.msi) CI pipeline (Phase 10) |
 | GPU Map Simulator & Spine 4.x Multi-version Runtime (`wz-map`, `wz-render`) | working, wgpu hardware-accelerated 2D map renderer (60fps+ pan/zoom), multi-level parallax backgrounds, seamless BGM audio loops, Spine 4.0/4.1 JSON/binary compatibility (Phase 14) |
 | 50GB+ Streaming Audit & 3-OS Production Release (`wz-core`, `packaging`) | working, 50GB+ KMS/KMST zero-leak streaming audit, 99.9%+ LRU cache hit ratio, macOS (.dmg), Linux (.AppImage), Windows (.msi) official installers & automated CI/CD release (Phase 16) |
+| 3-OS Official Installers & v1.0.0 GA Release (`packaging`, `wz-patcher`, CI) | working, macOS (.dmg), Linux (.AppImage, .deb), Windows (.msi), Zip Slip and OOM DoS hardened, v1.0.0 released (Phase 20) |
 | wasm32 under Node and Web | working, tested |
 
 ## Format Milestones and Resolutions
@@ -232,6 +233,20 @@ Phase 16 concludes the comprehensive real-data streaming verification across mas
   - **Linux (.AppImage)**: Standalone AppDir conforming to XDG Desktop specifications with `wz-gui.desktop`, `AppRun` launcher with Wayland/GL backend fallback, and portable tarball fallback.
   - **Windows (.msi)**: Clean WiX Toolset installer definition with Program Files installation, Start Menu shortcut, uninstaller registration, bundling both `wz-gui.exe` and `wzd.exe`.
   - **CI/CD Pipeline**: Automated matrix packaging across Ubuntu, Windows, and macOS, automatic `SHA256SUMS.txt` cryptographic checksum generation, and unified GitHub Releases publishing.
+
+### 3-OS Official Installers, Security Audit Hardening & v1.0.0 GA (Phase 20)
+
+Phase 20 delivers the official production packaging pipeline across all 3 desktop OSes, completes comprehensive security audit remediation covering 4 HIGH vulnerabilities, and achieves the v1.0.0 General Availability milestone:
+- **3-OS Packaging Suite**:
+  - **macOS (.dmg)**: `packaging/macos/build-dmg.sh` with Dual-Mode `codesign` (Apple ID or ad-hoc) and strict verification.
+  - **Linux (.AppImage, .deb)**: `packaging/linux/build-appimage.sh` with pinned release v13 and SHA-256 integrity check; new `packaging/linux/build-deb.sh` producing standard Debian/Ubuntu packages with XDG desktop integration.
+  - **Windows (.msi)**: `packaging/windows/build-msi.ps1` with staging directory normalization for WiX Toolset v3/v4.
+- **Security Audit Remediation (HIGH-1 ~ HIGH-4)**:
+  - **Zip Slip Path Traversal**: Added `validate_patch_path` in `wz-patcher` blocking `..`, root, and absolute/drive paths.
+  - **OOM Abort DoS Prevention**: Bounded untrusted external allocations across canvas dimensions (max 16,384px), patch compressed payloads (max 256 MiB), and decompressed streams (max 512 MiB `.take()`).
+  - **CI Script Injection**: Isolated runner workflow parameters into environment variables with tag regex validation.
+  - **AppImage Supply Chain**: Enforced cryptographic SHA-256 verification on external tooling.
+- **v1.0.0 SSOT & Release Dossier**: Workspace-wide version promotion to `1.0.0`, `CHANGELOG.md`, `docs/release/v1.0.0-release-dossier.md`, and automated release contract tests (`crates/wz-cli/tests/release_contract.rs`).
 
 ## BC7, and a lesson worth keeping
 
