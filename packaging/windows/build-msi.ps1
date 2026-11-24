@@ -1,4 +1,4 @@
-# PowerShell script to compile WzDumper MSI using WiX Toolset
+# PowerShell script to compile WzComparerR2 MSI using WiX Toolset
 param(
     [string]$SourceDir = "dist",
     [string]$OutDir = "dist",

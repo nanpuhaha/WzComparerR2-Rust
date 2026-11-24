@@ -1,4 +1,4 @@
-//! Language definitions and code mapping for WzDumper localization.
+//! Language definitions and code mapping for WzComparerR2 localization.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -33,7 +33,7 @@ impl LocaleInfo {
     }
 }
 
-/// Supported interface languages for WzDumper.
+/// Supported interface languages for WzComparerR2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Language {
     /// Korean (Default, Source Language)

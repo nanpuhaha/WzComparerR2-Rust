@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build Linux AppImage for WzDumper (wz-gui)
+# Build Linux AppImage for WzComparerR2 (wz-gui)
 # Usage: ./packaging/linux/build-appimage.sh <path-to-wz-gui-binary> <output-dir> [arch]
 
 GUI_BIN="${1:-target/release/wz-gui}"

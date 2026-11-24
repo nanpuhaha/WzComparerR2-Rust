@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=WzDumper
+Name=WzComparerR2
 Comment=Pure-Rust MapleStory WZ Explorer and Viewer
 Exec=wz-gui
 Icon=wz-gui

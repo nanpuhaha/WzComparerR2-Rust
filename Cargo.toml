@@ -38,8 +38,8 @@ edition = "2021"
 # manifest needs the `edition2024` cargo feature, stabilised in 1.85.
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/nanpuhaha/WzDumper-Rust"
-description = "MapleStory WZ file reader and dumper, ported from WZ-Dumper (C#)"
+repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
+description = "MapleStory WZ reader, comparator, character/map simulator, and patcher in pure Rust (WzComparerR2 port)"
 
 [workspace.dependencies]
 wz-core = { path = "crates/wz-core", version = "1.0.0" }

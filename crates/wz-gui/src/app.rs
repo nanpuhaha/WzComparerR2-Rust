@@ -53,7 +53,7 @@ pub enum GuiTab {
     DumpSettings,
 }
 
-/// The root egui application for WzDumper.
+/// The root egui application for WzComparerR2.
 pub struct WzGuiApp {
     /// Active top-level application mode.
     pub app_mode: AppMode,

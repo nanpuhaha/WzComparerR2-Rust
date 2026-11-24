@@ -1,14 +1,12 @@
-# WzDumper-Rust
+# WzComparerR2-Rust
 
-A MapleStory WZ reader and dumper in pure Rust, ported from
-[WZ-Dumper](https://github.com/jwseo/WZ-Dumper) (C# / .NET). No .NET runtime, no
+A MapleStory WZ reader, comparator, character/map simulator, and patcher in pure Rust, ported from
+[WzComparerR2](https://github.com/Kagamia/WzComparerR2) and [WZ-Dumper](https://github.com/jwseo/WZ-Dumper) (C# / .NET). No .NET runtime, no
 `System.Drawing`, no Windows-only P/Invoke — one binary runs on Windows, Linux
 and macOS.
 
-The C# original was a GUI tool. This port keeps the parsing and serialisation
-behaviour and replaces the window with a CLI, plus library bindings for Python
-and JavaScript/WebAssembly. An optional desktop GUI viewer powered by egui/eframe
-is provided in `crates/wz-gui`.
+The C# original was a Windows GUI tool. This port keeps the parsing and serialisation
+behaviour and replaces the window with a modern cross-platform GUI (`crates/wz-gui` powered by egui/eframe), a high-performance CLI (`wzd`), plus library bindings for Python and JavaScript/WebAssembly.
 
 **Start here:** [PROJECT_STATUS.md](PROJECT_STATUS.md) records what works, what
 to know before changing anything, and the current project state.

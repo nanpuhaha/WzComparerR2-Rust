@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build Debian/Ubuntu .deb package for WzDumper (wz-gui & wzd CLI)
+# Build Debian/Ubuntu .deb package for WzComparerR2 (wz-gui & wzd CLI)
 # Usage: ./packaging/linux/build-deb.sh <path-to-wz-gui-binary> <output-dir> [arch] [path-to-wzd-binary]
 
 GUI_BIN="${1:-target/release/wz-gui}"
@@ -28,7 +28,7 @@ case "$ARCH_INPUT" in
 esac
 
 VERSION="1.0.0"
-PACKAGE_NAME="wz-dumper"
+PACKAGE_NAME="wz-comparerr2"
 DEB_NAME="${PACKAGE_NAME}_${VERSION}_${DEB_ARCH}.deb"
 
 mkdir -p "$OUT_DIR"
@@ -74,7 +74,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
-Maintainer: WzDumper Developers <dev@wzdumper.local>
+Maintainer: WzComparerR2 Developers <dev@wzcomparerr2.local>
 Description: MapleStory WZ file reader, simulator and dumper suite
  High-performance cross-platform WZ reader, avatar simulator,
  map world renderer, Spine 2D player, and patch engine written in pure Rust.

@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nanpuhaha/WzDumper-Rust"
+    "url": "https://github.com/nanpuhaha/WzComparerR2-Rust"
   },
   "files": [
     "wz_core_bg.wasm",

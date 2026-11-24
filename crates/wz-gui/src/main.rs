@@ -10,13 +10,13 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size(Vec2::new(1100.0, 720.0))
             .with_min_inner_size(Vec2::new(700.0, 450.0))
-            .with_title("WzDumper - MapleStory WZ Explorer"),
+            .with_title("WzComparerR2 - MapleStory WZ Explorer"),
         persist_window: true,
         ..Default::default()
     };
 
     eframe::run_native(
-        "WzDumper - MapleStory WZ Explorer",
+        "WzComparerR2 - MapleStory WZ Explorer",
         native_options,
         Box::new(|cc| Ok(Box::new(WzGuiApp::new(cc)))),
     )

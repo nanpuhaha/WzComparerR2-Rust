@@ -1,4 +1,4 @@
-# CI for WzDumper-Rust.
+# CI for WzComparerR2-Rust.
 #
 # Every job here exists because something specific can break silently. Each one is
 # annotated with what it catches that `cargo test` alone would not; if you add a

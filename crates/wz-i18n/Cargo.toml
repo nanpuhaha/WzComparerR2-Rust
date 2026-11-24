@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Apple String Catalog (.xcstrings) i18n engine and localization manager for WzDumper"
+description = "Apple String Catalog (.xcstrings) i18n engine and localization manager for WzComparerR2"
 
 [dependencies]
 serde.workspace = true

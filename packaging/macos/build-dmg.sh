@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build macOS DMG installer for WzDumper (wz-gui)
+# Build macOS DMG installer for WzComparerR2 (wz-gui)
 # Usage: ./packaging/macos/build-dmg.sh <path-to-wz-gui-binary> <output-dir> [arch]
 
 GUI_BIN="${1:-target/release/wz-gui}"
@@ -14,10 +14,10 @@ if [ ! -f "$GUI_BIN" ]; then
 fi
 
 mkdir -p "$OUT_DIR"
-STAGING_DIR=$(mktemp -d -t wzd-dmg-XXXXXX)
+STAGING_DIR=$(mktemp -d -t wzcr2-dmg-XXXXXX)
 trap 'rm -rf "$STAGING_DIR"' EXIT
 
-APP_DIR="$STAGING_DIR/WzDumper.app"
+APP_DIR="$STAGING_DIR/WzComparerR2.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -47,7 +47,7 @@ rm -f "$DMG_PATH"
 echo "Creating DMG at $DMG_PATH..."
 if command -v hdiutil >/dev/null 2>&1; then
     if hdiutil create \
-        -volname "WzDumper" \
+        -volname "WzComparerR2" \
         -srcfolder "$STAGING_DIR" \
         -ov \
         -format UDZO \
@@ -55,11 +55,11 @@ if command -v hdiutil >/dev/null 2>&1; then
         echo "Successfully generated $DMG_PATH"
     else
         echo "Warning: hdiutil create failed in sandbox/restricted environment. Generating .tar.gz bundle fallback."
-        tar -czf "$OUT_DIR/wz-gui-macos-${ARCH}.tar.gz" -C "$STAGING_DIR" "WzDumper.app"
+        tar -czf "$OUT_DIR/wz-gui-macos-${ARCH}.tar.gz" -C "$STAGING_DIR" "WzComparerR2.app"
         echo "Generated $OUT_DIR/wz-gui-macos-${ARCH}.tar.gz"
     fi
 else
     echo "Warning: hdiutil not available in non-macOS environment. Generating .tar.gz bundle fallback."
-    tar -czf "$OUT_DIR/wz-gui-macos-${ARCH}.tar.gz" -C "$STAGING_DIR" "WzDumper.app"
+    tar -czf "$OUT_DIR/wz-gui-macos-${ARCH}.tar.gz" -C "$STAGING_DIR" "WzComparerR2.app"
     echo "Generated $OUT_DIR/wz-gui-macos-${ARCH}.tar.gz"
 fi
