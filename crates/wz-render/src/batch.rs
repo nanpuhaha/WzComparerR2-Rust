@@ -1,279 +1,173 @@
-//! 2D 스프라이트 정점 버퍼 구조 및 배치 수집기.
-//!
-//! # 정점 포맷 (WGSL `VsIn` 과 100% 일치)
-//!
-//! - `position`: `[f32; 4]` (16 바이트, offset 0)
-//! - `color`:    `[f32; 4]` (16 바이트, offset 16)
-//! - `texcoord`: `[f32; 2]` ( 8 바이트, offset 32)
-//! - 총 `array_stride = 40` 바이트.
+//! High-performance batched 2D sprite rendering.
 
-use crate::{AtlasRect, GpuKey};
-use bytemuck::{Pod, Zeroable};
+use crate::origin::{
+    compute_aligned_bounds, generate_quad_vertices, Origin, QuadBounds, QUAD_INDICES,
+};
+use crate::pipeline::SpritePipeline;
+use crate::vertex::SpriteVertex;
 
-/// WGSL `VsIn` 과 바이너리 호환되는 스프라이트 정점.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
-pub struct SpriteVertex {
-    pub position: [f32; 4],
-    pub color: [f32; 4],
-    pub texcoord: [f32; 2],
-}
-
-impl SpriteVertex {
-    pub(crate) const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-        array_stride: 40,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &[
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 0,
-                shader_location: 0,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: 16,
-                shader_location: 1,
-            },
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x2,
-                offset: 32,
-                shader_location: 2,
-            },
-        ],
-    };
-
-    pub fn new(pos_xy: [f32; 2], z: f32, uv: [f32; 2], color: [f32; 4]) -> Self {
-        Self {
-            position: [pos_xy[0], pos_xy[1], z, 1.0],
-            color,
-            texcoord: uv,
-        }
-    }
-}
-
-/// 2D 렌더링 블렌드 상태.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum BlendMode {
-    /// 기본 알파 블렌딩 (SrcAlpha, OneMinusSrcAlpha).
-    #[default]
-    Alpha,
-    /// 가산 혼합 (SrcAlpha, One) — 광원/이펙트용.
-    Additive,
-    /// 불투명 덮어쓰기.
-    Opaque,
-}
-
-/// 텍스처/재질/블렌드 변경 시 끊어지는 단위 배치 명령.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DrawCommand {
-    pub texture_key: GpuKey,
-    pub blend_mode: BlendMode,
-    pub index_start: u32,
-    pub index_count: u32,
-}
-
-/// 2D 스프라이트 정점/인덱스 수집 및 배치 분할기.
-#[derive(Debug, Default)]
+/// Accumulates 2D quad geometry for batched rendering with minimal draw calls.
 pub struct SpriteBatch {
-    pub vertices: Vec<SpriteVertex>,
-    pub indices: Vec<u32>,
-    pub commands: Vec<DrawCommand>,
-    current_key: Option<GpuKey>,
-    current_blend: BlendMode,
-    current_start: u32,
+    vertices: Vec<SpriteVertex>,
+    indices: Vec<u32>,
+    vertex_buffer: Option<wgpu::Buffer>,
+    index_buffer: Option<wgpu::Buffer>,
+    vertex_capacity: usize,
+    index_capacity: usize,
+}
+
+impl Default for SpriteBatch {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SpriteBatch {
+    /// Create a new sprite batch with default capacities.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            vertices: Vec::with_capacity(1024),
+            indices: Vec::with_capacity(1536),
+            vertex_buffer: None,
+            index_buffer: None,
+            vertex_capacity: 0,
+            index_capacity: 0,
+        }
     }
 
-    /// 배치 초기화.
+    /// Number of accumulated vertices.
+    pub fn vertex_count(&self) -> usize {
+        self.vertices.len()
+    }
+
+    /// Number of accumulated indices.
+    pub fn index_count(&self) -> usize {
+        self.indices.len()
+    }
+
+    /// Number of quads currently batched.
+    pub fn quad_count(&self) -> usize {
+        self.vertices.len() / 4
+    }
+
+    /// Clear all accumulated geometry while preserving allocations.
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
-        self.commands.clear();
-        self.current_key = None;
-        self.current_blend = BlendMode::Alpha;
-        self.current_start = 0;
     }
 
-    /// 현재 블렌드 모드 설정 (변경 시 자동 batch break).
-    pub fn set_blend_mode(&mut self, blend: BlendMode) {
-        if self.current_blend != blend {
-            self.flush_current_command();
-            self.current_blend = blend;
-            self.current_start = self.indices.len() as u32;
+    /// Add a 4-vertex quad to the batch.
+    pub fn push_quad(&mut self, quad: &[SpriteVertex; 4]) {
+        let base_index = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(quad);
+        for &offset in &QUAD_INDICES {
+            self.indices.push(base_index + offset);
         }
     }
 
-    fn ensure_state(&mut self, texture_key: GpuKey, blend_mode: BlendMode) {
-        if self.current_key != Some(texture_key) || self.current_blend != blend_mode {
-            self.flush_current_command();
-            self.current_key = Some(texture_key);
-            self.current_blend = blend_mode;
-            self.current_start = self.indices.len() as u32;
+    /// Add arbitrary mesh vertices and indices to the batch.
+    pub fn push_mesh(&mut self, vertices: &[SpriteVertex], indices: &[u32]) {
+        let base_index = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(vertices);
+        for &idx in indices {
+            self.indices.push(base_index + idx);
         }
     }
 
-    /// 임의의 삼각형 메시(정점 및 로컬 인덱스 오프셋)를 배치에 추가한다.
-    ///
-    /// `local_indices`는 `verts` 슬라이스 내 0-기반 인덱스다.
-    pub fn push_triangles(
+    /// Draw a simple textured sprite quad with specified bounds and UV coordinates.
+    pub fn draw_sprite(
         &mut self,
-        texture_key: GpuKey,
-        blend_mode: BlendMode,
-        verts: &[SpriteVertex],
-        local_indices: &[u32],
+        bounds: QuadBounds,
+        uv_min: [f32; 2],
+        uv_max: [f32; 2],
+        flip_x: bool,
+        flip_y: bool,
+        color: [f32; 4],
     ) {
-        if verts.is_empty() || local_indices.is_empty() {
+        let vertices = generate_quad_vertices(bounds, uv_min, uv_max, flip_x, flip_y, color);
+        self.push_quad(&vertices);
+    }
+
+    /// Draw a MapleStory WZ Canvas with automatic origin alignment and flipping.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_wz_canvas(
+        &mut self,
+        target_pos: [f32; 2],
+        width: u32,
+        height: u32,
+        origin: Origin,
+        uv_min: [f32; 2],
+        uv_max: [f32; 2],
+        flip_x: bool,
+        flip_y: bool,
+        color: [f32; 4],
+    ) {
+        let bounds = compute_aligned_bounds(target_pos, width, height, origin, flip_x, flip_y);
+        self.draw_sprite(bounds, uv_min, uv_max, flip_x, flip_y, color);
+    }
+
+    /// Upload batched vertex and index data to GPU buffers.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.vertices.is_empty() {
             return;
         }
-        self.ensure_state(texture_key, blend_mode);
-        let base_idx = self.vertices.len() as u32;
-        self.vertices.extend_from_slice(verts);
-        self.indices
-            .extend(local_indices.iter().map(|&i| base_idx + i));
-    }
 
-    /// 단일 쿼드(Quad, 4 정점 + 6 인덱스) 스프라이트 추가.
-    ///
-    /// - `pos`: [x, y, width, height]
-    /// - `z`: 깊이값
-    /// - `uv`: 정규화된 텍스처 UV 사각형 [u0, v0, u1, v1]
-    /// - `color`: RGBA 틴트 [r, g, b, a]
-    pub fn push_quad(
-        &mut self,
-        texture_key: GpuKey,
-        pos: [f32; 4],
-        z: f32,
-        uv: [f32; 4],
-        color: [f32; 4],
-    ) {
-        self.ensure_state(texture_key, self.current_blend);
+        // Manage vertex buffer capacity
+        if self.vertex_buffer.is_none() || self.vertices.len() > self.vertex_capacity {
+            self.vertex_capacity = self.vertices.len().next_power_of_two().max(1024);
+            let size = (self.vertex_capacity * std::mem::size_of::<SpriteVertex>()) as u64;
+            self.vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("wz-render::SpriteBatch::VertexBuffer"),
+                size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
 
-        let base_idx = self.vertices.len() as u32;
-        let x0 = pos[0];
-        let y0 = pos[1];
-        let x1 = pos[0] + pos[2];
-        let y1 = pos[1] + pos[3];
+        // Manage index buffer capacity
+        if self.index_buffer.is_none() || self.indices.len() > self.index_capacity {
+            self.index_capacity = self.indices.len().next_power_of_two().max(1536);
+            let size = (self.index_capacity * std::mem::size_of::<u32>()) as u64;
+            self.index_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("wz-render::SpriteBatch::IndexBuffer"),
+                size,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
 
-        let u0 = uv[0];
-        let v0 = uv[1];
-        let u1 = uv[2];
-        let v1 = uv[3];
+        if let Some(ref vb) = self.vertex_buffer {
+            queue.write_buffer(vb, 0, bytemuck::cast_slice(&self.vertices));
+        }
 
-        // 4개 정점 (TL, TR, BR, BL)
-        self.vertices
-            .push(SpriteVertex::new([x0, y0], z, [u0, v0], color));
-        self.vertices
-            .push(SpriteVertex::new([x1, y0], z, [u1, v0], color));
-        self.vertices
-            .push(SpriteVertex::new([x1, y1], z, [u1, v1], color));
-        self.vertices
-            .push(SpriteVertex::new([x0, y1], z, [u0, v1], color));
-
-        // 6개 인덱스 (0, 1, 2) + (0, 2, 3)
-        self.indices.extend_from_slice(&[
-            base_idx,
-            base_idx + 1,
-            base_idx + 2,
-            base_idx,
-            base_idx + 2,
-            base_idx + 3,
-        ]);
-    }
-
-    /// 아틀라스 사각형(`AtlasRect`)을 이용한 쿼드 추가 헬퍼.
-    pub fn push_atlas_quad(
-        &mut self,
-        texture_key: GpuKey,
-        pos: [f32; 4],
-        z: f32,
-        rect: &AtlasRect,
-        atlas_size: (u32, u32),
-        color: [f32; 4],
-    ) {
-        self.push_quad(
-            texture_key,
-            pos,
-            z,
-            rect.uv(atlas_size.0, atlas_size.1),
-            color,
-        );
-    }
-
-    /// 배치 수집 완료 및 최종 커맨드 마감.
-    pub fn finish(&mut self) {
-        self.flush_current_command();
-    }
-
-    fn flush_current_command(&mut self) {
-        if let Some(key) = self.current_key {
-            let current_count = self.indices.len() as u32 - self.current_start;
-            if current_count > 0 {
-                self.commands.push(DrawCommand {
-                    texture_key: key,
-                    blend_mode: self.current_blend,
-                    index_start: self.current_start,
-                    index_count: current_count,
-                });
-            }
+        if let Some(ref ib) = self.index_buffer {
+            queue.write_buffer(ib, 0, bytemuck::cast_slice(&self.indices));
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    /// Issue the batched indexed draw call inside an active render pass.
+    pub fn render<'a>(
+        &'a self,
+        render_pass: &mut wgpu::RenderPass<'a>,
+        pipeline: &'a SpritePipeline,
+        texture_bind_group: &'a wgpu::BindGroup,
+    ) {
+        if self.indices.is_empty() {
+            return;
+        }
 
-    #[test]
-    fn test_sprite_vertex_memory_layout() {
-        assert_eq!(std::mem::size_of::<SpriteVertex>(), 40);
-        assert_eq!(std::mem::align_of::<SpriteVertex>(), 4);
-    }
+        let Some(ref vb) = self.vertex_buffer else {
+            return;
+        };
+        let Some(ref ib) = self.index_buffer else {
+            return;
+        };
 
-    #[test]
-    fn test_batch_breaking_on_texture_change() {
-        let mut batch = SpriteBatch::new();
-
-        // 텍스처 0 에 쿼드 2개
-        batch.push_quad(
-            GpuKey(0),
-            [0.0, 0.0, 10.0, 10.0],
-            0.0,
-            [0.0, 0.0, 1.0, 1.0],
-            [1.0; 4],
-        );
-        batch.push_quad(
-            GpuKey(0),
-            [10.0, 0.0, 10.0, 10.0],
-            0.0,
-            [0.0, 0.0, 1.0, 1.0],
-            [1.0; 4],
-        );
-
-        // 텍스처 1 로 변경 -> 쿼드 1개
-        batch.push_quad(
-            GpuKey(1),
-            [20.0, 0.0, 10.0, 10.0],
-            0.0,
-            [0.0, 0.0, 1.0, 1.0],
-            [1.0; 4],
-        );
-
-        batch.finish();
-
-        assert_eq!(batch.vertices.len(), 12);
-        assert_eq!(batch.indices.len(), 18);
-        assert_eq!(batch.commands.len(), 2);
-
-        assert_eq!(batch.commands[0].texture_key, GpuKey(0));
-        assert_eq!(batch.commands[0].index_start, 0);
-        assert_eq!(batch.commands[0].index_count, 12);
-
-        assert_eq!(batch.commands[1].texture_key, GpuKey(1));
-        assert_eq!(batch.commands[1].index_start, 12);
-        assert_eq!(batch.commands[1].index_count, 6);
+        render_pass.set_pipeline(pipeline.render_pipeline());
+        render_pass.set_bind_group(0, pipeline.camera_bind_group(), &[]);
+        render_pass.set_bind_group(1, texture_bind_group, &[]);
+        render_pass.set_vertex_buffer(0, vb.slice(..));
+        render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+        render_pass.draw_indexed(0..self.indices.len() as u32, 0, 0..1);
     }
 }

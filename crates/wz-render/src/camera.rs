@@ -1,222 +1,107 @@
-//! 2D 직교 카메라 및 WGSL 셰이더 CB ABI 정합 유니폼.
-//!
-//! # 좌표계 및 단위
-//!
-//! - 월드 좌표: 메이플스토리 2D 픽셀 좌표 (X: 오른쪽 증가, Y: 아래쪽 증가).
-//! - 뷰포트 크기: 렌더링 서피스 폭과 높이 (픽셀).
-//! - 줌 (zoom / scale): 1.0 = 1:1 픽셀, 2.0 = 2배 확대.
-//!
-//! # WGSL CB 바인딩 호환성 (리포트 §9.3 & `sprite.wgsl`)
-//!
-//! 정점 셰이더 CB0 + CB1 의 메모리 레이아웃:
-//! - CB0: `vp` (64B) + `vp_inv` (64B) + `resolution_time` (16B) = 144B
-//! - CB1: `world` (64B) = 64B
-//! - 합계 208B (`SpriteUniforms`)
+//! 2D Orthographic camera and projection matrix utilities.
 
-use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec2};
-
-/// WGSL `SpriteUniforms` 과 100% 바이너리 일치하는 GPU 버퍼 데이터 구조체.
-///
-/// 오프셋:
-/// - 0..64: `vp` (mat4x4<f32>)
-/// - 64..128: `vp_inv` (mat4x4<f32>)
-/// - 128..144: `resolution_time` (vec4<f32>) = [width, height, time, delta_time]
-/// - 144..208: `world` (mat4x4<f32>)
+/// 16-element uniform buffer data representing a 4x4 matrix in column-major order.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
-pub struct SpriteUniformsGpu {
-    pub vp: [f32; 16],
-    pub vp_inv: [f32; 16],
-    pub resolution_time: [f32; 4],
-    pub world: [f32; 16],
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable, PartialEq)]
+pub struct CameraUniform {
+    pub projection: [[f32; 4]; 4],
 }
 
-impl Default for SpriteUniformsGpu {
+impl Default for CameraUniform {
     fn default() -> Self {
         Self {
-            vp: Mat4::IDENTITY.to_cols_array(),
-            vp_inv: Mat4::IDENTITY.to_cols_array(),
-            resolution_time: [800.0, 600.0, 0.0, 0.0],
-            world: Mat4::IDENTITY.to_cols_array(),
+            projection: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
         }
     }
 }
 
-/// 2D 직교 투영 및 추종 카메라.
-#[derive(Debug, Clone)]
+/// 2D Camera for viewport navigation and orthographic projection.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Camera2D {
-    /// 카메라 중심 위치 (월드 픽셀 좌표).
-    pub center: Vec2,
-    /// 줌 배율 (기본값 1.0).
+    /// Center position of the camera in world coordinates [x, y].
+    pub center: [f32; 2],
+    /// Zoom scale factor, where 1.0 = 100% (unscaled 1:1 pixel size).
     pub zoom: f32,
-    /// 뷰포트 해상도 (폭, 높이).
-    pub viewport_size: Vec2,
-    /// 회전 각도 (라디안, 기본 0.0).
-    pub rotation: f32,
+    /// Viewport width in pixels.
+    pub viewport_width: f32,
+    /// Viewport height in pixels.
+    pub viewport_height: f32,
 }
 
 impl Camera2D {
-    pub fn new(viewport_w: f32, viewport_h: f32) -> Self {
+    /// Create a camera with (0,0) as the top-left of the viewport.
+    pub fn top_left(viewport_width: f32, viewport_height: f32) -> Self {
         Self {
-            center: Vec2::new(viewport_w * 0.5, viewport_h * 0.5),
+            center: [viewport_width / 2.0, viewport_height / 2.0],
             zoom: 1.0,
-            viewport_size: Vec2::new(viewport_w, viewport_h),
-            rotation: 0.0,
+            viewport_width,
+            viewport_height,
         }
     }
 
-    /// 부드러운 위치 추종 (Lerp).
-    pub fn lerp_to(&mut self, target: Vec2, factor: f32) {
-        let t = factor.clamp(0.0, 1.0);
-        self.center = self.center.lerp(target, t);
+    /// Create a camera centered at `center` with specified viewport dimensions and zoom.
+    pub fn new(center: [f32; 2], viewport_width: f32, viewport_height: f32, zoom: f32) -> Self {
+        Self {
+            center,
+            zoom: if zoom <= 0.0 { 1.0 } else { zoom },
+            viewport_width: viewport_width.max(1.0),
+            viewport_height: viewport_height.max(1.0),
+        }
     }
 
-    /// 뷰 행렬 (World -> View).
-    pub fn view_matrix(&self) -> Mat4 {
-        // 1. 카메라 중심으로 이동
-        // 2. 줌 및 회전 적용
-        // 3. 화면 중심으로 다시 이동
-        let half_w = self.viewport_size.x * 0.5;
-        let half_h = self.viewport_size.y * 0.5;
-
-        Mat4::from_translation(glam::vec3(half_w, half_h, 0.0))
-            * Mat4::from_scale(glam::vec3(self.zoom, self.zoom, 1.0))
-            * Mat4::from_rotation_z(self.rotation)
-            * Mat4::from_translation(glam::vec3(-self.center.x, -self.center.y, 0.0))
-    }
-
-    /// 2D 직교 투영 행렬 (View -> NDC).
+    /// Compute the 4x4 column-major orthographic projection matrix.
     ///
-    /// Y축 아래쪽이 화면 아래가 되도록 설정 (Y-down).
-    pub fn proj_matrix(&self) -> Mat4 {
-        Mat4::orthographic_lh(
-            0.0,
-            self.viewport_size.x,
-            self.viewport_size.y,
-            0.0,
-            -1000.0,
-            1000.0,
-        )
-    }
+    /// Maps 2D world coordinates (where +x is right and +y is down) to WGPU's
+    /// normalized device coordinates (NDC: x in [-1, 1], y in [1, -1]).
+    pub fn build_projection_matrix(&self) -> [[f32; 4]; 4] {
+        let half_w = (self.viewport_width / 2.0) / self.zoom;
+        let half_h = (self.viewport_height / 2.0) / self.zoom;
 
-    /// View-Projection 행렬 (World -> NDC).
-    pub fn vp_matrix(&self) -> Mat4 {
-        self.proj_matrix() * self.view_matrix()
-    }
+        let left = self.center[0] - half_w;
+        let right = self.center[0] + half_w;
+        let top = self.center[1] - half_h;
+        let bottom = self.center[1] + half_h;
 
-    /// 스크린 픽셀 좌표 -> 월드 좌표 역변환.
-    pub fn screen_to_world(&self, screen_pos: Vec2) -> Vec2 {
-        let vp_inv = self.vp_matrix().inverse();
-        // screen_pos -> NDC (-1..1)
-        let ndc_x = (screen_pos.x / self.viewport_size.x) * 2.0 - 1.0;
-        let ndc_y = 1.0 - (screen_pos.y / self.viewport_size.y) * 2.0;
+        let sx = 2.0 / (right - left);
+        let sy = -2.0 / (bottom - top); // Negative because NDC top is +1.0 and bottom is -1.0
+        let tx = -(right + left) / (right - left);
+        let ty = (bottom + top) / (bottom - top);
 
-        let ndc_vec = glam::vec4(ndc_x, ndc_y, 0.0, 1.0);
-        let world_vec = vp_inv * ndc_vec;
-        let w = if world_vec.w.abs() > 1e-6 {
-            world_vec.w
-        } else {
-            1.0
-        };
-
-        Vec2::new(world_vec.x / w, world_vec.y / w)
-    }
-
-    /// 월드 좌표 -> 스크린 픽셀 좌표 변환.
-    pub fn world_to_screen(&self, world_pos: Vec2) -> Vec2 {
-        let vp = self.vp_matrix();
-        let world_vec = glam::vec4(world_pos.x, world_pos.y, 0.0, 1.0);
-        let ndc = vp * world_vec;
-        let w = if ndc.w.abs() > 1e-6 { ndc.w } else { 1.0 };
-
-        let norm_x = (ndc.x / w + 1.0) * 0.5;
-        let norm_y = (1.0 - ndc.y / w) * 0.5;
-
-        Vec2::new(norm_x * self.viewport_size.x, norm_y * self.viewport_size.y)
-    }
-
-    /// 스크린에 보이는 월드 사각형 `[x, y, width, height]`.
-    ///
-    /// 원본 `Camera.ScaledClipRect` 의 연속 줌 대응이다 (`MapCamera` 는 이산
-    /// 줌/정수 사각형 버전). 회전은 반영하지 않는다 (AABB).
-    pub fn visible_world_rect(&self) -> [f32; 4] {
-        let zoom = self.zoom.max(0.01);
+        // Column-major order: col0, col1, col2, col3
         [
-            self.center.x - self.viewport_size.x / (2.0 * zoom),
-            self.center.y - self.viewport_size.y / (2.0 * zoom),
-            self.viewport_size.x / zoom,
-            self.viewport_size.y / zoom,
+            [sx, 0.0, 0.0, 0.0],
+            [0.0, sy, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [tx, ty, 0.0, 1.0],
         ]
     }
 
-    /// GPU 바인딩용 유니폼 빌드.
-    pub fn build_uniforms(&self, time_seconds: f32, delta_seconds: f32) -> SpriteUniformsGpu {
-        let vp = self.vp_matrix();
-        let vp_inv = vp.inverse();
-
-        SpriteUniformsGpu {
-            vp: vp.to_cols_array(),
-            vp_inv: vp_inv.to_cols_array(),
-            resolution_time: [
-                self.viewport_size.x,
-                self.viewport_size.y,
-                time_seconds,
-                delta_seconds,
-            ],
-            world: Mat4::IDENTITY.to_cols_array(),
+    /// Build a uniform struct ready to upload to a WGPU buffer.
+    pub fn build_uniform(&self) -> CameraUniform {
+        CameraUniform {
+            projection: self.build_projection_matrix(),
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_uniform_gpu_memory_layout() {
-        assert_eq!(std::mem::size_of::<SpriteUniformsGpu>(), 208);
-        assert_eq!(std::mem::align_of::<SpriteUniformsGpu>(), 4);
+    /// Convert screen coordinates [px, py] to world coordinates.
+    pub fn screen_to_world(&self, screen_pos: [f32; 2]) -> [f32; 2] {
+        let offset_x = (screen_pos[0] - self.viewport_width / 2.0) / self.zoom;
+        let offset_y = (screen_pos[1] - self.viewport_height / 2.0) / self.zoom;
+        [self.center[0] + offset_x, self.center[1] + offset_y]
     }
 
-    #[test]
-    fn test_camera_center_projection() {
-        let camera = Camera2D::new(800.0, 600.0);
-        // 중앙 위치(400, 300)는 스크린 중앙(400, 300)으로 매핑되어야 함
-        let screen = camera.world_to_screen(camera.center);
-        assert!((screen.x - 400.0).abs() < 1e-4);
-        assert!((screen.y - 300.0).abs() < 1e-4);
-
-        // 스크린(400, 300) -> 월드 역변환 시 (400, 300)
-        let world = camera.screen_to_world(Vec2::new(400.0, 300.0));
-        assert!((world.x - 400.0).abs() < 1e-4);
-        assert!((world.y - 300.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn test_camera_zoom_and_roundtrip() {
-        let mut camera = Camera2D::new(800.0, 600.0);
-        camera.zoom = 2.0;
-        camera.center = Vec2::new(100.0, 200.0);
-
-        let test_pt = Vec2::new(150.0, 250.0);
-        let screen = camera.world_to_screen(test_pt);
-        let recovered = camera.screen_to_world(screen);
-
-        assert!((recovered.x - test_pt.x).abs() < 1e-3);
-        assert!((recovered.y - test_pt.y).abs() < 1e-3);
-    }
-
-    #[test]
-    fn test_visible_world_rect_follows_zoom() {
-        let mut camera = Camera2D::new(800.0, 600.0);
-        camera.center = Vec2::new(100.0, 200.0);
-        assert_eq!(camera.visible_world_rect(), [-300.0, -100.0, 800.0, 600.0]);
-        camera.zoom = 2.0;
-        assert_eq!(camera.visible_world_rect(), [-100.0, 50.0, 400.0, 300.0]);
-        // 줌 0 은 0.01 로 클램프된다.
-        camera.zoom = 0.0;
-        let rect = camera.visible_world_rect();
-        assert!(rect[2] > 0.0 && rect[3] > 0.0);
+    /// Convert world coordinates [wx, wy] to screen coordinates.
+    pub fn world_to_screen(&self, world_pos: [f32; 2]) -> [f32; 2] {
+        let offset_x = (world_pos[0] - self.center[0]) * self.zoom;
+        let offset_y = (world_pos[1] - self.center[1]) * self.zoom;
+        [
+            self.viewport_width / 2.0 + offset_x,
+            self.viewport_height / 2.0 + offset_y,
+        ]
     }
 }

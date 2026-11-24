@@ -1,116 +1,81 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/wz-error",
-    "crates/wz-pool",
     "crates/wz-core",
-    "crates/wz-image",
-    "crates/wz-render",
-    "crates/wz-db",
+    "crates/wz-model",
+    "crates/wz-charasim",
     "crates/wz-diff",
-    "crates/wz-avatar",
-    "crates/wz-openapi",
-    "crates/wz-config",
-    "crates/wz-network",
-    "crates/wz-lua",
+    "crates/wz-render",
+    "crates/wz-map",
+    "crates/wz-patcher",
     "crates/wz-cli",
-    "tools/corpus-builder",
-    "tools/oracle-diff",
+    "crates/wz-gui",
+    "crates/wz-i18n",
+    "crates/wz-python",
+    "crates/wz-wasm",
+]
+default-members = [
+    "crates/wz-core",
+    "crates/wz-model",
+    "crates/wz-charasim",
+    "crates/wz-diff",
+    "crates/wz-render",
+    "crates/wz-map",
+    "crates/wz-patcher",
+    "crates/wz-cli",
+    "crates/wz-gui",
+    "crates/wz-i18n",
 ]
 
-# wz-gui 는 eframe/wgpu/rfd 의 무거운 의존성과 자체 Cargo.lock 을 가진
-# 독립 패키지다. 워크스페이스 게이트(cargo deny/test/clippy)에 GUI 의존성이
-# 섞이지 않도록 멤버에서 제외한다. CI 는 `--manifest-path crates/wz-gui/Cargo.toml`
-# 로 별도 빌드한다.
-exclude = ["crates/wz-gui"]
-
 [workspace.package]
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
-# 실제 하한은 여기 적힌 숫자가 아니라 **의존성 그래프가 정한다**.
-# 실측: cargo +1.85.0 check 와 +1.87.0 check 는 모두
-# `ordered-float@5.5.0 requires rustc 1.90` (wgpu-hal 경유) 으로 실패하고,
-# 1.90 은 통과한다. 즉 1.85 는 사실을 반영하지 못하는 선언이었다.
+# MSRV, verified by the `msrv` job in .github/workflows/ci.yml -- do not bump this
+# by hand without bumping it there too; the job reads this value, so it cannot
+# drift, but the value itself must stay buildable.
 #
-# 부수 효과: clippy 도 이 값을 MSRV 로 인식한다. 1.85 면 0개, 1.87 면 3개,
-# 1.90 면 13개 린트가 켜진다(`.is_multiple_of()`, `chunks_exact(상수)` 계열).
-# 즉 이 값을 실제에 맞추면 린트 표면도 함께 올라간다 — CI 의 clippy 잡이
-# 그대로 잡아내므로, 이 하한 교정과 린트 정리는 한 묶음이다.
-rust-version = "1.90"
+# It was 1.75, which was never buildable: `clap` pulls in `clap_lex` 1.1.1, whose
+# manifest needs the `edition2024` cargo feature, stabilised in 1.85.
+rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
-authors = ["Seo, Jang-won <nanpuhaha@gmail.com>", "WzComparerR2 contributors"]
+description = "MapleStory WZ reader, comparator, character/map simulator, and patcher in pure Rust (WzComparerR2 port)"
 
 [workspace.dependencies]
-wz-error = { path = "crates/wz-error", version = "0.2.0" }
-wz-pool = { path = "crates/wz-pool", version = "0.2.0" }
-wz-core = { path = "crates/wz-core", version = "0.2.0" }
-wz-image = { path = "crates/wz-image", version = "0.2.0" }
-wz-render = { path = "crates/wz-render", version = "0.2.0" }
-wz-db = { path = "crates/wz-db", version = "0.2.0" }
-wz-diff = { path = "crates/wz-diff", version = "0.2.0" }
-wz-avatar = { path = "crates/wz-avatar", version = "0.2.0" }
-wz-network = { path = "crates/wz-network", version = "0.2.0" }
-wz-openapi = { path = "crates/wz-openapi", version = "0.2.0" }
-wz-config = { path = "crates/wz-config", version = "0.2.0" }
-# LuaConsole 샌드박스용 Lua 5.4 VM. vendored 로 C 소스를 함께 빌드한다.
-# 프로젝트의 "순수 Rust" 원칙에 대한 **명시적 예외**다 (docs/csharp-coverage.md).
-wz-lua = { path = "crates/wz-lua", version = "0.2.0" }
-mlua = { version = "0.9", features = ["lua54", "vendored"] }
+wz-core = { path = "crates/wz-core", version = "1.0.0" }
+wz-model = { path = "crates/wz-model", version = "1.0.0" }
+wz-charasim = { path = "crates/wz-charasim", version = "1.0.0" }
+wz-diff = { path = "crates/wz-diff", version = "1.0.0" }
+wz-render = { path = "crates/wz-render", version = "1.0.0" }
+wz-map = { path = "crates/wz-map", version = "1.0.0" }
+wz-patcher = { path = "crates/wz-patcher", version = "1.0.0" }
+wz-i18n = { path = "crates/wz-i18n", version = "1.0.0" }
 
+wgpu = "24.0"
+cosmic-text = "0.12"
+bytemuck = { version = "1.16", features = ["derive"] }
+pollster = "0.3"
 
-memmap2 = "0.9"
-thiserror = "1.0"
-bytes = "1.7"
-indexmap = "2.5"
-compact_str = "0.9"
-dashmap = "6.1"
-# `lru` 0.18 은 개수 상한 없는 `LruCache::unbounded()` 가 기본이다.
-# 항목 수가 아니라 **바이트 예산**으로 관리해야 하므로 개수 상한이 필요 없다
-# (원본의 LRU(32) 는 너무 작다 — 리포트 ADR-1).
-lru = "0.18"
+aes = { version = "0.8", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+png = "0.17"
 rayon = "1.10"
-# KMST1206 hashVersion 은 HMAC-SHA256 기반이다 (WzVersionHasher.cs:61-89).
-hmac = "0.12"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+clap = { version = "4", features = ["derive"] }
+indicatif = "0.17"
+thiserror = "2"
 sha2 = "0.10"
-# EasyComparer `HashPngFileName` 의 MD5 파일명 해시 (표시 전용, 보안 용도 아님).
-md-5 = "0.10"
-# System.Decimal 의미론(28~29자리, banker's rounding)을 재현한다.
-# `Calculator.Parse`/`SummaryParser`의 0.1+0.2 같은 케이스가 f64와 다르다.
-rust_decimal = { version = "1.36", default-features = false, features = ["std"] }
-fontdue = "0.9"
-aes = "0.8"
-chacha20 = "0.9"
-flate2 = "1.0"
-crc32fast = "1.4"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-regex = "1.11"
-# Updater 의 zip 해제 계획/검증. 압축 해제는 deflate 만 켠다 — 원본
-# `ZipFile.ExtractToDirectory` 가 쓰는 방식과 같고, 불필요한 bzip2/lzma/zstd
-# 전이 의존성을 끌어오지 않는다. (쓰기 기능은 쓰지 않는다.)
-zip = { version = "9.0", default-features = false, features = ["deflate-flate2"] }
-toml = "0.8"
-clap = { version = "4.5", features = ["derive"] }
-tempfile = "3.13"
-
-# ── 렌더링 (Tier 3) ──────────────────────────────────────────────────────
-# wgpu = Vulkan / Metal / DX12 3백엔드 → 크로스플랫폼 (리포트 §8.3)
-wgpu = "30"
-glam = "0.29"
-bytemuck = { version = "1.20", features = ["derive"] }
-pollster = "1.0"
-# WGSL 검증 — 셰이더 문법 오류를 빌드 타임에 잡는다
-naga = { version = "30", features = ["wgsl-in", "wgsl-out"] }
+hmac = "0.12"
+eframe = { version = "0.31", default-features = true, features = ["persistence"] }
+crossbeam-channel = "0.5"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+rodio = { version = "0.21.1", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-wav"] }
+arboard = "3.7"
+libc = "0.2"
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-panic = "abort"
-strip = "symbols"
-
-[profile.bench]
-opt-level = 3
-lto = "thin"
-

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RollForward>Major</RollForward>
+    <NuGetAudit>false</NuGetAudit>
+    <NoWarn>$(NoWarn);NU1900</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="WzComparerR2.WzLib">
+      <HintPath>$(WzComparerR2WzLib)</HintPath>
+    </Reference>
+  </ItemGroup>
+  <Target Name="RequireWzComparerR2Assembly" BeforeTargets="ResolveReferences" Condition="'$(WzComparerR2WzLib)' == ''">
+    <Error Text="Set -p:WzComparerR2WzLib to a built WzComparerR2.WzLib.dll path." />
+  </Target>
+</Project>

@@ -1,0 +1,21 @@
+[package]
+name = "wz-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Domain entities (Item, Equip, Skill, String, Character) and link resolvers for MapleStory WZ"
+
+[dependencies]
+wz-core.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[features]
+default = ["serde"]
+serde = ["dep:serde", "dep:serde_json"]
+
+[dev-dependencies]
+serde_json = { workspace = true }

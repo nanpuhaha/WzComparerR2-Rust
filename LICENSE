@@ -1,7 +1,11 @@
 MIT License
 
-Copyright (c) 2015 Kagamia Studio (original WzComparerR2)
-Copyright (c) 2026 Seo, Jang-won (Rust rewrite)
+Copyright (c) 2018 Johnny (original WZ-Dumper, https://github.com/jwseo/WZ-Dumper)
+Copyright (c) 2026 Seo, Jang-won (Rust port, WzDumper-Rust)
+
+This project is a Rust port of WZ-Dumper. The original is MIT licensed and its
+copyright notice is preserved above, as its licence requires. The port itself is
+released under the same terms.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

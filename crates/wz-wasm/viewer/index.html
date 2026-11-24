@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WZ Dumper — browser viewer</title>
+    <link rel="stylesheet" href="./viewer.css" />
+  </head>
+  <body>
+    <a class="skip" href="#tree">Skip to node tree</a>
+
+    <header class="bar">
+      <h1>WZ&nbsp;Dumper</h1>
+      <div class="meta" id="meta" role="status" aria-live="polite">
+        <span class="meta-idle">No archive loaded</span>
+      </div>
+      <div class="bar-actions">
+        <label class="btn" for="file">
+          Open archive&hellip;
+          <input id="file" type="file" accept=".wz,.img" class="visually-hidden" />
+        </label>
+      </div>
+    </header>
+
+    <!-- Empty state: the drop target is the whole window, but the visible
+         affordance lives here so the layout never jumps when state changes. -->
+    <section id="empty" class="empty">
+      <div class="empty-card">
+        <h2>Drop a <code>.wz</code> or <code>.img</code> file</h2>
+        <p>
+          Parsing happens in a Web Worker, so a large archive will not freeze this
+          page. Nothing is uploaded — the bytes stay in your browser.
+        </p>
+        <p class="empty-sample">
+          Try <code>samples/Sample.wz</code> from the repository.
+        </p>
+      </div>
+    </section>
+
+    <!-- Error state. Distinct from "empty": the file was chosen but not parsed.
+
+         `role="alert"` is on this section rather than on the card inside it: the
+         live region must itself be visible when its text changes, and a region
+         hidden by an ancestor is not announced. `showError` therefore reveals
+         the section *before* writing the message. -->
+    <section id="error" class="error" role="alert" hidden>
+      <div class="error-card">
+        <h2 id="error-title">Could not read that archive</h2>
+        <p id="error-body"></p>
+        <button type="button" class="btn btn-quiet" id="error-dismiss">Dismiss</button>
+      </div>
+    </section>
+
+    <!-- Loading state. The spinner is decorative; the live region carries the
+         message, so the announcement does not depend on seeing the animation. -->
+    <section id="loading" class="loading" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="loading-text" role="status" aria-live="polite">Reading archive&hellip;</p>
+      <progress id="loading-bar" class="bar-progress" max="1" value="0"></progress>
+    </section>
+
+    <main id="workspace" class="workspace" hidden>
+      <nav class="pane pane-images" aria-label="Images">
+        <h2 class="pane-title" id="images-title">Images</h2>
+        <ul id="images" class="images" aria-labelledby="images-title"></ul>
+      </nav>
+
+      <section class="pane pane-tree" aria-labelledby="tree-title">
+        <div class="pane-head">
+          <h2 class="pane-title" id="tree-title">Nodes</h2>
+          <input
+            id="filter"
+            class="filter"
+            type="search"
+            placeholder="Filter paths"
+            aria-label="Filter node paths"
+            autocomplete="off"
+          />
+        </div>
+        <!-- tree/treeitem is announced as a tree; each item owns its children
+             in a nested group so aria-expanded is meaningful. -->
+        <ul id="tree" class="tree" role="tree" aria-labelledby="tree-title"></ul>
+        <p id="tree-empty" class="pane-empty" hidden>No node matches that filter.</p>
+      </section>
+
+      <section class="pane pane-detail" aria-labelledby="detail-title">
+        <h2 class="pane-title" id="detail-title">Detail</h2>
+        <p id="detail-placeholder" class="pane-empty">
+          Select a node to inspect it.
+        </p>
+
+        <div id="detail" hidden>
+          <p class="detail-path" id="detail-path"></p>
+          <dl class="detail-facts">
+            <dt>Type</dt>
+            <dd id="detail-type"></dd>
+            <dt>Value</dt>
+            <dd id="detail-value"></dd>
+          </dl>
+
+          <div id="detail-canvas" class="asset" hidden>
+            <div class="checkers">
+              <img id="canvas-img" alt="" />
+            </div>
+            <p class="asset-note" id="canvas-note"></p>
+          </div>
+
+          <div id="detail-sound" class="asset" hidden>
+            <audio id="sound-audio" controls preload="none"></audio>
+            <p class="asset-note" id="sound-note"></p>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="Serialised form">
+            <button
+              type="button"
+              role="tab"
+              id="tab-xml"
+              aria-controls="panel-xml"
+              aria-selected="true"
+              class="tab"
+            >
+              XML
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-json"
+              aria-controls="panel-json"
+              aria-selected="false"
+              class="tab"
+              tabindex="-1"
+            >
+              JSON
+            </button>
+          </div>
+          <pre
+            id="panel-xml"
+            role="tabpanel"
+            aria-labelledby="tab-xml"
+            class="code"
+            tabindex="0"
+          ></pre>
+          <pre
+            id="panel-json"
+            role="tabpanel"
+            aria-labelledby="tab-json"
+            class="code"
+            tabindex="0"
+            hidden
+          ></pre>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./viewer.js"></script>
+  </body>
+</html>
