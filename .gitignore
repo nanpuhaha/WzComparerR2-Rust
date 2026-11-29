@@ -2,6 +2,9 @@
 /dist/
 **/*.rs.bk
 
+# macOS Finder metadata — never commit
+.DS_Store
+
 # Python binding build output. The `.pyd`/`.so` is copied in by hand so it can be
 # imported without a build step; keep it out of the repository.
 /samples/*.pyd
