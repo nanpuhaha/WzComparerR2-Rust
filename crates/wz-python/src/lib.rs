@@ -38,7 +38,7 @@ fn format_image_py(
     format_fn: fn(&mut Structure, usize, Option<&str>) -> wz_core::Result<String>,
 ) -> PyResult<String> {
     let inner = inner.clone();
-    py.allow_threads(move || {
+    py.detach(move || {
         let mut wz = inner.lock().unwrap();
         format_fn(&mut wz, index, None).map_err(to_py_err)
     })
@@ -131,7 +131,7 @@ impl PyReporter {
         let Some(log) = &self.log else { return };
         // A logging failure must not abort the dump, and progress must not
         // require the caller to hold a reference to the interpreter.
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let bound = log.bind(py);
             if bound.is_callable() {
                 let _ = bound.call1((level, message));
@@ -143,7 +143,7 @@ impl PyReporter {
 }
 
 /// Statistics from the most recent dump.
-#[pyclass(module = "wz_core", get_all)]
+#[pyclass(module = "wz_core", get_all, skip_from_py_object)]
 #[derive(Clone, Default)]
 struct DumpStats {
     images_dumped: usize,
@@ -168,7 +168,7 @@ impl From<Stats> for DumpStats {
 }
 
 /// One node of the property tree.
-#[pyclass(module = "wz_core", get_all)]
+#[pyclass(module = "wz_core", get_all, skip_from_py_object)]
 #[derive(Clone)]
 struct Node {
     /// `\`-separated path from the image root.
@@ -263,7 +263,7 @@ impl WzImage {
     fn nodes(&self, py: Python<'_>) -> PyResult<Vec<Node>> {
         let inner = self.inner.clone();
         let index = self.index;
-        py.allow_threads(move || {
+        py.detach(move || {
             let mut wz = inner.lock().unwrap();
             let entries = wz.flatten_image_nodes(index).map_err(to_py_err)?;
             Ok(entries.into_iter().map(Node::from).collect())
@@ -275,7 +275,7 @@ impl WzImage {
         let inner = self.inner.clone();
         let index = self.index;
         let node_path = node_path.to_string();
-        py.allow_threads(move || {
+        py.detach(move || {
             let mut wz = inner.lock().unwrap();
             wz.extract_image(index).map_err(to_py_err)?;
             let root = wz.images[index].root;
@@ -295,7 +295,7 @@ impl WzImage {
         let inner = self.inner.clone();
         let index = self.index;
         let node_path = node_path.to_string();
-        let bytes = py.allow_threads(move || -> PyResult<Vec<u8>> {
+        let bytes = py.detach(move || -> PyResult<Vec<u8>> {
             let mut wz = inner.lock().unwrap();
             let node = locate(&mut wz, index, &node_path)?;
             wz.canvas_png(index, node, page).map_err(to_py_err)
@@ -311,7 +311,7 @@ impl WzImage {
         let inner = self.inner.clone();
         let index = self.index;
         let node_path = node_path.to_string();
-        let (bytes, ext) = py.allow_threads(move || -> PyResult<(Vec<u8>, String)> {
+        let (bytes, ext) = py.detach(move || -> PyResult<(Vec<u8>, String)> {
             let mut wz = inner.lock().unwrap();
             let node = locate(&mut wz, index, &node_path)?;
             wz.sound_bytes(index, node)
@@ -558,7 +558,7 @@ fn canvas_png(
 ) -> PyResult<Py<PyBytes>> {
     // Detach so a multi-second decode does not block every other thread in the
     // interpreter, then re-acquire to build the result object.
-    let bytes = py.allow_threads(move || -> PyResult<Vec<u8>> {
+    let bytes = py.detach(move || -> PyResult<Vec<u8>> {
         let mut wz = Structure::load(&archive).map_err(to_py_err)?;
         wz.extract_image(image_index).map_err(to_py_err)?;
         let root = wz.images[image_index].root;
@@ -579,7 +579,7 @@ fn sound_bytes(
     image_index: usize,
     node_path: &str,
 ) -> PyResult<(Py<PyBytes>, String)> {
-    let (bytes, ext) = py.allow_threads(move || -> PyResult<(Vec<u8>, String)> {
+    let (bytes, ext) = py.detach(move || -> PyResult<(Vec<u8>, String)> {
         let mut wz = Structure::load(&archive).map_err(to_py_err)?;
         wz.extract_image(image_index).map_err(to_py_err)?;
         let root = wz.images[image_index].root;
