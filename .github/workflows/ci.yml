@@ -6,7 +6,7 @@
 #
 # Gates, in the order a PR walks through them:
 #
-#   lint        fmt + clippy -D warnings      — style and lint, no compile needed
+#   lint        crate boundaries + fmt + clippy — dependency direction and code quality
 #   test        cargo test --workspace        — the 180+ Rust tests
 #   msrv        build with the declared floor — a false rust-version claim
 #   cross       build for Linux and macOS     — a platform-specific cfg() branch
@@ -72,6 +72,9 @@ jobs:
         run: |
           rustup show active-toolchain
           rustup component add rustfmt clippy
+
+      - name: Crate dependency boundaries
+        run: python3 scripts/check-crate-boundaries.py
 
       # `cargo fmt --check` is a real gate, not a formality. Before this workflow
       # existed the tree was 36 rustfmt diffs across 4 crates while `cargo clippy`
