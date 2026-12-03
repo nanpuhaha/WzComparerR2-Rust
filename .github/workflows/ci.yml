@@ -88,6 +88,21 @@ jobs:
         run: |
           ./packaging/windows/build-msi.ps1 -SourceDir dist -OutDir dist -Arch x86_64
 
+      - name: Verify the AppImage payload
+        shell: bash
+        run: |
+          image="dist/wz-gui-linux-x86_64.AppImage"
+          test -s "$image"
+          image="$(realpath "$image")"
+          gui="$(realpath "dist/${{ matrix.gui_artifact }}")"
+          cd "$(mktemp -d)"
+          "$image" --appimage-extract
+          test -x squashfs-root/AppRun
+          test -x squashfs-root/usr/bin/wz-gui
+          cmp "$gui" squashfs-root/usr/bin/wz-gui
+          ldd squashfs-root/usr/bin/wz-gui | tee gui-libs.txt
+          if grep -Fq 'not found' gui-libs.txt; then exit 1; fi
+
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
