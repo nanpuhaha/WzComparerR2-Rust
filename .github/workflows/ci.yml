@@ -117,17 +117,11 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features
 
-      # The BC7 conformance vectors are the one test that depends on an external
-      # reference decoder, and it ships with a re-check script. It is a separate
-      # step because it needs Python and a package that is not in Cargo.toml, so
-      # it cannot live inside `cargo test` without becoming a hidden dependency.
-      #
-      # Only runs when the vectors are actually there; the vectors are checked in,
-      # but the step degrades to a note rather than a false green if they are not.
+      # Revalidate the checked-in vectors against the vendored C reference.
       - name: Re-check BC7 oracle vectors
         run: |
-          python3 -m pip install --quiet texture2ddecoder
-          python3 crates/wz-core/tests/verify_oracle.py
+          cc -O2 crates/wz-core/tests/tools/bc7_ref.c -o "$RUNNER_TEMP/bc7-ref"
+          python3 crates/wz-core/tests/verify_oracle.py --reference "$RUNNER_TEMP/bc7-ref"
 
       # Python bindings smoke and native parity tests. Verifies 100% behavioral
       # and serialization parity against `wzd dump` native exports.

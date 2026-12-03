@@ -2047,6 +2047,13 @@ fn default_maple_path_platform_and_override() {
         assert!(p.is_some());
         assert_eq!(p.unwrap(), std::path::PathBuf::from(r"C:\Nexon\Maple\Data"));
     }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    assert_eq!(
+        p,
+        std::env::var("HOME")
+            .ok()
+            .map(|home| std::path::PathBuf::from(home).join(".wine/drive_c/Nexon/Maple/Data"))
+    );
 
     // Verify MAPLE_DATA_PATH override
     std::env::set_var("MAPLE_DATA_PATH", "/custom/maple/data");

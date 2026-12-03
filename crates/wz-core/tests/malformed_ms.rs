@@ -123,7 +123,7 @@ fn build_ms(file_name: &str, salt: &str, entry_count_field: i32, entry_names: &[
     // room for them and a payload offset means something.
     let entry_start = header_start + 9 + pad;
     assert!(entry_start <= out.len());
-    while out.len() % 0x400 != 0 {
+    while !out.len().is_multiple_of(0x400) {
         out.push(0);
     }
     out.extend(vec![0u8; 1024]);
