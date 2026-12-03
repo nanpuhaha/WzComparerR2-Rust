@@ -42,7 +42,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 # A new push supersedes an in-flight run for the same ref. Cancelling matters here:
 # the wasm job compiles the whole workspace for a second target, and letting stale
@@ -61,7 +61,7 @@ jobs:
   # ------------------------------------------------------------------ lint
   lint:
     name: lint (fmt + clippy)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -83,6 +83,9 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
 
+      - name: Install Linux audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
       # `-D warnings` turns lint output into a failure. Plain `cargo clippy`
       # prints warnings and exits 0, which is how "clippy clean" and "clippy
       # emitted 3 warnings" get confused for each other.
@@ -92,10 +95,16 @@ jobs:
   # ------------------------------------------------------------------ test
   test:
     name: test (workspace)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       # --workspace, not the default-members: the default set is wz-core + wz-cli,
       # which silently skips the wz-python and wz-wasm crates. Their failures show
@@ -152,7 +161,7 @@ jobs:
   # ------------------------------------------------------------------ msrv
   msrv:
     name: msrv (declared floor)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -183,24 +192,35 @@ jobs:
       - name: Install declared MSRV
         run: rustup toolchain install "${{ steps.msrv.outputs.value }}" --profile minimal
 
+      - name: Install Linux audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
       - name: Build with MSRV
         run: cargo "+${{ steps.msrv.outputs.value }}" check --workspace --all-targets
 
   # ------------------------------------------------------------- cross
   cross:
     name: cross (linux + macos)
-    runs-on: 'self-hosted'
+    runs-on: ${{ matrix.os }}
     strategy:
       # Never cancel a sibling that already succeeded: a matrix run that reports
       # 2/3 green because one arm was cancelled reads as a regression.
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-apple-darwin]
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-apple-darwin
+            os: macos-15
     steps:
       - uses: actions/checkout@v4
 
       - name: Install target
         run: rustup target add "${{ matrix.target }}"
+
+      - name: Install Linux audio headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       # The README claims "one binary runs on Windows, Linux and macOS". That
       # claim rests on there being no platform-specific code, and nothing tested
@@ -208,17 +228,15 @@ jobs:
       # `std::os::unix::symlink` in the dumper's `--link` handling are exactly the
       # kind of thing that compiles on the dev machine and nowhere else.
       #
-      # `check` rather than `link` because cross-linking macOS from Linux needs an
-      # Apple SDK we cannot ship in CI. Compilation is the part that catches
-      # missing imports and cfg'd-out branches; linking would additionally need a
-      # real runner per target, which macos-latest provides below.
+      # Check platform-specific code on native runner images. The release job
+      # below links and packages the native binaries.
       - name: Check
         run: cargo check --workspace --all-targets --target "${{ matrix.target }}"
 
   # ------------------------------------------------------------------ wasm
   wasm:
     name: wasm (build + node smoke)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -283,7 +301,7 @@ jobs:
   # `file://`.
   viewer:
     name: viewer (browser, web target)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -365,7 +383,7 @@ jobs:
   # hour of wall clock is a target this job cannot afford to run.
   fuzz:
     name: fuzz (seeded, bounded)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
