@@ -2053,6 +2053,7 @@ fn default_maple_path_platform_and_override() {
         std::env::var("HOME")
             .ok()
             .map(|home| std::path::PathBuf::from(home).join(".wine/drive_c/Nexon/Maple/Data"))
+            .filter(|path| path.exists())
     );
 
     // Verify MAPLE_DATA_PATH override
