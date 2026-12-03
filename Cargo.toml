@@ -34,9 +34,8 @@ edition = "2021"
 # by hand without bumping it there too; the job reads this value, so it cannot
 # drift, but the value itself must stay buildable.
 #
-# It was 1.75, which was never buildable: `clap` pulls in `clap_lex` 1.1.1, whose
-# manifest needs the `edition2024` cargo feature, stabilised in 1.85.
-rust-version = "1.85"
+# The locked desktop dependency graph includes uuid 1.29, which requires Rust 1.89.
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
 description = "MapleStory WZ reader, comparator, character/map simulator, and patcher in pure Rust (WzComparerR2 port)"
@@ -70,7 +69,7 @@ sha2 = "0.10"
 hmac = "0.12"
 eframe = { version = "0.31", default-features = true, features = ["persistence"] }
 crossbeam-channel = "0.5"
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 rodio = { version = "0.21.1", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-wav"] }
 arboard = "3.7"
 libc = "0.2"

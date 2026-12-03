@@ -60,9 +60,8 @@ fuzz_target!(|data: &[u8]| {
             // A canvas header's width, height and format are read straight out
             // of the blob, and `decode_pixels` allocates from their product —
             // the most attacker-controlled allocation in the crate.
-            if let Some(Value::Canvas(info)) = wz.tree.get(node).value {
-                let _ = wz.canvas_page(idx, node, 0);
-                let _ = wz_core::png::decode_pixels(&info, &[0u8; 64]);
+            if matches!(wz.tree.get(node).value, Some(Value::Canvas(_))) {
+                let _ = wz.canvas_rgba8(idx, node, 0);
             }
 
             if wz.blob_bytes(idx, node).is_err() {

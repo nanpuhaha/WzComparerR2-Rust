@@ -145,15 +145,14 @@ jobs:
         run: |
           set -eu
           for crate in wz-core wz-cli wz-gui wz-python wz-wasm; do
-            if ! grep -qx "$(cat LICENSE)" "crates/$crate/LICENSE"; then
+            if ! cmp -s LICENSE "crates/$crate/LICENSE"; then
               echo "::error::crates/$crate/LICENSE differs from the root LICENSE."
               echo "They must be byte-identical; cargo only ships the per-crate copy."
               exit 1
             fi
-            rm -f "target/package/$crate-"*.crate
-            cargo package -p "$crate" --no-verify --quiet
-            if ! tar tzf "target/package/$crate-0.1.0.crate" | grep -qx "$crate-0.1.0/LICENSE"; then
-              echo "::error::$crate-0.1.0.crate contains no LICENSE."
+            package_files=$(cargo package -p "$crate" --list --locked --quiet)
+            if ! grep -Fxq LICENSE <<< "$package_files"; then
+              echo "::error::$crate package contains no LICENSE."
               exit 1
             fi
           done
@@ -165,11 +164,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # This job exists because `rust-version` was wrong and nothing noticed.
-      # The workspace declared 1.75; `clap_lex` 1.1.1 (pulled in by `clap`) needs
-      # the `edition2024` cargo feature, which stabilised in 1.85. So the declared
-      # floor was a claim no one had ever built against. It is now 1.85, verified
-      # by this job, not assumed.
+      # Check that the workspace and its locked dependencies build with the
+      # minimum Rust version declared in Cargo.toml.
       #
       # `check`, not `test`: MSRV is about whether the code and the dependency
       # graph compile. Running the suite on a pinned old toolchain buys nothing
@@ -196,7 +192,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       - name: Build with MSRV
-        run: cargo "+${{ steps.msrv.outputs.value }}" check --workspace --all-targets
+        run: cargo "+${{ steps.msrv.outputs.value }}" check --locked --workspace --all-targets
 
   # ------------------------------------------------------------- cross
   cross:
