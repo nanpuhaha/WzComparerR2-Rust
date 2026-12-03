@@ -1443,7 +1443,7 @@ fn build_test_ms(file_name: &str, salt: &str, entry_names: &[&str]) -> Vec<u8> {
 
     let version: u8 = 2;
     let entry_count_field = entry_names.len() as i32;
-    let hash: i32 = salt_bytes.chunks_exact(2).fold(
+    let hash: i32 = salt_bytes.as_chunks::<2>().0.iter().fold(
         hashed_salt_len
             .wrapping_add(version as i32)
             .wrapping_add(entry_count_field),

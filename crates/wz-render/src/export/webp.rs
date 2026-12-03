@@ -108,7 +108,7 @@ impl WebpEncoder {
             anmf_payload.extend_from_slice(&(vp8l_data.len() as u32).to_le_bytes());
             anmf_payload.extend_from_slice(&vp8l_data);
 
-            if anmf_payload.len() % 2 != 0 {
+            if !anmf_payload.len().is_multiple_of(2) {
                 anmf_payload.push(0); // 2-byte alignment padding
             }
 
@@ -116,7 +116,7 @@ impl WebpEncoder {
             body.extend_from_slice(&(anmf_payload.len() as u32).to_le_bytes());
             body.extend_from_slice(&anmf_payload);
 
-            if body.len() % 2 != 0 {
+            if !body.len().is_multiple_of(2) {
                 body.push(0);
             }
         }
@@ -184,7 +184,7 @@ fn encode_vp8l_lossless(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>>
     write_bits(0, 1); // Complex code with flat literals or simple code
 
     // Pack raw RGBA data (VP8L uses ARGB in little endian: B, G, R, A)
-    for chunk in rgba.chunks_exact(4) {
+    for chunk in rgba.as_chunks::<4>().0 {
         let r = chunk[0];
         let g = chunk[1];
         let b = chunk[2];

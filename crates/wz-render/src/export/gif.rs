@@ -134,7 +134,7 @@ fn quantize_frame(rgba: &[u8]) -> (Vec<[u8; 3]>, Vec<u8>, Option<u8>) {
     let pixel_count = rgba.len() / 4;
     let mut indexed = Vec::with_capacity(pixel_count);
 
-    for chunk in rgba.chunks_exact(4) {
+    for chunk in rgba.as_chunks::<4>().0 {
         let a = chunk[3];
         if a < 128 {
             indexed.push(0);

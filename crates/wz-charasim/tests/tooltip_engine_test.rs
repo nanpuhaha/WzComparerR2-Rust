@@ -431,7 +431,7 @@ fn test_bonus_green_and_starforce_pixel_verification() {
     // 3. Verify existence of 1px drop shadow / border dark pixels: Alpha > 0 and RGB < 50
     let mut found_shadow = false;
 
-    for chunk in rendered.rgba.chunks_exact(4) {
+    for chunk in rendered.rgba.as_chunks::<4>().0 {
         let (r, g, b, a) = (chunk[0], chunk[1], chunk[2], chunk[3]);
         if a > 200 {
             // Check bonus green (approximate due to anti-aliasing / font blending)

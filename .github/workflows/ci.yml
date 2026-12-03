@@ -103,8 +103,12 @@ jobs:
           python-version: '3.12'
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux audio headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libvulkan1 mesa-vulkan-drivers
+          install -d -m 700 "$RUNNER_TEMP/wgpu-runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/wgpu-runtime" >> "$GITHUB_ENV"
 
       # --workspace, not the default-members: the default set is wz-core + wz-cli,
       # which silently skips the wz-python and wz-wasm crates. Their failures show

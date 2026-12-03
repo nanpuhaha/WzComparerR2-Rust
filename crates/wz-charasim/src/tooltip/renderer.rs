@@ -39,7 +39,7 @@ impl TooltipRenderedImage {
     /// Create an image buffer filled with a solid color.
     pub fn filled(width: u32, height: u32, color: [u8; 4]) -> Self {
         let mut img = Self::new(width, height);
-        for chunk in img.rgba.chunks_exact_mut(4) {
+        for chunk in img.rgba.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&color);
         }
         img
@@ -1100,7 +1100,13 @@ mod tests {
         );
 
         // Verify non-zero alpha pixels exist (text rasterized successfully)
-        let non_zero_pixels = rendered.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
+        let non_zero_pixels = rendered
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 0)
+            .count();
         assert!(
             non_zero_pixels > 500,
             "Should have rasterized glyphs and background"

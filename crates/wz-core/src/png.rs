@@ -276,7 +276,7 @@ impl Decoded {
                     .and_then(|px| px.checked_mul(4))
                     .unwrap_or(0);
                 let mut out = Vec::with_capacity(px_bytes);
-                for chunk in data.chunks_exact(2) {
+                for chunk in data.as_chunks::<2>().0 {
                     out.push(chunk[0]);
                 }
                 (w, h, out)
@@ -496,7 +496,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
             let n = w * h;
             if info.format == Raw {
                 // `Raw` is BGRA on disk.
-                for (i, px) in pixels.chunks_exact(4).take(n).enumerate() {
+                for (i, px) in pixels.as_chunks::<4>().0.iter().take(n).enumerate() {
                     out[i * 4..i * 4 + 4].copy_from_slice(&[px[2], px[1], px[0], px[3]]);
                 }
             } else {
@@ -505,7 +505,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
             r8(out)
         }
         Argb4444 => {
-            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+            for (i, px) in pixels.as_chunks::<2>().0.iter().take(w * h).enumerate() {
                 let v = u16::from_le_bytes([px[0], px[1]]);
                 out[i * 4] = expand4((v >> 8) & 0xF);
                 out[i * 4 + 1] = expand4((v >> 4) & 0xF);
@@ -515,7 +515,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
             r8(out)
         }
         Argb1555 => {
-            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+            for (i, px) in pixels.as_chunks::<2>().0.iter().take(w * h).enumerate() {
                 let v = u16::from_le_bytes([px[0], px[1]]);
                 out[i * 4] = expand5((v >> 10) & 0x1F);
                 out[i * 4 + 1] = expand5((v >> 5) & 0x1F);
@@ -525,7 +525,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
             r8(out)
         }
         Rgb565 => {
-            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+            for (i, px) in pixels.as_chunks::<2>().0.iter().take(w * h).enumerate() {
                 let v = u16::from_le_bytes([px[0], px[1]]);
                 out[i * 4] = expand5((v >> 11) & 0x1F);
                 out[i * 4 + 1] = expand6((v >> 5) & 0x3F);
@@ -535,7 +535,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
             r8(out)
         }
         Rgba1010102 => {
-            for (i, px) in pixels.chunks_exact(4).take(w * h).enumerate() {
+            for (i, px) in pixels.as_chunks::<4>().0.iter().take(w * h).enumerate() {
                 let v = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
                 out[i * 4] = (((v >> 22) & 0x3FF) as u8) >> 2;
                 out[i * 4 + 1] = (((v >> 12) & 0x3FF) as u8) >> 2;
@@ -553,7 +553,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
         }
         R16 => {
             let mut wide = vec![0u8; w * h * 8];
-            for (i, px) in pixels.chunks_exact(2).take(w * h).enumerate() {
+            for (i, px) in pixels.as_chunks::<2>().0.iter().take(w * h).enumerate() {
                 let v = u16::from_le_bytes([px[0], px[1]]);
                 for c in 0..4 {
                     wide[i * 8 + c * 2] = v as u8;
@@ -580,7 +580,7 @@ pub(crate) fn decode_pixels(info: &PngInfo, pixels: &[u8]) -> Result<Decoded> {
                 )));
             }
             let mut out = vec![0f32; w * h * 4];
-            for (i, px) in pixels.chunks_exact(16).take(w * h).enumerate() {
+            for (i, px) in pixels.as_chunks::<16>().0.iter().take(w * h).enumerate() {
                 for c in 0..4 {
                     out[i * 4 + c] = f32::from_le_bytes([
                         px[c * 4],
@@ -768,7 +768,7 @@ impl AlphaSource<'_> {
         match self {
             AlphaSource::Explicit4Bit(block) => {
                 let byte = block[texel / 2];
-                if texel % 2 == 0 {
+                if texel.is_multiple_of(2) {
                     (byte >> 4) * 17
                 } else {
                     (byte & 0xF) * 17
@@ -1124,7 +1124,10 @@ mod tests {
         let (w, data) = rgba8(decode_pixels(&i, &block).unwrap());
         assert_eq!(w, 4);
         assert!(
-            data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]),
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255]),
             "{data:?}"
         );
     }
@@ -1145,13 +1148,16 @@ mod tests {
         // Indices 0,1,2,3 packed two bits per texel, lowest texel in the low bits.
         let (_, data) = rgba8(decode_pixels(&i, &block([0x00, 0x00, 0x00, 0x00])).unwrap());
         assert!(
-            data.chunks_exact(4).all(|p| p == [0, 0, 255, 255]),
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 255, 255]),
             "all index 0: {data:?}"
         );
 
         let (_, data) = rgba8(decode_pixels(&i, &block([0xFF, 0xFF, 0xFF, 0xFF])).unwrap());
         assert!(
-            data.chunks_exact(4).all(|p| p == [0, 0, 0, 0]),
+            data.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 0]),
             "all index 3: {data:?}"
         );
 
@@ -1177,7 +1183,10 @@ mod tests {
         block[12..16].copy_from_slice(&[0, 0, 0, 0]);
         let (_, data) = rgba8(decode_pixels(&i, &block).unwrap());
         assert!(
-            data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]),
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255]),
             "{data:?}"
         );
     }
