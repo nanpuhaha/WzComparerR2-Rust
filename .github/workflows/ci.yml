@@ -121,7 +121,7 @@ jobs:
       - name: Re-check BC7 oracle vectors
         run: |
           cc -O2 crates/wz-core/tests/tools/bc7_ref.c -o "$RUNNER_TEMP/bc7-ref"
-          python3 crates/wz-core/tests/verify_oracle.py --reference "$RUNNER_TEMP/bc7-ref"
+          python3 -B crates/wz-core/tests/verify_oracle.py --reference "$RUNNER_TEMP/bc7-ref"
 
       # Python bindings smoke and native parity tests. Verifies 100% behavioral
       # and serialization parity against `wzd dump` native exports.
