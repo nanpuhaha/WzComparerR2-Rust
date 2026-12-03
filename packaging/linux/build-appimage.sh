@@ -53,17 +53,18 @@ else
     echo "appimagetool not found in PATH. Checking if download is needed or create portable tarball..."
     # If in GitHub Actions Linux runner, attempt to download appimagetool with pinned release & checksum verification
     if [ "${CI:-}" = "true" ] && [ "$(uname -s)" = "Linux" ]; then
-        APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/13/appimagetool-x86_64.AppImage"
-        EXPECTED_SHA256="d91e6b0a6e3e56f4d0c111e0e84b840134468f766e744ec2be9e28935c13b632"
-        curl -fsSL -o /tmp/appimagetool "$APPIMAGETOOL_URL" || true
-        if [ -f /tmp/appimagetool ]; then
-            ACTUAL_SHA256=$(sha256sum /tmp/appimagetool | awk '{print $1}')
+        APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+        EXPECTED_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+        APPIMAGETOOL="$STAGING_DIR/appimagetool"
+        curl -fsSL -o "$APPIMAGETOOL" "$APPIMAGETOOL_URL" || true
+        if [ -f "$APPIMAGETOOL" ]; then
+            ACTUAL_SHA256=$(sha256sum "$APPIMAGETOOL" | awk '{print $1}')
             if [ "$ACTUAL_SHA256" = "$EXPECTED_SHA256" ]; then
-                chmod +x /tmp/appimagetool
-                ARCH="$ARCH" /tmp/appimagetool "$APP_DIR" "$APPIMAGE_PATH" || true
+                chmod +x "$APPIMAGETOOL"
+                APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$APPIMAGETOOL" "$APP_DIR" "$APPIMAGE_PATH" || true
             else
                 echo "Error: appimagetool SHA256 checksum mismatch (got $ACTUAL_SHA256, expected $EXPECTED_SHA256)" >&2
-                rm -f /tmp/appimagetool
+                rm -f "$APPIMAGETOOL"
             fi
         fi
     fi
