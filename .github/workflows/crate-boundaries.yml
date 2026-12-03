@@ -19,4 +19,5 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
       - run: cargo deny --color never check bans
+      - run: cargo deny --color never --manifest-path crates/wz-gui/Cargo.toml --config crates/wz-gui/deny.toml check bans
       - run: python3 scripts/check-crate-boundaries.py
