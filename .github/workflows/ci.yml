@@ -469,6 +469,10 @@ jobs:
       - name: Install target
         run: rustup target add "${{ matrix.target }}"
 
+      - name: Install Linux audio headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
       # The runner is the *native* OS for each target, and that is deliberate.
       # Cross-linking a windows-msvc or apple-darwin binary from a Linux runner
       # needs a linker plus the matching SDK and import libraries, none of which
