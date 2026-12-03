@@ -13,4 +13,7 @@ Data
 
 # 내부 작업 노트와 에이전트 스킬은 공개하지 않는다.
 .scratch/
-.agents/
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/verify/
