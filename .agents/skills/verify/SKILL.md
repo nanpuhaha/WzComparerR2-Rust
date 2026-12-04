@@ -12,11 +12,11 @@ Run from the repository root. The native egui desktop app is the primary surface
 Build only the surfaces needed for the feature. Require exit code zero for each build.
 
 ```powershell
-cargo build --locked -p wz-cli --bin wz
+cargo build --locked --release -p wz-cli --bin wz
 cargo build --locked --manifest-path crates/wz-gui/Cargo.toml
 ```
 
-For the Windows recipes, initialize a new evidence directory and resolve the data roots. Both output directories are under Git-ignored paths.
+For the Windows recipes, initialize a new evidence directory and resolve the data roots. Both output directories are under Git-ignored paths. Use `--release` for `wz` on Windows while debug `wz.exe` overflows the 1 MiB main-thread stack (Issue #30).
 
 ```powershell
 $repo = (Get-Location).Path
@@ -27,7 +27,7 @@ $map = Join-Path $data 'Map/Map/Map1/Map1_000.wz'
 $run = Join-Path $repo ("target/verify/" + [guid]::NewGuid().ToString('N'))
 $work = Join-Path $run 'scratch'
 New-Item -ItemType Directory -Path $work -Force | Out-Null
-$cli = Join-Path $repo 'target/debug/wz.exe'
+$cli = Join-Path $repo 'target/release/wz.exe'
 $gui = Join-Path $repo 'crates/wz-gui/target/debug/wz-gui.exe'
 git rev-parse HEAD > (Join-Path $run 'revision.txt')
 git status --short > (Join-Path $run 'working-tree.txt')
@@ -35,7 +35,7 @@ git status --short > (Join-Path $run 'working-tree.txt')
 
 The executable paths assume Cargo's default target directories. If configured otherwise, resolve the paths from the build's `cargo metadata --no-deps --format-version 1` output for each manifest. On macOS or Linux use the same Cargo commands, omit the `.exe` suffix, and adapt the PowerShell recipes or run them in PowerShell 7. The GUI needs a native desktop session and a working graphics backend. See the repository's [Linux GUI CI recipe](../../../.github/workflows/differential-ci.yml) for Xvfb.
 
-CLI invocations are short-lived and need no daemon, auth, or writable game data. For interactive GUI work, launch the built `wz-gui` binary and wait for the **WzComparerR2-Rust GUI** window with its File menu. On Windows use `$guiProcess = Start-Process -FilePath $gui -WorkingDirectory $work -PassThru` and retain that process handle. Use the configured `WZ_DATA_ROOT` when a feature needs sibling archives. The shell's fallback above only resolves fixture paths. Use read-only game inputs and put outputs under `$run`. For actions that save preferences or touch external paths, first verify those destinations are disposable. Drive only a window started by the run.
+CLI invocations are short-lived and need no daemon, auth, or writable game data. For interactive GUI work, launch the built `wz-gui` binary and wait for the **WzComparerR2-Rust GUI** window with its top **열기 (Ctrl+O)** button. On Windows use `$guiProcess = Start-Process -FilePath $gui -WorkingDirectory $work -PassThru` and retain that process handle. Use the configured `WZ_DATA_ROOT` when a feature needs sibling archives. The shell's fallback above only resolves fixture paths. Use read-only game inputs and put outputs under `$run`. For actions that save preferences or touch external paths, first verify those destinations are disposable. Drive only a window started by the run.
 
 ## Doctor
 
@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw 'wz help failed' }
 Get-Item -LiteralPath $base
 ```
 
-For the map recipes check `Get-Item -LiteralPath $map`. For an interactive GUI session run `Get-Process -Id $guiProcess.Id | Select-Object Id, Path, MainWindowTitle` and check that the path is the binary you built and the title is the expected GUI title. Confirm the File menu is usable. If a fixture, window, or graphics backend is missing, record that blocker for the affected journey.
+For the map recipes check `Get-Item -LiteralPath $map`. For an interactive GUI session run `Get-Process -Id $guiProcess.Id | Select-Object Id, Path, MainWindowTitle` and check that the path is the binary you built and the title is the expected GUI title. Confirm the top **열기 (Ctrl+O)** button is usable. If a fixture, window, or graphics backend is missing, record that blocker for the affected journey.
 
 ## Drive
 

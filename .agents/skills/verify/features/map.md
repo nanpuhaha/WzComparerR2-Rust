@@ -9,7 +9,7 @@ Users select an image in a map archive and inspect the rendered scene and minima
 
 ## How to get to it (user POV)
 
-Open `$map` from the File menu, expand the archive tree and select a map `.img` entry. Inspect the viewport and the **미니맵** section of the inspector.
+Open `$map` with the top **열기 (Ctrl+O)** button, expand the archive tree, and select a map `.img` entry. Inspect the viewport and the **미니맵** section of the inspector.
 
 ## Driving it with the desktop and native smoke mode
 
