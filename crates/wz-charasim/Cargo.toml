@@ -30,3 +30,6 @@ clipboard = ["dep:arboard"]
 [dev-dependencies]
 serde_json = { workspace = true }
 flate2 = { workspace = true }
+
+[lints]
+workspace = true

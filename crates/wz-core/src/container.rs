@@ -747,6 +747,7 @@ pub fn raise_fd_limit() {
         // `&mut rlim` points to a valid, stack-allocated, zero-initialized `libc::rlimit` struct.
         // Calling getrlimit/setrlimit does not dereference invalid memory or cause data races,
         // and bumping `rlim_cur` up to min(10240, rlim_max) strictly respects operating system limits.
+        #[allow(unsafe_code)]
         unsafe {
             let mut rlim = libc::rlimit {
                 rlim_cur: 0,

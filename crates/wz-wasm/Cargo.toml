@@ -38,3 +38,6 @@ wasm-bindgen-test = "0.3"
 default = []
 # Log Rust panics to the JS console instead of aborting silently.
 console_error_panic_hook = ["dep:console_error_panic_hook"]
+
+[lints]
+workspace = true

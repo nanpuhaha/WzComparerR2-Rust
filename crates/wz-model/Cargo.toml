@@ -19,3 +19,6 @@ serde = ["dep:serde", "dep:serde_json"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[lints]
+workspace = true
