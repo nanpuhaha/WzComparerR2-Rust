@@ -21,6 +21,7 @@ ALLOWED_DEPENDENTS = {
     "wz-python": set(),
     "wz-wasm": set(),
     "wz-i18n": {"wz-gui"},
+    "wz-model": {"wz-charasim", "wz-diff", "wz-gui", "wz-map", "wz-render"},
     "wz-diff": {"wz-cli", "wz-gui"},
     "wz-charasim": {"wz-cli", "wz-gui"},
     "wz-patcher": {"wz-cli", "wz-gui"},
@@ -79,7 +80,12 @@ def self_test():
         ("map", "wz-diff", "wz-map.workspace = true", "wz-map"),
         ("gpu", "wz-model", "wgpu.workspace = true", "wgpu"),
         ("eframe", "wz-diff", "eframe.workspace = true", "eframe"),
+        ("rfd", "wz-diff", "rfd.workspace = true", "rfd"),
+        ("i18n", "wz-diff", "wz-i18n.workspace = true", "wz-i18n"),
+        ("model", "wz-patcher", "wz-model.workspace = true", "wz-model"),
         ("diff", "wz-model", "wz-diff.workspace = true", "wz-diff"),
+        ("charasim", "wz-model", "wz-charasim.workspace = true", "wz-charasim"),
+        ("patcher", "wz-model", "wz-patcher.workspace = true", "wz-patcher"),
         (
             "gui alias", "wz-diff",
             'desktop = { package = "wz-gui", path = "../wz-gui" }', "wz-gui",
@@ -118,6 +124,7 @@ def self_test():
             checker.parent.mkdir(exist_ok=True)
             shutil.copyfile(__file__, checker)
             shutil.copyfile(ROOT / "Cargo.toml", checkout / "Cargo.toml")
+            shutil.copyfile(ROOT / "Cargo.lock", checkout / "Cargo.lock")
             for manifest in (ROOT / "crates").glob("*/Cargo.toml"):
                 rel = manifest.relative_to(ROOT)
                 shutil.copyfile(manifest, checkout / rel)
