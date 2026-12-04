@@ -1,0 +1,35 @@
+# wz-gui 그래프용 cargo-deny 정책 — bans 만 본다.
+# wz-gui 는 워크스페이스 밖(ADR-0003)이라 루트 deny.toml 이 이 그래프를 보지 못한다.
+# 사용법: cargo deny --manifest-path crates/wz-gui/Cargo.toml --config crates/wz-gui/deny.toml check bans
+#
+# 경계 규칙은 루트 deny.toml 과 의도적으로 중복한다. cargo-deny 에는 include 가 없고,
+# GUI 전용 허용을 루트에 넣으면 워크스페이스 규칙이 약해지기 때문이다.
+# 루트 규칙을 바꾸면 여기도 같이 바꾼다. GUI 전용 허용에는 "GUI 전용" 이라고 적었다.
+
+[graph]
+all-features = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# GUI 전용: wz-gui 는 워크스페이스 밖이라 path 의존성에 version 이 없다. path 의존성만 허용한다.
+allow-wildcard-paths = true
+deny = [
+    # GUI 전용 예외: rfd 의 xdg-portal 백엔드(ashpd)만 rand 를 끌어온다. 파일 대화상자용이라
+    # WZ 파싱/비교 결과에 쓰이지 않는다.
+    { name = "rand", wrappers = ["ashpd"] },
+    # 루트와 같은 tempfile, zip 에 더해 GUI 전용 ahash(UI 해시 시드), rand_core(ashpd 경유),
+    # jobserver(빌드 스크립트 전용)를 허용한다. 모두 결정론에 영향이 없다.
+    { name = "getrandom", wrappers = ["tempfile", "zip", "ahash", "rand_core", "jobserver"] },
+    { name = "rusticata-tiny-badgers" },
+    # ADR-4: wgpu 는 wz-render 밖으로 나가지 않는다. GUI 전용: eframe 계열(egui-wgpu, eframe)과
+    # wz-gui 자신은 화면 표시를 위해 wgpu 를 직접 쓴다.
+    { name = "wgpu", wrappers = ["wz-render", "egui-wgpu", "eframe", "wz-gui"] },
+    { name = "eframe", wrappers = ["wz-gui"] },
+    { name = "egui-wgpu", wrappers = ["eframe"] },
+    # GUI 전용: 앱 레이어인 wz-gui 가 렌더러와 아바타를 쓴다.
+    { name = "wz-render", wrappers = ["wz-avatar", "wz-gui"] },
+    { name = "wz-avatar", wrappers = ["wz-gui"] },
+    { name = "mlua", wrappers = ["wz-lua"] },
+    { name = "wz-lua", wrappers = ["wz-gui"] },
+]

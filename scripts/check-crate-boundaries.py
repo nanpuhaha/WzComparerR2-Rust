@@ -10,21 +10,39 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# (label, crate manifest to edit, declaration line, expected banned crate or None)
+# A graph is (manifest, config) relative to the repo root. wz-gui lives outside the
+# workspace (ADR-0003) with its own lockfile and its own deny.toml.
+ROOT_GRAPH = ("Cargo.toml", "deny.toml")
+GUI_GRAPH = ("crates/wz-gui/Cargo.toml", "crates/wz-gui/deny.toml")
+
+# (label, graph, crate manifest to edit, declaration line, expected banned crate or None)
 CASES = (
-    ("baseline", None, None, None),
-    ("legit wz-diff+regex", "wz-diff", "regex.workspace = true", None),
-    ("wz-core->wz-render", "wz-core", "wz-render.workspace = true", "wz-render"),
-    ("wz-db->wgpu", "wz-db", "wgpu.workspace = true", "wgpu"),
-    ("wz-diff->wz-avatar", "wz-diff", "wz-avatar.workspace = true", "wz-avatar"),
-    ("wz-core->mlua", "wz-core", "mlua.workspace = true", "mlua"),
-    ("wz-core->wz-lua", "wz-core", "wz-lua.workspace = true", "wz-lua"),
+    ("baseline", ROOT_GRAPH, None, None, None),
+    ("legit wz-diff+regex", ROOT_GRAPH, "wz-diff", "regex.workspace = true", None),
+    ("wz-core->wz-render", ROOT_GRAPH, "wz-core", "wz-render.workspace = true", "wz-render"),
+    ("wz-db->wgpu", ROOT_GRAPH, "wz-db", "wgpu.workspace = true", "wgpu"),
+    ("wz-diff->wz-avatar", ROOT_GRAPH, "wz-diff", "wz-avatar.workspace = true", "wz-avatar"),
+    ("wz-core->mlua", ROOT_GRAPH, "wz-core", "mlua.workspace = true", "mlua"),
+    ("wz-core->wz-lua", ROOT_GRAPH, "wz-core", "wz-lua.workspace = true", "wz-lua"),
     (
         "wz-db->eframe",
+        ROOT_GRAPH,
         "wz-db",
         'eframe = { version = "0.37", default-features = false, features = ["wgpu"] }',
         "wgpu",
     ),
+    ("gui baseline", GUI_GRAPH, None, None, None),
+    ("gui legit wz-gui+log", GUI_GRAPH, "wz-gui", 'log = "0.4"', None),
+    ("gui wz-core->wz-render", GUI_GRAPH, "wz-core", "wz-render.workspace = true", "wz-render"),
+    ("gui wz-core->wz-lua", GUI_GRAPH, "wz-core", "wz-lua.workspace = true", "wz-lua"),
+    (
+        "gui wz-db->eframe",
+        GUI_GRAPH,
+        "wz-db",
+        'eframe = { version = "0.37", default-features = false, features = ["wgpu"] }',
+        "eframe",
+    ),
+    ("gui wz-db->egui-wgpu", GUI_GRAPH, "wz-db", 'egui-wgpu = "0.37"', "egui-wgpu"),
 )
 
 
@@ -38,13 +56,14 @@ def add_dependency(manifest, declaration):
     return original
 
 
-def run_case(checkout, crate, declaration, banned):
+def run_case(checkout, graph, crate, declaration, banned):
     manifest = checkout / "crates" / str(crate) / "Cargo.toml"
     original = add_dependency(manifest, declaration) if crate else None
     try:
         # CI sets CARGO_TERM_COLOR=always; ANSI codes would break the substring checks.
         result = subprocess.run(
-            ["cargo", "deny", "--color", "never", "check", "bans"], cwd=checkout,
+            ["cargo", "deny", "--color", "never", "--manifest-path", graph[0],
+             "--config", graph[1], "check", "bans"], cwd=checkout,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
     finally:
@@ -64,16 +83,17 @@ def run_case(checkout, crate, declaration, banned):
 
 
 def run_in_worktree(scratch, index, case):
-    label, crate, declaration, banned = case
+    label, graph, crate, declaration, banned = case
     if crate is None:
-        ok, detail = run_case(ROOT, None, None, banned)
+        ok, detail = run_case(ROOT, graph, None, None, banned)
         return label, ok, detail
     checkout = scratch / f"case-{index}"
     git = ["git", "-C", str(ROOT), "worktree"]
     subprocess.run([*git, "add", "--detach", str(checkout), "HEAD"], check=True, capture_output=True)
     try:
-        shutil.copyfile(ROOT / "deny.toml", checkout / "deny.toml")
-        ok, detail = run_case(checkout, crate, declaration, banned)
+        for _, config in (ROOT_GRAPH, GUI_GRAPH):
+            shutil.copyfile(ROOT / config, checkout / config)
+        ok, detail = run_case(checkout, graph, crate, declaration, banned)
     finally:
         if checkout.resolve().parent != scratch:
             raise RuntimeError(f"Refusing to remove worktree outside {scratch}")
