@@ -54,6 +54,16 @@ fn main() -> eframe::Result<()> {
     let smoke = parse_smoke();
 
     let options = eframe::NativeOptions {
+        #[cfg(target_os = "windows")]
+        wgpu_options: {
+            let mut options = eframe::WgpuConfiguration::default();
+            if std::env::var_os("WGPU_BACKEND").is_none() {
+                if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+                    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+                }
+            }
+            options
+        },
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 700.0])
             .with_title("WzComparerR2-Rust GUI"),

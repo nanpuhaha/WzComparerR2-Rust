@@ -11,7 +11,6 @@ mod tests {
     struct Fixture {
         nearest_4x4: String,
         nearest_8x8: String,
-        linear_8x8: String,
     }
 
     fn fixture() -> Fixture {
@@ -28,14 +27,38 @@ mod tests {
         let Some(nearest8) = render_sprite_sha256(&sprite, 8, 8, SampleMode::Nearest) else {
             return;
         };
-        let Some(linear8) = render_sprite_sha256(&sprite, 8, 8, SampleMode::Linear) else {
+        let Some((_, _, linear8)) = render_sprite(&sprite, 8, 8, SampleMode::Linear) else {
             return;
         };
         let f = fixture();
         assert_eq!(nearest4, f.nearest_4x4);
         assert_eq!(nearest8, f.nearest_8x8);
-        assert_eq!(linear8, f.linear_8x8);
-        assert_ne!(nearest8, linear8);
+        for y in 0..8 {
+            for x in 0..8 {
+                let u = ((x as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, 1.0);
+                let v = ((y as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, 1.0);
+                let weights = [(1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v];
+                let mut sample = [0.0f32; 4];
+                for (pixel, weight) in sprite.rgba.chunks_exact(4).zip(weights) {
+                    for channel in 0..4 {
+                        sample[channel] += f32::from(pixel[channel]) / 255.0 * weight;
+                    }
+                }
+                for channel in 0..4 {
+                    let expected = if channel == 3 {
+                        sample[3]
+                    } else {
+                        sample[channel] * sample[3]
+                    };
+                    let actual = linear8[(y * 8 + x) * 4 + channel];
+                    assert!(
+                        (f32::from(actual) - expected * 255.0).abs() <= 2.0,
+                        "pixel ({x},{y}) channel {channel}: actual {actual}, expected {}",
+                        expected * 255.0
+                    );
+                }
+            }
+        }
         // premultiplied readback 확인.
         let (_, _, rgba) = render_sprite(&sprite, 4, 4, SampleMode::Nearest).unwrap();
         assert_eq!(&rgba[32..36], &[0, 0, 128, 128]);
