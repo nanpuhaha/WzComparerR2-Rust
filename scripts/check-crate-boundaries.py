@@ -18,6 +18,7 @@ CASES = (
     ("wz-db->wgpu", "wz-db", "wgpu.workspace = true", "wgpu"),
     ("wz-diff->wz-avatar", "wz-diff", "wz-avatar.workspace = true", "wz-avatar"),
     ("wz-core->mlua", "wz-core", "mlua.workspace = true", "mlua"),
+    ("wz-core->wz-lua", "wz-core", "wz-lua.workspace = true", "wz-lua"),
     (
         "wz-db->eframe",
         "wz-db",
@@ -64,6 +65,9 @@ def run_case(checkout, crate, declaration, banned):
 
 def run_in_worktree(scratch, index, case):
     label, crate, declaration, banned = case
+    if crate is None:
+        ok, detail = run_case(ROOT, None, None, banned)
+        return label, ok, detail
     checkout = scratch / f"case-{index}"
     git = ["git", "-C", str(ROOT), "worktree"]
     subprocess.run([*git, "add", "--detach", str(checkout), "HEAD"], check=True, capture_output=True)
