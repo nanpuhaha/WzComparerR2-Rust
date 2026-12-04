@@ -170,7 +170,7 @@ def self_test():
             lint_manifest = checkout / "crates" / "wz-model" / "Cargo.toml"
             lint_original = lint_manifest.read_bytes()
             try:
-                lint_text = lint_original.decode("utf-8").replace(
+                lint_text = lint_manifest.read_text(encoding="utf-8").replace(
                     "[lints]\nworkspace = true",
                     '[lints.rust]\nunsafe_code = "allow"',
                 )
