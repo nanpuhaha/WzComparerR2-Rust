@@ -161,7 +161,7 @@ impl TextRenderer {
                                     rgba.extend_from_slice(&image.data);
                                 }
                                 SwashContent::SubpixelMask => {
-                                    for chunk in image.data.chunks_exact(3) {
+                                    for chunk in image.data.as_chunks::<3>().0 {
                                         let alpha =
                                             ((chunk[0] as u16 + chunk[1] as u16 + chunk[2] as u16)
                                                 / 3)

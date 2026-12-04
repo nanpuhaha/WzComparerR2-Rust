@@ -933,7 +933,9 @@ pub fn read_list_wz(path: &Path) -> Result<Vec<String>> {
         };
         keys.apply(&mut buf, 0);
         let text: String = buf
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .filter_map(|u| char::from_u32(u as u32))
             .collect();

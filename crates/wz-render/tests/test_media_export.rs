@@ -50,7 +50,7 @@ fn test_webp_encoding_validity() {
     let w = 32;
     let h = 32;
     let mut pixels = vec![0u8; (w * h * 4) as usize];
-    for chunk in pixels.chunks_exact_mut(4) {
+    for chunk in pixels.as_chunks_mut::<4>().0 {
         chunk[1] = 200; // Green
         chunk[3] = 255; // Opaque
     }

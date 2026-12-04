@@ -62,7 +62,7 @@ fn main() {
 
     let mut summaries: BTreeMap<String, Counts> = BTreeMap::new();
     for (archive_index, path) in archives.into_iter().enumerate() {
-        if archive_index % 50 == 0 || archive_index + 1 == archive_total {
+        if archive_index.is_multiple_of(50) || archive_index + 1 == archive_total {
             eprintln!(
                 "archive progress\t{}/{}\t{}",
                 archive_index + 1,

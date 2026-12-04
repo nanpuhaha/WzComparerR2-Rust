@@ -55,13 +55,13 @@ def build_blocks() -> list[bytes]:
     return blocks
 
 
-def decode_all(blocks: list[bytes]) -> list[bytes]:
+def decode_all(blocks: list[bytes], executable: Path = BCDEC_CLI) -> list[bytes]:
     """Decode every block with the compiled bcdec reference."""
-    if not BCDEC_CLI.exists():
-        sys.exit(f"reference CLI not found: {BCDEC_CLI}\nrun tools/build_bc7_ref.cmd first")
+    if not executable.is_file():
+        sys.exit(f"reference CLI not found: {executable}\ncompile tools/bc7_ref.c first")
     stdin = "\n".join(" ".join(f"{b:02X}" for b in blk) for blk in blocks)
     result = subprocess.run(
-        [str(BCDEC_CLI)], input=stdin, capture_output=True, text=True, check=True
+        [str(executable.resolve())], input=stdin, capture_output=True, text=True, check=True
     )
     out = [bytes.fromhex(line.strip()) for line in result.stdout.splitlines() if line.strip()]
     if len(out) != len(blocks):

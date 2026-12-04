@@ -186,7 +186,9 @@ pub fn apply_ascii_mask(bytes: &mut [u8]) {
 /// applied on read. Invalid unpaired surrogates become U+FFFD.
 pub fn decode_utf16_string(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, c)| u16::from_le_bytes([c[0], c[1]]) ^ (0xAAAAu16).wrapping_add(i as u16))
         .collect();
@@ -242,7 +244,9 @@ fn is_legal_node_name_ascii(bytes: &[u8]) -> bool {
 
 fn is_legal_node_name_utf16(bytes: &[u8]) -> bool {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
     if units.is_empty() {

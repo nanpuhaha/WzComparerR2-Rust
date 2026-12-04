@@ -71,7 +71,7 @@ impl MsFormat {
             Self::Snow2 => {
                 let aligned = (entry.size_aligned as usize).max(size);
                 let mut buf = f.read_vec_at(entry.start_pos, aligned)?;
-                if buf.len() % 4 != 0 {
+                if !buf.len().is_multiple_of(4) {
                     buf.resize(buf.len() + (4 - buf.len() % 4), 0);
                 }
 
@@ -267,7 +267,7 @@ fn read_header_v2(f: &mut Slice, file_name: &str, rand_byte_count: usize) -> Res
     let mut actual = hashed_salt_len
         .wrapping_add(version as i32)
         .wrapping_add(entry_count);
-    for pair in salt_bytes.chunks_exact(2) {
+    for pair in salt_bytes.as_chunks::<2>().0 {
         actual = actual.wrapping_add(u16::from_le_bytes([pair[0], pair[1]]) as i32);
     }
     if hash != actual {
@@ -338,9 +338,13 @@ fn read_header_v4(f: &mut Slice, file_name: &str, rand_byte_count: usize) -> Res
             .map_err(|_| Error::invalid("invalid ms header entry count slice"))?,
     );
 
-    let salt_sum = salt_bytes.chunks_exact(2).fold(0i32, |sum, pair| {
-        sum.wrapping_add(u16::from_le_bytes([pair[0], pair[1]]) as i32)
-    });
+    let salt_sum = salt_bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .fold(0i32, |sum, pair| {
+            sum.wrapping_add(u16::from_le_bytes([pair[0], pair[1]]) as i32)
+        });
     let actual_hash = hashed_salt_len
         .wrapping_add(encrypted_version as i32)
         .wrapping_add(version as i32)
@@ -402,7 +406,9 @@ fn read_entries_v2(f: &mut Slice, header: &MsHeader) -> Result<(Vec<MsEntry>, u6
         cipher.decrypt(&mut name_bytes);
         let name = String::from_utf16_lossy(
             &name_bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect::<Vec<_>>(),
         );
@@ -482,7 +488,9 @@ fn read_entries_v4(f: &mut Slice, header: &MsHeader) -> Result<(Vec<MsEntry>, u6
         )?;
         let name = String::from_utf16_lossy(
             &name_bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
                 .collect::<Vec<_>>(),
         );
@@ -654,11 +662,11 @@ fn chacha20_block(key: &[u8; 32], nonce: &[u8; 12], counter: u32) -> [u8; 64] {
         u32::from_le_bytes(*b"2-by"),
         u32::from_le_bytes(*b"te k"),
     ]);
-    for (i, chunk) in key.chunks_exact(4).enumerate() {
+    for (i, chunk) in key.as_chunks::<4>().0.iter().enumerate() {
         state[4 + i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
     state[12] = counter;
-    for (i, chunk) in nonce.chunks_exact(4).enumerate() {
+    for (i, chunk) in nonce.as_chunks::<4>().0.iter().enumerate() {
         state[13 + i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
 
@@ -845,7 +853,7 @@ mod tests {
         out.extend_from_slice(&hashed_salt_len.to_le_bytes());
         out.extend_from_slice(&salt_bytes);
         let entry_count = 1i32;
-        let hash = salt_bytes.chunks_exact(2).fold(
+        let hash = salt_bytes.as_chunks::<2>().0.iter().fold(
             hashed_salt_len
                 .wrapping_add(encoded_version as i32)
                 .wrapping_add(MS_VERSION_CHACHA20 as i32)

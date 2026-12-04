@@ -4,7 +4,7 @@
 # starts.
 #
 # 1.98.1 is the version this tree is verified against. It is a floor, not a cap on
-# CI's MSRV job: `.github/workflows/ci.yml` installs `1.85.0` separately and
+# CI's MSRV job: `.github/workflows/ci.yml` installs the declared minimum separately and
 # builds with it, so a pinned toolchain cannot quietly become the de-facto MSRV.
 #
 # The target list is deliberately minimal. `x86_64-unknown-linux-gnu` is installed

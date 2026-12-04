@@ -51,19 +51,22 @@ if command -v appimagetool >/dev/null 2>&1; then
     echo "Successfully generated $APPIMAGE_PATH"
 else
     echo "appimagetool not found in PATH. Checking if download is needed or create portable tarball..."
-    # If in GitHub Actions Linux runner, attempt to download appimagetool with pinned release & checksum verification
-    if [ "${CI:-}" = "true" ] && [ "$(uname -s)" = "Linux" ]; then
-        APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/13/appimagetool-x86_64.AppImage"
-        EXPECTED_SHA256="d91e6b0a6e3e56f4d0c111e0e84b840134468f766e744ec2be9e28935c13b632"
-        curl -fsSL -o /tmp/appimagetool "$APPIMAGETOOL_URL" || true
-        if [ -f /tmp/appimagetool ]; then
-            ACTUAL_SHA256=$(sha256sum /tmp/appimagetool | awk '{print $1}')
-            if [ "$ACTUAL_SHA256" = "$EXPECTED_SHA256" ]; then
-                chmod +x /tmp/appimagetool
-                ARCH="$ARCH" /tmp/appimagetool "$APP_DIR" "$APPIMAGE_PATH" || true
-            else
-                echo "Error: appimagetool SHA256 checksum mismatch (got $ACTUAL_SHA256, expected $EXPECTED_SHA256)" >&2
-                rm -f /tmp/appimagetool
+    if [ "${CI:-}" = "true" ] && [ "$(uname -sm)" = "Linux x86_64" ] && [ "$ARCH" = "x86_64" ]; then
+        tool="$STAGING_DIR/appimagetool"
+        runtime="$STAGING_DIR/runtime-x86_64"
+        tool_url="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+        runtime_url="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+        if curl -fsSL -o "$tool" "$tool_url" && curl -fsSL -o "$runtime" "$runtime_url"; then
+            if printf '%s  %s\n' \
+                ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$tool" \
+                2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d "$runtime" \
+                | sha256sum --check; then
+                chmod +x "$tool"
+                candidate="$STAGING_DIR/$APPIMAGE_NAME"
+                if APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$tool" --runtime-file "$runtime" "$APP_DIR" "$candidate"; then
+                    mv "$candidate" "$APPIMAGE_PATH"
+                    echo "Successfully generated $APPIMAGE_PATH"
+                fi
             fi
         fi
     fi

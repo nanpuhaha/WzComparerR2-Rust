@@ -201,7 +201,13 @@ fn test_visual_tooltip_9slice_rendering() {
     );
 
     // Verify non-empty pixels exist (not all transparent)
-    let non_zero_pixels = rendered.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
+    let non_zero_pixels = rendered
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] > 0)
+        .count();
     assert!(
         non_zero_pixels > 1000,
         "Tooltip should contain painted pixels"

@@ -166,7 +166,7 @@ pub fn blend_rgba8(base: &[u8], mix: &[u8], mix_ratio: f32) -> Result<Vec<u8>> {
             mix.len()
         )));
     }
-    if base.len() % 4 != 0 {
+    if !base.len().is_multiple_of(4) {
         return Err(CharasimError::mix_dye(
             "RGBA buffer length must be a multiple of 4",
         ));

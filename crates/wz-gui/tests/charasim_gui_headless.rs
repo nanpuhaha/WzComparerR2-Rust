@@ -32,7 +32,7 @@ fn test_charasim_state_loads_all_canonical_presets() {
         );
 
         // Verify non-zero alpha pixels exist (not completely blank)
-        let has_visible_pixels = comp.data.chunks_exact(4).any(|p| p[3] > 0);
+        let has_visible_pixels = comp.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0);
         assert!(
             has_visible_pixels,
             "Composited avatar must contain visible pixels"

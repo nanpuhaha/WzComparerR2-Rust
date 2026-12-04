@@ -6,7 +6,7 @@
 #
 # Gates, in the order a PR walks through them:
 #
-#   lint        fmt + clippy -D warnings      — style and lint, no compile needed
+#   lint        crate boundaries + fmt + clippy — dependency direction and code quality
 #   test        cargo test --workspace        — the 180+ Rust tests
 #   msrv        build with the declared floor — a false rust-version claim
 #   cross       build for Linux and macOS     — a platform-specific cfg() branch
@@ -42,7 +42,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 # A new push supersedes an in-flight run for the same ref. Cancelling matters here:
 # the wasm job compiles the whole workspace for a second target, and letting stale
@@ -61,7 +61,7 @@ jobs:
   # ------------------------------------------------------------------ lint
   lint:
     name: lint (fmt + clippy)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -73,12 +73,18 @@ jobs:
           rustup show active-toolchain
           rustup component add rustfmt clippy
 
+      - name: Crate dependency boundaries
+        run: python3 scripts/check-crate-boundaries.py
+
       # `cargo fmt --check` is a real gate, not a formality. Before this workflow
       # existed the tree was 36 rustfmt diffs across 4 crates while `cargo clippy`
       # was clean -- the "0 warnings" claims in this project's history were all
       # clippy-only, so formatting drift accumulated with nothing to catch it.
       - name: Formatting
         run: cargo fmt --all -- --check
+
+      - name: Install Linux audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       # `-D warnings` turns lint output into a failure. Plain `cargo clippy`
       # prints warnings and exits 0, which is how "clippy clean" and "clippy
@@ -89,10 +95,20 @@ jobs:
   # ------------------------------------------------------------------ test
   test:
     name: test (workspace)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libvulkan1 mesa-vulkan-drivers
+          install -d -m 700 "$RUNNER_TEMP/wgpu-runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/wgpu-runtime" >> "$GITHUB_ENV"
 
       # --workspace, not the default-members: the default set is wz-core + wz-cli,
       # which silently skips the wz-python and wz-wasm crates. Their failures show
@@ -101,17 +117,11 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features
 
-      # The BC7 conformance vectors are the one test that depends on an external
-      # reference decoder, and it ships with a re-check script. It is a separate
-      # step because it needs Python and a package that is not in Cargo.toml, so
-      # it cannot live inside `cargo test` without becoming a hidden dependency.
-      #
-      # Only runs when the vectors are actually there; the vectors are checked in,
-      # but the step degrades to a note rather than a false green if they are not.
+      # Revalidate the checked-in vectors against the vendored C reference.
       - name: Re-check BC7 oracle vectors
         run: |
-          python3 -m pip install --quiet texture2ddecoder
-          python3 crates/wz-core/tests/verify_oracle.py
+          cc -O2 crates/wz-core/tests/tools/bc7_ref.c -o "$RUNNER_TEMP/bc7-ref"
+          python3 -B crates/wz-core/tests/verify_oracle.py --reference "$RUNNER_TEMP/bc7-ref"
 
       # Python bindings smoke and native parity tests. Verifies 100% behavioral
       # and serialization parity against `wzd dump` native exports.
@@ -133,15 +143,14 @@ jobs:
         run: |
           set -eu
           for crate in wz-core wz-cli wz-gui wz-python wz-wasm; do
-            if ! grep -qx "$(cat LICENSE)" "crates/$crate/LICENSE"; then
+            if ! cmp -s LICENSE "crates/$crate/LICENSE"; then
               echo "::error::crates/$crate/LICENSE differs from the root LICENSE."
               echo "They must be byte-identical; cargo only ships the per-crate copy."
               exit 1
             fi
-            rm -f "target/package/$crate-"*.crate
-            cargo package -p "$crate" --no-verify --quiet
-            if ! tar tzf "target/package/$crate-0.1.0.crate" | grep -qx "$crate-0.1.0/LICENSE"; then
-              echo "::error::$crate-0.1.0.crate contains no LICENSE."
+            package_files=$(cargo package -p "$crate" --list --locked --quiet)
+            if ! grep -Fxq LICENSE <<< "$package_files"; then
+              echo "::error::$crate package contains no LICENSE."
               exit 1
             fi
           done
@@ -149,15 +158,12 @@ jobs:
   # ------------------------------------------------------------------ msrv
   msrv:
     name: msrv (declared floor)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      # This job exists because `rust-version` was wrong and nothing noticed.
-      # The workspace declared 1.75; `clap_lex` 1.1.1 (pulled in by `clap`) needs
-      # the `edition2024` cargo feature, which stabilised in 1.85. So the declared
-      # floor was a claim no one had ever built against. It is now 1.85, verified
-      # by this job, not assumed.
+      # Check that the workspace and its locked dependencies build with the
+      # minimum Rust version declared in Cargo.toml.
       #
       # `check`, not `test`: MSRV is about whether the code and the dependency
       # graph compile. Running the suite on a pinned old toolchain buys nothing
@@ -180,24 +186,35 @@ jobs:
       - name: Install declared MSRV
         run: rustup toolchain install "${{ steps.msrv.outputs.value }}" --profile minimal
 
+      - name: Install Linux audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
       - name: Build with MSRV
-        run: cargo "+${{ steps.msrv.outputs.value }}" check --workspace --all-targets
+        run: cargo "+${{ steps.msrv.outputs.value }}" check --locked --workspace --all-targets
 
   # ------------------------------------------------------------- cross
   cross:
     name: cross (linux + macos)
-    runs-on: 'self-hosted'
+    runs-on: ${{ matrix.os }}
     strategy:
       # Never cancel a sibling that already succeeded: a matrix run that reports
       # 2/3 green because one arm was cancelled reads as a regression.
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-apple-darwin]
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-apple-darwin
+            os: macos-15
     steps:
       - uses: actions/checkout@v4
 
       - name: Install target
         run: rustup target add "${{ matrix.target }}"
+
+      - name: Install Linux audio headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       # The README claims "one binary runs on Windows, Linux and macOS". That
       # claim rests on there being no platform-specific code, and nothing tested
@@ -205,17 +222,15 @@ jobs:
       # `std::os::unix::symlink` in the dumper's `--link` handling are exactly the
       # kind of thing that compiles on the dev machine and nowhere else.
       #
-      # `check` rather than `link` because cross-linking macOS from Linux needs an
-      # Apple SDK we cannot ship in CI. Compilation is the part that catches
-      # missing imports and cfg'd-out branches; linking would additionally need a
-      # real runner per target, which macos-latest provides below.
+      # Check platform-specific code on native runner images. The release job
+      # below links and packages the native binaries.
       - name: Check
         run: cargo check --workspace --all-targets --target "${{ matrix.target }}"
 
   # ------------------------------------------------------------------ wasm
   wasm:
     name: wasm (build + node smoke)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -280,12 +295,13 @@ jobs:
   # `file://`.
   viewer:
     name: viewer (browser, web target)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # The browser harness connects to Chrome using Node's global WebSocket.
+          node-version: '22'
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -362,7 +378,7 @@ jobs:
   # hour of wall clock is a target this job cannot afford to run.
   fuzz:
     name: fuzz (seeded, bounded)
-    runs-on: 'self-hosted'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -452,6 +468,10 @@ jobs:
 
       - name: Install target
         run: rustup target add "${{ matrix.target }}"
+
+      - name: Install Linux audio headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       # The runner is the *native* OS for each target, and that is deliberate.
       # Cross-linking a windows-msvc or apple-darwin binary from a Linux runner

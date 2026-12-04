@@ -61,9 +61,8 @@ cargo test --workspace
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`, so `cargo` fetches the same
-compiler for everyone automatically. Minimum supported Rust version: **1.85**
-(see `rust-version` in `Cargo.toml` — it was 1.75, which was never buildable,
-because `clap`'s dependency `clap_lex` needs the `edition2024` cargo feature).
+compiler for everyone automatically. The minimum supported Rust version is
+**1.89**, declared in `Cargo.toml` and checked in CI against the lockfile.
 
 ## Continuous integration
 

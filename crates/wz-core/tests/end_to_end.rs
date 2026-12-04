@@ -1443,7 +1443,7 @@ fn build_test_ms(file_name: &str, salt: &str, entry_names: &[&str]) -> Vec<u8> {
 
     let version: u8 = 2;
     let entry_count_field = entry_names.len() as i32;
-    let hash: i32 = salt_bytes.chunks_exact(2).fold(
+    let hash: i32 = salt_bytes.as_chunks::<2>().0.iter().fold(
         hashed_salt_len
             .wrapping_add(version as i32)
             .wrapping_add(entry_count_field),
@@ -2047,6 +2047,14 @@ fn default_maple_path_platform_and_override() {
         assert!(p.is_some());
         assert_eq!(p.unwrap(), std::path::PathBuf::from(r"C:\Nexon\Maple\Data"));
     }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    assert_eq!(
+        p,
+        std::env::var("HOME")
+            .ok()
+            .map(|home| std::path::PathBuf::from(home).join(".wine/drive_c/Nexon/Maple/Data"))
+            .filter(|path| path.exists())
+    );
 
     // Verify MAPLE_DATA_PATH override
     std::env::set_var("MAPLE_DATA_PATH", "/custom/maple/data");
