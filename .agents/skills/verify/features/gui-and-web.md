@@ -17,11 +17,13 @@ Run the headless desktop GUI integration suite:
 cargo test --locked -p wz-gui --tests
 ```
 
-For WASM and browser viewer verification, match the `wasm` and `viewer` jobs in [ci.yml](../../../../.github/workflows/ci.yml):
+For WASM and browser viewer verification, keep `--out-name wz_core` (see [ci.yml](../../../../.github/workflows/ci.yml) `wasm` and `viewer` jobs) and run the runtime tests:
 
 ```bash
-wasm-pack build crates/wz-wasm --target nodejs --out-dir pkg
-wasm-pack build crates/wz-wasm --target web --out-dir pkg-web
+wasm-pack build crates/wz-wasm --target nodejs --out-dir pkg --out-name wz_core
+node --test crates/wz-wasm/test/smoke.test.mjs
+wasm-pack build crates/wz-wasm --target web --out-dir pkg-web --out-name wz_core
+node crates/wz-wasm/viewer/browser.test.mjs
 ```
 
 ## Gotchas

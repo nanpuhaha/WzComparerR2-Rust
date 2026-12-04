@@ -17,9 +17,13 @@ cargo test --locked -p wz-patcher --all-features
 ./target/debug/wzd wz-pack --help
 ```
 
-Run bounded fuzzing (matches the `fuzz` job in [ci.yml](../../../../.github/workflows/ci.yml)):
+Run bounded seeded fuzzing (matches the `fuzz` job in [ci.yml](../../../../.github/workflows/ci.yml)):
 
 ```bash
+cargo +nightly install cargo-fuzz --locked
+mkdir -p fuzz/corpus/read_wz fuzz/corpus/read_ms
+cp fuzz/seeds/read_wz/* fuzz/corpus/read_wz/
+cp fuzz/seeds/read_ms/* fuzz/corpus/read_ms/
 cargo +nightly fuzz run read_wz -- -max_total_time=60 -rss_limit_mb=2048
 cargo +nightly fuzz run read_ms -- -max_total_time=60 -rss_limit_mb=2048
 ```

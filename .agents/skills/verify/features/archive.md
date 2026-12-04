@@ -17,15 +17,15 @@ Users inspect, list, export, and audit `.wz`, `.img`, and `.ms` archives with `w
 ./target/debug/wzd info samples/Sample.wz --json
 ./target/debug/wzd tree samples/Sample.wz --json
 ./target/debug/wzd dump samples/Sample.wz -o /tmp/wz-verify-dump --format json
-./target/debug/wzd audit samples/Sample.wz --format json --verify-canvas --verify-links
+./target/debug/wzd audit samples/Sample.wz --format json --verify-canvas --verify-sound --verify-links
 ```
 
 Expected assertions on `samples/Sample.wz`:
 
 - `info --json`: `image_count == 2`, `node_count == 4`, `version == 776`, `files[0].header == "PKG1 (v47)"`.
 - `tree --json`: root `Sample.wz` contains `Flat.img` and `Item/100.img`.
-- `dump --format json`: exits `0` and writes both `Flat.img.json` and `Item/100.img.json`.
-- `audit --format json --verify-canvas --verify-links`: `archives_failed == 0`, `images_failed == 0`, `canvases_verified == 1`, `canvas_failures == 0`, `sounds_verified == 1`, `sound_failures == 0`, `failures == []`.
+- `dump --format json`: exits `0` and writes valid non-empty JSON to `Flat.img.json` and `Item/100.img.json`.
+- `audit --format json --verify-canvas --verify-sound --verify-links`: `archives_failed == 0`, `images_failed == 0`, `canvases_verified == 1`, `canvas_failures == 0`, `sounds_verified == 1`, `sound_failures == 0`, `failures == []`.
 
 ## Gotchas
 
