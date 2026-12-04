@@ -74,7 +74,7 @@ jobs:
           rustup component add rustfmt clippy
 
       - name: Crate dependency boundaries
-        run: python3 scripts/check-crate-boundaries.py
+        run: python3 scripts/check-crate-boundaries.py --self-test
 
       # `cargo fmt --check` is a real gate, not a formality. Before this workflow
       # existed the tree was 36 rustfmt diffs across 4 crates while `cargo clippy`

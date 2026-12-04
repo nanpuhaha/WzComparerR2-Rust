@@ -1190,6 +1190,7 @@ fn install_ctrlc<F: Fn() + Send + Sync + 'static>(f: F) {
     }
 
     // SAFETY: `handler` matches the Win32 signature and only touches statics.
+    #[allow(unsafe_code)]
     unsafe {
         SetConsoleCtrlHandler(Some(handler), 1);
     }
@@ -1199,6 +1200,7 @@ fn install_ctrlc<F: Fn() + Send + Sync + 'static>(f: F) {
 fn install_ctrlc<F: Fn() + Send + Sync + 'static>(_f: F) {}
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 extern "system" {
     fn SetConsoleCtrlHandler(
         handler: Option<unsafe extern "system" fn(u32) -> u32>,

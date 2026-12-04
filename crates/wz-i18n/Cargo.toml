@@ -11,3 +11,6 @@ description = "Apple String Catalog (.xcstrings) i18n engine and localization ma
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

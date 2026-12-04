@@ -16,3 +16,6 @@ thiserror = { workspace = true }
 rayon = { workspace = true }
 
 [dev-dependencies]
+
+[lints]
+workspace = true

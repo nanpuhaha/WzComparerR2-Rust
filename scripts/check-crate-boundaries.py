@@ -12,13 +12,22 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The application crates are entry points. Map and render own the GPU-facing code.
+# The application and binding crates are leaf entry points.
+# GUI frameworks stay inside wz-gui; wgpu stays inside wz-map and wz-render.
 ALLOWED_DEPENDENTS = {
     "wz-cli": set(),
     "wz-gui": set(),
+    "wz-python": set(),
+    "wz-wasm": set(),
+    "wz-i18n": {"wz-gui"},
+    "wz-diff": {"wz-cli", "wz-gui"},
+    "wz-charasim": {"wz-cli", "wz-gui"},
+    "wz-patcher": {"wz-cli", "wz-gui"},
     "wz-map": {"wz-cli", "wz-gui"},
     "wz-render": {"wz-cli", "wz-gui", "wz-map"},
     "wgpu": {"wz-map", "wz-render"},
+    "eframe": {"wz-gui"},
+    "rfd": {"wz-gui"},
 }
 
 
@@ -34,9 +43,13 @@ def check_boundaries():
     metadata = json.loads(result.stdout)
     workspace_members = set(metadata["workspace_members"])
     violations = set()
+    missing_lints = []
     for package in metadata["packages"]:
         if package["id"] not in workspace_members:
             continue
+        manifest_text = Path(package["manifest_path"]).read_text(encoding="utf-8")
+        if "[lints]" not in manifest_text or "workspace = true" not in manifest_text:
+            missing_lints.append(package["name"])
         for dependency in package["dependencies"]:
             name = dependency["name"]
             allowed = ALLOWED_DEPENDENTS.get(name)
@@ -45,7 +58,9 @@ def check_boundaries():
 
     for dependent, dependency in sorted(violations):
         print(f"forbidden dependency: {dependent} -> {dependency}", file=sys.stderr)
-    if violations:
+    for crate in sorted(missing_lints):
+        print(f"missing workspace lint inheritance: {crate}", file=sys.stderr)
+    if violations or missing_lints:
         return 1
 
     print("Crate dependency boundaries passed.")
@@ -59,12 +74,36 @@ def self_test():
         ("render", "wz-diff", "wz-render.workspace = true", "wz-render"),
         ("map", "wz-diff", "wz-map.workspace = true", "wz-map"),
         ("gpu", "wz-model", "wgpu.workspace = true", "wgpu"),
+        ("eframe", "wz-diff", "eframe.workspace = true", "eframe"),
+        ("diff", "wz-model", "wz-diff.workspace = true", "wz-diff"),
         (
             "gui alias", "wz-diff",
             'desktop = { package = "wz-gui", path = "../wz-gui" }', "wz-gui",
         ),
         ("cli", "wz-diff", 'wz-cli = { path = "../wz-cli" }', "wz-cli"),
+        ("python", "wz-diff", 'wz-python = { path = "../wz-python" }', "wz-python"),
+        ("wasm", "wz-diff", 'wz-wasm = { path = "../wz-wasm" }', "wz-wasm"),
     )
+    baseline_result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve())],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if (
+        baseline_result.returncode != 0
+        or "Crate dependency boundaries passed." not in baseline_result.stdout
+    ):
+        print(
+            f"FAIL baseline (exit {baseline_result.returncode})\n"
+            f"{baseline_result.stdout}{baseline_result.stderr}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"PASS baseline (exit {baseline_result.returncode})")
+
     with tempfile.TemporaryDirectory(prefix="wz-boundaries-") as directory:
         scratch = Path(directory).resolve()
         checkout = scratch / "checkout"
@@ -74,7 +113,11 @@ def self_test():
             checker = checkout / "scripts" / Path(__file__).name
             checker.parent.mkdir(exist_ok=True)
             shutil.copyfile(__file__, checker)
-            for label, package, declaration, forbidden in cases:
+            shutil.copyfile(ROOT / "Cargo.toml", checkout / "Cargo.toml")
+            for manifest in (ROOT / "crates").glob("*/Cargo.toml"):
+                rel = manifest.relative_to(ROOT)
+                shutil.copyfile(manifest, checkout / rel)
+            for label, package, declaration, forbidden in cases[1:]:
                 if package:
                     manifest = checkout / "crates" / package / "Cargo.toml"
                     original = manifest.read_bytes()

@@ -33,3 +33,6 @@ crossbeam-channel.workspace = true
 rfd.workspace = true
 rodio.workspace = true
 arboard.workspace = true
+
+[lints]
+workspace = true
