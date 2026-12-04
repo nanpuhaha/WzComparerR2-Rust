@@ -41,6 +41,7 @@ deny = [
     { name = "wz-avatar", wrappers = ["wz-cli"] },
     # 순수 Rust 원칙의 유일한 FFI 예외. 위 주석이 말하는 범위를 강제한다.
     { name = "mlua", wrappers = ["wz-lua"] },
+    { name = "wz-lua", wrappers = ["wz-cli"] },
 ]
 
 [licenses]

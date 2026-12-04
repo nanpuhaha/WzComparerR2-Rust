@@ -23,6 +23,7 @@ CASES = (
     ("wz-db->wgpu", ROOT_GRAPH, "wz-db", "wgpu.workspace = true", "wgpu"),
     ("wz-diff->wz-avatar", ROOT_GRAPH, "wz-diff", "wz-avatar.workspace = true", "wz-avatar"),
     ("wz-core->mlua", ROOT_GRAPH, "wz-core", "mlua.workspace = true", "mlua"),
+    ("wz-core->wz-lua", ROOT_GRAPH, "wz-core", "wz-lua.workspace = true", "wz-lua"),
     (
         "wz-db->eframe",
         ROOT_GRAPH,
@@ -33,6 +34,7 @@ CASES = (
     ("gui baseline", GUI_GRAPH, None, None, None),
     ("gui legit wz-gui+log", GUI_GRAPH, "wz-gui", 'log = "0.4"', None),
     ("gui wz-core->wz-render", GUI_GRAPH, "wz-core", "wz-render.workspace = true", "wz-render"),
+    ("gui wz-core->wz-lua", GUI_GRAPH, "wz-core", "wz-lua.workspace = true", "wz-lua"),
     (
         "gui wz-db->eframe",
         GUI_GRAPH,
@@ -40,6 +42,7 @@ CASES = (
         'eframe = { version = "0.37", default-features = false, features = ["wgpu"] }',
         "eframe",
     ),
+    ("gui wz-db->egui-wgpu", GUI_GRAPH, "wz-db", 'egui-wgpu = "0.37"', "egui-wgpu"),
 )
 
 
@@ -81,6 +84,9 @@ def run_case(checkout, graph, crate, declaration, banned):
 
 def run_in_worktree(scratch, index, case):
     label, graph, crate, declaration, banned = case
+    if crate is None:
+        ok, detail = run_case(ROOT, graph, None, None, banned)
+        return label, ok, detail
     checkout = scratch / f"case-{index}"
     git = ["git", "-C", str(ROOT), "worktree"]
     subprocess.run([*git, "add", "--detach", str(checkout), "HEAD"], check=True, capture_output=True)

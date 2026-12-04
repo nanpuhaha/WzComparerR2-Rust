@@ -4,8 +4,7 @@ on:
   pull_request:
     branches:
       - legacy-poc
-      - trust/l1-boundaries
-      - trust/pr2-boundary-ci
+      - trust/**
 
 permissions:
   contents: read
