@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,8 +48,11 @@ def check_boundaries():
     for package in metadata["packages"]:
         if package["id"] not in workspace_members:
             continue
-        manifest_text = Path(package["manifest_path"]).read_text(encoding="utf-8")
-        if "[lints]" not in manifest_text or "workspace = true" not in manifest_text:
+        manifest_data = tomllib.loads(
+            Path(package["manifest_path"]).read_text(encoding="utf-8")
+        )
+        lints = manifest_data.get("lints")
+        if not isinstance(lints, dict) or lints.get("workspace") is not True:
             missing_lints.append(package["name"])
         for dependency in package["dependencies"]:
             name = dependency["name"]
@@ -153,6 +157,33 @@ def self_test():
                 print(f"PASS {label} (exit {result.returncode})")
                 if forbidden:
                     print(f"  {diagnostic}")
+
+            # Verify that replacing [lints] workspace = true with local overrides fails even
+            # when unrelated `workspace = true` dependency lines exist in the same manifest.
+            lint_manifest = checkout / "crates" / "wz-model" / "Cargo.toml"
+            lint_original = lint_manifest.read_bytes()
+            try:
+                lint_text = lint_original.decode("utf-8").replace(
+                    "[lints]\nworkspace = true",
+                    '[lints.rust]\nunsafe_code = "allow"',
+                )
+                lint_manifest.write_text(lint_text, encoding="utf-8")
+                lint_result = subprocess.run(
+                    [sys.executable, str(checker)], cwd=checkout,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+            finally:
+                lint_manifest.write_bytes(lint_original)
+            lint_diag = "missing workspace lint inheritance: wz-model"
+            if lint_result.returncode != 1 or lint_diag not in lint_result.stderr.splitlines():
+                print(
+                    f"FAIL lint override (exit {lint_result.returncode})\n"
+                    f"{lint_result.stdout}{lint_result.stderr}",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"PASS lint override (exit {lint_result.returncode})")
+            print(f"  {lint_diag}")
         finally:
             if checkout.resolve().parent != scratch:
                 raise RuntimeError(f"Refusing to remove worktree outside {scratch}")
