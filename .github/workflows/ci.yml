@@ -132,6 +132,9 @@ jobs:
           cp target/debug/libwz_core_py.so target/debug/wz_core.so 2>/dev/null || cp target/debug/libwz_core_py.dylib target/debug/wz_core.so
           python3 crates/wz-python/tests/smoke_test.py
 
+      - name: CLI and verify-skill smoke
+        run: python3 scripts/verify-smoke.py
+
       # `cargo test` never inspects what gets *shipped*, so a crate can publish
       # under `license = "MIT"` carrying no licence text and the whole suite stays
       # green. That happened here: the root LICENSE was real but `cargo package`

@@ -49,19 +49,20 @@ Test-Driven Development is mandatory to prevent AI agents from "hallucinating" i
 Agents must rely on immediate, automated feedback rather than waiting for human intervention or CI/CD pipelines to catch basic errors.
 
 *   **Mandatory Verification Steps:** After any code modification, the implementing agent MUST execute the following commands before considering the task complete:
-    *   **Type Checking:** `npm run typecheck` (or equivalent). Resolve *all* type errors immediately.
-    *   **Linting/Formatting:** `npm run lint` (or equivalent).
-    *   **Unit Tests:** `npm run test` to ensure the specific slice is functioning.
-*   **Agent Directive (Implementation):** If a command fails, you must analyze the terminal output, correct the code, and re-run the command until it passes. Do not leave broken builds for the Reviewer agent.
+    *   **Boundaries and Workspace Lints:** `python3 scripts/check-crate-boundaries.py --self-test`
+    *   **Formatting and Clippy:** `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+    *   **Unit and Integration Tests:** `cargo test --workspace --all-features`
+    *   **CLI and Verify-Skill Smoke:** `python3 scripts/verify-smoke.py`
+*   **Agent Directive (Implementation):** If a command fails, analyze the terminal output, fix the root cause, and re-run until green. Do not leave broken checks for human review.
 
 ---
 
 ## 3. Usage in the AI Workflow
 
-To maintain context limits (the "smart zone") and prevent token bloat:
+To keep agent context concise and enforceable:
 
-1.  **Progressive Disclosure:** Do not duplicate large swaths of documentation here. If a specific tool (e.g., Tailwind, Prisma) has its own complex conventions, link to a separate `.md` file (e.g., `docs/PRISMA_STANDARDS.md`).
-2.  **Context Loading:** 
-    *   *Humans/Planners:* Reference this file when generating specs or breaking down issues.
-    *   *Coders:* Fetch specific sections using tool calls when ambiguous situations arise.
-    *   *Reviewers:* Inject the "Core Architecture Principles" and "Development & Testing Workflow" sections into your system prompt for every PR review.
+1.  **Progressive Disclosure:** Do not duplicate enforceable rules in prose. See [AGENTS.md](AGENTS.md) for the rule-to-enforcement table and [.agents/skills/verify/SKILL.md](.agents/skills/verify/SKILL.md) for feature verification journeys.
+2.  **Context Loading:**
+    *   *Humans/Planners:* Reference this file when defining vertical slices and module boundaries.
+    *   *Coders:* Query specific sections when resolving architectural seams.
+    *   *Reviewers:* Verify new code against Sections 1 and 2 and check PR evidence against [.github/pull_request_template.md](.github/pull_request_template.md).
