@@ -233,6 +233,8 @@ impl<'a> DirTreeParser<'a> {
     /// 큰 WZ 파일(수천 개 디렉터리)에서 전체 순회는 수 초 걸릴 수 있다.
     /// `wz tree --shallow` 는 루트 목록만 보고 싶을 때 쓴다.
     pub fn read_root_only(&self, c: &mut ReadCtx) -> Result<DirBlock, DirTreeError> {
+        c.seek(self.ctx.dir_start)
+            .map_err(|e| DirTreeError::Io(e.to_string()))?;
         self.read_block(c, 0)
     }
 

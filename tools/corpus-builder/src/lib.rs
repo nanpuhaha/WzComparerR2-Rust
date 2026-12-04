@@ -1610,6 +1610,37 @@ mod tests {
     }
 
     #[test]
+    fn shallow_tree_reads_the_root_after_the_header() {
+        use wz_core::dirtree::{DirTreeContext, DirTreeParser, EntryNamePosition};
+
+        let (file, targets) = linear_dir_file(&[DirEntrySpec::image("Map.img", 8)]);
+        let detected = wz_core::detect::Detected {
+            encver: None,
+            profile: "PKG1_ENCVER_MISSING".into(),
+            hash1: None,
+            hash2: None,
+            header_len: 60,
+            capabilities: Default::default(),
+        };
+        let calc = pkg1_calc();
+        let parser = DirTreeParser::new(DirTreeContext {
+            detected: &detected,
+            offset_calc: Some(&calc),
+            dir_start: targets[0],
+            pkg2: false,
+            read_offset_table: false,
+            name_position: EntryNamePosition::BeforeData,
+            pkg2_name_key_material: None,
+        });
+        let root = parser
+            .read_root_only(&mut wz_pool::ReadCtx::from_bytes(file))
+            .unwrap();
+        assert_eq!(root.entries.len(), 1);
+        assert_eq!(root.entries[0].name.as_deref(), Some("Map.img"));
+        assert_eq!(root.entries[0].offset, Some(targets[0]));
+    }
+
+    #[test]
     fn dirtree_pkg1_roundtrip() {
         use wz_core::dirtree::node_type;
         let entries = vec![
