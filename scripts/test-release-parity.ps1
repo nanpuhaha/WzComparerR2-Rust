@@ -73,7 +73,7 @@ function Invoke-RustInventory {
     if ($Kind -eq 'ms') {
         $output = & $msInventory $Archive 2> $stderr
     } else {
-        $output = & $wz tree $Archive --shallow --json 2> $stderr
+        $output = & $wz tree $Archive --json 2> $stderr
     }
     $exitCode = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
@@ -81,7 +81,7 @@ function Invoke-RustInventory {
     if ($exitCode -ne 0) {
         return [ordered]@{ exitCode = $exitCode; diagnostic = [IO.File]::ReadAllText($stderr) }
     }
-    $value = ConvertFrom-Json -InputObject $output
+    $value = ConvertFrom-Json -InputObject ($output -join "`n")
     if ($Kind -eq 'wz') {
         if ($null -eq $value.root) { throw "Rust tree output has no root: $Archive" }
         $value = @($value.root | ForEach-Object { $_.name })
@@ -106,10 +106,13 @@ foreach ($kind in $fixtures.Keys) {
     }
     foreach ($release in $releases.GetEnumerator()) {
         $prefix = "$kind.$($release.Key)"
+        $ErrorActionPreference = 'Continue'
         $probeOutput = & dotnet $probe $release.Value $archive 2> (Join-Path $run "$prefix.stderr")
-        if ($LASTEXITCODE -ne 0) { throw "Release probe failed: $prefix" }
+        $probeExit = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($probeExit -ne 0) { throw "Release probe failed: $prefix" }
         $probeOutput | Set-Content -LiteralPath (Join-Path $run "$prefix.json") -Encoding UTF8
-        $inventory = Get-Inventory ([string[]](ConvertFrom-Json -InputObject $probeOutput))
+        $inventory = Get-Inventory ([string[]](ConvertFrom-Json -InputObject ($probeOutput -join "`n")))
         $equal = $rust.exitCode -eq 0 -and $rust.inventory.hash -eq $inventory.hash
         $result[$release.Key] = [ordered]@{ matches = $equal; inventory = $inventory }
         if ($equal) {

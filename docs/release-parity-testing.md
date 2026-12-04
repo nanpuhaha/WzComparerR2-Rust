@@ -15,7 +15,7 @@ Point `$data` to a read-only fixture directory containing `String/String_000.wz`
 powershell -NoProfile -File scripts/test-release-parity.ps1 -DataRoot $data -SeotbeoDir $seotbeo -KagamiaDir $kagamia -WzExe target/release/wz.exe -MsInventoryExe target/release/examples/release_ms_inventory.exe
 ```
 
-Rust reads the shallow WZ tree through the CLI and the MS entry table through the example. The .NET probe reads the same fixtures through each release's WzLib. The comparison sorts names ordinally and preserves duplicates, so both names and counts must agree. For MS, it uses paths relative to the archive root with forward slashes.
+Rust reads the WZ root entries from `wz tree --json` through the CLI and the MS entry table through the example. The script avoids `--shallow` on `legacy-poc` while `DirTreeParser::read_root_only` omits seeking to `dir_start`. The .NET probe reads the same fixtures through each release's WzLib. The comparison sorts names ordinally and preserves duplicates, so both names and counts must agree. For MS, it uses paths relative to the archive root with forward slashes.
 
 Keep the evidence directory printed by the script. It contains the observed inventories, stderr logs, and `comparison.json` with fixture and binary hashes. Exit 0 means both inventories matched both releases. Differences exit 1 and retain the report, including any Rust read error. Setup and upstream probe errors stop the run.
 
