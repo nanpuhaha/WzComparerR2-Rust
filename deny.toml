@@ -33,6 +33,15 @@ deny = [
     { name = "getrandom", wrappers = ["tempfile", "zip"] },
     # unsafe wrapper 금지 — #[allow(unsafe_code)]는 크레이트별로 명시적 opt-in 한다.
     { name = "rusticata-tiny-badgers" },
+    # ADR-4(crates/wz-render/src/lib.rs 의 "리포트 ADR-4", docs/gui-architecture.md §3.3):
+    # wgpu 타입은 wz-render 밖으로 나가지 않는다.
+    { name = "wgpu", wrappers = ["wz-render"] },
+    # 도메인 crate(core, db, image, diff)는 렌더러를 모른다.
+    { name = "wz-render", wrappers = ["wz-avatar", "wz-cli"] },
+    { name = "wz-avatar", wrappers = ["wz-cli"] },
+    # 순수 Rust 원칙의 유일한 FFI 예외. 위 주석이 말하는 범위를 강제한다.
+    { name = "mlua", wrappers = ["wz-lua"] },
+    { name = "wz-lua", wrappers = ["wz-cli"] },
 ]
 
 [licenses]
