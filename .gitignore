@@ -12,8 +12,7 @@
 /samples/*.dylib
 
 # Local tooling config. `settings.json` holds absolute paths into this machine's
-# npx cache, so it is not portable and must not be committed. The skills under
-# `.claude/skills` are plain markdown and are tracked.
+# npx cache, so it is not portable and must not be committed.
 /.claude/settings.json
 /claude.local.json
 .mcp.json
