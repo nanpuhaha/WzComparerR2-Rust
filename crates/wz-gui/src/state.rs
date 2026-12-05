@@ -1,473 +1,520 @@
-// wz-gui — application state (single source of truth).
-//
-// `docs/gui-architecture.md` §6.1: 모든 패널이 공유하는 `AppState`.
-// UI 스레드는 이 구조체를 직접 읽고 쓰지만, 블로킹 I/O 는 하지 않는다
-// (async_io.rs 의 워커 스레드가 결과를 채널로 보낸다).
+//! State management for the WZ Explorer GUI.
+//!
+//! Fully decoupled from rendering to allow complete headless unit testing.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
-use egui::TextureHandle;
-use wz_core::dirtree::DirTree;
-use wz_core::WzArchive;
-use wz_db::MapData;
-use wz_render::camera::Camera2D;
-use wz_render::GpuKey;
+use wz_core::node::Value;
+use wz_core::{DumpOptions, Format, KeyType, NodeId, Structure};
 
-/// 맵 이미지 로딩 결과 (워커 스레드 → UI 스레드).
-/// 맵 툴팁 영역 + String/ToolTipHelp 설명.
-#[derive(Debug, Clone, Default)]
-pub struct MapTooltipView {
-    pub x1: i32,
-    pub y1: i32,
-    pub x2: i32,
-    pub y2: i32,
-    pub title: Option<String>,
-    pub desc: Option<String>,
-}
+use crate::worker::{WorkerCommand, WorkerEvent, WorkerHandle};
 
-/// 미니맵 아이콘 egui 텍스처.
-#[derive(Default)]
-pub struct MinimapIconTextures {
-    pub portal: Option<egui::TextureHandle>,
-    pub npc: Option<egui::TextureHandle>,
-    pub mob: Option<egui::TextureHandle>,
-    pub hidden_portal: Option<egui::TextureHandle>,
-}
-
-/// 미니맵 아이콘 원본 캔버스.
-#[derive(Debug, Clone, Default)]
-pub struct MinimapIcons {
-    pub portal: Option<(u32, u32, Vec<u8>)>,
-    pub npc: Option<(u32, u32, Vec<u8>)>,
-    pub mob: Option<(u32, u32, Vec<u8>)>,
-    pub hidden_portal: Option<(u32, u32, Vec<u8>)>,
-}
-
-pub struct MapImages {
-    pub tiles: Vec<(i32, i32, u32, u32, Vec<u8>)>,
-    pub objs: Vec<(i32, i32, u32, u32, Vec<u8>)>,
-    pub reactors: Vec<crate::reactor::ReactorView>,
-    pub backgrounds: Vec<crate::background::BackgroundLayer>,
-    pub waters: Vec<crate::water::WaterLayer>,
-    pub particles: Vec<crate::particles::MapParticleLayer>,
-    pub lifes: Vec<crate::life::LifeView>,
-    pub portals: Vec<crate::portal::PortalView>,
-    pub illuminants: Vec<crate::illuminant::IlluminantView>,
-}
-
-// ── 로딩 메시지 ───────────────────────────────────────────────────────
-
-pub enum LoadMsg {
-    Loaded { tree: DirTree },
-    Failed(String),
-}
-
-// ── 트리 행 ───────────────────────────────────────────────────────────
-
-#[derive(Clone)]
-pub struct TreeRow {
-    pub depth: usize,
-    pub name: String,
-    pub kind: String,
-    pub path: String,
-    pub expandable: bool,
-    pub expanded: bool,
-}
-
-// ── 앱 상태 ───────────────────────────────────────────────────────────
-
-/// GUI 렌더용 아바타 파트 (로더의 `AvatarPart` + 최종 좌표/z).
-#[derive(Clone, Default)]
-pub struct AvatarPartData {
-    pub slot: String,
+/// Information about a selected canvas property for preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasPreviewInfo {
+    pub img_id: usize,
+    pub canvas_node: NodeId,
+    pub page: u32,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
-    pub position: (i32, i32),
-    pub z_index: i32,
+    pub format: String,
+    pub origin: Option<(i32, i32)>,
+    pub rgba: Option<Vec<u8>>,
 }
 
-/// GUI 펫 한 동작의 프레임.
-#[derive(Clone, Default)]
-pub struct PetActionData {
-    pub frames: Vec<Vec<AvatarPartData>>,
-    pub delay_ms: u32,
+/// Metadata for a selected sound node in the archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundPreviewInfo {
+    pub img_id: usize,
+    pub node: NodeId,
+    pub name: String,
+    pub sound_type: String,
+    pub duration_ms: u32,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub data_len: u32,
 }
 
-/// GUI 펫 슬롯 애니메이션 상태.
-#[derive(Clone, Default)]
-pub struct PetAnimationState {
-    pub actions: std::collections::BTreeMap<String, PetActionData>,
-    pub weights: Vec<(String, i32)>,
-    pub gap_min: u32,
-    pub gap_max: u32,
-    pub action: String,
-    pub frame: usize,
-    pub last_time: f64,
-    pub next_action: f64,
-    pub rng: u64,
+/// A sound payload that finished loading in the background worker and is
+/// ready for the audio player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSoundAsset {
+    pub node: NodeId,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub extension: String,
 }
 
-pub struct AppState {
-    pub archive: Option<Arc<WzArchive>>,
-    pub archive_path: Option<std::path::PathBuf>,
-    pub shared_archive: Arc<Mutex<Option<Arc<WzArchive>>>>,
-    pub tree: Option<DirTree>,
-    pub image_children: HashMap<String, Vec<(String, String)>>,
-    pub expanded: HashSet<String>,
-    pub selected: Option<String>,
-    pub image_textures: HashMap<String, TextureHandle>,
-    pub current_image_path: Option<String>,
-    pub current_image_info: Option<String>,
-    pub map_path: String,
-    pub current_map: Option<MapData>,
-    pub map_back_image: Option<(u32, u32, Vec<u8>)>,
-    pub map_background_images: Vec<crate::background::BackgroundLayer>,
-    pub map_waters: Vec<crate::water::WaterLayer>,
-    pub map_water_time: f64,
-    pub map_water_last: f64,
-    pub map_background_time: f64,
-    pub map_background_last: f64,
-    pub map_minimap: Option<(u32, u32, Vec<u8>, wz_db::MiniMapInfo)>,
-    pub map_minimap_texture: Option<egui::TextureHandle>,
-    pub data_root: Option<std::path::PathBuf>,
-    pub string_linker: Option<wz_db::StringLinker>,
-    pub string_linker_status: String,
-    pub map_tile_images: Vec<(i32, i32, u32, u32, Vec<u8>)>,
-    pub map_obj_images: Vec<(i32, i32, u32, u32, Vec<u8>)>,
-    pub map_reactor_images: Vec<crate::reactor::ReactorView>,
-    pub map_reactor_time: f64,
-    pub map_reactor_last: f64,
-    pub map_particle_layers: Vec<crate::particles::MapParticleLayer>,
-    pub map_lifes: Vec<crate::life::LifeView>,
-    pub map_life_time: f64,
-    pub map_life_last: f64,
-    pub map_portals: Vec<crate::portal::PortalView>,
-    pub map_illuminants: Vec<crate::illuminant::IlluminantView>,
-    pub map_illuminant_time: f64,
-    pub map_illuminant_last: f64,
-    pub map_portal_time: f64,
-    pub map_portal_last: f64,
-    pub map_minimap_icons: Option<MinimapIcons>,
-    pub map_tooltips: Vec<MapTooltipView>,
-    pub worldmap_list: Vec<String>,
-    pub worldmap_selected: String,
-    pub worldmap_view: Option<crate::worldmap::WorldMapView>,
-    pub worldmap_texture: Option<egui::TextureHandle>,
-    pub worldmap_quest_selected: i32,
-    pub worldmap_fog_selected: i32,
-    pub worldmap_quest_texture: Option<egui::TextureHandle>,
-    pub worldmap_fog_texture: Option<egui::TextureHandle>,
-    pub camera_key_velocity: glam::Vec2,
-    pub map_minimap_icon_textures: Option<MinimapIconTextures>,
-    pub skill_view: Option<crate::skill::SkillView>,
-    pub skill_time: f64,
-    pub skill_last: f64,
-    pub skill_id_input: String,
-    pub skill_ani_input: String,
-    pub skill_x: i32,
-    pub skill_y: i32,
-    pub skill_flip: bool,
-    pub map_particle_time: f64,
-    pub map_particle_last: f64,
-    pub sound_path: String,
-    pub sound_status: String,
-    pub sound_child: Option<std::process::Child>,
-    pub map_status: String,
-    pub map_images_rx: Option<crossbeam_channel::Receiver<MapImages>>,
-    pub avatar_image: Option<(u32, u32, Vec<u8>)>,
-    pub avatar_status: String,
-    pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
-    pub avatar_selected_slots: std::collections::HashSet<usize>,
-    pub avatar_slot_selection: [usize; 29],
-    pub avatar_loaded_parts: Vec<AvatarPartData>,
-    pub avatar_equipment_input: String,
-    pub avatar_body_skin: i32,
-    pub body_action: String,
-    pub body_frame: usize,
-    pub android_item: String,
-    pub action_frames: Vec<Vec<AvatarPartData>>,
-    pub action_delays: Vec<u32>,
-    pub action_frame: usize,
-    pub action_auto_play: bool,
-    pub action_last_time: f64,
-    pub body_frame_slots: Vec<String>,
-    pub chara_stats: Option<wz_avatar::CharacterStats>,
-    pub chara_potentials_input: String,
-    pub tooltip_for: Option<String>,
-    pub tooltip_bitmap: Option<(u32, u32, Vec<u8>)>,
-    pub tooltip_texture: Option<egui::TextureHandle>,
-    pub db2_rows: Vec<wz_db::Db2Row>,
-    pub db2_filter: String,
-    pub db2_status: String,
-    pub db2_icons: Vec<(String, egui::TextureHandle)>,
-    pub db2_item_rows: Vec<wz_db::Db2ItemRow>,
-    pub db2_item_tab_rows: Vec<wz_db::Db2ItemTabRow>,
-    pub db2_item_tab: String,
-    pub db2_map_rows: Vec<wz_db::Db2MapRow>,
-    pub db2_mob_rows: Vec<wz_db::Db2MobRow>,
-    pub db2_skill_rows: Vec<wz_db::Db2SkillRow>,
-    pub db2_npc_rows: Vec<wz_db::Db2NpcRow>,
-    pub db2_reactor_rows: Vec<wz_db::Db2ReactorRow>,
-    pub db2_music_rows: Vec<wz_db::Db2MusicRow>,
-    pub db2_damage_skin_rows: Vec<wz_db::Db2DamageSkinRow>,
-    pub db2_viewer_open: bool,
-    pub db2_viewer_texture: Option<egui::TextureHandle>,
-    pub db2_viewer_label: String,
-    pub db2_viewer_zoom: f32,
-    pub db2_morph_rows: Vec<wz_db::Db2MorphRow>,
-    pub db2_taming_mob_rows: Vec<wz_db::Db2TamingMobRow>,
-    pub db2_character_rows: Vec<wz_db::Db2CharacterRow>,
-    /// 프리즘 (C# `PrismData`) — 호출자/UI 공급. WZ에는 저장되지 않는다.
-    pub prism_enabled: bool,
-    pub prism_color_type: i32,
-    pub prism_hue: i32,
-    pub prism_saturation: i32,
-    pub prism_brightness: i32,
-    pub prism_convert_pure_black: bool,
-    /// Hair/Face 믹스 컬러 (C# `MixColor`/`MixOpacity`).
-    pub hair_mix_enabled: bool,
-    pub hair_mix_color: i32,
-    pub hair_mix_opacity: i32,
-    pub face_mix_enabled: bool,
-    pub face_mix_color: i32,
-    pub face_mix_opacity: i32,
-    /// Effect 슬롯의 정적 프레임 인덱스.
-    pub effect_frame: usize,
-    /// `name:x,y;...` 형식의 커스텀 오리진 오버라이드.
-    pub custom_origin_input: String,
-    /// Effect 전체 프레임과 delay (자동 재생).
-    pub effect_frames: Vec<(u32, u32, Vec<u8>)>,
-    pub effect_delays: Vec<u32>,
-    /// 프레임별 origin (`effect_frames` 와 같은 순서).
-    pub effect_origins: Vec<(i32, i32)>,
-    /// 현재 프레임의 origin — 렌더 시 effect 쿼드 위치에 반영한다.
-    pub effect_origin: (i32, i32),
-    pub effect_auto_play: bool,
-    pub effect_last_time: f64,
-    /// 체어 애니메이션 (rollingHouseChair 등).
-    pub chair_frames: Vec<Vec<AvatarPartData>>,
-    pub chair_delays: Vec<u32>,
-    pub chair_frame: usize,
-    pub chair_auto_play: bool,
-    pub chair_last_time: f64,
-    /// 체어 customChair 타입/이벤트 메타데이터 표시용.
-    pub chair_type: Option<String>,
-    pub chair_event_point: Option<(i32, i32, i32)>,
-    /// `customChair` 의 평탄화된 메타데이터 (모든 UI 타입 표시용).
-    pub chair_custom_fields: Vec<(String, String)>,
-    /// identityChair 레벨 / scoreChair 점수 (장비 로드 시 적용).
-    pub chair_level: i32,
-    pub chair_score: i32,
-    pub chair_vote: i64,
-    pub chair_bgm: String,
-    pub chair_pop: i64,
-    pub chair_time: i64,
-    pub chair_showcase_input: String,
-    pub chair_pet_input: String,
-    pub chair_pet_equip_input: String,
-    pub pet_animations: Vec<PetAnimationState>,
-    pub pet_auto_play: bool,
-    pub ring_frames: Vec<Vec<AvatarPartData>>,
-    pub ring_delays: Vec<u32>,
-    pub ring_frame: usize,
-    pub ring_auto_play: bool,
-    pub ring_last_time: f64,
-    pub chair_name: String,
-    pub chair_job: String,
-    pub chair_gender: String,
-    pub chair_guild: String,
-    pub camera: Camera2D,
-    pub viewport_texture: Option<TextureHandle>,
-    pub viewport_dirty: bool,
-    /// 맵 데이터가 바뀌었을 때만 true. 카메라만 바뀔 때는 false.
-    pub viewport_map_dirty: bool,
-    /// 캐시된 레이어 쿼드 (key, [x,y,w,h], z). 맵 데이터가 바뀔 때만 재구축.
-    pub viewport_cached_layers: Vec<(GpuKey, [f32; 4], f32)>,
-    pub viewport_cached_has_back: bool,
-    pub viewport_size: (u32, u32),
-    pub viewport_dragging: bool,
-    pub viewport_last_pos: Option<egui::Pos2>,
-    pub loading: bool,
-    pub load_rx: Option<crossbeam_channel::Receiver<LoadMsg>>,
-    pub status: String,
-    pub search: String,
+/// Helper to maintain a bounded, deduplicated list of recent archive file paths.
+pub fn push_recent_file(recent: &mut Vec<PathBuf>, path: PathBuf, max_entries: usize) {
+    if let Some(pos) = recent.iter().position(|p| p == &path) {
+        recent.remove(pos);
+    }
+    recent.insert(0, path);
+    recent.truncate(max_entries);
 }
 
-impl Default for AppState {
+/// Status of the active dump operation.
+#[derive(Debug, Clone, Default)]
+pub struct DumpState {
+    pub is_dumping: bool,
+    pub progress_current: usize,
+    pub progress_total: usize,
+    pub current_file: String,
+    pub output_dir: Option<PathBuf>,
+    pub format: Format,
+    pub only_assets: bool,
+    pub skip_canvas: bool,
+    pub skip_sound: bool,
+    pub ignore_errors: bool,
+    pub filter: String,
+    pub last_result: Option<String>,
+}
+
+/// Core application state decoupled from the egui context.
+pub struct ExplorerState {
+    pub worker: WorkerHandle,
+    pub archive_path: Option<PathBuf>,
+    pub structure: Option<Arc<RwLock<Structure>>>,
+    pub total_images: usize,
+    pub shard_count: usize,
+    pub is_loading_archive: bool,
+    pub status_message: String,
+
+    pub selected_node: Option<NodeId>,
+    pub selected_image_id: Option<usize>,
+    pub selected_path: String,
+    pub active_canvas: Option<CanvasPreviewInfo>,
+
+    pub expanded_nodes: HashSet<NodeId>,
+    pub pending_image_loads: HashSet<usize>,
+
+    /// The selected node, when it is a `Sound` property.
+    pub sound: Option<SoundPreviewInfo>,
+    /// A sound payload delivered by the worker, waiting for the app to
+    /// hand it to the audio player.
+    pub loaded_sound: Option<LoadedSoundAsset>,
+    /// Most recent archives opened, newest first, bounded to 8 entries.
+    pub recent_files: Vec<PathBuf>,
+
+    pub dump: DumpState,
+
+    /// NPC / Quest dialogue interaction session state.
+    pub dialogue_session: wz_model::DialogueSession,
+    /// Player simulation context for testing dialogue branch conditions.
+    pub player_context: wz_model::PlayerContext,
+}
+
+impl Default for ExplorerState {
     fn default() -> Self {
+        Self::new(WorkerHandle::spawn())
+    }
+}
+
+impl ExplorerState {
+    /// Create a new explorer state with a specific worker handle.
+    pub fn new(worker: WorkerHandle) -> Self {
         Self {
-            archive: None,
+            worker,
             archive_path: None,
-            shared_archive: Arc::new(Mutex::new(None)),
-            tree: None,
-            image_children: HashMap::new(),
-            expanded: HashSet::new(),
-            selected: None,
-            image_textures: HashMap::new(),
-            current_image_path: None,
-            current_image_info: None,
-            map_path: "Map0/000010000".into(),
-            current_map: None,
-            map_back_image: None,
-            map_background_images: Vec::new(),
-            map_waters: Vec::new(),
-            map_water_time: 0.0,
-            map_water_last: 0.0,
-            map_background_time: 0.0,
-            map_background_last: 0.0,
-            map_minimap: None,
-            map_minimap_texture: None,
-            data_root: None,
-            string_linker: None,
-            string_linker_status: "StringLinker 미로드".into(),
-            map_tile_images: Vec::new(),
-            map_obj_images: Vec::new(),
-            map_reactor_images: Vec::new(),
-            map_reactor_time: 0.0,
-            map_reactor_last: 0.0,
-            map_particle_layers: Vec::new(),
-            map_lifes: Vec::new(),
-            map_life_time: 0.0,
-            map_life_last: 0.0,
-            map_portals: Vec::new(),
-            map_illuminants: Vec::new(),
-            map_illuminant_time: 0.0,
-            map_illuminant_last: 0.0,
-            map_portal_time: 0.0,
-            map_portal_last: 0.0,
-            map_minimap_icons: None,
-            map_tooltips: Vec::new(),
-            worldmap_list: Vec::new(),
-            worldmap_selected: String::new(),
-            worldmap_view: None,
-            worldmap_texture: None,
-            worldmap_quest_selected: -1,
-            worldmap_fog_selected: -1,
-            worldmap_quest_texture: None,
-            worldmap_fog_texture: None,
-            camera_key_velocity: glam::Vec2::ZERO,
-            map_minimap_icon_textures: None,
-            skill_view: None,
-            skill_time: 0.0,
-            skill_last: 0.0,
-            skill_id_input: "1001005".into(),
-            skill_ani_input: "effect".into(),
-            skill_x: 0,
-            skill_y: 0,
-            skill_flip: false,
-            map_particle_time: 0.0,
-            map_particle_last: 0.0,
-            sound_path: String::new(),
-            sound_status: "Sound 미재생".into(),
-            sound_child: None,
-            map_status: "맵 ID 를 입력하고 'Load Map'".into(),
-            map_images_rx: None,
-            avatar_image: None,
-            avatar_status: "Body 이미지를 로드하세요".into(),
-            avatar_rendered: None,
-            avatar_selected_slots: std::collections::HashSet::new(),
-            avatar_slot_selection: [usize::MAX; 29],
-            avatar_loaded_parts: Vec::new(),
-            avatar_equipment_input: String::new(),
-            avatar_body_skin: 2000,
-            body_action: "stand1".into(),
-            body_frame: 0,
-            android_item: String::new(),
-            action_frames: Vec::new(),
-            action_delays: Vec::new(),
-            action_frame: 0,
-            action_auto_play: false,
-            action_last_time: 0.0,
-            body_frame_slots: Vec::new(),
-            chara_stats: None,
-            chara_potentials_input: String::new(),
-            tooltip_for: None,
-            tooltip_bitmap: None,
-            tooltip_texture: None,
-            db2_rows: Vec::new(),
-            db2_filter: String::new(),
-            db2_status: "DB2 미로드".into(),
-            db2_icons: Vec::new(),
-            db2_item_rows: Vec::new(),
-            db2_item_tab_rows: Vec::new(),
-            db2_item_tab: String::new(),
-            db2_map_rows: Vec::new(),
-            db2_mob_rows: Vec::new(),
-            db2_skill_rows: Vec::new(),
-            db2_npc_rows: Vec::new(),
-            db2_reactor_rows: Vec::new(),
-            db2_music_rows: Vec::new(),
-            db2_damage_skin_rows: Vec::new(),
-            db2_viewer_open: false,
-            db2_viewer_texture: None,
-            db2_viewer_label: String::new(),
-            db2_viewer_zoom: 1.0,
-            db2_morph_rows: Vec::new(),
-            db2_taming_mob_rows: Vec::new(),
-            db2_character_rows: Vec::new(),
-            prism_enabled: false,
-            prism_color_type: 0,
-            prism_hue: 0,
-            prism_saturation: 100,
-            prism_brightness: 100,
-            prism_convert_pure_black: false,
-            hair_mix_enabled: false,
-            hair_mix_color: 0,
-            hair_mix_opacity: 100,
-            face_mix_enabled: false,
-            face_mix_color: 0,
-            face_mix_opacity: 100,
-            effect_frame: 0,
-            custom_origin_input: String::new(),
-            effect_frames: Vec::new(),
-            effect_delays: Vec::new(),
-            effect_origins: Vec::new(),
-            effect_origin: (0, 0),
-            effect_auto_play: false,
-            effect_last_time: 0.0,
-            chair_frames: Vec::new(),
-            chair_delays: Vec::new(),
-            chair_frame: 0,
-            chair_auto_play: false,
-            chair_last_time: 0.0,
-            chair_type: None,
-            chair_event_point: None,
-            chair_custom_fields: Vec::new(),
-            chair_level: 200,
-            chair_score: 0,
-            chair_vote: 0,
-            chair_bgm: String::new(),
-            chair_pop: 0,
-            chair_time: 0,
-            chair_showcase_input: String::new(),
-            chair_pet_input: String::new(),
-            chair_pet_equip_input: String::new(),
-            pet_animations: Vec::new(),
-            pet_auto_play: false,
-            ring_frames: Vec::new(),
-            ring_delays: Vec::new(),
-            ring_frame: 0,
-            ring_auto_play: false,
-            ring_last_time: 0.0,
-            chair_name: String::new(),
-            chair_job: String::new(),
-            chair_gender: String::new(),
-            chair_guild: String::new(),
-            camera: Camera2D::new(512.0, 512.0),
-            viewport_texture: None,
-            viewport_dirty: true,
-            viewport_map_dirty: true,
-            viewport_cached_layers: Vec::new(),
-            viewport_cached_has_back: false,
-            viewport_size: (512, 512),
-            viewport_dragging: false,
-            viewport_last_pos: None,
-            loading: false,
-            load_rx: None,
-            status: "WZ 파일을 열어 주세요 (Ctrl+O)".into(),
-            search: String::new(),
+            structure: None,
+            total_images: 0,
+            shard_count: 0,
+            is_loading_archive: false,
+            status_message: "Ready. Open a .wz archive to begin.".to_string(),
+            selected_node: None,
+            selected_image_id: None,
+            selected_path: String::new(),
+            active_canvas: None,
+            expanded_nodes: HashSet::new(),
+            pending_image_loads: HashSet::new(),
+            sound: None,
+            loaded_sound: None,
+            recent_files: Vec::new(),
+            dump: DumpState::default(),
+            dialogue_session: wz_model::DialogueSession::new(),
+            player_context: wz_model::PlayerContext::new(10, 100),
         }
+    }
+
+    /// Open an archive by sending a command to the worker.
+    pub fn open_archive(&mut self, path: PathBuf, key: Option<KeyType>) {
+        self.is_loading_archive = true;
+        self.status_message = format!("Opening archive: {}", path.display());
+        self.structure = None;
+        self.selected_node = None;
+        self.selected_image_id = None;
+        self.selected_path.clear();
+        self.active_canvas = None;
+        self.sound = None;
+        self.loaded_sound = None;
+        self.expanded_nodes.clear();
+        self.pending_image_loads.clear();
+
+        self.worker.send(WorkerCommand::OpenArchive { path, key });
+    }
+
+    /// Attempt to automatically open the platform default MapleStory `Data` path if it exists.
+    pub fn open_default_maple_path(&mut self) -> bool {
+        if let Some(path) = wz_core::existing_default_maple_path() {
+            self.open_archive(path, None);
+            true
+        } else {
+            self.status_message =
+                "Ready. Default MapleStory Data path not found. Open a .wz archive or folder to begin."
+                    .to_string();
+            false
+        }
+    }
+
+    /// Request extraction of an image's properties if not already loaded.
+    pub fn request_image_load(&mut self, img_id: usize) {
+        if self.pending_image_loads.contains(&img_id) {
+            return;
+        }
+
+        // Check if already extracted
+        if let Some(ref st_lock) = self.structure {
+            if let Ok(st) = st_lock.read() {
+                if let Some(meta) = st.images().nth(img_id) {
+                    if meta.1.extracted {
+                        return;
+                    }
+                }
+            }
+        }
+
+        self.pending_image_loads.insert(img_id);
+        self.worker
+            .send(WorkerCommand::LoadImageProperties { img_id });
+    }
+
+    /// Select a node in the hierarchy.
+    pub fn select_node(&mut self, node_id: NodeId) {
+        self.selected_node = Some(node_id);
+
+        if let Some(ref st_lock) = self.structure {
+            if let Ok(st) = st_lock.read() {
+                let data = st.tree.get(node_id);
+                self.selected_path = st.tree.slash_path(node_id);
+
+                // If this is or belongs to an image node, resolve image id
+                let img_id = st.tree.image_of(node_id);
+                self.selected_image_id = img_id;
+
+                // If node is a Canvas property or UOL link, inspect canvas info
+                let is_canvas = matches!(data.value, Some(Value::Canvas(_)));
+                let is_uol = matches!(data.value, Some(Value::Uol(_)));
+                let is_sound = matches!(data.value, Some(Value::Sound(_)));
+                if is_sound {
+                    self.active_canvas = None;
+                    if let Some(iid) = img_id {
+                        if let Some(Value::Sound(ref info)) = data.value {
+                            let sound_type = match info.sound_type() {
+                                wz_core::sound::SoundType::Mp3 => "MP3",
+                                wz_core::sound::SoundType::Pcm => "PCM WAV",
+                                wz_core::sound::SoundType::Binary => "Binary",
+                                wz_core::sound::SoundType::Unknown => "Unknown",
+                            }
+                            .to_string();
+                            self.sound = Some(SoundPreviewInfo {
+                                img_id: iid,
+                                node: node_id,
+                                name: data.text.clone(),
+                                sound_type,
+                                duration_ms: info.ms,
+                                sample_rate: info.frequency(),
+                                channels: info.channels(),
+                                data_len: info.data_len,
+                            });
+                            self.worker.send(WorkerCommand::LoadSoundAsset {
+                                img_id: iid,
+                                sound_node: node_id,
+                            });
+                        }
+                    }
+                } else {
+                    self.sound = None;
+                }
+                if is_canvas || is_uol {
+                    if let Some(iid) = img_id {
+                        let (w, h, fmt) = match data.value {
+                            Some(Value::Canvas(ref info)) => (
+                                info.width as u32,
+                                info.height as u32,
+                                format!("{:?}", info.format),
+                            ),
+                            _ => (0, 0, "Resolving...".to_string()),
+                        };
+                        self.active_canvas = Some(CanvasPreviewInfo {
+                            img_id: iid,
+                            canvas_node: node_id,
+                            page: 0,
+                            width: w,
+                            height: h,
+                            format: fmt,
+                            origin: None,
+                            rgba: None,
+                        });
+                        self.worker.send(WorkerCommand::LoadCanvasRgba {
+                            img_id: iid,
+                            canvas_node: node_id,
+                            page: 0,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Start a background dump of the current archive or selection.
+    pub fn start_dump(&mut self, output_dir: PathBuf) {
+        if self.structure.is_none() {
+            return;
+        }
+
+        self.dump.is_dumping = true;
+        self.dump.output_dir = Some(output_dir.clone());
+        self.dump.progress_current = 0;
+        self.dump.progress_total = self.total_images;
+        self.dump.current_file = "Preparing dump...".to_string();
+        self.dump.last_result = None;
+
+        let options = DumpOptions {
+            format: self.dump.format,
+            only_assets: self.dump.only_assets,
+            skip_canvas: self.dump.skip_canvas,
+            skip_sound: self.dump.skip_sound,
+            ignore_errors: self.dump.ignore_errors,
+            filter: if self.dump.filter.trim().is_empty() {
+                None
+            } else {
+                Some(self.dump.filter.trim().to_string())
+            },
+            ..Default::default()
+        };
+
+        self.worker.send(WorkerCommand::StartDump {
+            output_dir,
+            options,
+            root_node: self.selected_node,
+        });
+    }
+
+    /// Cancel the active dump operation.
+    pub fn cancel_dump(&mut self) {
+        if self.dump.is_dumping {
+            self.worker.send(WorkerCommand::CancelDump);
+            self.dump.current_file = "Cancelling...".to_string();
+        }
+    }
+
+    /// Process all pending events from the worker queue.
+    pub fn process_events(&mut self) {
+        let events = self.worker.drain_events();
+        for event in events {
+            self.handle_event(event);
+        }
+    }
+
+    /// Handle a single worker event.
+    pub fn handle_event(&mut self, event: WorkerEvent) {
+        match event {
+            WorkerEvent::ArchiveOpened {
+                path,
+                structure,
+                total_images,
+                shard_count,
+            } => {
+                self.is_loading_archive = false;
+                self.archive_path = Some(path.clone());
+                self.total_images = total_images;
+                self.shard_count = shard_count;
+                self.status_message = format!(
+                    "Opened: {} ({} images, {} shards)",
+                    path.file_name().and_then(|f| f.to_str()).unwrap_or(""),
+                    total_images,
+                    shard_count
+                );
+                push_recent_file(&mut self.recent_files, path.clone(), 8);
+                // Auto-expand root
+                if let Ok(st) = structure.read() {
+                    self.expanded_nodes.insert(st.root);
+                }
+                self.structure = Some(structure);
+            }
+            WorkerEvent::ArchiveOpenFailed { path, error } => {
+                self.is_loading_archive = false;
+                self.status_message = format!("Failed to open {}: {}", path.display(), error);
+            }
+            WorkerEvent::ImagePropertiesLoaded {
+                img_id,
+                success,
+                error,
+            } => {
+                self.pending_image_loads.remove(&img_id);
+                if !success {
+                    if let Some(err) = error {
+                        self.status_message = format!("Failed to parse image {img_id}: {err}");
+                    }
+                }
+            }
+            WorkerEvent::CanvasLoaded {
+                img_id,
+                canvas_node,
+                page,
+                width,
+                height,
+                format,
+                origin,
+                rgba,
+            } => {
+                if let Some(ref mut active) = self.active_canvas {
+                    if active.img_id == img_id
+                        && active.canvas_node == canvas_node
+                        && active.page == page
+                    {
+                        active.width = width;
+                        active.height = height;
+                        active.format = format;
+                        if origin.is_some() {
+                            active.origin = origin;
+                        }
+                        active.rgba = Some(rgba);
+                    }
+                }
+            }
+            WorkerEvent::CanvasLoadFailed {
+                img_id,
+                canvas_node,
+                page,
+                error,
+            } => {
+                if let Some(ref active) = self.active_canvas {
+                    if active.img_id == img_id
+                        && active.canvas_node == canvas_node
+                        && active.page == page
+                    {
+                        self.active_canvas = None;
+                    }
+                }
+                self.status_message = format!("Failed to decode canvas: {error}");
+            }
+            WorkerEvent::SoundAssetLoaded {
+                img_id: _,
+                sound_node,
+                name,
+                bytes,
+                extension,
+            } => {
+                self.loaded_sound = Some(LoadedSoundAsset {
+                    node: sound_node,
+                    name,
+                    bytes,
+                    extension,
+                });
+            }
+            WorkerEvent::SoundAssetLoadFailed {
+                img_id,
+                sound_node: _,
+                error,
+            } => {
+                self.status_message = format!("Failed to load audio for image {img_id}: {error}");
+            }
+            WorkerEvent::DumpProgress {
+                current,
+                total,
+                current_file,
+            } => {
+                self.dump.progress_current = current;
+                self.dump.progress_total = total;
+                self.dump.current_file = current_file;
+            }
+            WorkerEvent::DumpFinished {
+                success,
+                stats,
+                error,
+            } => {
+                self.dump.is_dumping = false;
+                if success {
+                    if let Some(s) = stats {
+                        let msg = format!(
+                            "Dump finished! Images: {}, Assets: {}, Errors: {}",
+                            s.images_dumped, s.assets_written, s.errors
+                        );
+                        self.dump.last_result = Some(msg.clone());
+                        self.status_message = msg;
+                    } else {
+                        self.dump.last_result = Some("Dump finished successfully.".to_string());
+                        self.status_message = "Dump finished successfully.".to_string();
+                    }
+                } else {
+                    let msg = format!(
+                        "Dump failed: {}",
+                        error.unwrap_or_else(|| "unknown error".into())
+                    );
+                    self.dump.last_result = Some(msg.clone());
+                    self.status_message = msg;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_initializes_with_clean_defaults() {
+        let state = ExplorerState::default();
+        assert!(state.structure.is_none());
+        assert_eq!(state.total_images, 0);
+        assert!(!state.is_loading_archive);
+        assert!(state.selected_node.is_none());
+        assert!(!state.dump.is_dumping);
+    }
+
+    #[test]
+    fn state_open_default_maple_path_handles_missing_path() {
+        let mut state = ExplorerState::default();
+        std::env::set_var("MAPLE_DATA_PATH", "/does/not/exist/maple/data");
+        let opened = state.open_default_maple_path();
+        assert!(!opened);
+        assert!(state.status_message.contains("not found"));
+        std::env::remove_var("MAPLE_DATA_PATH");
+    }
+
+    #[test]
+    fn state_event_handling_updates_archive_and_selection() {
+        let mut state = ExplorerState::default();
+        state.handle_event(WorkerEvent::ArchiveOpenFailed {
+            path: PathBuf::from("fail.wz"),
+            error: "corrupted header".into(),
+        });
+        assert!(!state.is_loading_archive);
+        assert!(state.status_message.contains("corrupted header"));
+
+        state.handle_event(WorkerEvent::DumpProgress {
+            current: 5,
+            total: 20,
+            current_file: "000.img".into(),
+        });
+        assert_eq!(state.dump.progress_current, 5);
+        assert_eq!(state.dump.progress_total, 20);
+        assert_eq!(state.dump.current_file, "000.img");
+
+        state.handle_event(WorkerEvent::DumpFinished {
+            success: true,
+            stats: None,
+            error: None,
+        });
+        assert!(!state.dump.is_dumping);
+        assert_eq!(
+            state.dump.last_result.as_deref(),
+            Some("Dump finished successfully.")
+        );
     }
 }

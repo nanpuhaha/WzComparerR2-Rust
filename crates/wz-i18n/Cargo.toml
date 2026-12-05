@@ -1,0 +1,16 @@
+[package]
+name = "wz-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Apple String Catalog (.xcstrings) i18n engine and localization manager for WzComparerR2"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,37 +1,38 @@
 [package]
 name = "wz-gui"
-description = "WzComparerR2 Rust 데스크톱 GUI (Phase 8 PoC)"
-version = "0.2.0"
-edition = "2021"
-rust-version = "1.90"
-license = "MIT"
-repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
-authors = ["Seo, Jang-won <nanpuhaha@gmail.com>"]
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lightweight cross-platform GUI WZ explorer and dumper"
+default-run = "wz-gui"
+
+[lib]
+name = "wz_gui"
+path = "src/lib.rs"
 
 [[bin]]
 name = "wz-gui"
 path = "src/main.rs"
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-wz-core = { path = "../../crates/wz-core" }
-wz-image = { path = "../../crates/wz-image" }
-wz-pool = { path = "../../crates/wz-pool" }
-wz-render = { path = "../../crates/wz-render" }
-wz-db = { path = "../../crates/wz-db" }
-wz-avatar = { path = "../../crates/wz-avatar" }
-wz-lua = { path = "../../crates/wz-lua" }
-eframe = { version = "0.37", features = ["wgpu"] }
-egui = "0.37"
-glam = "0.29"
-rfd = "0.15"
-wgpu = "30"
-pollster = "1.0"
-sha2 = "0.10"
-bytemuck = "1"
-crossbeam-channel = "0.5"
+wz-core.workspace = true
+wz-model.workspace = true
+wz-diff.workspace = true
+wz-charasim.workspace = true
+wz-render.workspace = true
+wz-map.workspace = true
+wz-patcher.workspace = true
+wz-i18n.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eframe.workspace = true
+crossbeam-channel.workspace = true
+rfd.workspace = true
+rodio.workspace = true
+arboard.workspace = true
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

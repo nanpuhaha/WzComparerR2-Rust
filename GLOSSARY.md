@@ -1,129 +1,23 @@
-# WzComparerR2-Rust
+# Glossary
 
-Rust toolkit for reading, comparing, and rendering MapleStory WZ archives.
-This context owns the WZ format model, the string tables, avatar/map data, and the
-oracle-based parity contract.
+Domain terms for WzDumper-Rust. Architecture vocabulary (module, interface, seam, …) lives in the `codebase-design` skill.
 
-## Language
+**PKG1 version**: The MapleStory client version of a PKG1 archive. Never stored directly; it is recovered by trying candidates until the decoded image offsets are self-consistent. Its decimal digits derive the *hash version* used to decode offsets. Resolved by [`pkg1::open`](crates/wz-core/src/pkg1.rs).
 
-### Archive format
+**encver**: The 2-byte checksum over the key derived from the PKG1 version, stored right after the header. Removed in KMST1132, and the header alone cannot always tell whether it is present, so both readings of the header are tried. When absent the version is pinned to 777.
 
-**WZ archive**:
-A game data container (`.wz`) made of a directory tree and separately encrypted image payloads.
-_Avoid_: WZ file, package, container
+**Canvas**: An image asset node inside a WZ property tree. Holds texture dimensions, format (ARGB8888, DXT1..5, BC7, RGBA32F, etc.), scale, and optional multi-page animation frames. Callers access it via [`Structure::canvas_png`](crates/wz-core/src/structure.rs) which inflates, decrypts, pixel-decodes, tone-maps HDR samples, and PNG-encodes behind a single interface.
 
-**WZ image**:
-An `.img` entry inside a WZ archive: a property tree whose leaves are scalars, UOLs, or canvases.
-_Avoid_: image file, sprite sheet
+**FormatAdapter**: The internal seam separating property tree walking and asset extraction from target serialization format (XML / JSON). Implemented by [`XmlAdapter`](crates/wz-core/src/dumper/xml.rs) and [`JsonAdapter`](crates/wz-core/src/dumper/json.rs).
 
-**Property node**:
-A named node in a WZ image tree. It holds a scalar, a UOL, or children.
-_Avoid_: entry, item, field
+**NodeEntry**: The shared front-end node summary struct [`NodeEntry`](crates/wz-core/src/node.rs) and traversal method [`Structure::flatten_image_nodes`](crates/wz-core/src/structure.rs). Provides standard path, scalar dump rendering, property classification via [`ValueKind`](crates/wz-core/src/node.rs), and child counts consumed uniformly by CLI, Python, and Wasm front ends.
 
-**Canvas**:
-A WZ image leaf holding compressed pixels plus placement metadata (`origin`, `map`, `z`, `group`, `_outlink`).
-_Avoid_: sprite, bitmap, texture
+**Session**: High-level archive facade alias [`Session`](crates/wz-core/src/structure.rs) over [`Structure`](crates/wz-core/src/structure.rs), providing unified archive opening, navigation, image flattening, asset extraction, and node summaries.
 
-**UOL**:
-A node whose value is a path to another node. Resolution starts at the link's parent and may cross image boundaries.
-_Avoid_: reference, pointer, alias
+**Shard**: An auxiliary numeric split container (e.g. `Morph_000.wz`, `Base_000.wz`) in KMST1125 folder layouts. Its directory entries and images are merged transparently into the base archive's tree (`Structure::root`) so that callers navigate canonical WZ relative paths without synthetic shard container folder names.
 
-**Directory tree**:
-The archive-level index mapping image paths to offsets. It is separate from the image contents.
-_Avoid_: file table, TOC
+**ContainerLoader**: [`container`](crates/wz-core/src/container.rs)의 통합 아카이브 로더. 파일 형식 판별, 디렉터리 입력 목록과 Shard·`Packs/` 연결 후보 탐색, KMST1125 분할 아카이브 결합, 여러 Tree를 하나의 `Structure`로 합치는 일을 맡는다. 병합된 Structure 안에서 각 파일의 root는 해당 파일 내용이 배치된 소유 노드를 가리킨다.
 
-**Format profile**:
-The encryption and layout generation detected from an archive header (PKG1, PKG2, MS, hash version, …).
-_Avoid_: version, format version
+**Transparent Link Resolution**: The core canvas extraction capability in [`Structure`](crates/wz-core/src/structure.rs) (`resolve_linked_node`, `resolve_outlink`, `find_child_flexible`). Automatically follows `_inlink`, `_outlink`, and `UOL` alias chains across property nodes and companion images up to 16 hops with cycle protection, returning valid decoded pixel buffers to all front-end consumers without caller choreography.
 
-**Game data root**:
-The user's local `Data` directory containing the WZ archives.
-_Avoid_: data folder, game folder
-
-### String data
-
-**String table**:
-`String.wz`'s per-domain index from numeric ID to name/description.
-_Avoid_: localization table, text database
-
-**String root**:
-One of the five WZ roots the C# `StringLinker` reads: String, Item, Etc, Quest, Reactor.
-_Avoid_: string file
-
-**StringLinker**:
-The module that loads string roots into per-domain ID maps.
-_Avoid_: text loader, name resolver
-
-**StringResult**:
-The resolved name, description, and metadata for one ID.
-_Avoid_: string entry, record
-
-**StringRoots**:
-The five-root input to `StringLinker::load_roots`; only the String root is required.
-_Avoid_: string set, sources
-
-### Avatar
-
-**ZMap**:
-The canonical z-order list that decides which avatar layer draws in front.
-_Avoid_: draw order, layer order
-
-**Bone**:
-A node in the avatar skeleton; it carries skin layers and child bones.
-_Avoid_: joint, pivot
-
-**Skin layer**:
-A drawable canvas attached to a bone with a `z` tag.
-_Avoid_: sprite, part
-
-**Avatar scene**:
-The assembled bone/skin/zmap structure ready for rendering.
-_Avoid_: avatar model, character
-
-**Prism**:
-An HSV color transform applied to avatar canvas layers.
-_Avoid_: tint, color filter
-
-### Map
-
-**Map data**:
-Parsed map metadata: `info`, backgrounds, objects/tiles, footholds, portals, and life.
-_Avoid_: map file, level
-
-**Foothold**:
-A walkable line segment on a map.
-_Avoid_: platform, floor
-
-**Life**:
-An NPC or monster placement on a map.
-_Avoid_: entity, spawn
-
-### Verification
-
-**Oracle**:
-The external C# `WzComparerR2.Oracle` harness used as the behavioural reference.
-_Avoid_: reference implementation, baseline
-
-**Gate op**:
-An oracle operation whose output must match the C# oracle after normalization.
-_Avoid_: test, check
-
-**Advisory op**:
-An oracle operation whose output difference is reported but does not fail the gate.
-_Avoid_: warning, soft check
-
-**Uncomparable op**:
-An oracle operation the C# harness cannot run (stub or missing project).
-_Avoid_: skipped, unsupported
-
-**Synthetic corpus**:
-Deterministic WZ fixtures generated by `tools/corpus-builder` for CI and tests.
-_Avoid_: mock data, test data
-
-**Replay**:
-A saved artifact directory (`rust.json`, `csharp.json`, exit codes) re-judged without running either side.
-_Avoid_: fixture, snapshot
-
-**Pinned commit**:
-The exact C# commit the oracle is compared against.
-_Avoid_: version, ref
+**In-Memory Serialization**: Pure format tree walk decoupled from filesystem batch dumping, exposed directly via [`Structure::image_xml`](crates/wz-core/src/structure.rs) and [`Structure::image_json`](crates/wz-core/src/structure.rs). Allows front ends (WebAssembly, Python, headless tools) to format property trees with 100% byte-exact parity without instantiating disk options or dummy filesystem paths.

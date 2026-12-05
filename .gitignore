@@ -1,16 +1,31 @@
-target/
+/target
+/dist/
 **/*.rs.bk
+
+# macOS Finder metadata — never commit
 .DS_Store
-**/.DS_Store
 
-# 로컬 게임 데이터(절대 경로 심볼릭 링크)와 진단 로그는 커밋하지 않는다.
-Data
-*.log
+# Python binding build output. The `.pyd`/`.so` is copied in by hand so it can be
+# imported without a build step; keep it out of the repository.
+/samples/*.pyd
+/samples/*.so
+/samples/*.dylib
 
-# 로컬 환경 설정
-.env
-.env.*
+# Local tooling config. `settings.json` holds absolute paths into this machine's
+# npx cache, so it is not portable and must not be committed.
+/.claude/settings.json
+/claude.local.json
+.mcp.json
 
-# 내부 작업 노트와 에이전트 스킬은 공개하지 않는다.
-.scratch/
-.agents/
+# wasm-pack output.
+/crates/wz-wasm/pkg/
+# The `--target web` build the browser viewer loads. Separate from `pkg/`: the
+# two artefacts are built from the same source with different glue, and mixing
+# them up is how you end up testing the Node build in a browser.
+/crates/wz-wasm/pkg-web/
+/crates/wz-wasm/node_modules/
+/crates/wz-wasm/package-lock.json
+# MSVC intermediate files from tests\tools\build_bc7_ref.ps1
+*.obj
+*.pdb
+*.ilk
