@@ -55,7 +55,7 @@ cosmic-text = "0.12"
 bytemuck = { version = "1.16", features = ["derive"] }
 pollster = "0.3"
 
-aes = { version = "0.8", default-features = false }
+aes = { version = "0.9", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 png = "0.17"
 rayon = "1.10"

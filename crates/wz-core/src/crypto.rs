@@ -17,7 +17,7 @@
 //!
 //! Ported from `Wz_Crypto` / `MathHelper` in WzComparerR2.
 
-use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
+use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 use aes::Aes256;
 
 /// Which keystream a WZ file (or a WZ region inside it) uses.
@@ -114,26 +114,24 @@ impl Keystream {
         self.buf.resize(target, 0);
 
         let iv = self.key_type.iv().unwrap_or([0, 0, 0, 0]);
-        let cipher = Aes256::new(GenericArray::from_slice(&AES_KEY));
+        let key = Array::from(AES_KEY);
+        let cipher = Aes256::new(&key);
 
         let mut i = start;
         while i < target {
+            let mut raw = [0u8; 16];
             if i == 0 {
                 // Seed: AES-encrypt one block built from the 4 byte IV, repeated.
-                let mut block = [0u8; 16];
-                for (j, b) in block.iter_mut().enumerate() {
+                for (j, b) in raw.iter_mut().enumerate() {
                     *b = iv[j % 4];
                 }
-                let mut gb = GenericArray::clone_from_slice(&block);
-                cipher.encrypt_block(&mut gb);
-                self.buf[0..16].copy_from_slice(&gb);
             } else {
                 // Each block is the encryption of the previous 16 output bytes.
-                let prev = self.buf[i - 16..i].to_vec();
-                let mut gb = GenericArray::clone_from_slice(&prev);
-                cipher.encrypt_block(&mut gb);
-                self.buf[i..i + 16].copy_from_slice(&gb);
+                raw.copy_from_slice(&self.buf[i - 16..i]);
             }
+            let mut block = Array::from(raw);
+            cipher.encrypt_block(&mut block);
+            self.buf[i..i + 16].copy_from_slice(&block);
             i += 16;
         }
     }
@@ -342,6 +340,31 @@ mod tests {
         assert_eq!(KeyType::Msea.name(), "MSEA");
         // ...and neither is all-zero.
         assert!(buf_a.iter().any(|&x| x != 0));
+    }
+
+    #[test]
+    fn kms_and_gms_keystreams_match_aes_ecb_vectors() {
+        let mut kms = vec![0u8; 32];
+        Keystream::new(KeyType::Kms).apply(&mut kms, 0);
+        assert_eq!(
+            kms,
+            [
+                0xab, 0x65, 0x49, 0x05, 0x67, 0xcd, 0x57, 0x0a, 0x98, 0x7b, 0x87, 0x0a, 0xec, 0x65,
+                0x07, 0x8b, 0x95, 0x74, 0x36, 0x6c, 0xb3, 0x59, 0x29, 0x5e, 0xa2, 0x59, 0x03, 0x7e,
+                0xbf, 0x7d, 0xcb, 0x74,
+            ]
+        );
+
+        let mut gms = vec![0u8; 32];
+        Keystream::new(KeyType::Gms).apply(&mut gms, 0);
+        assert_eq!(
+            gms,
+            [
+                0x96, 0xae, 0x3f, 0xa4, 0x48, 0xfa, 0xdd, 0x90, 0x46, 0x76, 0x05, 0x61, 0x97, 0xce,
+                0x78, 0x68, 0x2b, 0xa0, 0x44, 0x8f, 0xc1, 0x56, 0x7e, 0x32, 0xfc, 0xe1, 0xf5, 0xb3,
+                0x14, 0x14, 0xc5, 0x22,
+            ]
+        );
     }
 
     #[test]
