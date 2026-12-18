@@ -523,6 +523,57 @@ pub fn candidates_1206(hash1: u64, hash2: u64) -> Vec<u64> {
     }
 }
 
+/// KMST1208 `hashVersion` — HMAC-SHA256 기반 (`WzVersionHasher.ComputePkg2HashVersion1208`).
+pub fn compute_pkg2_hash_version_1208(version: &str) -> u64 {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    type HmacSha256 = Hmac<Sha256>;
+
+    const KEY1: [u8; 32] = [
+        0x34, 0xD0, 0xF4, 0x29, 0x59, 0x3B, 0xE8, 0xAF, 0xA4, 0x96, 0x9F, 0x14, 0xCF, 0x4E, 0x66,
+        0xF0, 0x25, 0x76, 0x6D, 0x24, 0xE0, 0x2C, 0x54, 0x2F, 0xCE, 0x40, 0x0E, 0xDC, 0x18, 0xB3,
+        0xB3, 0x55,
+    ];
+    const KEY2: [u8; 17] = [
+        0x95, 0xB3, 0xDD, 0x88, 0x4A, 0xE3, 0xE4, 0x7A, 0x3B, 0xD6, 0x4A, 0xE5, 0xB0, 0x38, 0xB4,
+        0x97, 0x01,
+    ];
+
+    let msg: Vec<u8> = version
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+
+    let mut mac = HmacSha256::new_from_slice(&KEY1).expect("HMAC 은 모든 키 길이를 받는다");
+    mac.update(&msg);
+    let inner = mac.finalize().into_bytes();
+
+    let mut mac2 = HmacSha256::new_from_slice(&inner).expect("HMAC 키");
+    mac2.update(&KEY2);
+    let outer = mac2.finalize().into_bytes();
+
+    let lo = u64::from_le_bytes(outer[0..8].try_into().expect("8바이트"));
+    let hi = u64::from_le_bytes(outer[8..16].try_into().expect("8바이트"));
+    lo ^ hi.rotate_left(29)
+}
+
+/// KMST1208 검증식 (`Pkg2HashVersionCalc64V4.Verify`, `WzVersionVerifier.cs:510-515`).
+pub fn verify_1208(hash1: u64, hash2: u64, hash_version: u64) -> bool {
+    let expected = compute_pkg2_hash_version_1208(KMST1205_1206_VERSION_STRING);
+    hash_version == expected && crate::offset::compute_hash2_1208(hash1, expected) == hash2
+}
+
+/// KMST1208 `hashVersion` 후보.
+pub fn candidates_1208(hash1: u64, hash2: u64) -> Vec<u64> {
+    let hv = compute_pkg2_hash_version_1208(KMST1205_1206_VERSION_STRING);
+    if verify_1208(hash1, hash2, hv) {
+        vec![hv]
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

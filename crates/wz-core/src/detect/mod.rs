@@ -226,20 +226,34 @@ fn gather_u64(buf: &[u8], offsets: &[usize; 8]) -> u64 {
 ///
 /// C# 이 `(byte)` 캐스트를 하므로 음수가 될 수 있다. Rust 에서 `wrapping_sub`
 /// 없이 계산하면 오버플로 패닉이 난다.
-fn gather_mask(offsets: &[usize]) -> Vec<u8> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderMaskMode {
+    None,
+    Kmst1206,
+    Kmst1208,
+}
+
+fn gather_mask(offsets: &[usize], mode: HeaderMaskMode) -> Vec<u8> {
     offsets
         .iter()
-        .map(|&o| 0x5Au8.wrapping_sub(0x65u8.wrapping_mul(o as u8)))
+        .map(|&o| match mode {
+            HeaderMaskMode::None => 0,
+            HeaderMaskMode::Kmst1206 => 0x5Au8.wrapping_sub(0x65u8.wrapping_mul(o as u8)),
+            HeaderMaskMode::Kmst1208 => {
+                (0x61u8.wrapping_mul((o >> 2) as u8))
+                    ^ (0xF0u8.wrapping_sub(0x0Bu8.wrapping_mul(o as u8)))
+            }
+        })
         .collect()
 }
 
-fn gather_mask_u32(offsets: &[usize; 4]) -> u32 {
-    let m = gather_mask(offsets);
+fn gather_mask_u32(offsets: &[usize; 4], mode: HeaderMaskMode) -> u32 {
+    let m = gather_mask(offsets, mode);
     u32::from_le_bytes([m[0], m[1], m[2], m[3]])
 }
 
-fn gather_mask_u64(offsets: &[usize; 8]) -> u64 {
-    let m = gather_mask(offsets);
+fn gather_mask_u64(offsets: &[usize; 8], mode: HeaderMaskMode) -> u64 {
+    let m = gather_mask(offsets, mode);
     u64::from_le_bytes([m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7]])
 }
 
@@ -250,22 +264,29 @@ struct RandomHeader64 {
     hash1_offsets: [usize; 8],
     hash2_offsets: [usize; 8],
     data_size_offsets: [usize; 4],
-    /// KMST1206 만 true. 필드가 위치 마스크로 XOR 되어 있다.
-    masked: bool,
+    mask_mode: HeaderMaskMode,
 }
 
 /// 규칙 목록 — **C# 호출 순서 그대로** (`Wz_File.cs:132-162`).
 ///
-/// 순서가 중요하다. 1206 은 353 바이트, 1205 는 163 바이트인데 둘 다
+/// 순서가 중요하다. 1208 은 383 바이트, 1206 은 353 바이트, 1205 는 163 바이트인데
 /// `dataSize` 검사를 통과할 수 있으므로 먼저 온 것이 이긴다.
 const RANDOM_HEADER_64_RULES: &[RandomHeader64] = &[
+    RandomHeader64 {
+        wz_version: 1208,
+        header_len: 383,
+        hash1_offsets: [0xA1, 0xBF, 0x6C, 0x150, 0x82, 0x62, 0x135, 0x10],
+        hash2_offsets: [0x10D, 0xBE, 0xE3, 0x78, 0x85, 0x35, 0x158, 0x81],
+        data_size_offsets: [0xC3, 0x104, 0x121, 0xFD],
+        mask_mode: HeaderMaskMode::Kmst1208,
+    },
     RandomHeader64 {
         wz_version: 1206,
         header_len: 353,
         hash1_offsets: [0x4F, 0x4C, 0x15E, 0xE6, 0x155, 0x34, 0x51, 0x13F],
         hash2_offsets: [0xFF, 0x111, 0x98, 0x23, 0x1C, 0x39, 0xB0, 0x13D],
         data_size_offsets: [0x27, 0x32, 0x1E, 0x12F],
-        masked: true,
+        mask_mode: HeaderMaskMode::Kmst1206,
     },
     RandomHeader64 {
         wz_version: 1205,
@@ -273,7 +294,7 @@ const RANDOM_HEADER_64_RULES: &[RandomHeader64] = &[
         hash1_offsets: [0x84, 0x32, 0x43, 0x7F, 0x62, 0x01, 0x83, 0x27],
         hash2_offsets: [0xA2, 0x1B, 0x05, 0x0D, 0x9A, 0x85, 0x79, 0x4D],
         data_size_offsets: [0x08, 0x8F, 0x3F, 0x63],
-        masked: false,
+        mask_mode: HeaderMaskMode::None,
     },
     RandomHeader64 {
         wz_version: 1204,
@@ -281,7 +302,7 @@ const RANDOM_HEADER_64_RULES: &[RandomHeader64] = &[
         hash1_offsets: [0x48, 0x24, 0x0F, 0x31, 0x46, 0x47, 0x63, 0x67],
         hash2_offsets: [0x8E, 0x8C, 0x93, 0x0E, 0x64, 0x7B, 0x2E, 0x4D],
         data_size_offsets: [0x12, 0x09, 0x02, 0x95],
-        masked: false,
+        mask_mode: HeaderMaskMode::None,
     },
     RandomHeader64 {
         wz_version: 1202,
@@ -289,7 +310,7 @@ const RANDOM_HEADER_64_RULES: &[RandomHeader64] = &[
         hash1_offsets: [0x1E, 0x1A, 0x10, 0x01, 0x0F, 0x48, 0xC5, 0x99],
         hash2_offsets: [0x64, 0x6C, 0x25, 0x16, 0x0A, 0x03, 0xA2, 0xAA],
         data_size_offsets: [0x14, 0xB0, 0xB6, 0xB7],
-        masked: false,
+        mask_mode: HeaderMaskMode::None,
     },
 ];
 
@@ -322,8 +343,8 @@ fn try_read_random_header64(
     src.try_read_exact(0, &mut buf).ok()?;
 
     let mut data_size = gather_u32(&buf, &rule.data_size_offsets);
-    if rule.masked {
-        data_size ^= gather_mask_u32(&rule.data_size_offsets);
+    if rule.mask_mode != HeaderMaskMode::None {
+        data_size ^= gather_mask_u32(&rule.data_size_offsets, rule.mask_mode);
     }
     if data_size != expected_data_size as u32 {
         return None;
@@ -331,9 +352,15 @@ fn try_read_random_header64(
 
     let mut hash1 = gather_u64(&buf, &rule.hash1_offsets);
     let mut hash2 = gather_u64(&buf, &rule.hash2_offsets);
-    if rule.masked {
-        hash1 ^= gather_mask_u64(&rule.hash1_offsets);
-        hash2 ^= gather_mask_u64(&rule.hash2_offsets);
+    if rule.mask_mode != HeaderMaskMode::None {
+        hash1 ^= gather_mask_u64(&rule.hash1_offsets, rule.mask_mode);
+        hash2 ^= gather_mask_u64(&rule.hash2_offsets, rule.mask_mode);
+    }
+
+    if rule.mask_mode == HeaderMaskMode::Kmst1208
+        && crate::verify::candidates_1208(hash1, hash2).is_empty()
+    {
+        return None;
     }
 
     Some((rule.wz_version, rule.header_len, hash1, hash2, data_size))

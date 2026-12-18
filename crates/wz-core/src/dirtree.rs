@@ -69,6 +69,8 @@ pub enum EntryNamePosition {
     /// 우연히 겹칠 수 없다. 그래도 순서가 틀어지면 이름이 길이로 읽혀
     /// 트리가 통째로 어긋난다.
     AfterData,
+    /// `[type][cs32][name][size]` — KMST1208.
+    ChecksumNameSize,
 }
 
 /// 디렉터리 엔트리 하나의 원시 기록.
@@ -143,6 +145,7 @@ pub struct DirTreeContext<'a> {
 pub struct Pkg2NameKeyMaterial {
     pub hash1: u64,
     pub hash_version: u64,
+    pub is_v7: bool,
 }
 
 // `dyn OffsetCalc` 에는 `Debug` 가 없다 (`OffsetCalc::name` 로 대신 출력한다).
@@ -365,7 +368,12 @@ impl<'a> DirTreeParser<'a> {
 
         let mut entries: Vec<RawEntry> = Vec::with_capacity(count.min(4096));
         for _ in 0..count {
-            let node_type = c.read_u8().map_err(DirTreeError::io)?;
+            let type_pos = c.pos();
+            let raw_node_type = c.read_u8().map_err(DirTreeError::io)?;
+            let node_type = match self.ctx.offset_calc {
+                Some(oc) => oc.decrypt_node_type(type_pos as u32, raw_node_type),
+                None => raw_node_type,
+            };
             if node_type != node_type::IMAGE && node_type != node_type::DIRECTORY {
                 return Err(DirTreeError::UnknownNodeType { node_type });
             }
@@ -379,16 +387,24 @@ impl<'a> DirTreeParser<'a> {
                 offset: None,
             };
 
-            // 이름 위치는 버전마다 다르다.
-            if self.ctx.name_position == EntryNamePosition::BeforeData {
-                entry.name = Some(self.read_name_here(c)?);
-            }
-
-            // `size` 의 **절대 위치**를 기억한다 — 길이 복호화 키에 쓰인다.
-            let size_pos = c.pos();
-            let mut data_len = read_compressed_i32(c).map_err(DirTreeError::from)?;
-            let cs_pos = c.pos();
-            let mut cs32 = read_compressed_i32(c).map_err(DirTreeError::from)?;
+            let (size_pos, mut data_len, cs_pos, mut cs32) =
+                if self.ctx.name_position == EntryNamePosition::ChecksumNameSize {
+                    let cs_pos = c.pos();
+                    let cs32 = read_compressed_i32(c).map_err(DirTreeError::from)?;
+                    entry.name = Some(self.read_name_here(c)?);
+                    let size_pos = c.pos();
+                    let data_len = read_compressed_i32(c).map_err(DirTreeError::from)?;
+                    (size_pos, data_len, cs_pos, cs32)
+                } else {
+                    if self.ctx.name_position == EntryNamePosition::BeforeData {
+                        entry.name = Some(self.read_name_here(c)?);
+                    }
+                    let size_pos = c.pos();
+                    let data_len = read_compressed_i32(c).map_err(DirTreeError::from)?;
+                    let cs_pos = c.pos();
+                    let cs32 = read_compressed_i32(c).map_err(DirTreeError::from)?;
+                    (size_pos, data_len, cs_pos, cs32)
+                };
 
             if let Some(oc) = self.ctx.offset_calc {
                 if let Some(l) = oc.calc_length(size_pos as u32, data_len) {
@@ -435,9 +451,21 @@ impl<'a> DirTreeParser<'a> {
                     .unwrap_or(false)
             };
             if matches {
-                for entry in entries.iter_mut() {
+                let mut pairs = Vec::with_capacity(entries.len());
+                for _ in 0..entries.len() {
                     let file_pos = c.pos();
                     let hashed = c.read_u32_le().map_err(DirTreeError::io)?;
+                    pairs.push((file_pos, hashed));
+                }
+                let reverse = self
+                    .ctx
+                    .offset_calc
+                    .map(|oc| oc.reverse_offset_order())
+                    .unwrap_or(false);
+                let n = entries.len();
+                for (i, entry) in entries.iter_mut().enumerate() {
+                    let src_idx = if reverse { n - 1 - i } else { i };
+                    let (file_pos, hashed) = pairs[src_idx];
                     entry.file_pos = file_pos;
                     entry.offset = self
                         .ctx
@@ -528,7 +556,6 @@ impl<'a> DirTreeParser<'a> {
             .ctx
             .pkg2_name_key_material
             .ok_or(DirTreeError::NoPkg2NameKey)?;
-        let keys = crate::offset::pkg2_dir_string_keys_v6(mat.hash1, mat.hash_version, rel_pos);
 
         let raw_len = c.read_i16_le().map_err(DirTreeError::io)?;
         if raw_len == 0 {
@@ -552,11 +579,18 @@ impl<'a> DirTreeParser<'a> {
         let bytes = c.read_exact_slice(buf.len()).map_err(DirTreeError::io)?;
         buf.copy_from_slice(&bytes);
 
-        Ok(Arc::from(
+        let decoded = if mat.is_v7 {
+            crate::offset::decode_pkg2_dir_string_v7(
+                mat.hash1,
+                mat.hash_version,
+                rel_pos as u32,
+                &mut buf,
+            )
+        } else {
+            let keys = crate::offset::pkg2_dir_string_keys_v6(mat.hash1, mat.hash_version, rel_pos);
             crate::offset::decode_pkg2_dir_string_v2(&keys, &mut buf)
-                .as_deref()
-                .unwrap_or(""),
-        ))
+        };
+        Ok(Arc::from(decoded.as_deref().unwrap_or("")))
     }
 
     fn read_name_body(&self, c: &mut ReadCtx, _at: u64) -> Result<Arc<str>, DirTreeError> {

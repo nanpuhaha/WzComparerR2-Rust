@@ -389,19 +389,36 @@ fn read_block(
 
     let mut out = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
-        let node_type = c.read_u8().ok()?;
-        if name_pos == crate::profile::EntryNamePosition::BeforeData {
-            if pkg2_v2_name {
-                skip_pkg2_v2_name(c)?
+        let type_pos = c.pos();
+        let raw_node_type = c.read_u8().ok()?;
+        let node_type = calc.decrypt_node_type(type_pos as u32, raw_node_type);
+
+        let (size_pos, mut data_len) =
+            if name_pos == crate::profile::EntryNamePosition::ChecksumNameSize {
+                let _cs32 = read_compressed_i32(c).ok()?;
+                if pkg2_v2_name {
+                    skip_pkg2_v2_name(c)?
+                } else {
+                    read_name(c)?
+                }
+                let size_pos = c.pos();
+                let data_len = read_compressed_i32(c).ok()?;
+                (size_pos, data_len)
             } else {
-                read_name(c)?
-            }
-        }
-        let size_pos = c.pos();
-        let mut data_len = read_compressed_i32(c).ok()?;
-        // `cs32` 는 검증에 쓰지 않는다 (엔트리 수/오프셋만 쓴다) — 그래서
-        // 길이 복호화를 해도 버린다. 다만 **읽기는 해야 한다** (커서 진행).
-        let _cs32 = read_compressed_i32(c).ok()?;
+                if name_pos == crate::profile::EntryNamePosition::BeforeData {
+                    if pkg2_v2_name {
+                        skip_pkg2_v2_name(c)?
+                    } else {
+                        read_name(c)?
+                    }
+                }
+                let size_pos = c.pos();
+                let data_len = read_compressed_i32(c).ok()?;
+                // `cs32` 는 검증에 쓰지 않는다 (엔트리 수/오프셋만 쓴다) — 그래서
+                // 길이 복호화를 해도 버린다. 다만 **읽기는 해야 한다** (커서 진행).
+                let _cs32 = read_compressed_i32(c).ok()?;
+                (size_pos, data_len)
+            };
         if let Some(l) = calc.calc_length(size_pos as u32, data_len) {
             data_len = l;
         }
@@ -448,9 +465,17 @@ fn read_block(
             calc.decrypt_entry_count_i32(enc_off_count) == count as i32
         };
         if have_table {
-            for e in out.iter_mut() {
+            let mut pairs = Vec::with_capacity(out.len());
+            for _ in 0..out.len() {
                 let file_pos = c.pos();
                 let hashed = c.read_u32_le().ok()?;
+                pairs.push((file_pos, hashed));
+            }
+            let reverse = calc.reverse_offset_order();
+            let n = out.len();
+            for (i, e) in out.iter_mut().enumerate() {
+                let src_idx = if reverse { n - 1 - i } else { i };
+                let (file_pos, hashed) = pairs[src_idx];
                 e.offset = Some(calc.calc_offset(file_pos as u32, hashed) as u64);
             }
         }
