@@ -227,6 +227,69 @@ enum Command {
         play: bool,
     },
 
+    /// WZ/MS 이미지 내 Canvas(PNG)를 파일로 저장
+    ExportPng {
+        /// WZ 또는 MS 파일
+        wz: PathBuf,
+        /// 이미지/노드 경로 (예: Mob/0100000.img/stand/0)
+        path: String,
+        /// 이미지 내부 하위 노드 경로 (--node)
+        #[arg(long)]
+        node: Option<String>,
+        /// 출력 PNG 경로
+        #[arg(long)]
+        out: PathBuf,
+    },
+
+    /// WZ/MS 애니메이션을 GIF, APNG 또는 PNG 프레임 시퀀스로 내보내기
+    ExportAnim {
+        /// WZ 또는 MS 파일
+        wz: PathBuf,
+        /// 이미지/노드 경로 (예: Mob/0100000.img/stand)
+        path: String,
+        /// 이미지 내부 하위 노드 경로 (--node)
+        #[arg(long)]
+        node: Option<String>,
+        /// 출력 포맷 (gif | apng | frames)
+        #[arg(long, default_value = "gif")]
+        format: String,
+        /// 출력 파일 또는 폴더 경로
+        #[arg(long)]
+        out: PathBuf,
+    },
+
+    /// WZ/MS 이미지 또는 하위 노드를 WzComparerR2 XML로 내보내기
+    ExportXml {
+        /// WZ 또는 MS 파일
+        wz: PathBuf,
+        /// 이미지/노드 경로 (예: Mob/0100000.img)
+        path: String,
+        /// Canvas 노드에 base64 PNG 포함
+        #[arg(long)]
+        include_png: bool,
+        /// 출력 XML 경로
+        #[arg(long)]
+        out: PathBuf,
+    },
+
+    /// 직업별 스킬 툴팁 일괄 내보내기 (FrmSkillTooltipExport 대응)
+    SkillTooltipExport {
+        /// Skill WZ 또는 MS 파일
+        wz: PathBuf,
+        /// String WZ 파일
+        #[arg(long)]
+        string: PathBuf,
+        /// 특정 직업 코드 필터 (예: 100,112)
+        #[arg(long, value_delimiter = ',')]
+        jobs: Vec<i32>,
+        /// 이름순 정렬 (기본: 코드순)
+        #[arg(long)]
+        sort_by_name: bool,
+        /// 출력 디렉터리
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+
     /// DB2 스타일 WZ 이미지 데이터 테이블
     Db2 {
         /// WZ 파일
@@ -1486,6 +1549,19 @@ mod commands;
 use commands::*;
 
 fn main() {
+    // Windows 기본 메인 스레드 스택은 1 MiB라서 디버그 빌드에서
+    // 50+ 서브커맨드 clap::Parser::parse() 프레임이 스택 오버플로를 일으킨다.
+    let handle = std::thread::Builder::new()
+        .name("wz-main".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(run_cli)
+        .expect("spawn wz-main thread");
+    if let Err(e) = handle.join() {
+        std::panic::resume_unwind(e);
+    }
+}
+
+fn run_cli() {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Version => cmd_version(),
@@ -1559,6 +1635,32 @@ fn main() {
             out,
             play,
         } => cmd_sound(&wz, &path, out.as_deref(), play),
+        Command::ExportPng {
+            wz,
+            path,
+            node,
+            out,
+        } => cmd_export_png(&wz, &path, node.as_deref(), &out),
+        Command::ExportAnim {
+            wz,
+            path,
+            node,
+            format,
+            out,
+        } => cmd_export_anim(&wz, &path, node.as_deref(), &format, &out),
+        Command::ExportXml {
+            wz,
+            path,
+            include_png,
+            out,
+        } => cmd_export_xml(&wz, &path, include_png, &out),
+        Command::SkillTooltipExport {
+            wz,
+            string,
+            jobs,
+            sort_by_name,
+            out_dir,
+        } => cmd_skill_tooltip_export(&wz, &string, &jobs, sort_by_name, &out_dir),
         Command::Db2 {
             wz,
             image,
