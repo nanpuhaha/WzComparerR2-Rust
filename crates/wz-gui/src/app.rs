@@ -174,7 +174,11 @@ impl eframe::App for PocApp {
                         async_io::open_file_dialog(&mut self.state);
                         ui.close();
                     }
-                    if ui.button("닫기").clicked() {
+                    // A pending load would republish its archive after Close.
+                    if ui
+                        .add_enabled(!self.state.loading, egui::Button::new("닫기"))
+                        .clicked()
+                    {
                         self.state.tree = None;
                         self.state.archive = None;
                         self.state.archive_path = None;

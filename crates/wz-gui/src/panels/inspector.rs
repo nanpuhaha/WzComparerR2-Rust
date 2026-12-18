@@ -595,38 +595,7 @@ fn save_selected_anim(
     node: &wz_core::image::Node,
     as_gif: bool,
 ) {
-    let mut numbered: Vec<(u32, &wz_core::image::Node)> = node
-        .object_children()
-        .iter()
-        .filter_map(|c| c.name.parse::<u32>().ok().map(|n| (n, c)))
-        .collect();
-    numbered.sort_by_key(|(n, _)| *n);
-
-    let mut raw_frames = Vec::new();
-    for (_, frame) in numbered {
-        if let Some(png) = frame.first_canvas() {
-            if let Ok((w, h, rgba)) = wz_image::decode_png_ref_to_rgba(&png, source) {
-                let delay = frame
-                    .object_children()
-                    .iter()
-                    .find(|c| c.name.as_ref() == "delay")
-                    .and_then(|d| match &d.value {
-                        Some(wz_core::image::ImageValue::Int(v)) => Some((*v).max(10) as u32),
-                        Some(wz_core::image::ImageValue::Short(v)) => Some((*v).max(10) as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(100);
-                raw_frames.push((w, h, rgba, delay));
-            }
-        }
-    }
-    if raw_frames.is_empty() {
-        if let Some(png) = node.first_canvas() {
-            if let Ok((w, h, rgba)) = wz_image::decode_png_ref_to_rgba(&png, source) {
-                raw_frames.push((w, h, rgba, 100));
-            }
-        }
-    }
+    let raw_frames = wz_image::collect_anim_frames(node, source);
     if raw_frames.is_empty() {
         return;
     }
@@ -641,31 +610,15 @@ fn save_selected_anim(
         return;
     };
 
-    let max_w = raw_frames.iter().map(|(w, _, _, _)| *w).max().unwrap_or(1);
-    let max_h = raw_frames.iter().map(|(_, h, _, _)| *h).max().unwrap_or(1);
-    let normalized: Vec<(Vec<u8>, u32)> = raw_frames
+    let (max_w, max_h, composed) = wz_image::compose_anim_frames(&raw_frames);
+    let anim_frames: Vec<wz_image::AnimFrame<'_>> = composed
         .iter()
-        .map(|(w, h, rgba, delay)| {
-            if *w == max_w && *h == max_h {
-                (rgba.clone(), *delay)
-            } else {
-                let mut canvas = vec![0u8; (max_w * max_h * 4) as usize];
-                for y in 0..*h as usize {
-                    let src_row = &rgba[y * (*w as usize * 4)..(y + 1) * (*w as usize * 4)];
-                    let dst_off = y * (max_w as usize * 4);
-                    canvas[dst_off..dst_off + src_row.len()].copy_from_slice(src_row);
-                }
-                (canvas, *delay)
-            }
-        })
-        .collect();
-    let anim_frames: Vec<wz_image::AnimFrame<'_>> = normalized
-        .iter()
-        .map(|(rgba, delay)| wz_image::AnimFrame {
+        .zip(&raw_frames)
+        .map(|(rgba, f)| wz_image::AnimFrame {
             width: max_w,
             height: max_h,
             rgba: rgba.as_slice(),
-            delay_ms: *delay,
+            delay_ms: f.delay_ms,
         })
         .collect();
     let encoded = if as_gif {

@@ -4,15 +4,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use wz_avatar::{render_skill_tooltip, Skill};
-use wz_core::image::{ImageValue, Node};
+use wz_core::image::Node;
 use wz_core::WzArchive;
 use wz_db::linker::StringLinker;
 use wz_db::skill_summary::{parse_skill_summary_with_resolver, SkillSummaryOptions};
 use wz_db::skill_tooltip::SkillTooltip;
 use wz_db::Arena;
 use wz_image::{
-    decode_png_ref_to_rgba, encode_apng_rgba8, encode_gif_rgba8, encode_png_rgba8,
-    export_node_to_xml, AnimFrame,
+    collect_anim_frames, compose_anim_frames, decode_png_ref_to_rgba, encode_apng_rgba8,
+    encode_gif_rgba8, encode_png_rgba8, export_node_to_xml, AnimFrame,
 };
 
 fn split_img_and_subpath(full: &str) -> (&str, Option<&str>) {
@@ -49,47 +49,6 @@ fn load_target_node(
         .map(str::to_string)
         .or_else(|| inline_sub.map(str::to_string));
     Ok((archive, root, effective_sub))
-}
-
-fn node_delay_ms(node: &Node) -> u32 {
-    node.object_children()
-        .iter()
-        .find(|c| c.name.as_ref() == "delay")
-        .and_then(|d| match &d.value {
-            Some(ImageValue::Int(v)) => Some((*v).max(10) as u32),
-            Some(ImageValue::Short(v)) => Some((*v).max(10) as u32),
-            _ => None,
-        })
-        .unwrap_or(100)
-}
-
-pub fn collect_anim_frames(
-    node: &Node,
-    source: &Arc<dyn wz_pool::ByteSource>,
-) -> Vec<(u32, u32, Vec<u8>, u32)> {
-    let mut numbered: Vec<(u32, &Node)> = node
-        .object_children()
-        .iter()
-        .filter_map(|c| c.name.parse::<u32>().ok().map(|n| (n, c)))
-        .collect();
-    numbered.sort_by_key(|(n, _)| *n);
-
-    let mut out = Vec::new();
-    for (_, frame) in numbered {
-        if let Some(png) = frame.first_canvas() {
-            if let Ok((w, h, rgba)) = decode_png_ref_to_rgba(&png, source) {
-                out.push((w, h, rgba, node_delay_ms(frame)));
-            }
-        }
-    }
-    if out.is_empty() {
-        if let Some(png) = node.first_canvas() {
-            if let Ok((w, h, rgba)) = decode_png_ref_to_rgba(&png, source) {
-                out.push((w, h, rgba, node_delay_ms(node)));
-            }
-        }
-    }
-    out
 }
 
 pub fn cmd_export_png(
@@ -143,9 +102,9 @@ pub fn cmd_export_anim(
     let fmt = format.to_ascii_lowercase();
     if fmt == "frames" {
         std::fs::create_dir_all(out_path)?;
-        for (idx, (w, h, rgba, _)) in raw_frames.iter().enumerate() {
+        for (idx, f) in raw_frames.iter().enumerate() {
             let p = out_path.join(format!("frame_{idx:04}.png"));
-            std::fs::write(&p, encode_png_rgba8(*w, *h, rgba))?;
+            std::fs::write(&p, encode_png_rgba8(f.width, f.height, &f.rgba))?;
         }
         println!(
             "프레임 {}개 저장 완료: {}",
@@ -155,35 +114,17 @@ pub fn cmd_export_anim(
         return Ok(());
     }
 
-    let max_w = raw_frames.iter().map(|(w, _, _, _)| *w).max().unwrap_or(1);
-    let max_h = raw_frames.iter().map(|(_, h, _, _)| *h).max().unwrap_or(1);
-    let normalized: Vec<(Vec<u8>, u32)> = raw_frames
+    let (max_w, max_h, composed) = compose_anim_frames(&raw_frames);
+    let anim_frames: Vec<AnimFrame<'_>> = composed
         .iter()
-        .map(|(w, h, rgba, delay)| {
-            if *w == max_w && *h == max_h {
-                (rgba.clone(), *delay)
-            } else {
-                let mut canvas = vec![0u8; (max_w * max_h * 4) as usize];
-                for y in 0..*h as usize {
-                    let src_row = &rgba[y * (*w as usize * 4)..(y + 1) * (*w as usize * 4)];
-                    let dst_off = y * (max_w as usize * 4);
-                    canvas[dst_off..dst_off + src_row.len()].copy_from_slice(src_row);
-                }
-                (canvas, *delay)
-            }
-        })
-        .collect();
-
-    let anim_frames: Vec<AnimFrame<'_>> = normalized
-        .iter()
-        .map(|(rgba, delay)| AnimFrame {
+        .zip(&raw_frames)
+        .map(|(rgba, f)| AnimFrame {
             width: max_w,
             height: max_h,
             rgba: rgba.as_slice(),
-            delay_ms: *delay,
+            delay_ms: f.delay_ms,
         })
         .collect();
-
     let bytes = match fmt.as_str() {
         "gif" => encode_gif_rgba8(max_w, max_h, &anim_frames, 0)?,
         "apng" | "png" => encode_apng_rgba8(max_w, max_h, &anim_frames, 0)?,
@@ -277,6 +218,7 @@ pub fn cmd_skill_tooltip_export(
 
     std::fs::create_dir_all(out_dir)?;
     let mut exported = Vec::new();
+    let mut png_failures = 0usize;
     for (job_id, img_name, off) in &entries {
         let Ok(root) = archive.parse_image_at(*off) else {
             continue;
@@ -313,19 +255,8 @@ pub fn cmd_skill_tooltip_export(
             }
             if let Some(e) = str_entry {
                 let lv = skill.max_level().max(1);
-                let mut props = std::collections::HashMap::new();
-                if let Some(common) = wz_avatar::chara_node::child(snode, "common") {
-                    for c in common.object_children() {
-                        if let Some(v) = match &c.value {
-                            Some(ImageValue::Str(s)) => Some(s.to_string()),
-                            Some(ImageValue::Int(v)) => Some(v.to_string()),
-                            Some(ImageValue::Short(v)) => Some(v.to_string()),
-                            _ => None,
-                        } {
-                            props.insert(c.name.to_string(), v);
-                        }
-                    }
-                }
+                let props: std::collections::HashMap<String, String> =
+                    skill.get_common(lv).into_iter().collect();
                 for h in &e.skill_h {
                     let summary = parse_skill_summary_with_resolver(
                         h,
@@ -345,11 +276,18 @@ pub fn cmd_skill_tooltip_export(
                 .as_ref()
                 .and_then(|png| decode_png_ref_to_rgba(png, archive.source()).ok());
             let mut png_saved = false;
+            let mut png_error = None;
             if let Some(dr) = data_root.as_deref() {
                 if let Some((w, h, rgba)) = render_skill_tooltip(dr, &title, &lines, icon) {
                     let png_path = out_dir.join(format!("{skill_id}.png"));
-                    let _ = std::fs::write(&png_path, encode_png_rgba8(w, h, &rgba));
-                    png_saved = true;
+                    match std::fs::write(&png_path, encode_png_rgba8(w, h, &rgba)) {
+                        Ok(()) => png_saved = true,
+                        Err(e) => {
+                            eprintln!("PNG 저장 실패: {}: {e}", png_path.display());
+                            png_error = Some(e.to_string());
+                            png_failures += 1;
+                        }
+                    }
                 }
             }
             exported.push(serde_json::json!({
@@ -360,6 +298,7 @@ pub fn cmd_skill_tooltip_export(
                 "max_level": skill.max_level(),
                 "lines": lines,
                 "png_saved": png_saved,
+                "png_error": png_error,
             }));
         }
     }
@@ -371,5 +310,8 @@ pub fn cmd_skill_tooltip_export(
         exported.len(),
         out_dir.display()
     );
+    if png_failures > 0 {
+        return Err(format!("툴팁 PNG {png_failures}개를 저장하지 못했습니다.").into());
+    }
     Ok(())
 }

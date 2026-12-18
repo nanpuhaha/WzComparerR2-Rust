@@ -255,6 +255,7 @@ fn export_selected_skills(
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let mut count = 0usize;
     let mut index = Vec::new();
+    let mut failures = Vec::new();
 
     for (job_id, off) in entries {
         if !codes.is_empty() && !codes.contains(&job_id) {
@@ -292,19 +293,8 @@ fn export_selected_skills(
             }
             if let Some(e) = str_entry {
                 let lv = skill.max_level().max(1);
-                let mut props = std::collections::HashMap::new();
-                if let Some(common) = wz_avatar::chara_node::child(snode, "common") {
-                    for c in common.object_children() {
-                        if let Some(v) = match &c.value {
-                            Some(wz_core::image::ImageValue::Str(s)) => Some(s.to_string()),
-                            Some(wz_core::image::ImageValue::Int(v)) => Some(v.to_string()),
-                            Some(wz_core::image::ImageValue::Short(v)) => Some(v.to_string()),
-                            _ => None,
-                        } {
-                            props.insert(c.name.to_string(), v);
-                        }
-                    }
-                }
+                let props: std::collections::HashMap<String, String> =
+                    skill.get_common(lv).into_iter().collect();
                 for h in &e.skill_h {
                     let s = parse_skill_summary_with_resolver(
                         h,
@@ -324,10 +314,10 @@ fn export_selected_skills(
                 .and_then(|png| decode_png_ref_to_rgba(png, archive.source()).ok());
             if let Some(dr) = state.data_root.as_deref() {
                 if let Some((w, h, rgba)) = render_skill_tooltip(dr, &tip.name, &lines, icon) {
-                    let _ = std::fs::write(
-                        out_dir.join(format!("{skill_id}.png")),
-                        encode_png_rgba8(w, h, &rgba),
-                    );
+                    let path = out_dir.join(format!("{skill_id}.png"));
+                    if let Err(e) = std::fs::write(&path, encode_png_rgba8(w, h, &rgba)) {
+                        failures.push(format!("{}: {e}", path.display()));
+                    }
                 }
             }
             index.push(serde_json::json!({
@@ -342,6 +332,12 @@ fn export_selected_skills(
 
     let json = serde_json::to_string_pretty(&index).map_err(|e| e.to_string())?;
     std::fs::write(out_dir.join("skills_index.json"), json).map_err(|e| e.to_string())?;
+    if let Some(first) = failures.first() {
+        return Err(format!(
+            "{count}개 중 툴팁 PNG {}개 저장 실패 (첫 오류: {first})",
+            failures.len()
+        ));
+    }
     Ok(count)
 }
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crc32fast::Hasher as Crc32;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use wz_core::image::{ImageValue, Node};
+use wz_core::image::{ImageValue, Node, Vec2};
 use wz_pool::ByteSource;
 
 use crate::decoder::{decode_png_ref_to_rgba, encode_png_rgba8};
@@ -18,6 +18,142 @@ pub struct AnimFrame<'a> {
     pub height: u32,
     pub rgba: &'a [u8],
     pub delay_ms: u32,
+}
+
+/// Delay used when a frame has none or `0`, as in WzComparerR2 `Frame.CreateFromNode`.
+pub const DEFAULT_FRAME_DELAY_MS: u32 = 120;
+
+/// The properties of `node` in WzComparerR2 order: Canvas mini properties first, then
+/// ordinary children.
+pub fn node_properties(node: &Node) -> Vec<&Node> {
+    let mut out = Vec::new();
+    if let Some(ImageValue::Png(p)) = &node.value {
+        if let Some(sub) = &p.sub_property {
+            out.extend(sub.children.iter());
+        }
+    }
+    out.extend(node.object_children().iter());
+    out
+}
+
+/// `Wz_Node.Nodes[name]`: the last property named `name`, ordinary children taking
+/// precedence over Canvas mini properties.
+pub fn node_property<'a>(node: &'a Node, name: &str) -> Option<&'a ImageValue> {
+    node_properties(node)
+        .into_iter()
+        .rev()
+        .filter(|c| c.name.as_ref() == name)
+        .find_map(|c| c.value.as_ref())
+}
+
+fn value_i32(value: &ImageValue) -> Option<i32> {
+    match value {
+        ImageValue::Short(v) => Some(i32::from(*v)),
+        ImageValue::Int(v) => Some(*v),
+        ImageValue::Uint(v) => i32::try_from(*v).ok(),
+        ImageValue::Long(v) => i32::try_from(*v).ok(),
+        ImageValue::Str(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// One decoded animation frame with its placement metadata.
+#[derive(Debug, Clone)]
+pub struct ExportFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub origin: Vec2,
+    pub delay_ms: u32,
+}
+
+fn decode_frame(frame: &Node, source: &Arc<dyn ByteSource>) -> Option<ExportFrame> {
+    let png = frame.first_canvas()?;
+    let (width, height, rgba) = decode_png_ref_to_rgba(&png, source).ok()?;
+    let mini = |name: &str| {
+        png.sub_property.as_ref().and_then(|sub| {
+            sub.children
+                .iter()
+                .rev()
+                .filter(|c| c.name.as_ref() == name)
+                .find_map(|c| c.value.as_ref())
+        })
+    };
+    let prop = |name: &str| node_property(frame, name).or_else(|| mini(name));
+    let origin = match prop("origin") {
+        Some(ImageValue::Vector(v)) => *v,
+        _ => Vec2::default(),
+    };
+    let delay_ms = match prop("delay").and_then(value_i32).map(i32::unsigned_abs) {
+        Some(0) | None => DEFAULT_FRAME_DELAY_MS,
+        Some(d) => d,
+    };
+    Some(ExportFrame {
+        width,
+        height,
+        rgba,
+        origin,
+        delay_ms,
+    })
+}
+
+/// Decodes the numbered frames under `node` in numeric order. A node without numbered
+/// frames yields its own first Canvas as a single frame.
+pub fn collect_anim_frames(node: &Node, source: &Arc<dyn ByteSource>) -> Vec<ExportFrame> {
+    let mut numbered: Vec<(u32, &Node)> = node
+        .object_children()
+        .iter()
+        .filter_map(|c| c.name.parse::<u32>().ok().map(|n| (n, c)))
+        .collect();
+    numbered.sort_by_key(|(n, _)| *n);
+    let frames: Vec<ExportFrame> = numbered
+        .into_iter()
+        .filter_map(|(_, frame)| decode_frame(frame, source))
+        .collect();
+    if frames.is_empty() {
+        decode_frame(node, source).into_iter().collect()
+    } else {
+        frames
+    }
+}
+
+/// Places every frame on one canvas so that all origins share the same anchor.
+///
+/// Returns the canvas size and one RGBA8 buffer per frame. The canvas is the union of the
+/// origin-relative frame bounds, so no frame is clipped.
+pub fn compose_anim_frames(frames: &[ExportFrame]) -> (u32, u32, Vec<Vec<u8>>) {
+    let left = |f: &ExportFrame| -i64::from(f.origin.x);
+    let top = |f: &ExportFrame| -i64::from(f.origin.y);
+    let min_l = frames.iter().map(left).min().unwrap_or(0);
+    let min_t = frames.iter().map(top).min().unwrap_or(0);
+    let max_r = frames
+        .iter()
+        .map(|f| left(f) + i64::from(f.width))
+        .max()
+        .unwrap_or(1);
+    let max_b = frames
+        .iter()
+        .map(|f| top(f) + i64::from(f.height))
+        .max()
+        .unwrap_or(1);
+    let width = (max_r - min_l).max(1) as u32;
+    let height = (max_b - min_t).max(1) as u32;
+    let stride = width as usize * 4;
+    let buffers = frames
+        .iter()
+        .map(|f| {
+            let mut canvas = vec![0u8; stride * height as usize];
+            let dx = (left(f) - min_l) as usize;
+            let dy = (top(f) - min_t) as usize;
+            let row = f.width as usize * 4;
+            for y in 0..f.height as usize {
+                let dst = (dy + y) * stride + dx * 4;
+                canvas[dst..dst + row].copy_from_slice(&f.rgba[y * row..(y + 1) * row]);
+            }
+            canvas
+        })
+        .collect();
+    (width, height, buffers)
 }
 
 fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
@@ -465,6 +601,15 @@ fn write_xml_node(
         Some(ImageValue::Convex(_)) => ("convex", format!("name=\"{name}\""), &node.children),
     };
 
+    // A Canvas keeps `origin`, `delay` and links as mini properties; WzComparerR2
+    // serializes them as the canvas's first children.
+    let mut children: Vec<&Node> = children.iter().collect();
+    if let Some(ImageValue::Png(p)) = &node.value {
+        if let Some(sub) = &p.sub_property {
+            children.splice(0..0, sub.children.iter());
+        }
+    }
+
     if children.is_empty() {
         out.push_str(&format!("{pad}<{tag} {attrs} />\n"));
     } else {
@@ -579,5 +724,126 @@ mod tests {
         assert!(xml.contains("<string name=\"tag\" value=\"A&amp;B&lt;1&gt;\" />"));
         assert!(xml.contains("<vector name=\"origin\" x=\"12\" y=\"-34\" />"));
         assert!(xml.contains("</dir>"));
+    }
+    fn leaf(name: &str, value: ImageValue) -> Node {
+        Node {
+            name: Arc::from(name),
+            value: Some(value),
+            children: vec![],
+        }
+    }
+
+    fn canvas(name: &str, mini: Vec<Node>, children: Vec<Node>) -> Node {
+        Node {
+            name: Arc::from(name),
+            value: Some(ImageValue::Png(wz_core::image::PngRef {
+                width: 2,
+                height: 1,
+                format: 2,
+                scale: 0,
+                pages: 0,
+                unknown1: 0,
+                data_len: 0,
+                offset: 0,
+                sub_property: Some(Arc::new(Node {
+                    name: Arc::from(""),
+                    value: None,
+                    children: mini,
+                })),
+            })),
+            children,
+        }
+    }
+
+    #[test]
+    fn node_property_reads_canvas_mini_properties() {
+        let node = canvas(
+            "0",
+            vec![
+                leaf("delay", ImageValue::Int(90)),
+                leaf("origin", ImageValue::Vector(Vec2 { x: 3, y: 4 })),
+            ],
+            vec![],
+        );
+        assert_eq!(node_property(&node, "delay"), Some(&ImageValue::Int(90)));
+        assert_eq!(
+            node_property(&node, "origin"),
+            Some(&ImageValue::Vector(Vec2 { x: 3, y: 4 }))
+        );
+        assert_eq!(node_property(&node, "z"), None);
+    }
+
+    #[test]
+    fn node_property_prefers_ordinary_children_over_mini() {
+        let node = canvas(
+            "0",
+            vec![leaf("delay", ImageValue::Int(90))],
+            vec![leaf("delay", ImageValue::Int(150))],
+        );
+        assert_eq!(node_property(&node, "delay"), Some(&ImageValue::Int(150)));
+    }
+
+    #[test]
+    fn compose_aligns_frames_on_their_origins() {
+        // Same size, different origins: the second frame sits one pixel to the right.
+        let a = ExportFrame {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+            origin: Vec2 { x: 1, y: 0 },
+            delay_ms: 100,
+        };
+        let b = ExportFrame {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 255, 0, 255],
+            origin: Vec2 { x: 0, y: 0 },
+            delay_ms: 100,
+        };
+        let (w, h, out) = compose_anim_frames(&[a, b]);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(out[0], vec![255, 0, 0, 255, 0, 0, 0, 0]);
+        assert_eq!(out[1], vec![0, 0, 0, 0, 0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn compose_covers_union_of_frame_bounds() {
+        let a = ExportFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![1; 16],
+            origin: Vec2 { x: 0, y: 0 },
+            delay_ms: 100,
+        };
+        let b = ExportFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![2; 16],
+            origin: Vec2 { x: 1, y: 1 },
+            delay_ms: 100,
+        };
+        let (w, h, out) = compose_anim_frames(&[a, b]);
+        assert_eq!((w, h), (3, 3));
+        assert!(out.iter().all(|buf| buf.len() == 3 * 3 * 4));
+    }
+
+    #[test]
+    fn xml_export_keeps_canvas_mini_properties() {
+        let node = canvas(
+            "0",
+            vec![
+                leaf("origin", ImageValue::Vector(Vec2 { x: 5, y: 6 })),
+                leaf("delay", ImageValue::Int(120)),
+            ],
+            vec![leaf("z", ImageValue::Int(1))],
+        );
+        let xml = export_node_to_xml(&node, None);
+        let origin = xml
+            .find("<vector name=\"origin\" x=\"5\" y=\"6\" />")
+            .unwrap();
+        let delay = xml.find("<int32 name=\"delay\" value=\"120\" />").unwrap();
+        let z = xml.find("<int32 name=\"z\" value=\"1\" />").unwrap();
+        assert!(origin < delay && delay < z);
+        assert!(xml.contains("</canvas>"));
     }
 }
