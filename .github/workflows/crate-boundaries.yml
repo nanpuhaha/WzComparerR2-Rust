@@ -3,6 +3,7 @@ name: Crate boundaries
 on:
   pull_request:
     branches:
+      - main
       - legacy-poc
       - trust/**
 

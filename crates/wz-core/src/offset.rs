@@ -60,6 +60,16 @@ pub trait OffsetCalc: Send + Sync {
         None
     }
 
+    /// 노드 타입 바이트 복호화 (KMST1208+). 기본은 평문 그대로 반환.
+    fn decrypt_node_type(&self, _file_pos: u32, raw: u8) -> u8 {
+        raw
+    }
+
+    /// 오프셋 테이블이 역순인지 여부 (KMST1208+ 는 true).
+    fn reverse_offset_order(&self) -> bool {
+        false
+    }
+
     /// `calc_offset` 의 **역함수** — `target` 오프셋을 만드는 `hashedOffset` 를 구한다.
     ///
     /// # 왜 필요한가
@@ -659,6 +669,255 @@ pub fn decode_pkg2_dir_string_v2(keys: &[u8; 16], data: &mut [u8]) -> Option<Str
     Some(out)
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// KMST1208 해시 대수 (원본 Pkg2Kmst1208Hash.cs / Pkg2OffsetCalc64V3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const M1208_MAGIC1: u64 = 0x348E_9CFE_0D83_3B4B;
+const M1208_MAGIC2: u64 = 0x03D8_71A9_03B6_DBB7;
+const M1208_MAGIC3: u64 = 0xA552_1FD3_FCB4_057B;
+const M1208_MAGIC4: u64 = 0x5C8E_961F_7B7B_A523;
+const M1208_MAGIC5: u64 = 0x8B5A_DDDC_C28F_4A1F;
+const M1208_MAGIC6: u64 = 0xBF2F_2B4E_FECC_7BE1;
+const M1208_MAGIC7: u64 = 0x0D64_EE10_3D36_E75B;
+const M1208_MAGIC8: u64 = 0x35EE_B102_56AA_6BD7;
+const M1208_MAGIC9: u64 = 0xDADB_824F_046C_2EFF;
+const M1208_MAGIC10: u64 = 0x0020_7B38_132A_02EC;
+
+#[inline]
+fn xsr64(v: u64, shift: u32) -> u64 {
+    v ^ (v >> shift)
+}
+
+#[inline]
+fn xsr32(v: u32, shift: u32) -> u32 {
+    v ^ (v >> shift)
+}
+
+#[inline]
+fn mul_xsr64(v: u64, mul: u64, shift: u32) -> u64 {
+    mul.wrapping_mul(xsr64(v, shift))
+}
+
+#[inline]
+fn mul_ror27_44(v: u64) -> u64 {
+    M1208_MAGIC1.wrapping_mul(v ^ v.rotate_right(27) ^ v.rotate_right(44))
+}
+
+#[inline]
+fn mul_xsr34_32(v: u64) -> u64 {
+    let v = mul_xsr64(v, M1208_MAGIC2, 34);
+    mul_xsr64(v, M1208_MAGIC3, 32)
+}
+
+#[inline]
+fn mix_xsr31_ror27(v: u64) -> u64 {
+    let v = mul_xsr64(v, M1208_MAGIC4, 31).rotate_right(27);
+    mul_xsr64(v, M1208_MAGIC5, 31)
+}
+
+#[inline]
+fn mix_rol18_41(v: u64) -> u64 {
+    let v = M1208_MAGIC6.wrapping_mul(v ^ v.rotate_left(18) ^ v.rotate_left(41));
+    mul_xsr64(v, M1208_MAGIC7, 34)
+}
+
+pub fn compute_shared_hash_1208(hash1: u64, hash_version: u64) -> u64 {
+    let header_hash = xsr64(mul_ror27_44(hash1.wrapping_sub(0x716D_61B4_4622_4A6D)), 28);
+    let version_value = (hash_version ^ 0x1E1F_8E71_B938_A7E1).rotate_left(28);
+    let version_hash = xsr64(mul_xsr34_32(version_value), 31);
+    let mixed = mix_xsr31_ror27(header_hash ^ version_hash ^ M1208_MAGIC8);
+    let value = version_hash ^ mixed ^ header_hash.rotate_right(19) ^ (mixed >> 30);
+    let value = mul_xsr64(value, 0x71E6_EFA7_890B_49D7, 28);
+    xsr64(value, 34)
+}
+
+pub fn compute_hash2_1208(hash1: u64, hash_version: u64) -> u64 {
+    let shared_hash = compute_shared_hash_1208(hash1, hash_version);
+    let mixed = mix_rol18_41(shared_hash ^ 0xC565_BDCD_03A9_8872);
+    let rotated = (shared_hash ^ M1208_MAGIC10).rotate_left(28);
+    let rotated = xsr64(mul_xsr34_32(rotated), 31);
+    mixed ^ rotated.rotate_left(29) ^ (mixed >> 27)
+}
+
+pub fn compute_directory_count_key_1208(hash_version: u64, hash1: u64) -> u64 {
+    let header_hash = mix_rol18_41(hash1 ^ M1208_MAGIC9);
+    let version_value = (hash_version ^ M1208_MAGIC10).rotate_left(28);
+    let version_hash = mul_xsr34_32(version_value);
+    let mixed = header_hash ^ version_hash ^ ((header_hash ^ (version_hash >> 4)) >> 27);
+    let value = (hash1 ^ hash_version ^ 0x067F_5742_CA97_D7F9).wrapping_add(0x7797_9B71_3DBB_074A);
+    let value = mul_ror27_44(value);
+    let value = xsr64(value, 28) ^ mixed.wrapping_add(mixed.rotate_right(28));
+    xsr64(value, 28)
+}
+
+pub fn compute_dir_entry_name_key_1208(shared_hash: u64, file_pos: u32) -> u64 {
+    let mut position_hash = 0xE415_0772_966F_4E81u64.wrapping_mul(u64::from(file_pos));
+    position_hash ^= position_hash.rotate_right(25);
+    let mixed = mix_xsr31_ror27(position_hash.wrapping_add(shared_hash) ^ M1208_MAGIC8);
+    let rotated = mix_rol18_41(shared_hash ^ position_hash.rotate_left(32) ^ M1208_MAGIC9);
+    let value =
+        0x56E9_5F80_4A4C_D699u64.wrapping_mul(mixed ^ rotated ^ ((rotated ^ (mixed >> 3)) >> 27));
+    xsr64(value, 31)
+}
+
+pub fn compute_entry_field_key_1208(
+    hash_version: u64,
+    hash1: u64,
+    shared_hash: u64,
+    file_pos: i32,
+) -> u32 {
+    let mixed = ((shared_hash >> 7) ^ (shared_hash >> 32)) as u32;
+    let mut key = mixed
+        .wrapping_add((hash1 ^ (hash_version >> 32)) as u32)
+        .wrapping_add(xsr32(294_617_447u32.wrapping_mul(file_pos as u32), 12));
+    key = key.rotate_right((((hash1 >> 32) as u32) ^ (mixed >> 5)) & 0x1F);
+    key = 1_021_519_063u32.wrapping_mul(key);
+    let value = 277_150_939u32
+        .wrapping_mul(mixed)
+        .wrapping_add(xsr32(key, 13));
+    value ^ value.rotate_left(16)
+}
+
+pub fn decrypt_node_type_1208(
+    hash_version: u64,
+    hash1: u64,
+    shared_hash: u64,
+    file_pos: i32,
+    encrypted_node_type: u8,
+) -> u8 {
+    let key = compute_entry_field_key_1208(hash_version, hash1, shared_hash, file_pos);
+    encrypted_node_type ^ (((key >> 11) & 0xFF) as u8)
+}
+
+fn image_offset_mask_1208(hash_version: u64, hash1: u64, shared_hash: u64, file_pos: i32) -> u32 {
+    let mixed = (shared_hash >> 17) as u32;
+    let mut key = mixed.wrapping_add((hash_version >> 16) as u32)
+        ^ ((-1_918_831_151i32).wrapping_mul(file_pos) as u32);
+    key = key.rotate_left((mixed ^ (((hash1 >> 40) & 0xFF) as u32)) & 0x1F);
+    key = 1_442_009_253u32.wrapping_mul(key);
+    xsr32(key, 15) ^ (1_030_949_161u64.wrapping_mul(hash1) as u32)
+}
+
+pub fn compute_image_offset_1208(
+    header_len: u32,
+    hash_version: u64,
+    hash1: u64,
+    shared_hash: u64,
+    file_pos: i32,
+    hashed_offset: u32,
+) -> u32 {
+    let mask = image_offset_mask_1208(hash_version, hash1, shared_hash, file_pos);
+    let offset = hashed_offset.rotate_right(11) ^ mask;
+    header_len.wrapping_add(offset)
+}
+
+/// KMST1208 오프셋 계산 (`Pkg2OffsetCalc64V3`).
+#[derive(Debug, Clone, Copy)]
+pub struct Pkg2OffsetCalc64V3 {
+    pub header_len: u32,
+    pub hash1: u64,
+    pub hash_version: u64,
+    pub shared_hash: u64,
+}
+
+impl Pkg2OffsetCalc64V3 {
+    pub fn new(header_len: u32, hash1: u64, hash_version: u64) -> Self {
+        Self {
+            header_len,
+            hash1,
+            hash_version,
+            shared_hash: compute_shared_hash_1208(hash1, hash_version),
+        }
+    }
+}
+
+impl OffsetCalc for Pkg2OffsetCalc64V3 {
+    fn calc_offset(&self, file_pos: u32, hashed_offset: u32) -> u32 {
+        compute_image_offset_1208(
+            self.header_len,
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            file_pos.wrapping_sub(self.header_len) as i32,
+            hashed_offset,
+        )
+    }
+
+    fn calc_length(&self, file_pos: u32, encrypted: i32) -> Option<i32> {
+        let key = compute_entry_field_key_1208(
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            file_pos.wrapping_sub(self.header_len) as i32,
+        );
+        Some(encrypted ^ (key as i32))
+    }
+
+    fn decrypt_node_type(&self, file_pos: u32, raw: u8) -> u8 {
+        decrypt_node_type_1208(
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            file_pos.wrapping_sub(self.header_len) as i32,
+            raw,
+        )
+    }
+
+    fn reverse_offset_order(&self) -> bool {
+        true
+    }
+
+    fn decrypt_entry_count_i32(&self, encrypted: i32) -> i32 {
+        self.decrypt_entry_count_i64(encrypted as i64) as i32
+    }
+
+    fn decrypt_entry_count_i64(&self, encrypted: i64) -> i64 {
+        let key = compute_directory_count_key_1208(self.hash_version, self.hash1);
+        let dir_count = ((key ^ (encrypted as u64)) >> 20) as u32;
+        i64::from(dir_count)
+    }
+
+    fn encode_offset(&self, file_pos: u32, target: u32) -> u32 {
+        let mask = image_offset_mask_1208(
+            self.hash_version,
+            self.hash1,
+            self.shared_hash,
+            file_pos.wrapping_sub(self.header_len) as i32,
+        );
+        (target.wrapping_sub(self.header_len) ^ mask).rotate_left(11)
+    }
+
+    fn is_wide(&self) -> bool {
+        true
+    }
+
+    fn name(&self) -> &'static str {
+        "PKG2_64B_V3_KMST1208"
+    }
+}
+
+/// KMST1208 디렉터리 이름 복호화 (`Pkg2DirStringKeyV7`).
+pub fn decode_pkg2_dir_string_v7(
+    hash1: u64,
+    hash_version: u64,
+    rel_pos: u32,
+    data: &mut [u8],
+) -> Option<String> {
+    let shared_hash = compute_shared_hash_1208(hash1, hash_version);
+    let name_key = compute_dir_entry_name_key_1208(shared_hash, rel_pos);
+    let char_count = data.len() / 2;
+    let mut out = String::with_capacity(char_count);
+    for i in 0..char_count {
+        let raw = u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]);
+        let key = name_key.rotate_right(((31 + 11 * i) & 0x3F) as u32) as u16;
+        let dec = raw ^ key;
+        data[i * 2..i * 2 + 2].copy_from_slice(&dec.to_le_bytes());
+        out.push(char::from_u32(u32::from(dec)).unwrap_or('\u{FFFD}'));
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     /// 모든 계산기에서 `calc_offset(encode_offset(pos, target)) == target` 여야 한다.
@@ -682,6 +941,11 @@ mod tests {
             )),
             Box::new(Pkg2OffsetCalc64V2::new(
                 163,
+                0x1122_3344_5566_7788,
+                0x99AA_BBCC_DDEE_FF00,
+            )),
+            Box::new(Pkg2OffsetCalc64V3::new(
+                383,
                 0x1122_3344_5566_7788,
                 0x99AA_BBCC_DDEE_FF00,
             )),

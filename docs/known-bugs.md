@@ -22,7 +22,7 @@ Rust 테스트로 고정한다.
 | 12 | `MapRenderV1` 블록 | 3,802 LOC 이 **컴파일조차 되지 않음** (매크로 미정의) | 삭제 | ✅ Phase 0 |
 | 13 | `Chat.cs` | SignalR 채팅 클라이언트가 **100% 주석 처리**. 죽은 엔드포인트 | 삭제 | ✅ Phase 0 |
 | 14 | `ConfigArrayList.cs:83` | 항목마다 **무작위 GUID** 저장. 저장→불러오기→재저장 시 파일이 매번 달라짐 | 날짜순 ID(ULID) 또는 인덱스로 교체 | Phase 3 |
-| 15 | `Ms_ImageV2.cs:71-72` | **`nonce[0..4]` 를 초기화하지 않은 스택 메모리로 두고**, `ChaCha20CryptoTransform.cs:170` 이 실제로 읽는다 = UB | `nonce[0..4] = 0` 으로 결정. **오라클 검증 필수** | 🔴 Phase 1 검증 필요 |
+| 15 | `Ms_ImageV2.cs:71-72` | **`nonce[0..4]` 를 초기화하지 않은 스택 메모리로 두고**, `ChaCha20CryptoTransform.cs:170` 이 실제로 읽는다 = UB | `nonce[0..4] = 0` 으로 결정. `C:\Nexon\Maple\Data\Packs\Mob_00000.ms` 실데이터 10개 엔트리 복호화+파싱 검증 완료 | ✅ `wz-core::ms::real_tests` 완료 |
 | 16 | `WzComparerR2/Entry.cs` (Avatar) | ~420 LOC 의 **개발자 디버그 하네스**가 엔트리포인트에 남아 있음 (`D:\ms\new_...` 에 GIF 기록) | 삭제 | ✅ Phase 0 |
 | 17 | `GearLevelInfo.BonusProps` | Min/Max 범위와 가중치 `prob` 테이블을 **파싱만 하고 굴리지 않는다** | **결정 필요**: 게임 규칙대로 구현할지, 주석만 유지할지 | ⏸ Phase 4 |
 | 18 | `Wz_Png.cs:151` | zlib 헤더로 `78 9C` **하나만** 인정. `78 01`/`78 DA` 같은 유효 헤더를 "암호화 경로"로 오인 | **원본 동작을 유지** (호환성). 주석으로 문서화 | ✅ `wz-image` 완료 |
@@ -89,7 +89,7 @@ namespace 만 바꿔 그대로 컴파일한다. 배포 바이너리의 `Characte
 
 | # | 항목 | 이유 | 조치 |
 |---|---|---|---|
-| U1 | `Ms_ImageV2` `nonce[0..4] = 0` 가정이 맞는지 (#15) | 원본이 UB 라 코드로는 확정 불가 | 실제 MS v2 파일로 오라클 검증 |
+| U1 | `Ms_ImageV2` `nonce[0..4] = 0` 가정이 맞는지 (#15) | 원본이 UB 라 코드로는 확정 불가였음 | `Mob_00000.ms` 9,060엔트리+10개 이미지 복호화/파싱 실측으로 확정 (`ms_image_v2_real_packs_decrypt_and_parse`) |
 | U2 | 새 클라이언트 버전의 난독화 도입 가능성 | 리포트 §12 R3 | 미지원 시 `FormatProfile` 추가가 정답. 오류 메시지가 그 방향을 안내 |
 | U3 | `GearLevelInfo` 가중치 굴리기 구현 여부 (#17) | 원본이 미구현 — 의도인지 미완성인지 불명 | 게임 규칙 확인 후 결정 |
 | U4 | WGSL 셰이더의 **시각적** 일치도 | 파라미터 계약은 정확히 옮겼지만 픽셀 출력이 원본과 다를 수 있음 | 원본 C# 과 스크린샷 비교 (Phase 6) |

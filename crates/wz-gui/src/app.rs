@@ -1,11 +1,23 @@
 use crate::async_io;
-use crate::panels::{catalog, compare, inspector, lua_console, lua_editor, tree_panel, viewport};
+use crate::panels::{
+    catalog, compare, config, help_tooltip, inspector, lua_console, lua_editor, network, patcher,
+    query, skill_export, tree_panel, updater, viewport, world_archive,
+};
 use crate::state::AppState;
 
 #[derive(Default)]
 pub struct PocApp {
     state: AppState,
     compare: compare::ComparePanelState,
+    patcher: patcher::PatcherPanelState,
+    config: config::ConfigPanelState,
+    help_tooltip: help_tooltip::HelpTooltipPanelState,
+    query: query::QueryPanelState,
+    world_archive: world_archive::WorldArchivePanelState,
+    updater: updater::UpdaterPanelState,
+    skill_export: skill_export::SkillExportState,
+    network: network::NetworkPanelState,
+    about_open: bool,
     pub smoke: Option<crate::SmokeConfig>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
     smoke_wait_frames: u32,
@@ -156,18 +168,55 @@ impl eframe::App for PocApp {
         async_io::poll_map_images(&mut self.state, ui.ctx());
 
         egui::Panel::top("menubar").show(ui, |ui| {
-            ui.horizontal(|ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("파일 (File)", |ui| {
+                    if ui.button("WZ / MS 열기 (Ctrl+O)").clicked() {
+                        async_io::open_file_dialog(&mut self.state);
+                        ui.close();
+                    }
+                    // A pending load would republish its archive after Close.
+                    if ui
+                        .add_enabled(!self.state.loading, egui::Button::new("닫기"))
+                        .clicked()
+                    {
+                        self.state.tree = None;
+                        self.state.archive = None;
+                        self.state.archive_path = None;
+                        *self.state.shared_archive.lock().unwrap() = None;
+                        self.state.selected = None;
+                        self.state.status = "닫힘".into();
+                        ui.close();
+                    }
+                    if ui.button("종료").clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+                ui.menu_button("도구 (Tools)", |ui| {
+                    if ui.button("StringLinker 로드 (Data 루트)").clicked() {
+                        async_io::load_string_linker(&mut self.state);
+                        ui.close();
+                    }
+                    if ui.button("맵 BGM 정지").clicked() {
+                        crate::sound_player::stop(&mut self.state);
+                        ui.close();
+                    }
+                });
+                ui.menu_button("도움말 (Help)", |ui| {
+                    if ui.button("정보 (About)").clicked() {
+                        self.about_open = true;
+                        ui.close();
+                    }
+                });
+                ui.separator();
                 if ui.button("열기 (Ctrl+O)").clicked() {
                     async_io::open_file_dialog(&mut self.state);
                 }
                 if self.state.loading {
                     ui.spinner();
-                    ui.label(&self.state.status);
-                } else {
-                    ui.label(&self.state.status);
                 }
+                ui.label(&self.state.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label("wz-gui");
+                    ui.label("WzComparerR2-Rust");
                 });
             });
         });
@@ -190,6 +239,54 @@ impl eframe::App for PocApp {
             ui.separator();
             catalog::show(ui, &mut self.state);
             ui.separator();
+            egui::CollapsingHeader::new("Patcher (패치 생성/적용)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    patcher::show(ui, &mut self.patcher);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("Config (Setting.config / FrmCustomCSS)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    config::show(ui, &mut self.config);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("HelpTooltip (String/ToolTipHelp.img)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    help_tooltip::show(ui, &mut self.help_tooltip);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("WzQuery (노드/문자열 검색)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    query::show(ui, &mut self.state, &mut self.query);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("WorldArchive (도감/대사)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    world_archive::show(ui, &self.state, &mut self.world_archive);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("SkillTooltipExport (스킬 툴팁 일괄 내보내기)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    skill_export::show(ui, &self.state, &mut self.skill_export);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("Updater (업데이트 계획)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    updater::show(ui, &mut self.updater);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("Network (클라이언트/루프백)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    network::show(ui, &mut self.network);
+                });
+            ui.separator();
             egui::CollapsingHeader::new("LuaConsole (문법 강조)")
                 .default_open(false)
                 .show(ui, lua_editor::show);
@@ -200,5 +297,18 @@ impl eframe::App for PocApp {
             ui.heading("맵 뷰포트");
             viewport::show(ui, &mut self.state);
         });
+
+        if self.about_open {
+            let mut open = self.about_open;
+            egui::Window::new("WzComparerR2-Rust 정보")
+                .open(&mut open)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.heading("WzComparerR2-Rust v0.2.0");
+                    ui.label("지원 컨테이너: PKG1, PKG2 (KMST1196~1208), MS v1 / v2");
+                    ui.label("렌더러: egui + wgpu (DX12 / Metal / Vulkan)");
+                });
+            self.about_open = open;
+        }
     }
 }

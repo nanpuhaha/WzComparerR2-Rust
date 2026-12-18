@@ -67,8 +67,124 @@ fn strip_trailing_line_tokens(mut text: String) -> String {
     text
 }
 
+/// `SummaryParser.GetSkillSummary` 옵션 (`SkillSummaryOptions`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkillSummaryOptions {
+    pub convert_cooltime_ms: bool,
+    pub convert_per_m: bool,
+    pub ignore_eval_error: bool,
+    pub end_color_on_new_line: bool,
+}
+
+/// 해석된 스킬 속성 (`ResolvedSkillProperty`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSkillProperty {
+    pub expression: String,
+    pub evaluation_level: Option<i32>,
+}
+
+/// 스킬 속성 리졸버 (`ISkillPropertyResolver`).
+pub trait SkillPropertyResolver {
+    fn resolve(
+        &self,
+        property_name: &str,
+        skill_id: Option<i32>,
+        skill_level: Option<i32>,
+    ) -> Option<ResolvedSkillProperty>;
+}
+
+impl SkillPropertyResolver for std::collections::HashMap<String, String> {
+    fn resolve(
+        &self,
+        property_name: &str,
+        skill_id: Option<i32>,
+        _skill_level: Option<i32>,
+    ) -> Option<ResolvedSkillProperty> {
+        if skill_id.is_some() {
+            return None;
+        }
+        self.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(property_name))
+            .map(|(_, v)| ResolvedSkillProperty {
+                expression: v.clone(),
+                evaluation_level: None,
+            })
+    }
+}
+
+fn try_resolve_property(
+    resolver: &dyn SkillPropertyResolver,
+    property_name: &str,
+    skill_id: Option<i32>,
+    skill_level: Option<i32>,
+) -> Option<(String, ResolvedSkillProperty)> {
+    // prefix 길이 내림차순으로 매칭 (SummaryParser.TryResolveProperty)
+    for len in (1..=property_name.len()).rev() {
+        let candidate = &property_name[..len];
+        if let Some(resolved) = resolver.resolve(candidate, skill_id, skill_level) {
+            return Some((candidate.to_string(), resolved));
+        }
+        if candidate == "comboConAran" {
+            if let Some(resolved) = resolver.resolve("aranComboCon", skill_id, skill_level) {
+                return Some((candidate.to_string(), resolved));
+            }
+        }
+    }
+    None
+}
+
+fn append_property_value(
+    out: &mut String,
+    expression: &str,
+    property_name: &str,
+    level: i32,
+    options: SkillSummaryOptions,
+    apply_formatting: bool,
+) {
+    let args = [rust_decimal::Decimal::from(level)];
+    match crate::calc::evaluate_expression_decimal(expression, &args) {
+        Ok(val) => {
+            if apply_formatting && options.convert_cooltime_ms && property_name == "cooltimeMS" {
+                let f = val.to_string().parse::<f64>().unwrap_or(0.0) / 1000.0;
+                out.push_str(&format!("{f:.2}"));
+            } else if apply_formatting && options.convert_per_m && property_name.ends_with("PerM") {
+                let f = val.to_string().parse::<f64>().unwrap_or(0.0) / 100.0;
+                out.push_str(&format!("{f:.1}"));
+            } else {
+                out.push_str(&val.to_string());
+            }
+        }
+        Err(_) => {
+            if options.ignore_eval_error {
+                out.push_str("NaN");
+            }
+        }
+    }
+}
+
 /// `SummaryParser.GetSkillSummary`의 resolver 실패 경로를 옮긴다.
-pub fn parse_skill_summary(text: &str, _level: i32) -> String {
+pub fn parse_skill_summary(text: &str, level: i32) -> String {
+    struct NoResolver;
+    impl SkillPropertyResolver for NoResolver {
+        fn resolve(
+            &self,
+            _: &str,
+            _: Option<i32>,
+            _: Option<i32>,
+        ) -> Option<ResolvedSkillProperty> {
+            None
+        }
+    }
+    parse_skill_summary_with_resolver(text, level, &NoResolver, SkillSummaryOptions::default())
+}
+
+/// `SummaryParser.GetSkillSummary(H, Level, ISkillPropertyResolver, ...)` 전체 구현.
+pub fn parse_skill_summary_with_resolver(
+    text: &str,
+    level: i32,
+    resolver: &dyn SkillPropertyResolver,
+    options: SkillSummaryOptions,
+) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut idx = 0usize;
@@ -78,13 +194,43 @@ pub fn parse_skill_summary(text: &str, _level: i32) -> String {
 
     while idx < chars.len() {
         if chars[idx] == '#' {
-            if let Some((end, _skill_id, _property)) = try_read_skill_reference(&chars, idx) {
-                // resolver가 없으므로 원본과 같이 참조 토큰을 그대로 남긴다.
-                out.extend(&chars[idx..end]);
-                idx = end;
+            if let Some((ref_end, skill_id, ref_prop)) = try_read_skill_reference(&chars, idx) {
+                if let Some((matched_prop, resolved)) =
+                    try_resolve_property(resolver, &ref_prop, Some(skill_id as i32), None)
+                {
+                    append_property_value(
+                        &mut out,
+                        &resolved.expression,
+                        &matched_prop,
+                        resolved.evaluation_level.unwrap_or(level),
+                        options,
+                        true,
+                    );
+                    let consumed = ref_end - (ref_prop.len() - matched_prop.len());
+                    idx = consumed;
+                } else {
+                    out.extend(&chars[idx..ref_end]);
+                    idx = ref_end;
+                }
                 continue;
             }
             let len = read_property_length(&chars, idx + 1);
+            if len > 0 {
+                let key: String = chars[idx + 1..idx + 1 + len].iter().collect();
+                if let Some((matched, resolved)) = try_resolve_property(resolver, &key, None, None)
+                {
+                    append_property_value(
+                        &mut out,
+                        &resolved.expression,
+                        &matched,
+                        resolved.evaluation_level.unwrap_or(level),
+                        options,
+                        true,
+                    );
+                    idx += matched.len() + 1;
+                    continue;
+                }
+            }
             if idx + 1 < chars.len() && chars[idx + 1] == 'c' {
                 begin_c = true;
                 out.push_str(C_START);
@@ -143,7 +289,20 @@ pub fn parse_skill_summary(text: &str, _level: i32) -> String {
                     'c' => {}
                     'r' => out.push_str("\\r"),
                     'n' => {
-                        // 기본 옵션은 EndColorOnNewLine=false.
+                        if options.end_color_on_new_line {
+                            if begin_c {
+                                begin_c = false;
+                                out.push_str(C_END);
+                            }
+                            if begin_g {
+                                begin_g = false;
+                                out.push_str(G_END);
+                            }
+                            if begin_x {
+                                begin_x = false;
+                                out.push_str(X_END);
+                            }
+                        }
                         out.push_str("\\n");
                     }
                     '\\' => out.push('\\'),
@@ -178,5 +337,48 @@ mod tests {
     fn handles_escapes_and_trailing_newlines() {
         assert_eq!(parse_skill_summary("줄1\\n줄2\\r\\n", 1), "줄1\\n줄2");
         assert_eq!(parse_skill_summary("a\\cb\\\\c", 1), "ab\\c");
+    }
+
+    #[test]
+    fn evaluates_local_and_referenced_skill_properties() {
+        struct CrossResolver;
+        impl SkillPropertyResolver for CrossResolver {
+            fn resolve(
+                &self,
+                property_name: &str,
+                skill_id: Option<i32>,
+                _skill_level: Option<i32>,
+            ) -> Option<ResolvedSkillProperty> {
+                match (skill_id, property_name) {
+                    (None, "mpCon") => Some(ResolvedSkillProperty {
+                        expression: "10+2*x".into(),
+                        evaluation_level: None,
+                    }),
+                    (Some(1001005), "damage") => Some(ResolvedSkillProperty {
+                        expression: "100+5*x".into(),
+                        evaluation_level: Some(10),
+                    }),
+                    (None, "cooltimeMS") => Some(ResolvedSkillProperty {
+                        expression: "5500".into(),
+                        evaluation_level: None,
+                    }),
+                    _ => None,
+                }
+            }
+        }
+
+        let opts = SkillSummaryOptions {
+            convert_cooltime_ms: true,
+            convert_per_m: true,
+            ignore_eval_error: true,
+            end_color_on_new_line: false,
+        };
+        let got = parse_skill_summary_with_resolver(
+            "MP #mpCon 소비, #[1001005]damage% 데미지, 쿨 #cooltimeMS초",
+            3,
+            &CrossResolver,
+            opts,
+        );
+        assert_eq!(got, "MP 16 소비, 150% 데미지, 쿨 5.50초");
     }
 }

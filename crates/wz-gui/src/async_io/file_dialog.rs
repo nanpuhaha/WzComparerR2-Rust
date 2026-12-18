@@ -20,7 +20,7 @@ pub fn open_file_dialog(state: &mut AppState) {
         return;
     }
     let picked = FileDialog::new()
-        .add_filter("WZ files", &["wz"])
+        .add_filter("WZ / MS files", &["wz", "ms"])
         .add_filter("All files", &["*"])
         .pick_file();
     let Some(path) = picked else {

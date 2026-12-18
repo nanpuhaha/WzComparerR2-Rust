@@ -7,7 +7,8 @@
 | C# | Rust | 상태 | 검증 |
 |---|---|---|---|
 | `Wz_Image.cs` 노드/값/Canvas/Sound/RawData/Video | `crates/wz-core/src/image.rs` | ✅ | image 단위 테스트, oracle tree |
-| `Wz_Crypto.cs` BMS/KMS/GMS AES, PKG2 키 | `crates/wz-core/src/crypto/*` | ✅ | crypto 단위 테스트 |
+| `Wz_Crypto.cs` BMS/KMS/GMS AES, PKG2 키 (KMST1196–1208) | `crates/wz-core/src/crypto/*`, `offset.rs`, `verify.rs`, `detect/mod.rs` | ✅ | crypto 단위 테스트, `test_kmst1208_synthetic_archive_roundtrip`, 실데이터 `String_000.wz` (KMST1208 26엔트리) |
+| `Ms_FileV2.cs` / `Ms_ImageV2.cs` | `crates/wz-core/src/ms.rs` | ✅ | `Mob_00000.ms` (9,060 엔트리 + 10개 이미지 복호화/파싱) |
 | `Wz_Sound.cs` / `TryDecryptWaveFormatEx` | `crates/wz-core/src/sound.rs` | ✅ | `sound::tests::*`, 실제 BGM 추출 |
 | `WzPatcher.cs` / `CheckSum.cs` | `crates/wz-core/src/patch.rs` | ✅ | 실패치 43개 SHA-256, 수정 길이 42,701,118,706 |
 | `StringLinker.cs` | `crates/wz-db/src/linker.rs` | ✅ | `string_linker_real_wz`, `map_display_names_real_wz` |

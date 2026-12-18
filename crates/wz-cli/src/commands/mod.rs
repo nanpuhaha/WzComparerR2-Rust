@@ -19,6 +19,8 @@ mod diff;
 pub use diff::*;
 mod easy;
 pub use easy::*;
+mod export;
+pub use export::*;
 mod image;
 pub use image::*;
 mod net;

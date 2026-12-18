@@ -22,15 +22,45 @@ pub(crate) struct LoadedArchive {
     entries: Vec<(String, u64)>,
 }
 
+impl LoadedArchive {
+    pub(crate) fn entries_slice(&self) -> &[(String, u64)] {
+        &self.entries
+    }
+}
+
+fn collect_block_images(
+    block: &wz_core::dirtree::DirBlock,
+    blocks: &[wz_core::dirtree::DirBlock],
+    cursor: &mut usize,
+    prefix: &str,
+    out: &mut Vec<(String, u64)>,
+) {
+    for entry in &block.entries {
+        let Some(name) = entry.name.as_deref() else {
+            continue;
+        };
+        let full = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if entry.node_type == wz_core::dirtree::node_type::DIRECTORY {
+            if let Some(sub) = blocks.get(*cursor) {
+                *cursor += 1;
+                collect_block_images(sub, blocks, cursor, &full, out);
+            }
+        } else if let Some(offset) = entry.offset {
+            out.push((full, offset));
+        }
+    }
+}
+
 pub(crate) fn open_archive(path: &Path) -> Result<LoadedArchive, Box<dyn std::error::Error>> {
     let archive = WzArchive::open(path)?;
     let tree = archive.read_tree()?;
-    let entries = tree
-        .root
-        .entries
-        .iter()
-        .filter_map(|entry| Some((entry.name.as_deref()?.to_string(), entry.offset?)))
-        .collect();
+    let mut entries = Vec::new();
+    let mut cursor = 0usize;
+    collect_block_images(&tree.root, &tree.blocks, &mut cursor, "", &mut entries);
     Ok(LoadedArchive { archive, entries })
 }
 
@@ -52,11 +82,11 @@ pub(crate) fn load_image(
     let offset = loaded
         .entries
         .iter()
-        .find(|(entry, _)| entry == name)
+        .find(|(entry, _)| entry == name || entry.rsplit('/').next() == Some(name))
         .map(|(_, offset)| *offset)
         .ok_or_else(|| format!("이미지를 찾을 수 없습니다: {name}"))?;
     let mut node = loaded.archive.parse_image_at(offset)?;
-    node.name = Arc::from(name);
+    node.name = Arc::from(name.rsplit('/').next().unwrap_or(name));
     Ok(node)
 }
 
@@ -495,7 +525,7 @@ fn gear_upgrade_rows(
 }
 
 /// WZ 경로에서 위로 올라가 `Mob`/`Npc`/`Skill` 이 있는 데이터 루트를 찾는다.
-fn find_chara_data_root(wz: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn find_chara_data_root(wz: &Path) -> Option<std::path::PathBuf> {
     wz.ancestors().skip(1).find_map(|dir| {
         (dir.join("Mob").is_dir() && dir.join("Npc").is_dir() && dir.join("Skill").is_dir())
             .then(|| dir.to_path_buf())

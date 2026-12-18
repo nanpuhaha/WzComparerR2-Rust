@@ -223,12 +223,67 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
         }
         let selected = state.selected.as_deref() == Some(row.path.as_str());
         let text = format!("{}  [{}]", row.name, row.kind);
-        if ui.selectable_label(selected, text).clicked() {
+        let resp = ui.selectable_label(selected, text);
+        if resp.clicked() {
             state.selected = Some(row.path.clone());
             if row.kind == "img" {
                 load_image_view(state, &row.path);
             }
         }
+        resp.context_menu(|ui| {
+            if ui.button("경로 복사").clicked() {
+                ui.ctx().copy_text(row.path.clone());
+                ui.close();
+            }
+            if row.kind == "img" {
+                if ui.button("XML 내보내기").clicked() {
+                    if let Some(arch) = state.shared_archive.lock().unwrap().clone() {
+                        if let Some(off) = arch.find_entry_offset(&row.path) {
+                            if let Ok(mut node) = arch.parse_image_at(off) {
+                                if node.name.is_empty() {
+                                    node.name = std::sync::Arc::from(row.name.as_str());
+                                }
+                                if let Some(out) = rfd::FileDialog::new()
+                                    .add_filter("XML", &["xml"])
+                                    .set_file_name(format!("{}.xml", row.name))
+                                    .save_file()
+                                {
+                                    let xml =
+                                        wz_image::export_node_to_xml(&node, Some(arch.source()));
+                                    let _ = std::fs::write(out, xml.as_bytes());
+                                }
+                            }
+                        }
+                    }
+                    ui.close();
+                }
+                if ui.button("Canvas PNG 저장").clicked() {
+                    if let Some(arch) = state.shared_archive.lock().unwrap().clone() {
+                        if let Some(off) = arch.find_entry_offset(&row.path) {
+                            if let Ok(node) = arch.parse_image_at(off) {
+                                if let Some(png) = node.first_canvas() {
+                                    if let Ok((w, h, rgba)) =
+                                        wz_image::decode_png_ref_to_rgba(&png, arch.source())
+                                    {
+                                        if let Some(out) = rfd::FileDialog::new()
+                                            .add_filter("PNG", &["png"])
+                                            .set_file_name(format!("{}.png", row.name))
+                                            .save_file()
+                                        {
+                                            let _ = std::fs::write(
+                                                out,
+                                                wz_image::encode_png_rgba8(w, h, &rgba),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ui.close();
+                }
+            }
+        });
     });
 }
 
@@ -245,17 +300,18 @@ fn load_image_view(state: &mut AppState, path: &str) {
         return;
     };
     let name = path.split('/').rfind(|s| !s.is_empty()).unwrap_or("");
-    let entry = tree
-        .root
-        .entries
-        .iter()
-        .find(|e| e.name.as_deref() == Some(name));
-    let Some(e) = entry else {
+    let offset = archive
+        .find_entry_offset(path)
+        .or_else(|| archive.find_entry_offset(name))
+        .or_else(|| {
+            tree.root
+                .entries
+                .iter()
+                .find(|e| e.name.as_deref() == Some(name))
+                .and_then(|e| e.offset)
+        });
+    let Some(off) = offset else {
         state.current_image_info = Some(format!("엔트리를 찾을 수 없음: {name}"));
-        return;
-    };
-    let Some(off) = e.offset else {
-        state.current_image_info = Some("오프셋 없음".into());
         state.current_image_path = Some(path.to_string());
         return;
     };

@@ -39,7 +39,7 @@ mod tests {
                 let v = ((y as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, 1.0);
                 let weights = [(1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v];
                 let mut sample = [0.0f32; 4];
-                for (pixel, weight) in sprite.rgba.chunks_exact(4).zip(weights) {
+                for (pixel, weight) in sprite.rgba.as_chunks::<4>().0.iter().zip(weights) {
                     for channel in 0..4 {
                         sample[channel] += f32::from(pixel[channel]) / 255.0 * weight;
                     }

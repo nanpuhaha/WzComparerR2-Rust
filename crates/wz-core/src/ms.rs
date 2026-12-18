@@ -374,19 +374,22 @@ pub fn read_entries(
 
     // 엔트리 전체를 한 번에 읽고 SNOW2 로 풀다.
     // (원본은 CryptoStream 을 스트리밍하지만, 결과가 같고 훨씬 단순하다.)
-    let need = estimate_entry_bytes(count);
+    let min_need = (count as u64).saturating_mul(48);
     let len = src.len().map_err(|e| MsError::Io(e.to_string()))?;
-    if len < header.entry_start + need {
+    let avail = len.saturating_sub(header.entry_start);
+    if avail < min_need {
         return Err(MsError::TooShort {
-            need: header.entry_start as usize + need as usize,
+            need: header.entry_start as usize + min_need as usize,
             have: len,
         });
     }
+    let need = estimate_entry_bytes(count).min(avail);
     // 함정: SNOW2 는 4바이트 블록만 처리한다. 버퍼 길이를 반드시 4배수로.
     let mut total = need.max(12);
     total = (total + 3) & !3;
     let mut buf = vec![0u8; total as usize];
-    read_exact(src, header.entry_start, &mut buf)?;
+    let read_len = (need as usize).min(buf.len());
+    read_exact(src, header.entry_start, &mut buf[..read_len])?;
 
     let mut s = Snow2::new(&key, &[]).encryptor();
     s.transform(&mut buf);
@@ -440,6 +443,59 @@ pub fn read_entries(
 
     let consumed = c.pos();
     Ok((out, header.entry_start + consumed))
+}
+
+/// `Ms_Image` (v1) 엔트리의 평문 바이트를 복호화해 반환한다 (`Ms_Image.cs:26-70`).
+pub fn decrypt_entry(
+    src: &dyn ByteSource,
+    file: &MsFile,
+    entry: &MsEntry,
+) -> Result<Vec<u8>, MsError> {
+    if entry.size < 0 || entry.size_aligned < entry.size {
+        return Err(MsError::Snow(format!(
+            "invalid entry size: size={} aligned={}",
+            entry.size, entry.size_aligned
+        )));
+    }
+    let mut key_hash: u32 = 0x811C_9DC5;
+    for ch in file.header.salt.encode_utf16() {
+        key_hash = (key_hash ^ u32::from(ch)).wrapping_mul(0x0100_0193);
+    }
+    let digits: Vec<u8> = key_hash.to_string().bytes().map(|b| b - b'0').collect();
+    let dlen = digits.len();
+
+    let name_units: Vec<u16> = entry.name.encode_utf16().collect();
+    if name_units.is_empty() {
+        return Err(MsError::BadNameLength { len: 0 });
+    }
+    let mut img_key = [0u8; 16];
+    for (i, k) in img_key.iter_mut().enumerate() {
+        let ch = name_units[i % name_units.len()] as u32;
+        let term = u32::from(digits[i % dlen] % 2)
+            + u32::from(entry.entry_key[(usize::from(digits[(i + 2) % dlen]) + i) % 16])
+            + u32::from((digits[(i + 1) % dlen] + i as u8) % 5);
+        *k = (i as u32).wrapping_add(ch.wrapping_mul(term)) as u8;
+    }
+
+    let aligned = entry.size_aligned as usize;
+    let total = ((aligned + 3) & !3).max(4);
+    let mut buf = vec![0u8; total];
+    let off = entry.resolved_offset(file.data_start);
+    let read_len = aligned.min(total);
+    read_exact(src, off, &mut buf[..read_len])?;
+
+    let mut cs1 = Snow2::new(&img_key, &[]).decryptor();
+    cs1.transform(&mut buf);
+
+    let first_len = (entry.size as usize).min(1024);
+    let first_aligned = ((first_len + 3) & !3).min(buf.len());
+    if first_aligned > 0 {
+        let mut cs2 = Snow2::new(&img_key, &[]).decryptor();
+        cs2.transform(&mut buf[..first_aligned]);
+    }
+
+    buf.truncate(entry.size as usize);
+    Ok(buf)
 }
 
 fn read_exact_slice(c: &mut ReadCtx, out: &mut [u8]) -> Result<(), MsError> {
@@ -697,10 +753,10 @@ fn sar1(b: u8) -> u8 {
 
 /// 헤더 ChaCha20 키 (`Ms_FileV2.cs:107-111`).
 fn v2_key_header(file_name_with_salt: &str) -> [u8; 32] {
-    let b = file_name_with_salt.as_bytes();
+    let b: Vec<u16> = file_name_with_salt.encode_utf16().collect();
     let mut key = [0u8; 32];
     for (i, k) in key.iter_mut().enumerate() {
-        *k = (b[i % b.len()].wrapping_add(i as u8)) ^ CHACHA20_KEY_OBSCURE[i];
+        *k = ((b[i % b.len()] as u8).wrapping_add(i as u8)) ^ CHACHA20_KEY_OBSCURE[i];
     }
     key
 }
@@ -709,11 +765,11 @@ fn v2_key_header(file_name_with_salt: &str) -> [u8; 32] {
 ///
 /// 함정: 문자열을 **역순**으로 읽는다 (`len - 1 - i % len`).
 fn v2_key_entries(file_name_with_salt: &str) -> [u8; 32] {
-    let b = file_name_with_salt.as_bytes();
+    let b: Vec<u16> = file_name_with_salt.encode_utf16().collect();
     let len = b.len();
     let mut key = [0u8; 32];
     for (i, k) in key.iter_mut().enumerate() {
-        let c = b[len - 1 - (i % len)];
+        let c = b[len - 1 - (i % len)] as u8;
         let t = (i % 3 + 2) as u8;
         *k = (i as u8).wrapping_add(t.wrapping_mul(c)) ^ CHACHA20_KEY_OBSCURE[i];
     }
@@ -869,56 +925,83 @@ pub fn read_v2(src: &Arc<dyn ByteSource>, path: &str) -> Result<MsV2File, MsErro
     let key = v2_key_entries(&header.file_name_with_salt);
     let nonce = [0u8; 12];
 
-    // 이름 길이를 모르면 정확한 크기를 알 수 없다. 각 엔트리를
-    // 순차 복호화하되, 한 번에 큰 버퍼를 잡고 끝까지 읽는다.
-    //
-    // .NET `ChaCha20Reader` 는 블록 단위로 스트리밍하지만 키스트림은
-    // 위치 기반이라 **연속**이다. 따라서 필요한 만큼 읽어 한 번에 풀어도
-    // 결과가 동일하다.
-    let len = src.len().map_err(|e| MsError::Io(e.to_string()))?;
-    // 여유 있게: 엔트리당 평균 200 바이트 + 최소
-    let est = estimate_v2_entry_bytes(count);
-    if len < header.entry_start + est {
-        return Err(MsError::TooShort {
-            need: header.entry_start as usize + est as usize,
-            have: len,
-        });
+    // C# `Ms_FileV2.ChaCha20Reader` (Ms_FileV2.cs:240-314) 를 그대로 재현한다.
+    // 64바이트 블록을 읽을 때마다 counter가 1 증가하고, `ReadBytes` 호출이
+    // 끝난 시점에 버퍼를 다 썼으면(`readed >= 64`) counter를 0으로 리셋한다.
+    struct ChaCha20Reader<'a> {
+        src: &'a dyn ByteSource,
+        pos: u64,
+        st: ChaCha20Stream,
+        buf: [u8; 64],
+        readed: usize,
+        bytes_read: u64,
     }
-    let mut buf = vec![0u8; est as usize];
-    read_exact(src.as_ref(), header.entry_start, &mut buf)?;
+    impl<'a> ChaCha20Reader<'a> {
+        fn new(src: &'a dyn ByteSource, pos: u64, key: &[u8; 32], nonce: &[u8; 12]) -> Self {
+            Self {
+                src,
+                pos,
+                st: ChaCha20Stream::new_with_counter(key, nonce, 0),
+                buf: [0u8; 64],
+                readed: 64,
+                bytes_read: 0,
+            }
+        }
+        fn read_bytes(&mut self, mut dst: &mut [u8]) -> Result<(), MsError> {
+            while !dst.is_empty() {
+                if self.readed >= self.buf.len() {
+                    read_exact(self.src, self.pos, &mut self.buf)?;
+                    self.pos += self.buf.len() as u64;
+                    self.st.apply_keystream(&mut self.buf);
+                    self.readed = 0;
+                }
+                let take = dst.len().min(self.buf.len() - self.readed);
+                dst[..take].copy_from_slice(&self.buf[self.readed..self.readed + take]);
+                dst = &mut dst[take..];
+                self.readed += take;
+                self.bytes_read += take as u64;
+            }
+            if self.readed >= self.buf.len() {
+                self.st.reposition(0);
+            }
+            Ok(())
+        }
+        fn read_i32_le(&mut self) -> Result<i32, MsError> {
+            let mut b = [0u8; 4];
+            self.read_bytes(&mut b)?;
+            Ok(i32::from_le_bytes(b))
+        }
+    }
 
-    let mut st = ChaCha20Stream::new_with_counter(&key, &nonce, 0);
-    st.apply_keystream(&mut buf);
+    let mut r = ChaCha20Reader::new(src.as_ref(), header.entry_start, &key, &nonce);
 
-    let mut c = ReadCtx::from_bytes(std::mem::take(&mut buf));
     // `count` 는 상위에서 0..=500_000 으로 검증되지만, 손상된 파일이 상한까지
     // 채워도 한 번에 거대한 Vec 을 예약하지 않도록 작은 값으로 시작한다.
     let mut out = Vec::with_capacity((count as usize).min(4096));
     for _ in 0..count {
-        let name_len = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
+        let name_len = r.read_i32_le()?;
         if !(0..=0x10000).contains(&name_len) {
             return Err(MsError::BadNameLength { len: name_len });
         }
         // 함정: UTF-16LE 문자 (`ReadChars`/`ReadString` 과 동일)
+        let mut name_buf = vec![0u8; (name_len as usize) * 2];
+        r.read_bytes(&mut name_buf)?;
         let mut name = String::with_capacity(name_len as usize);
-        for _ in 0..name_len {
-            let ch = c.read_u16_le().map_err(|e| MsError::Snow(e.to_string()))?;
+        for chunk in name_buf.as_chunks::<2>().0 {
+            let ch = u16::from_le_bytes(*chunk);
             name.push(char::from_u32(u32::from(ch)).unwrap_or('\u{FFFD}'));
         }
-        let check_sum = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let flags = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let start_pos = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let size = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let size_aligned = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let unk1 = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let unk2 = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
+        let check_sum = r.read_i32_le()?;
+        let flags = r.read_i32_le()?;
+        let start_pos = r.read_i32_le()?;
+        let size = r.read_i32_le()?;
+        let size_aligned = r.read_i32_le()?;
+        let unk1 = r.read_i32_le()?;
+        let unk2 = r.read_i32_le()?;
         let mut entry_key = [0u8; 16];
-        let v = c
-            .read_exact_slice(16)
-            .map_err(|e| MsError::Snow(e.to_string()))?;
-        entry_key.copy_from_slice(&v);
-        let unk3 = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
-        let unk4 = c.read_i32_le().map_err(|e| MsError::Snow(e.to_string()))?;
+        r.read_bytes(&mut entry_key)?;
+        let unk3 = r.read_i32_le()?;
+        let unk4 = r.read_i32_le()?;
 
         let calculated = flags
             .wrapping_add(start_pos)
@@ -943,7 +1026,7 @@ pub fn read_v2(src: &Arc<dyn ByteSource>, path: &str) -> Result<MsV2File, MsErro
         });
     }
 
-    let table_end = header.entry_start + c.pos();
+    let table_end = header.entry_start + r.bytes_read;
     let data_start = if table_end & 0x3FF != 0 {
         (table_end & !0x3FF) + 0x400
     } else {
@@ -957,13 +1040,33 @@ pub fn read_v2(src: &Arc<dyn ByteSource>, path: &str) -> Result<MsV2File, MsErro
     })
 }
 
-/// V2 엔트리 테이블 추정 크기.
+/// `Ms_ImageV2` 엔트리의 평문 바이트를 복호화해 반환한다 (`Ms_ImageV2.cs:27-96`).
 ///
-/// 이름은 최대 0x10000 코드유닛(128KiB)까지 가능하므로 최악 상한이
-/// 매우 크다. 실제로는 경로가 짧으므로 평균에 여유를 둔다.
-fn estimate_v2_entry_bytes(count: i32) -> u64 {
-    let n = count as u64;
-    n.saturating_mul(0x10000 * 2 + 68)
+/// 앞 `min(size, 1024)` 바이트만 ChaCha20 으로 복호화하고 나머지는 원문 그대로 이어 붙인다.
+pub fn decrypt_v2_entry(
+    src: &dyn ByteSource,
+    file: &MsV2File,
+    entry: &MsV2Entry,
+) -> Result<Vec<u8>, MsError> {
+    if entry.size < 0 {
+        return Err(MsError::Snow(format!(
+            "negative entry size: {}",
+            entry.size
+        )));
+    }
+    let size = entry.size as usize;
+    let off = entry.resolved_offset(file.data_start);
+    let mut buf = vec![0u8; size];
+    src.try_read_exact(off, &mut buf)
+        .map_err(|e| MsError::Snow(e.to_string()))?;
+
+    let crypted_len = size.min(1024);
+    let k =
+        crate::crypto::chacha::derive_image_key(&file.header.salt, &entry.name, &entry.entry_key);
+    let mut stream =
+        ChaCha20Stream::new_with_counter(&k.chacha_key, &k.chacha_nonce, k.chacha_counter);
+    stream.apply_keystream(&mut buf[..crypted_len]);
+    Ok(buf)
 }
 
 #[cfg(test)]
@@ -1106,5 +1209,208 @@ mod real_tests {
             eprintln!("  실패 {f}");
         }
         assert!(ok > 0, ".ms 파일 중 하나 이상은 V2 로 열려야 한다");
+    }
+
+    /// Issue #27 (U1): 실제 `C:\Nexon\Maple\Data\Packs\*.ms` 에서 `Ms_ImageV2`
+    /// (`nonce[0..4] = 0`) 복호화 후 `ImageParser` 로 `.img` 루트가 파싱되는지 검증한다.
+    #[test]
+    fn ms_image_v2_real_packs_decrypt_and_parse() {
+        let packs_dir = std::path::Path::new(r"C:\Nexon\Maple\Data\Packs");
+        if !packs_dir.exists() {
+            eprintln!("실제 Packs 없음 — 건너뜀");
+            return;
+        }
+        let sample = packs_dir.join("Mob_00000.ms");
+        if !sample.exists() {
+            eprintln!("Mob_00000.ms 없음 — 건너뜀");
+            return;
+        }
+        let src = wz_pool::open_file_arc(&sample).expect("open Mob_00000.ms");
+        let hdr =
+            super::read_v2_header(src.as_ref(), &sample.to_string_lossy()).expect("read_v2_header");
+        eprintln!(
+            "Mob_00000.ms hdr: entry_count={} entry_start={}",
+            hdr.entry_count, hdr.entry_start
+        );
+        let ms_file = super::read_v2(&src, &sample.to_string_lossy()).expect("read_v2");
+        assert!(
+            !ms_file.entries.is_empty(),
+            "Mob_00000.ms 엔트리가 비어 있음"
+        );
+
+        let mut parsed = 0usize;
+        for entry in ms_file.entries.iter().take(10) {
+            let plain =
+                super::decrypt_v2_entry(src.as_ref(), &ms_file, entry).expect("decrypt_v2_entry");
+            let img_src: std::sync::Arc<dyn wz_pool::ByteSource> =
+                std::sync::Arc::new(MemorySource::new(plain));
+            let mut ctx = wz_pool::ReadCtx::new(img_src);
+            let mut parser = crate::image::ImageParser::new(None)
+                .detect_key(&mut ctx, 0, None)
+                .expect("detect_key on decrypted Ms_ImageV2");
+            let root = parser
+                .parse_image_root(&mut ctx)
+                .expect("parse_image_root on decrypted Ms_ImageV2");
+            assert!(
+                !root.children.is_empty(),
+                "parsed image root should have children"
+            );
+            parsed += 1;
+        }
+        assert_eq!(parsed, 10.min(ms_file.entries.len()));
+    }
+
+    #[test]
+    fn ms_v1_synthetic_archive_roundtrip() {
+        use std::sync::Arc;
+        use wz_pool::ByteSource;
+
+        let path = "test_v1.ms";
+        let norm_name = super::normalize_file_name(path);
+        let sum: u32 = norm_name.bytes().map(u32::from).sum();
+        let rand1_len = (sum % 312 + 30) as usize;
+        let salt = "ab"; // 2 UTF-16 chars -> salt_len = 2
+        let file_name_with_salt = format!("{norm_name}{salt}");
+
+        let entry_name = "Mob/0100000.img";
+        let entry_key = [0x11u8; 16];
+        let payload = b"HELLO_MS_V1_PAYLOAD_0123456789ABCDEF".to_vec();
+        let entry_size = payload.len() as i32;
+        let entry_size_aligned = 1024i32;
+
+        // Build entry table plaintext
+        let mut et_plain = Vec::new();
+        et_plain.extend_from_slice(&(entry_name.encode_utf16().count() as i32).to_le_bytes());
+        for u in entry_name.encode_utf16() {
+            et_plain.extend_from_slice(&u.to_le_bytes());
+        }
+        et_plain.extend_from_slice(&0i32.to_le_bytes()); // check_sum
+        et_plain.extend_from_slice(&0i32.to_le_bytes()); // flags
+        et_plain.extend_from_slice(&0i32.to_le_bytes()); // start_pos = 0
+        et_plain.extend_from_slice(&entry_size.to_le_bytes());
+        et_plain.extend_from_slice(&entry_size_aligned.to_le_bytes());
+        et_plain.extend_from_slice(&0i32.to_le_bytes()); // unk1
+        et_plain.extend_from_slice(&0i32.to_le_bytes()); // unk2
+        et_plain.extend_from_slice(&entry_key);
+        while et_plain.len() < 12 || et_plain.len() % 4 != 0 {
+            et_plain.push(0);
+        }
+        let table_len = et_plain.len();
+        let et_key = super::snow_key_entries(&file_name_with_salt);
+        super::Snow2::new(&et_key, &[])
+            .decryptor()
+            .transform(&mut et_plain);
+
+        // Build salt_bytes (2 * salt_len bytes) and 9-byte header
+        let salt_units: Vec<u16> = salt.encode_utf16().collect();
+        let rand_bytes = vec![0x42u8; rand1_len];
+        let hashed_salt_len = i32::from((salt_units.len() as u8) ^ rand_bytes[0]);
+        let mut salt_bytes = Vec::with_capacity(salt_units.len() * 2);
+        for (idx, u) in salt_units.iter().enumerate() {
+            salt_bytes.push(((*u as u8) ^ rand_bytes[idx]) as u8);
+            salt_bytes.push(0u8);
+        }
+        let version = 2u8;
+        let entry_count = 1i32;
+        let mut hash = hashed_salt_len
+            .wrapping_add(i32::from(version))
+            .wrapping_add(entry_count);
+        for c in salt_bytes.as_chunks::<2>().0.iter() {
+            hash = hash.wrapping_add(i32::from(u16::from_le_bytes(*c)));
+        }
+        let mut hdr = Vec::with_capacity(12);
+        hdr.extend_from_slice(&hash.to_le_bytes());
+        hdr.push(version);
+        hdr.extend_from_slice(&entry_count.to_le_bytes());
+        hdr.resize(12, 0);
+        let hdr_key = super::snow_key_header(&file_name_with_salt);
+        super::Snow2::new(&hdr_key, &[])
+            .decryptor()
+            .transform(&mut hdr);
+
+        // Encrypt entry payload using inverse of Ms_Image.cs (cs2 on first 1024, then cs1 on whole)
+        let mut key_hash: u32 = 0x811C_9DC5;
+        for ch in salt.encode_utf16() {
+            key_hash = (key_hash ^ u32::from(ch)).wrapping_mul(0x0100_0193);
+        }
+        let digits: Vec<u8> = key_hash.to_string().bytes().map(|b| b - b'0').collect();
+        let dlen = digits.len();
+        let name_units: Vec<u16> = entry_name.encode_utf16().collect();
+        let mut img_key = [0u8; 16];
+        for (i, k) in img_key.iter_mut().enumerate() {
+            let ch = name_units[i % name_units.len()] as u32;
+            let term = u32::from(digits[i % dlen] % 2)
+                + u32::from(entry_key[(usize::from(digits[(i + 2) % dlen]) + i) % 16])
+                + u32::from((digits[(i + 1) % dlen] + i as u8) % 5);
+            *k = (i as u32).wrapping_add(ch.wrapping_mul(term)) as u8;
+        }
+        let mut img_buf = vec![0u8; entry_size_aligned as usize];
+        img_buf[..payload.len()].copy_from_slice(&payload);
+        let first_len = payload.len().min(1024);
+        let first_aligned = (first_len + 3) & !3;
+        super::Snow2::new(&img_key, &[])
+            .encryptor()
+            .transform(&mut img_buf[..first_aligned]);
+        super::Snow2::new(&img_key, &[])
+            .encryptor()
+            .transform(&mut img_buf);
+
+        // Assemble file: [rand1] [hashed_salt_len(4)] [salt_bytes] [hdr[..9]] [et_plain] [pad to 1024] [img_buf]
+        let mut file_bytes = Vec::new();
+        file_bytes.extend_from_slice(&rand_bytes);
+        file_bytes.extend_from_slice(&hashed_salt_len.to_le_bytes());
+        file_bytes.extend_from_slice(&salt_bytes);
+        file_bytes.extend_from_slice(&hdr[..9]);
+        let tri: u32 = norm_name.bytes().map(|c| u32::from(c) * 3).sum();
+        let rand2_len = (tri % 212 + 33) as usize;
+        file_bytes.extend(std::iter::repeat_n(0x13u8, rand2_len));
+        let entry_start = file_bytes.len();
+        file_bytes.extend_from_slice(&et_plain[..table_len]);
+        // Pad to 1024 boundary after entry table end (using read_entries consumed length)
+        let data_start = if file_bytes.len() & 0x3FF != 0 {
+            (file_bytes.len() & !0x3FF) + 0x400
+        } else {
+            file_bytes.len()
+        };
+        let _ = entry_start;
+        file_bytes.resize(data_start, 0);
+        file_bytes.extend_from_slice(&img_buf);
+
+        #[derive(Debug)]
+        struct NamedMem {
+            name: String,
+            inner: MemorySource,
+        }
+        impl ByteSource for NamedMem {
+            fn len(&self) -> wz_error::Result<u64> {
+                self.inner.len()
+            }
+            fn read_at(&self, offset: u64, out: &mut [u8]) -> wz_error::Result<()> {
+                self.inner.read_at(offset, out)
+            }
+            fn describe(&self) -> String {
+                self.name.clone()
+            }
+        }
+
+        let src: Arc<dyn ByteSource> = Arc::new(NamedMem {
+            name: path.to_string(),
+            inner: MemorySource::new(file_bytes),
+        });
+        let _ = super::read(&src, path).expect("ms::read v1");
+        let archive = crate::WzArchive::open_source(src, 0).expect("open_source MS v1");
+        assert_eq!(archive.detection().reason, "MsFile");
+        let tree = archive.read_tree().expect("read_tree MS v1");
+        assert_eq!(tree.root.entries.len(), 1);
+        assert_eq!(tree.root.entries[0].name.as_deref(), Some("Mob"));
+        let off = archive
+            .find_entry_offset("Mob/0100000.img")
+            .expect("find Mob/0100000.img");
+        let mut got = vec![0u8; payload.len()];
+        archive
+            .source()
+            .read_at(off, &mut got)
+            .expect("read decrypted MS v1 payload");
+        assert_eq!(got, payload);
     }
 }
