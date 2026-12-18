@@ -652,6 +652,121 @@ pub fn frame_animator(frames: &[Frame]) -> (Vec<i32>, FrameAnimatorState) {
     (timeline, state)
 }
 
+/// `MultiFrameAnimator` — 여러 애니메이션 이름을 전환하며 재생하는 순수 상태 머신.
+///
+/// 원본 `WzComparerR2.Animation/MultiFrameAnimator.cs` 대응.
+#[derive(Debug, Clone)]
+pub struct MultiFrameAnimator {
+    pub data: MultiFrameAnimationData,
+    pub animations: Vec<String>,
+    pub selected_index: isize,
+    pub time_offset: i32,
+    pub length: i32,
+    pub timeline: Vec<i32>,
+    pub current_frame: Option<Frame>,
+}
+
+impl MultiFrameAnimator {
+    pub fn new(data: MultiFrameAnimationData) -> Self {
+        let animations: Vec<String> = data.keys().map(|s| s.to_string()).collect();
+        let selected_index = if animations.is_empty() { -1 } else { 0 };
+        let mut me = Self {
+            data,
+            animations,
+            selected_index,
+            time_offset: 0,
+            length: 0,
+            timeline: vec![0],
+            current_frame: None,
+        };
+        me.rebuild_timeline();
+        me.update_frame();
+        me
+    }
+
+    pub fn selected_animation_name(&self) -> Option<&str> {
+        if self.selected_index >= 0 {
+            self.animations
+                .get(self.selected_index as usize)
+                .map(|s| s.as_str())
+        } else {
+            None
+        }
+    }
+
+    pub fn select_index(&mut self, idx: isize) {
+        self.selected_index = if idx >= 0 && (idx as usize) < self.animations.len() {
+            idx
+        } else {
+            -1
+        };
+        self.time_offset = 0;
+        self.rebuild_timeline();
+        self.update_frame();
+    }
+
+    pub fn select_name(&mut self, name: Option<&str>) {
+        let idx = name
+            .and_then(|n| self.animations.iter().position(|a| a == n))
+            .map(|i| i as isize)
+            .unwrap_or(-1);
+        self.select_index(idx);
+    }
+
+    fn rebuild_timeline(&mut self) {
+        let delays: Vec<i32> = self
+            .selected_animation_name()
+            .and_then(|n| self.data.get(n))
+            .map(|frames| frames.iter().map(|f| f.delay).collect())
+            .unwrap_or_default();
+        self.timeline = crate::common_controls::create_timeline(&delays);
+        self.length = *self.timeline.last().unwrap_or(&0);
+    }
+
+    pub fn update(&mut self, elapsed_ms: i32) {
+        if self.length <= 0 {
+            self.time_offset = 0;
+        } else {
+            self.time_offset = (self.time_offset + elapsed_ms) % self.length;
+        }
+        self.update_frame();
+    }
+
+    pub fn reset(&mut self) {
+        self.time_offset = 0;
+        self.update_frame();
+    }
+
+    pub fn measure(&self) -> FrameRect {
+        self.current_frame
+            .as_ref()
+            .map(|f| f.rectangle())
+            .unwrap_or(FrameRect::EMPTY)
+    }
+
+    fn update_frame(&mut self) {
+        let Some(name) = self.selected_animation_name().map(|s| s.to_string()) else {
+            self.current_frame = None;
+            return;
+        };
+        let Some(frames) = self.data.get(&name) else {
+            self.current_frame = None;
+            return;
+        };
+        if frames.is_empty() {
+            self.current_frame = None;
+            return;
+        }
+        let (idx, progress) =
+            crate::common_controls::get_process_from_timeline(&self.timeline, self.time_offset)
+                .unwrap_or((0, 0.0));
+        let f = &frames[idx.min(frames.len() - 1)];
+        let mut out = f.clone();
+        out.a0 = ((f.a0 as f32) + ((f.a1 - f.a0) as f32) * progress) as i32;
+        self.current_frame = Some(out);
+    }
+}
+
 /// `Frame.LT`/`RB` 를 풀 노드 크기로 본 히트박스 (`lt`~`rb`).
 pub fn frame_hitbox(frame: &Frame) -> FrameRect {
     let width = -frame.lt.x + frame.rb.x;
