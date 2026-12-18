@@ -1601,12 +1601,12 @@ fn parse_water_back_params(root: &wz_core::image::Node) -> Option<wz_render::Wat
     let mut params = wz_render::WaterBackParams::default();
     params.min_y = node_float_value(constant, "min_y").unwrap_or(params.min_y);
     params.max_y = node_float_value(constant, "max_y").unwrap_or(params.max_y);
-    for i in 0..10 {
+    for (i, band) in params.bands.iter_mut().enumerate().take(10) {
         if let Some(color) = node_vec3_value(constant, &format!("color{i}")) {
-            params.bands[i][0] = color[0];
-            params.bands[i][1] = color[1];
-            params.bands[i][2] = color[2];
-            params.bands[i][3] = node_float_value(constant, &format!("level{i}")).unwrap_or(0.0);
+            band[0] = color[0];
+            band[1] = color[1];
+            band[2] = color[2];
+            band[3] = node_float_value(constant, &format!("level{i}")).unwrap_or(0.0);
         }
     }
     Some(params)
