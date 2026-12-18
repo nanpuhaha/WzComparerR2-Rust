@@ -108,7 +108,7 @@ jobs:
       # CI 에서 GUI 렌더 경로를 검증하려면 xvfb-run (Linux) + 캐시된 WZ fixture 가 필요하다.
 
       - name: cargo-deny 설치
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-deny
 
@@ -116,7 +116,7 @@ jobs:
         run: cargo deny check
 
       - name: cargo-audit 설치
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-audit
 
