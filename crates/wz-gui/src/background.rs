@@ -111,7 +111,10 @@ impl BackgroundLayer {
 
 /// 유효 타일 크기 (`GetMeshBack` 의 `cx`/`cy`).
 pub fn effective_tile_size(layer: &BackgroundLayer) -> (i32, i32) {
-    map_background::effective_tile_size(&layer.params(), [layer.width() as i32, layer.height() as i32])
+    map_background::effective_tile_size(
+        &layer.params(),
+        [layer.width() as i32, layer.height() as i32],
+    )
 }
 
 /// 배경의 월드 위치 (`GetMeshBack` 좌표 계산).

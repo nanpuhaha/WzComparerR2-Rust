@@ -53,7 +53,9 @@ python scripts/check-crate-boundaries.py
 
 ## PR 2. PR마다 Rust 경계 검사
 
-- [ ] `legacy-poc` 대상 PR에 전용 워크플로를 연결한다. GitHub 호스팅 러너에서 PR 1과 동일한 검사와 재현 스크립트를 실행한다. PR의 fork 코드에는 읽기 권한만 사용한다. 기존 `differential-ci.yml`의 트리거, Rust 게이트, C# 입력과 비교 판정은 그대로 사용한다.
+> 2026-12-18: `legacy-poc` 브랜치는 폐기됐고 `main`이 그 계열을 이어받았다. 워크플로 `crate-boundaries.yml`은 이제 `main`(과 `trust/**`) 대상 PR에서 실행된다. 아래 `legacy-poc` 표기는 당시 기준이다.
+
+- [x] `legacy-poc` 대상 PR에 전용 워크플로를 연결한다. GitHub 호스팅 러너에서 PR 1과 동일한 검사와 재현 스크립트를 실행한다. PR의 fork 코드에는 읽기 권한만 사용한다. 기존 `differential-ci.yml`의 트리거, Rust 게이트, C# 입력과 비교 판정은 그대로 사용한다.
 - [ ] GitHub PR 실행에서 정상 그래프는 초록이어야 한다. 격리된 금지 의존성 변경은 `cargo deny`의 지목된 진단으로 실패해야 한다. 수동 차분 작업이 PR 이벤트에 연결되지 않았는지 워크플로 실행 내역을 확인한다. 새 job의 소요 시간과 PR 1의 동일 러너 기준을 기록한다.
 
 ## PR 3. 독립 GUI 그래프 검사
