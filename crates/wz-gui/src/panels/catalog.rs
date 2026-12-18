@@ -69,21 +69,20 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 format!("{name}.img")
             };
-            let Some(tree) = &state.tree else {
-                state.db2_status = "트리 없음".into();
-                return;
-            };
-            let Some(entry) = tree
-                .root
-                .entries
-                .iter()
-                .find(|e| e.name.as_deref() == Some(image_name.as_str()))
-            else {
+            let offset = archive
+                .find_entry_offset(&sel)
+                .or_else(|| archive.find_entry_offset(&image_name))
+                .or_else(|| {
+                    state.tree.as_ref().and_then(|t| {
+                        t.root
+                            .entries
+                            .iter()
+                            .find(|e| e.name.as_deref() == Some(image_name.as_str()))
+                            .and_then(|e| e.offset)
+                    })
+                });
+            let Some(offset) = offset else {
                 state.db2_status = format!("엔트리 없음: {image_name}");
-                return;
-            };
-            let Some(offset) = entry.offset else {
-                state.db2_status = "오프셋 없음".into();
                 return;
             };
             match archive.parse_image_at(offset) {
@@ -93,6 +92,32 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     state.db2_status = format!("{} rows", state.db2_rows.len());
                 }
                 Err(e) => state.db2_status = format!("파싱 실패: {e}"),
+            }
+        }
+        if ui.button("CSV 내보내기").clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("CSV", &["csv"])
+                .set_file_name("db2_export.csv")
+                .save_file()
+            {
+                let csv = build_db2_csv(state);
+                match std::fs::write(&path, csv.as_bytes()) {
+                    Ok(()) => state.db2_status = format!("CSV 저장: {}", path.display()),
+                    Err(e) => state.db2_status = format!("CSV 저장 실패: {e}"),
+                }
+            }
+        }
+        if ui.button("아이콘 전체 PNG 저장").clicked() {
+            if let (Some(sel), Some(archive)) = (
+                state.selected.clone(),
+                state.shared_archive.lock().unwrap().clone(),
+            ) {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    let count = save_all_image_pngs(&archive, &sel, &dir);
+                    state.db2_status = format!("PNG {count}개 저장: {}", dir.display());
+                }
+            } else {
+                state.db2_status = "먼저 이미지를 선택하세요".into();
             }
         }
     });
@@ -145,9 +170,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                         format!("{parent}/{}", node.name)
                     };
                     if let Some(ImageValue::Png(png)) = &node.value {
-                        if let Ok((w, h, rgba)) =
-                            wz_image::decode_png_ref_to_rgba(png, source)
-                        {
+                        if let Ok((w, h, rgba)) = wz_image::decode_png_ref_to_rgba(png, source) {
                             icons.push((path.clone(), w, h, rgba));
                         }
                     }
@@ -165,11 +188,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                         );
                         (
                             path,
-                            ui.ctx().load_texture(
-                                "db2_icon",
-                                image,
-                                egui::TextureOptions::NEAREST,
-                            ),
+                            ui.ctx()
+                                .load_texture("db2_icon", image, egui::TextureOptions::NEAREST),
                         )
                     })
                     .collect();
@@ -278,10 +298,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 state.db2_item_tab_rows = wz_db::db2_item_tab_rows(&root, dir, image.as_ref());
                 state.db2_item_tab = dir.to_string();
-                state.db2_status = format!(
-                    "item tab {dir} rows {}",
-                    state.db2_item_tab_rows.len()
-                );
+                state.db2_status = format!("item tab {dir} rows {}", state.db2_item_tab_rows.len());
             }
         }
     });
@@ -347,11 +364,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.label(&row.street_name);
                             ui.label(&row.map_name);
                             ui.label(if row.has_minimap { "Y" } else { "" });
-                            ui.label(
-                                row.link
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                            );
+                            ui.label(row.link.map(|v| v.to_string()).unwrap_or_default());
                             ui.end_row();
                         }
                     });
@@ -397,9 +410,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.label(flag(row.has_move));
                             ui.label(flag(row.has_hit));
                             ui.label(flag(row.has_die));
-                            ui.label(
-                                row.link.map(|v| v.to_string()).unwrap_or_default(),
-                            );
+                            ui.label(row.link.map(|v| v.to_string()).unwrap_or_default());
                             ui.end_row();
                         }
                     });
@@ -485,9 +496,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.label(&row.name);
                             ui.label(flag(row.has_stand_0));
                             ui.label(flag(row.has_default_0));
-                            ui.label(
-                                row.link.map(|v| v.to_string()).unwrap_or_default(),
-                            );
+                            ui.label(row.link.map(|v| v.to_string()).unwrap_or_default());
                             ui.end_row();
                         }
                     });
@@ -525,9 +534,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.label(&row.id);
                             ui.label(flag(row.has_icon));
                             ui.label(flag(row.has_info));
-                            ui.label(
-                                row.link.map(|v| v.to_string()).unwrap_or_default(),
-                            );
+                            ui.label(row.link.map(|v| v.to_string()).unwrap_or_default());
                             ui.end_row();
                         }
                     });
@@ -555,19 +562,42 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
     if !state.db2_music_rows.is_empty() {
+        let filter_lc = state.db2_filter.to_ascii_lowercase();
+        let rows: Vec<wz_db::Db2MusicRow> = state
+            .db2_music_rows
+            .iter()
+            .filter(|r| filter_lc.is_empty() || r.path.to_ascii_lowercase().contains(&filter_lc))
+            .take(200)
+            .cloned()
+            .collect();
         egui::ScrollArea::vertical()
             .id_salt("db2_music_grid_scroll")
             .max_height(200.0)
             .show(ui, |ui| {
                 egui::Grid::new("db2_music_grid")
                     .striped(true)
-                    .num_columns(3)
+                    .num_columns(4)
                     .show(ui, |ui| {
+                        ui.strong("play");
                         ui.strong("path");
                         ui.strong("bytes");
                         ui.strong("ms");
                         ui.end_row();
-                        for row in state.db2_music_rows.iter().take(200) {
+                        for row in rows {
+                            if ui.small_button("▶").clicked() {
+                                if let Some(wz) = state.archive_path.clone() {
+                                    match crate::sound_player::play_from_archive(
+                                        state, &wz, &row.path,
+                                    ) {
+                                        Ok(()) => {
+                                            state.db2_status = format!("재생: {}", row.path);
+                                        }
+                                        Err(e) => {
+                                            state.db2_status = format!("재생 오류: {e}");
+                                        }
+                                    }
+                                }
+                            }
                             ui.label(&row.path);
                             ui.label(row.data_len.to_string());
                             ui.label(row.duration_ms.to_string());
@@ -644,13 +674,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 state.db2_status = "Morph 트리 파싱 실패".into();
                 return;
             };
-            state.db2_morph_rows = wz_db::db2_morph_grid_rows(
-                &archive,
-                tree,
-                &morph_archive,
-                &morph_tree,
-                linker,
-            );
+            state.db2_morph_rows =
+                wz_db::db2_morph_grid_rows(&archive, tree, &morph_archive, &morph_tree, linker);
             state.db2_status = format!("morph rows {}", state.db2_morph_rows.len());
         }
     });
@@ -749,8 +774,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     .num_columns(11)
                     .show(ui, |ui| {
                         for label in [
-                            "id", "name", "lvl", "job", "tuc", "islot", "STR", "DEX", "INT",
-                            "LUK", "PAD",
+                            "id", "name", "lvl", "job", "tuc", "islot", "STR", "DEX", "INT", "LUK",
+                            "PAD",
                         ] {
                             ui.strong(label);
                         }
@@ -835,10 +860,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             };
             match wz_image::decode_png_ref_to_rgba(&png, archive.source()) {
                 Ok((w, h, rgba)) => {
-                    let image = egui::ColorImage::from_rgba_unmultiplied(
-                        [w as usize, h as usize],
-                        &rgba,
-                    );
+                    let image =
+                        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                     state.db2_viewer_texture = Some(ui.ctx().load_texture(
                         "db2_full_image",
                         image,
@@ -879,12 +902,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             });
         state.db2_viewer_open = open;
     }
-    let filter = state.db2_filter.clone();
+    let filter_lc = state.db2_filter.to_ascii_lowercase();
     let rows: Vec<&wz_db::Db2Row> = state
         .db2_rows
         .iter()
         .filter(|r| {
-            filter.is_empty() || r.path.contains(&filter) || r.value.contains(&filter)
+            filter_lc.is_empty()
+                || r.path.to_ascii_lowercase().contains(&filter_lc)
+                || r.value.to_ascii_lowercase().contains(&filter_lc)
         })
         .take(200)
         .collect();
@@ -893,18 +918,142 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         .show(ui, |ui| {
             egui::Grid::new("db2_grid")
                 .striped(true)
-                .num_columns(3)
+                .num_columns(4)
                 .show(ui, |ui| {
                     ui.strong("path");
                     ui.strong("type");
                     ui.strong("value");
+                    ui.strong("copy");
                     ui.end_row();
                     for row in rows {
                         ui.label(&row.path);
                         ui.label(&row.node_type);
                         ui.label(&row.value);
+                        if ui.small_button("복사").clicked() {
+                            ui.ctx().copy_text(format!("{}\t{}", row.path, row.value));
+                        }
                         ui.end_row();
                     }
                 });
         });
+}
+
+fn csv_escape(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+fn build_db2_csv(state: &AppState) -> String {
+    let mut out = String::new();
+    if !state.db2_rows.is_empty() {
+        out.push_str("path,type,value\n");
+        for r in &state.db2_rows {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                csv_escape(&r.path),
+                csv_escape(&r.node_type),
+                csv_escape(&r.value)
+            ));
+        }
+    } else if !state.db2_item_rows.is_empty() {
+        out.push_str("id,name,desc\n");
+        for r in &state.db2_item_rows {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                csv_escape(&r.id),
+                csv_escape(&r.name),
+                csv_escape(&r.desc)
+            ));
+        }
+    } else if !state.db2_mob_rows.is_empty() {
+        out.push_str("id,name,link\n");
+        for r in &state.db2_mob_rows {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                csv_escape(&r.id),
+                csv_escape(&r.name),
+                csv_escape(&r.link.map(|v| v.to_string()).unwrap_or_default())
+            ));
+        }
+    } else if !state.db2_skill_rows.is_empty() {
+        out.push_str("id,name,desc\n");
+        for r in &state.db2_skill_rows {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                csv_escape(&r.id),
+                csv_escape(&r.name),
+                csv_escape(&r.desc)
+            ));
+        }
+    } else if !state.db2_map_rows.is_empty() {
+        out.push_str("id,street,map_name\n");
+        for r in &state.db2_map_rows {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                csv_escape(&r.id),
+                csv_escape(&r.street_name),
+                csv_escape(&r.map_name)
+            ));
+        }
+    } else if !state.db2_music_rows.is_empty() {
+        out.push_str("path,data_len,duration_ms\n");
+        for r in &state.db2_music_rows {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                csv_escape(&r.path),
+                r.data_len,
+                r.duration_ms
+            ));
+        }
+    }
+    out
+}
+
+fn save_all_image_pngs(
+    archive: &std::sync::Arc<wz_core::WzArchive>,
+    sel: &str,
+    dir: &std::path::Path,
+) -> usize {
+    let img_path = if let Some(pos) = sel.find(".img") {
+        &sel[..pos + 4]
+    } else {
+        sel
+    };
+    let Some(off) = archive.find_entry_offset(img_path) else {
+        return 0;
+    };
+    let Ok(root) = archive.parse_image_at(off) else {
+        return 0;
+    };
+    fn walk(
+        n: &wz_core::image::Node,
+        prefix: &str,
+        src: &std::sync::Arc<dyn wz_pool::ByteSource>,
+        dir: &std::path::Path,
+        saved: &mut usize,
+    ) {
+        let cur = if prefix.is_empty() {
+            n.name.to_string()
+        } else {
+            format!("{prefix}_{}", n.name)
+        };
+        if let Some(wz_core::image::ImageValue::Png(p)) = &n.value {
+            if let Ok((w, h, rgba)) = wz_image::decode_png_ref_to_rgba(p, src) {
+                let safe = cur.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+                let out = dir.join(format!("{safe}.png"));
+                if std::fs::write(out, wz_image::encode_png_rgba8(w, h, &rgba)).is_ok() {
+                    *saved += 1;
+                }
+            }
+        }
+        for ch in n.object_children() {
+            walk(ch, &cur, src, dir, saved);
+        }
+    }
+    let mut saved = 0usize;
+    walk(&root, "", archive.source(), dir, &mut saved);
+    saved
 }

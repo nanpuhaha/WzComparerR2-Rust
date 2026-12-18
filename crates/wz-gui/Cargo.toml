@@ -24,6 +24,8 @@ wz-db = { path = "../../crates/wz-db" }
 wz-avatar = { path = "../../crates/wz-avatar" }
 wz-diff = { path = "../../crates/wz-diff" }
 wz-lua = { path = "../../crates/wz-lua" }
+wz-config = { path = "../../crates/wz-config" }
+wz-network = { path = "../../crates/wz-network" }
 eframe = { version = "0.37", features = ["wgpu"] }
 egui = "0.37"
 glam = "0.29"

@@ -161,6 +161,25 @@ fn play_extracted(
 }
 
 /// 지정한 Sound WZ 의 사운드를 재생한다.
+pub fn save_from_archive(
+    wz: &Path,
+    sound_path: &str,
+    out_path: &Path,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let extracted = open_sound(wz, sound_path)?;
+    let final_path = if out_path.extension().is_none() {
+        out_path.with_extension(extracted.extension)
+    } else {
+        out_path.to_path_buf()
+    };
+    std::fs::write(&final_path, &extracted.bytes)?;
+    Ok(format!(
+        "저장 완료: {} ({} bytes)",
+        final_path.display(),
+        extracted.bytes.len()
+    ))
+}
+
 pub fn play_from_archive(
     state: &mut AppState,
     wz: &Path,
