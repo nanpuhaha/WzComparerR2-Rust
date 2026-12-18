@@ -38,5 +38,4 @@ Click **열기 (Ctrl+O)** in the top menubar. In the terminal use `wz detect` or
 ## Gotchas
 
 - Format detection may return a JSON `error` while the process exits zero.
-- Do not pass `--shallow` to `wz tree` on `legacy-poc` while `DirTreeParser::read_root_only` omits seeking to `dir_start` and fails with a root-block parse error.
-- On `legacy-poc`, the `Ctrl+O` keyboard shortcut is not wired and the GUI file dialog opens WZ archives via `WzArchive::open`. Cover MS fixtures through the release parity script or the `release_ms_inventory` example.
+- The `Ctrl+O` keyboard shortcut is not wired and the GUI file dialog opens WZ archives via `WzArchive::open`. Cover MS fixtures through the release parity script or the `release_ms_inventory` example.
