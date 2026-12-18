@@ -424,14 +424,42 @@ mod tests {
             Some(Path::new("/wcr2")),
             Path::new("."),
         );
-        assert_eq!(path[0], "/scripts/?.lua");
-        assert_eq!(path[1], "/scripts/?/init.lua");
-        assert_eq!(path[2], "/scripts/lua/?.lua");
-        assert_eq!(path[3], "/scripts/lua/?/init.lua");
-        assert_eq!(path[4], "/plugin/?.lua");
+        assert_eq!(
+            path[0],
+            Path::new("/scripts").join("?.lua").to_string_lossy()
+        );
+        assert_eq!(
+            path[1],
+            Path::new("/scripts")
+                .join("?")
+                .join("init.lua")
+                .to_string_lossy()
+        );
+        assert_eq!(
+            path[2],
+            Path::new("/scripts")
+                .join("lua")
+                .join("?.lua")
+                .to_string_lossy()
+        );
+        assert_eq!(
+            path[3],
+            Path::new("/scripts")
+                .join("lua")
+                .join("?")
+                .join("init.lua")
+                .to_string_lossy()
+        );
+        assert_eq!(
+            path[4],
+            Path::new("/plugin").join("?.lua").to_string_lossy()
+        );
         assert_eq!(path.len(), 14);
-        assert_eq!(path[12], "./?.lua");
-        assert_eq!(path[13], "./?/init.lua");
+        assert_eq!(path[12], Path::new(".").join("?.lua").to_string_lossy());
+        assert_eq!(
+            path[13],
+            Path::new(".").join("?").join("init.lua").to_string_lossy()
+        );
     }
 
     #[test]
@@ -444,8 +472,15 @@ mod tests {
         );
         // script/plugin/cwd 가 모두 `/same` 이므로 고유 항목은 4개다.
         assert_eq!(path.len(), 4);
-        assert_eq!(path[0], "/same/?.lua");
-        assert_eq!(path[3], "/same/lua/?/init.lua");
+        assert_eq!(path[0], Path::new("/same").join("?.lua").to_string_lossy());
+        assert_eq!(
+            path[3],
+            Path::new("/same")
+                .join("lua")
+                .join("?")
+                .join("init.lua")
+                .to_string_lossy()
+        );
     }
 
     #[test]

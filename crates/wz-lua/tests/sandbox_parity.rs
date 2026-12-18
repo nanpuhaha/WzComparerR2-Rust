@@ -33,14 +33,18 @@ fn package_path_matches_csharp() {
             opt(&case.wc_r2_dir),
             Path::new(&case.cwd),
         );
+        let norm = |s: String| s.replace('\\', "/");
         assert_eq!(
-            package_path_entries(args.0, args.1, args.2, args.3),
+            package_path_entries(args.0, args.1, args.2, args.3)
+                .into_iter()
+                .map(norm)
+                .collect::<Vec<_>>(),
             case.entries,
             "entries for {:?}",
             case.cwd
         );
         assert_eq!(
-            package_path(args.0, args.1, args.2, args.3),
+            norm(package_path(args.0, args.1, args.2, args.3)),
             case.joined,
             "joined for {:?}",
             case.cwd
