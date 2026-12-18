@@ -1496,7 +1496,7 @@ pub fn draw_game_text(font: &fontdue::Font, text: &str, px: f32) -> Option<(u32,
     let w = width.ceil().max(1.0) as u32 + (padding * 2) as u32;
     let h = (max_y - min_y).max(1) as u32 + (padding * 2) as u32;
     let mut out = vec![0u8; (w * h * 4) as usize];
-    let baseline = padding - min_y;
+    let baseline = padding + max_y;
     let mut cursor = padding as f32;
     for (m, bitmap) in glyphs {
         let x0 = cursor + m.xmin as f32;

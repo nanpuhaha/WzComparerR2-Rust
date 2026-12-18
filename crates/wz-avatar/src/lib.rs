@@ -34,6 +34,7 @@ pub mod mix;
 pub mod mob;
 pub mod mob_tooltip;
 pub mod morph;
+pub mod morph_tooltip;
 pub mod npc;
 pub mod prism;
 pub mod quest;
@@ -41,9 +42,11 @@ pub mod recipe;
 pub mod recipe_tooltip;
 pub mod scene;
 pub mod set_item;
+pub mod set_item_tooltip;
 pub mod skill;
 pub mod skill_force;
 mod stats;
+pub mod tooltip_renderers;
 pub mod zmap;
 pub use addition::{
     get_personality_level, get_week_day_string, parse_addition_node, parse_additions_from_info,
@@ -117,6 +120,7 @@ pub use mob_tooltip::{
     mob_tooltip, MobLocationEntry, MobTooltip,
 };
 pub use morph::{morph_id, Morph};
+pub use morph_tooltip::{morph_tooltip, MorphTooltip};
 pub use npc::{npc_model_json, parse_npc_id, Npc, NpcIllustration};
 pub use prism::{apply_prism_rgba8, PrismData};
 pub use quest::{
@@ -134,12 +138,19 @@ pub use set_item::{
     SetItemActiveSkill, SetItemBonusByTime, SetItemEffect, SetItemIDList, SetItemIDPart,
     SetItemOptionToMob, SetProp,
 };
+pub use set_item_tooltip::{
+    build_set_item_tooltip, SetItemEffectSection, SetItemPartLine, SetItemTooltip,
+};
 pub use skill::{skill_model_json, HyperSkillType, Skill};
 pub use skill_force::{
     force_con_source, force_icon_exists, force_overlay, force_overlay_outcome, ForceConSource,
     ForceOverlay, ForceOverlayKind, ForceOverlayOutcome, FORCE_ROOT, SKILL_ZERO_ROOT,
 };
 pub use stats::{compute_character_stats, CharacterStats, SetStatus, StatOptions};
+pub use tooltip_renderers::{
+    render_familiar_tooltip, render_map_tooltip, render_mob_tooltip, render_morph_tooltip,
+    render_recipe_tooltip, render_set_item_tooltip, render_skill_tooltip,
+};
 pub use wz_db::{get_cosmetic_gender, get_gear_type, get_gender, is_sub_weapon};
 
 /// 29 predefined avatar equipment and component slots.
