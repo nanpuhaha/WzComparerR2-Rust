@@ -261,11 +261,7 @@ fn draw_background_layers(batch: &mut SpriteBatch, state: &AppState, front: bool
         let sprite = layer.sprite_size(frame);
         let position = crate::background::background_position(layer, sprite, center, time);
         let (cx, cy) = crate::background::effective_tile_size(layer);
-        let camera_rect = crate::background::camera_world_rect(
-            center,
-            viewport,
-            state.camera.zoom,
-        );
+        let camera_rect = crate::background::camera_world_rect(center, viewport, state.camera.zoom);
         let (l, t, r, b) = crate::background::tile_range(layer, position, camera_rect, sprite);
         let uv = if layer.flip {
             [1.0, 0.0, 0.0, 1.0]

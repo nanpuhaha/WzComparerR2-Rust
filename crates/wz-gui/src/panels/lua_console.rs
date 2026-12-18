@@ -23,9 +23,7 @@ pub enum ExecutionOutcome {
 /// 샌드박스를 만들고 `env`/`each`/`host_call`을 준비한다.
 pub fn new_sandbox() -> Option<Sandbox> {
     let mut sandbox = Sandbox::new().ok()?;
-    sandbox
-        .init(None, None, None, None, Path::new("."))
-        .ok()?;
+    sandbox.init(None, None, None, None, Path::new(".")).ok()?;
     Some(sandbox)
 }
 
@@ -268,7 +266,10 @@ mod tests {
         let mut model = ConsoleModel::new();
         model.input = "return 'hello'".into();
         let outcome = model.submit(&mut sb, "return 'hello'");
-        assert_eq!(outcome, Some(ExecutionOutcome::Values(vec!["hello".into()])));
+        assert_eq!(
+            outcome,
+            Some(ExecutionOutcome::Values(vec!["hello".into()]))
+        );
         assert_eq!(model.history.len(), 2);
         assert_eq!(model.history[0].kind, EntryKind::Command);
         assert_eq!(model.history[0].text, "return 'hello'");

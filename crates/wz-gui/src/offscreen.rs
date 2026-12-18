@@ -278,7 +278,12 @@ pub fn render_sprite(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = tx.send(result);
     });
-    device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).ok()?;
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .ok()?;
     rx.recv().ok()?.ok()?;
     let data = slice.get_mapped_range().ok()?;
 

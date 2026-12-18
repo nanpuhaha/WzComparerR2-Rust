@@ -124,9 +124,7 @@ pub fn show(ui: &mut egui::Ui) {
             source = DEFAULT_SCRIPT.to_string();
         }
         let (tokens, colored, colors) = summary(&source);
-        ui.label(format!(
-            "토큰 {tokens} · 색 구간 {colored} · 색 {colors}종"
-        ));
+        ui.label(format!("토큰 {tokens} · 색 구간 {colored} · 색 {colors}종"));
     });
     // 소스가 바뀔 때만 재토큰화한다(캐시).
     let cache_id = egui::Id::unique("lua_console_tokens");
@@ -209,10 +207,7 @@ mod tests {
         assert_eq!(token_at_char(src, 0), Some(wz_lua::HighlightKind::Keyword));
         assert_eq!(cursor_status(src, 0), "줄 1, 열 1 · 토큰 Keyword");
         // 두 번째 줄 주석
-        assert_eq!(
-            token_at_char(src, 9),
-            Some(wz_lua::HighlightKind::Comment)
-        );
+        assert_eq!(token_at_char(src, 9), Some(wz_lua::HighlightKind::Comment));
         assert_eq!(cursor_status(src, 9), "줄 2, 열 2 · 토큰 Comment");
     }
 
