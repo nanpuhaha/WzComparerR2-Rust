@@ -70,10 +70,10 @@ pub fn export_xml(
     let at = Workspace::open(root)?.resolve(engine, path, cx)?;
     let (image, node) = located_node(at, path)?;
     cx.check_cancelled()?;
-    Ok(wz_image::export_node_to_xml(
-        &node,
-        include_png.then_some(image.archive.source()),
-    ))
+    let xml = wz_image::export_node_to_xml(&node, include_png.then_some(image.archive.source()));
+    // 변환(특히 PNG 포함)은 오래 걸릴 수 있다. 그사이 취소됐으면 산출물을 쓰지 않는다.
+    cx.check_cancelled()?;
+    Ok(xml)
 }
 
 impl Operation for NodeExportXml {
@@ -176,6 +176,7 @@ pub fn export_sound(
     };
     cx.check_cancelled()?;
     let extracted = wz_core::extract_sound(image.archive.source(), sound)?;
+    cx.check_cancelled()?;
     Ok(SoundFile {
         codec: extracted.codec,
         format: extracted.format,
