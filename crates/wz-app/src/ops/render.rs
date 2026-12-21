@@ -36,11 +36,12 @@ pub struct ItemTooltipImageInput {
 pub struct ItemTooltipText {
     /// 제목(이름. 313xxxx·501xxxx 는 ` (OFF)` 가 붙고, `String` 에 없으면 `(null)`).
     pub title: String,
-    /// 설명(`desc` 의 `#t<ID>#` 를 이름으로 바꾸고 `autodesc` 를 이어 붙인 것, 서식 토큰 포함).
+    /// 설명(`[LV.n] ` + `desc` 에 `ReplaceDescTags`(`#cosmetic_EULO#`·`#t<ID>#`)를 하고 `autodesc` 를
+    /// 이어 붙인 것, 서식 토큰 포함).
     pub desc: String,
     /// 제목 아래 속성 태그(`GetItemAttributeString`).
     pub top_attributes: Vec<String>,
-    /// 설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서).
+    /// 설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서, 마지막에 `desc_leftalign`).
     pub bottom_attributes: Vec<String>,
     /// 사용 기간 줄(`consumableFrom`·`endUseDate`).
     pub expire_lines: Vec<String>,
@@ -141,18 +142,33 @@ pub fn item_tooltip_image(
             "아이템 노드(`<이미지>.img/<ID>`) 경로가 아니다: {path}"
         ))
     };
+    // `<이미지>.img/<ID>` 모양이어야 한다(`info/level/info/1` 같은 숫자 속성은 아이템이 아니다).
+    let in_image = segments.len() >= 2
+        && segments[segments.len() - 2]
+            .to_ascii_lowercase()
+            .ends_with(".img");
+    let id: i32 = match id_text.parse() {
+        Ok(id) if in_image => id,
+        _ => return Err(not_item()),
+    };
     let Located::Node { image, node } = ws.resolve(engine, path, cx)? else {
         return Err(not_item());
     };
-    let id: i32 = id_text.parse().map_err(|_| not_item())?;
     let linker = string_table(engine, &ws, strings, cx)?;
     cx.check_cancelled()?;
 
     let text = item_tooltip_text(&node, id, &linker);
-    let icon = match icon_canvas(&node) {
+    let image_root = workspace::parse(&image)?;
+    let icon = match icon_canvas(&image_root, &node, &id_text) {
         Some((canvas, png)) => {
-            let (w, h, rgba) =
-                CanvasPixels::for_image(engine, &image, Some(ws.root()), cx).decode(canvas, png)?;
+            let (w, h, rgba) = CanvasPixels::with_root(
+                engine,
+                std::sync::Arc::clone(&image.archive),
+                &image_root,
+                Some(ws.root()),
+                cx,
+            )
+            .decode(canvas, png)?;
             let origin = match wz_image::node_property(canvas, "origin") {
                 Some(ImageValue::Vector(v)) => (v.x, v.y),
                 _ => (0, 0),
@@ -214,8 +230,37 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
             .or_else(|| linker.string_eqp.get(&link))
             .map(|sr| sr.name.clone())
     };
-    let mut desc =
-        wz_db::replace_desc_tags(sr.and_then(|sr| sr.desc.as_deref()).unwrap_or(""), &name_of);
+    let props = wz_db::item_int_props(item);
+    // `ReplaceDescTags`: `#cosmetic_EULO#` 를 `spec/cosmetic` 장비 이름으로, `#t<ID>#` 를 이름으로.
+    let cosmetic_id = item
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "spec")
+        .and_then(|spec| {
+            spec.object_children()
+                .iter()
+                .find(|c| c.name.as_ref() == "cosmetic")
+        })
+        .and_then(|c| match &c.value {
+            Some(ImageValue::Int(v)) => Some(*v),
+            Some(ImageValue::Short(v)) => Some(i32::from(*v)),
+            Some(ImageValue::Str(s) | ImageValue::Uol(s)) => s.trim().parse().ok(),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let cosmetic_name = linker
+        .string_eqp
+        .get(&cosmetic_id)
+        .map(|sr| sr.name.clone());
+    let replace = |text: &str| {
+        wz_db::replace_desc_tags_full(text, &name_of, cosmetic_id, cosmetic_name.as_deref())
+    };
+    let mut desc = String::new();
+    if let Some(level) = props.get("lv").copied().filter(|lv| *lv > 0) {
+        desc.push_str(&format!("[LV.{level}] "));
+    }
+    desc.push_str(sr.and_then(|sr| sr.desc.as_deref()).unwrap_or(""));
+    let mut desc = replace(&desc);
     if let Some(auto) = sr
         .and_then(|sr| sr.auto_desc.as_deref())
         .filter(|s| !s.is_empty())
@@ -226,7 +271,6 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
         desc.push_str(auto);
     }
 
-    let props = wz_db::item_int_props(item);
     let info = item
         .object_children()
         .iter()
@@ -254,6 +298,13 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
             .into_iter()
             .filter(|line| line != no_revive_line),
     );
+    // 아이콘 아래 왼쪽 정렬 설명(`desc_leftalign`).
+    if let Some(left) = sr
+        .and_then(|sr| sr.values.get("desc_leftalign"))
+        .filter(|s| !s.is_empty())
+    {
+        bottom.push(replace(left));
+    }
     let no_revive_lines = if props.get("noRevive").copied().unwrap_or(0) > 0 {
         vec![no_revive_line.to_owned()]
     } else {
@@ -273,19 +324,34 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
     }
 }
 
-/// `info/icon`, 없으면 `info/iconRaw` 캔버스.
-fn icon_canvas(item: &Node) -> Option<(&Node, &wz_core::image::PngRef)> {
-    let info = item
-        .object_children()
-        .iter()
-        .find(|c| c.name.as_ref() == "info")?;
-    ["icon", "iconRaw"].into_iter().find_map(|name| {
-        let node = info
-            .object_children()
+/// `info/icon`, 없으면 `info/iconRaw` 캔버스. UOL 이면 이미지 안에서 푼다(원본
+/// `BitmapOrigin.CreateFromNode` 처럼 origin 도 푼 노드의 것을 쓴다).
+///
+/// `item` 은 `image_root` 의 `id` 자식의 사본이다. UOL 은 `image_root` 에서 같은 노드를 찾아
+/// 그 경로(`<id>/info`)를 기준으로 푼다.
+fn icon_canvas<'a>(
+    image_root: &'a Node,
+    item: &'a Node,
+    id: &str,
+) -> Option<(&'a Node, &'a wz_core::image::PngRef)> {
+    let child = |node: &'a Node, name: &str| {
+        node.object_children()
             .iter()
-            .find(|c| c.name.as_ref() == name)?;
+            .find(|c| c.name.as_ref() == name)
+    };
+    let info = child(item, "info")?;
+    ["icon", "iconRaw"].into_iter().find_map(|name| {
+        let node = child(info, name)?;
         match &node.value {
             Some(ImageValue::Png(png)) => Some((node, png)),
+            Some(ImageValue::Uol(target)) => {
+                let base = [id.to_owned(), "info".to_owned()];
+                let target = wz_avatar::chara_node::resolve_uol(image_root, &base, target)?;
+                match &target.value {
+                    Some(ImageValue::Png(png)) => Some((target, png)),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     })

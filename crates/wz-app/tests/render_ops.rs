@@ -79,9 +79,11 @@ fn item_tooltip_image_without_game_font_is_not_found() {
 fn item_tooltip_image_rejects_non_item_paths() {
     let dir = tempfile::tempdir().unwrap();
     let root = data_root(dir.path(), None);
+    // 이미지, 아이템 안 속성, 아이템 안 숫자 이름 속성(`info/1`).
     for path in [
         "Item/Consume/0200.img",
         "Item/Consume/0200.img/02000000/info",
+        "Item/Consume/0200.img/02000001/info/1",
     ] {
         let err = call(
             &Engine::default(),
@@ -91,6 +93,38 @@ fn item_tooltip_image_rejects_non_item_paths() {
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput, "{path}: {err:?}");
     }
+}
+
+/// `item` 에 `spec/cosmetic` 1002000 과 `info/lv` 3 을 더한 사본.
+fn cosmetic_item(item: &wz_core::image::Node) -> wz_core::image::Node {
+    use wz_core::image::{ImageValue, Node};
+    fn push(node: &mut Node, child: Node) {
+        match &mut node.value {
+            Some(ImageValue::Property(p)) => std::sync::Arc::make_mut(p).children.push(child),
+            _ => node.children.push(child),
+        }
+    }
+    fn children(node: &mut Node) -> &mut Vec<Node> {
+        match &mut node.value {
+            Some(ImageValue::Property(p)) => &mut std::sync::Arc::make_mut(p).children,
+            _ => &mut node.children,
+        }
+    }
+    let leaf = |name: &str, value: i32| Node {
+        name: name.into(),
+        value: Some(ImageValue::Int(value)),
+        ..Node::default()
+    };
+    let mut item = item.clone();
+    let mut spec = Node::new("spec");
+    spec.children.push(leaf("cosmetic", 1_002_000));
+    push(&mut item, spec);
+    let info = children(&mut item)
+        .iter_mut()
+        .find(|c| c.name.as_ref() == "info")
+        .unwrap();
+    push(info, leaf("lv", 3));
+    item
 }
 
 #[test]
@@ -128,6 +162,34 @@ fn item_tooltip_text_follows_item_tooltip_render2() {
     assert_eq!(
         text.no_revive_lines,
         vec!["#c생명의 물을 사용할 수 없습니다.#"]
+    );
+
+    // `ReplaceDescTags`: `#cosmetic_EULO#` 는 `spec/cosmetic` 장비 이름, `#t<ID>#` 는 이름.
+    // `desc_leftalign` 은 아래 줄 맨 끝, `info/lv` 는 설명 앞 `[LV.n] `.
+    let mut linker2 = linker.clone();
+    let mut sr = linker2.string_item.get(&2_000_000).cloned().unwrap();
+    sr.desc = Some("#cosmetic_EULO# 바꾼다. #t2000000#".into());
+    sr.values
+        .insert("desc_leftalign".into(), "- #t2000000# 1개".into());
+    linker2.string_item.insert(2_000_000, sr);
+    linker2.string_eqp.insert(
+        1_002_000,
+        wz_db::StringResult {
+            name: "검은 모자".into(),
+            ..Default::default()
+        },
+    );
+    let with_cosmetic = wz_app::ops::item_tooltip_text(&cosmetic_item(red), 2_000_000, &linker2);
+    assert_eq!(
+        with_cosmetic.desc,
+        format!(
+            "[LV.3] {} 바꾼다. Red Potion",
+            wz_db::cosmetic_eulo_text(Some("검은 모자"), 1_002_000)
+        )
+    );
+    assert_eq!(
+        with_cosmetic.bottom_attributes.last().map(String::as_str),
+        Some("- Red Potion 1개")
     );
 
     // String 에 없는 아이템은 `(null)`, 501xxxx 는 ` (OFF)`.
@@ -190,6 +252,34 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
         wz_image::encode_png_rgba8(w, h, &rgba)
     );
     assert_eq!(out["height"], h);
+
+    // UOL 아이콘(`../../source/icon`)은 이미지 안에서 풀고 그 노드의 origin 을 쓴다.
+    let uol = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000002",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    let texels = corpus_builder::outlink_texels(3, 1, 7);
+    let icon: Vec<u8> = texels
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let text = &uol.text;
+    let spec = wz_avatar::ItemTooltipSpec {
+        title: &text.title,
+        desc: &text.desc,
+        top_attributes: &text.top_attributes,
+        bottom_attributes: &text.bottom_attributes,
+        expire_lines: &text.expire_lines,
+        no_revive_lines: &text.no_revive_lines,
+        icon: Some((3, 1, icon)),
+        origin: (1, 1),
+    };
+    let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+    assert_eq!(uol.image.bytes, wz_image::encode_png_rgba8(w, h, &rgba));
 
     // 아이콘이 없는 아이템도 그린다.
     let plain = call(

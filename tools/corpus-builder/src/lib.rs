@@ -1496,7 +1496,9 @@ pub fn outlink_mob_pkg1() -> (Vec<u8>, Vec<u8>) {
 /// 아이템 툴팁 이미지(#97) 시험용 소비 아이템 팩. `item_strings_pkg1()` 과 짝이다.
 ///
 /// `0200.img/02000000`: `info/icon` 2x2 캔버스(origin `(0,2)`, seed 3), `tradeBlock`·`noRevive`,
-/// `consumableFrom` `202601010900`, `tradeAvailable` 1. `0200.img/02000001`: 아이콘이 없다.
+/// `consumableFrom` `202601010900`, `tradeAvailable` 1. `0200.img/02000001`: 아이콘이 없고
+/// `info/1/exp`(숫자 이름 속성)가 있다. `0200.img/02000002`: `info/icon` 이 UOL
+/// `../../source/icon` 이다. `0200.img/source/icon`: 3x1 캔버스(origin `(1,1)`, seed 7).
 pub fn item_tooltip_pkg1() -> Vec<u8> {
     let consume = {
         let mut b = WzBuilder::new();
@@ -1516,9 +1518,23 @@ pub fn item_tooltip_pkg1() -> Vec<u8> {
         let two = b.property_begin("02000001");
         let info = b.property_begin("info");
         b.value_int("price", 10);
-        b.property_end(info, 1);
+        let level = b.property_begin("1");
+        b.value_int("exp", 10);
+        b.property_end(level, 1);
+        b.property_end(info, 2);
         b.property_end(two, 1);
-        b.root_property_end(root, 2);
+        let three = b.property_begin("02000002");
+        let info = b.property_begin("info");
+        b.uol("icon", "../../source/icon");
+        b.property_end(info, 1);
+        b.property_end(three, 1);
+        let source = b.property_begin("source");
+        b.canvas_plain_with_props("icon", 3, 1, &outlink_texels(3, 1, 7), |p| {
+            p.vector2d("origin", 1, 1);
+            1
+        });
+        b.property_end(source, 1);
+        b.root_property_end(root, 4);
         b.into_vec()
     };
     pkg1_with_images(&[("0200.img", &consume)])

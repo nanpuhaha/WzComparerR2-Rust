@@ -2201,14 +2201,14 @@
                 "description": "툴팁 이미지에 그린 문자열(원본 `ItemTooltipRender2` 의 부분별).",
                 "properties": {
                   "bottom_attributes": {
-                    "description": "설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서).",
+                    "description": "설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서, 마지막에 `desc_leftalign`).",
                     "items": {
                       "type": "string"
                     },
                     "type": "array"
                   },
                   "desc": {
-                    "description": "설명(`desc` 의 `#t<ID>#` 를 이름으로 바꾸고 `autodesc` 를 이어 붙인 것, 서식 토큰 포함).",
+                    "description": "설명(`[LV.n] ` + `desc` 에 `ReplaceDescTags`(`#cosmetic_EULO#`·`#t<ID>#`)를 하고 `autodesc` 를\n이어 붙인 것, 서식 토큰 포함).",
                     "type": "string"
                   },
                   "expire_lines": {
