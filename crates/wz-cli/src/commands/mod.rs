@@ -13,6 +13,7 @@ pub use config::*;
 mod corpus;
 pub mod daemon;
 pub mod daemon_config;
+pub mod daemon_log;
 pub mod gui;
 pub mod service;
 pub use corpus::*;

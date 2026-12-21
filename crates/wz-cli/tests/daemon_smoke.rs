@@ -475,3 +475,100 @@ fn check_idle_release(daemon: &Daemon, root: &Path) {
     std::fs::remove_file(root.join("Item").join("Item_000.wz"))
         .expect("데몬이 놓은 WZ 파일을 지우지 못했다");
 }
+
+/// `--log-file`(#60): 시작·호출·실패·종료가 파일에 남고, `--log-level warn` 이면 실패만 남는다.
+#[test]
+fn log_file_records_calls_by_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let call = |daemon: &Daemon, path: &str| {
+        daemon.wz(&[
+            "--daemon",
+            "require",
+            "call",
+            "node.list",
+            "--input",
+            &json!({ "root": root, "path": path }).to_string(),
+        ])
+    };
+
+    let info_log = dir.path().join("logs").join("info.log");
+    let info_arg = info_log.display().to_string();
+    let daemon = Daemon::start_with(dir.path(), &["--log-file", &info_arg]);
+    assert!(call(&daemon, "Item").status.success());
+    assert!(!call(&daemon, "NoSuchPackage").status.success());
+    drop(daemon);
+    let text = std::fs::read_to_string(&info_log).unwrap();
+    for needle in ["수신", "op=node.list", "호출 완료", "호출 실패", "종료"] {
+        assert!(text.contains(needle), "{needle} 가 없다:\n{text}");
+    }
+
+    let warn_log = dir.path().join("warn.log");
+    let warn_arg = warn_log.display().to_string();
+    let daemon = Daemon::start_with(
+        dir.path(),
+        &["--log-file", &warn_arg, "--log-level", "warn"],
+    );
+    assert!(call(&daemon, "Item").status.success());
+    assert!(!call(&daemon, "NoSuchPackage").status.success());
+    drop(daemon);
+    let text = std::fs::read_to_string(&warn_log).unwrap();
+    assert!(text.contains("호출 실패"), "{text}");
+    assert!(
+        !text.contains("호출 완료") && !text.contains("수신"),
+        "{text}"
+    );
+}
+
+/// `wz daemon start` 는 `--log-file`·`--log-level` 을 띄운 데몬에 넘긴다.
+#[test]
+fn start_passes_log_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let log = dir.path().join("start.log");
+    let socket = if cfg!(windows) {
+        format!("wz-daemon-start-log-{}", std::process::id())
+    } else {
+        dir.path().join("sock").join("d.sock").display().to_string()
+    };
+    let wz = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(args)
+            .env("WZ_DAEMON_SOCKET", &socket)
+            .env_remove("WZ_DAEMON")
+            .env_remove("WZ_DAEMON_CONFIG")
+            .output()
+            .unwrap()
+    };
+    let out = wz(&[
+        "daemon",
+        "start",
+        "--idle-exit",
+        "60",
+        "--log-level",
+        "warn",
+        "--log-file",
+        &log.display().to_string(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let failed = wz(&[
+        "--daemon",
+        "require",
+        "call",
+        "node.list",
+        "--input",
+        &json!({ "root": root, "path": "NoSuchPackage" }).to_string(),
+    ]);
+    let stop = wz(&["daemon", "stop"]);
+    assert!(stop.status.success());
+    assert!(!failed.status.success());
+    assert!(stdout.contains("start.log"), "{stdout}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("호출 실패"), "{text}");
+    assert!(!text.contains("수신"), "warn 이면 시작 줄은 없다:\n{text}");
+}

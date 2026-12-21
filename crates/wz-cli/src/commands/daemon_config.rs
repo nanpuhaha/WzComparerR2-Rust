@@ -8,6 +8,9 @@
 //! | macOS | `~/Library/Application Support/wzcr/daemon.toml` |
 //! | Windows | `%APPDATA%\wzcr\daemon.toml` |
 //!
+//! 키: `artifact_dir`, `idle_exit_secs`, `idle_release_secs`, `max_open_archives`, `log_file`,
+//! `log_level`(로그는 [`super::daemon_log`]).
+//!
 //! 기본 위치에 파일이 없으면 기본값을 쓴다. 명령줄 인자가 파일보다 앞선다. 모르는 키는 오류다
 //! (오타가 조용히 무시되지 않게).
 
@@ -15,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tracing_subscriber::filter::LevelFilter;
 
 /// 설정 파일 위치를 바꾸는 환경 변수.
 pub const CONFIG_ENV: &str = "WZ_DAEMON_CONFIG";
@@ -31,6 +35,44 @@ pub struct DaemonFile {
     pub idle_release_secs: Option<u64>,
     /// 열어 둘 아카이브 수 상한.
     pub max_open_archives: Option<usize>,
+    /// 로그 파일. 없으면 stderr.
+    pub log_file: Option<PathBuf>,
+    /// 로그 수준.
+    pub log_level: Option<LogLevel>,
+}
+
+/// 로그 수준. `info` 는 시작·종료·호출마다 한 줄, `debug` 는 그보다 자세히.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// 로그를 쓰지 않는다.
+    Off,
+    /// 오류만.
+    Error,
+    /// 경고 이상.
+    Warn,
+    /// 시작·종료·호출 (기본).
+    #[default]
+    Info,
+    /// 자세히.
+    Debug,
+    /// 가장 자세히.
+    Trace,
+}
+
+impl LogLevel {
+    /// `tracing` 필터로.
+    #[must_use]
+    pub fn filter(self) -> LevelFilter {
+        match self {
+            Self::Off => LevelFilter::OFF,
+            Self::Error => LevelFilter::ERROR,
+            Self::Warn => LevelFilter::WARN,
+            Self::Info => LevelFilter::INFO,
+            Self::Debug => LevelFilter::DEBUG,
+            Self::Trace => LevelFilter::TRACE,
+        }
+    }
 }
 
 /// 명령줄 인자와 파일을 합친 실제 설정.
@@ -46,6 +88,10 @@ pub struct Effective {
     pub idle_release_secs: Option<u64>,
     /// 열어 둘 아카이브 수 상한.
     pub max_open_archives: usize,
+    /// 로그 파일. `None` 은 stderr.
+    pub log_file: Option<PathBuf>,
+    /// 로그 수준.
+    pub log_level: LogLevel,
 }
 
 /// 명령줄에서 받은 값(주지 않은 것은 `None`).
@@ -57,6 +103,10 @@ pub struct Overrides {
     pub idle_exit: Option<u64>,
     /// `--idle-release`.
     pub idle_release: Option<u64>,
+    /// `--log-file`.
+    pub log_file: Option<PathBuf>,
+    /// `--log-level`.
+    pub log_level: Option<LogLevel>,
 }
 
 /// 기본 설정 파일 위치. 홈을 모르면 `None`.
@@ -130,6 +180,8 @@ pub fn merge(file_path: Option<PathBuf>, file: &DaemonFile, flags: &Overrides) -
             .max_open_archives
             .filter(|n| *n > 0)
             .unwrap_or_else(|| wz_app::EngineConfig::default().max_open_archives),
+        log_file: flags.log_file.clone().or_else(|| file.log_file.clone()),
+        log_level: flags.log_level.or(file.log_level).unwrap_or_default(),
     }
 }
 
@@ -172,6 +224,19 @@ pub fn cmd_daemon_config(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         secs(effective.idle_release_secs)
     );
     println!("  max_open_archives = {}", effective.max_open_archives);
+    println!(
+        "  log_file          = {}",
+        effective.log_file.as_ref().map_or_else(
+            || "stderr (wz daemon start 는 사용자 임시 폴더의 wzd.log)".to_owned(),
+            |p| p.display().to_string()
+        )
+    );
+    println!(
+        "  log_level         = {}",
+        serde_json::to_value(effective.log_level)?
+            .as_str()
+            .unwrap_or("info")
+    );
     Ok(())
 }
 
@@ -182,7 +247,7 @@ mod tests {
     #[test]
     fn parses_known_keys_and_rejects_typos() {
         let file = parse(
-            "artifact_dir = \"/tmp/a\"\nidle_exit_secs = 600\nidle_release_secs = 0\nmax_open_archives = 8\n",
+            "artifact_dir = \"/tmp/a\"\nidle_exit_secs = 600\nidle_release_secs = 0\nmax_open_archives = 8\nlog_file = \"/tmp/wzd.log\"\nlog_level = \"debug\"\n",
         )
         .unwrap();
         assert_eq!(
@@ -192,8 +257,12 @@ mod tests {
                 idle_exit_secs: Some(600),
                 idle_release_secs: Some(0),
                 max_open_archives: Some(8),
+                log_file: Some(PathBuf::from("/tmp/wzd.log")),
+                log_level: Some(LogLevel::Debug),
             }
         );
+        let err = parse("log_level = \"loud\"\n").unwrap_err();
+        assert!(err.contains("loud") && err.contains("debug"), "{err}");
         let err = parse("idle_exit = 5\n").unwrap_err();
         assert!(err.contains("idle_exit"), "{err}");
         assert!(parse("idle_exit_secs = \"x\"\n").is_err());
@@ -207,8 +276,12 @@ mod tests {
             idle_exit_secs: Some(600),
             idle_release_secs: Some(0),
             max_open_archives: Some(8),
+            log_file: Some(PathBuf::from("/from/file.log")),
+            log_level: Some(LogLevel::Warn),
         };
         let merged = merge(None, &file, &Overrides::default());
+        assert_eq!(merged.log_file, Some(PathBuf::from("/from/file.log")));
+        assert_eq!(merged.log_level, LogLevel::Warn);
         assert_eq!(merged.artifact_dir, PathBuf::from("/from/file"));
         assert_eq!(merged.idle_exit_secs, Some(600));
         assert_eq!(merged.idle_release_secs, None);
@@ -218,8 +291,12 @@ mod tests {
             artifact_dir: Some(PathBuf::from("/from/flag")),
             idle_exit: Some(0),
             idle_release: Some(30),
+            log_file: Some(PathBuf::from("/from/flag.log")),
+            log_level: Some(LogLevel::Debug),
         };
         let merged = merge(None, &file, &flags);
+        assert_eq!(merged.log_file, Some(PathBuf::from("/from/flag.log")));
+        assert_eq!(merged.log_level, LogLevel::Debug);
         assert_eq!(merged.artifact_dir, PathBuf::from("/from/flag"));
         assert_eq!(merged.idle_exit_secs, None);
         assert_eq!(merged.idle_release_secs, Some(30));
@@ -229,5 +306,7 @@ mod tests {
         assert_eq!(merged.idle_release_secs, Some(300));
         assert_eq!(merged.idle_exit_secs, None);
         assert_eq!(merged.max_open_archives, 64);
+        assert_eq!(merged.log_file, None);
+        assert_eq!(merged.log_level, LogLevel::Info);
     }
 }

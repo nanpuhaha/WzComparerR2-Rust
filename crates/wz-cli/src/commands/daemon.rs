@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use super::daemon_config::Overrides;
 use serde_json::Value;
 use wz_app::{AppError, Effect, Registry};
 use wz_ipc::{
@@ -318,25 +319,14 @@ fn warn(message: &str) {
 }
 
 /// `wz daemon run`: 포그라운드로 데몬을 띄운다.
-pub fn cmd_daemon_run(
-    idle_exit: Option<u64>,
-    idle_release: Option<u64>,
-    artifact_dir: Option<PathBuf>,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub fn cmd_daemon_run(flags: &Overrides) -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = Endpoint::for_current_user()?;
     // 명령줄 > `daemon.toml` > 기본값.
     let (file_path, file) = super::daemon_config::load()?;
-    let effective = super::daemon_config::merge(
-        file_path,
-        &file,
-        &super::daemon_config::Overrides {
-            artifact_dir,
-            idle_exit,
-            idle_release,
-        },
-    );
+    let effective = super::daemon_config::merge(file_path, &file, flags);
+    super::daemon_log::init(effective.log_level.filter(), effective.log_file.as_deref())?;
     if let Some(path) = &effective.file {
-        eprintln!("wz-daemon: 설정 {}", path.display());
+        tracing::info!("설정 {}", path.display());
     }
     let mut config = wz_daemon::DaemonConfig::new(endpoint, effective.artifact_dir.clone());
     effective.apply(&mut config);
@@ -345,10 +335,10 @@ pub fn cmd_daemon_run(
 }
 
 /// `wz daemon start`: 백그라운드로 띄우고 응답할 때까지 기다린다.
-pub fn cmd_daemon_start(
-    idle_exit: Option<u64>,
-    idle_release: Option<u64>,
-) -> Result<(), Box<dyn std::error::Error>> {
+///
+/// 로그 파일은 명령줄 > `daemon.toml` > 사용자 임시 폴더의 `wzd.log`. 띄운 `daemon run` 에
+/// `--log-file` 로 넘기고, 로그를 켜기 전에 끝나는 오류를 잃지 않게 stderr 도 같은 파일로 보낸다.
+pub fn cmd_daemon_start(flags: &Overrides) -> Result<(), Box<dyn std::error::Error>> {
     match connect() {
         Ok((_, info)) => {
             println!("데몬이 이미 실행 중이다 (pid {})", info.pid);
@@ -362,8 +352,12 @@ pub fn cmd_daemon_start(
         }
         Err(Unavailable::NotRunning) => {}
     }
-    let log = log_path()?;
-    if let Some(dir) = log.parent() {
+    let (file_path, file) = super::daemon_config::load()?;
+    let log = match super::daemon_config::merge(file_path, &file, flags).log_file {
+        Some(path) => path,
+        None => log_path()?,
+    };
+    if let Some(dir) = log.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
     let stderr = std::fs::OpenOptions::new()
@@ -372,11 +366,17 @@ pub fn cmd_daemon_start(
         .open(&log)?;
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command.args(["daemon", "run"]);
-    if let Some(secs) = idle_exit {
+    command.arg("--log-file").arg(&log);
+    if let Some(secs) = flags.idle_exit {
         command.arg("--idle-exit").arg(secs.to_string());
     }
-    if let Some(secs) = idle_release {
+    if let Some(secs) = flags.idle_release {
         command.arg("--idle-release").arg(secs.to_string());
+    }
+    if let Some(level) = flags.log_level {
+        command
+            .arg("--log-level")
+            .arg(serde_json::to_value(level)?.as_str().unwrap_or("info"));
     }
     command
         .stdin(std::process::Stdio::null())

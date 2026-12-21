@@ -26,13 +26,8 @@ use wz_ipc::{
     PROTOCOL_VERSION,
 };
 
-/// stderr 한 줄 로그. stdout 은 쓰지 않는다(서비스 관리자가 stderr 를 로그로 모은다).
-macro_rules! log {
-    ($($arg:tt)*) => {{
-        use std::io::Write as _;
-        let _ = writeln!(std::io::stderr(), "wz daemon: {}", format_args!($($arg)*));
-    }};
-}
+// 로그는 `tracing` 으로 낸다. 받는 쪽(stderr·파일·수준)은 실행 파일이 정한다. stdout 은 쓰지 않는다.
+use tracing::{info, warn};
 
 /// 데몬 설정.
 #[derive(Debug, Clone)]
@@ -163,7 +158,7 @@ pub fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     let result = runtime.block_on(serve(&config, Arc::clone(&state)));
     // 남은 호출은 취소 토큰이 켜졌다. blocking 작업이 끝나길 잠시 기다린다.
     runtime.shutdown_timeout(Duration::from_secs(5));
-    log!("종료");
+    info!("종료");
     result
 }
 
@@ -297,7 +292,7 @@ impl State {
 
 async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonError> {
     let listener = Listener::bind(&config.endpoint)?;
-    log!(
+    info!(
         "{} 에서 수신 (pid {}, 연산 목록 {})",
         config.endpoint,
         std::process::id(),
@@ -317,17 +312,17 @@ async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonErr
                         state.connections.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
-                Err(err) => log!("연결 수락 실패: {err}"),
+                Err(err) => warn!("연결 수락 실패: {err}"),
             },
             () = state.shutdown.notified() => break,
             _ = idle_check.tick() => {
                 if config.idle_exit.is_some_and(|limit| state.idle_for() >= limit) {
-                    log!("유휴 시간이 지나 끝낸다");
+                    info!("유휴 시간이 지나 끝낸다");
                     break;
                 }
                 if let Some(limit) = config.idle_release {
                     if state.release_if_idle(limit) {
-                        log!("유휴 시간이 지나 열린 아카이브를 닫았다");
+                        info!("유휴 시간이 지나 열린 아카이브를 닫았다");
                     }
                 }
             }
@@ -347,7 +342,7 @@ async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonErr
     })
     .await;
     if drained.is_err() {
-        log!("취소한 호출이 5초 안에 끝나지 않았다");
+        warn!("취소한 호출이 5초 안에 끝나지 않았다");
     }
     Ok(())
 }
@@ -652,6 +647,8 @@ async fn run_call(
         return operation_failed(id, &error);
     };
     let cost = entry.meta().cost;
+    let op_name = params.op.clone();
+    let begun = Instant::now();
     // 진행률은 blocking 스레드에서 채널로 넘기고, 하트비트와 함께 이 작업이 보낸다.
     let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<String>();
     let artifact_dir = params
@@ -705,9 +702,21 @@ async fn run_call(
             }
         }
     };
+    let ms = begun.elapsed().as_millis();
     match result {
-        Ok(output) => Response::ok(id, output),
-        Err(error) => operation_failed(id, &error),
+        Ok(output) => {
+            info!(op = %op_name, ms, "호출 완료");
+            Response::ok(id, output)
+        }
+        Err(error) => {
+            // 취소는 호출한 쪽이 원한 결과라 경고가 아니다.
+            if error.code == wz_app::ErrorCode::Cancelled {
+                info!(op = %op_name, ms, "호출 취소");
+            } else {
+                warn!(op = %op_name, ms, code = ?error.code, "호출 실패: {}", error.message);
+            }
+            operation_failed(id, &error)
+        }
     }
 }
 

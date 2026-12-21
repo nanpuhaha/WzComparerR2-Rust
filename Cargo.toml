@@ -103,6 +103,9 @@ regex = "1.11"
 # 전이 의존성을 끌어오지 않는다. (쓰기 기능은 쓰지 않는다.)
 zip = { version = "9.0", default-features = false, features = ["deflate-flate2"] }
 toml = "0.8"
+# 데몬 로그(#60). 정규식 필터·ANSI·`time` 없이 fmt 만 쓴다.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 clap = { version = "4.5", features = ["derive"] }
 tempfile = "3.13"
 
