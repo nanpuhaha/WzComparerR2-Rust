@@ -74,6 +74,29 @@ fn hello_params() -> Result<HelloParams, AppError> {
 
 /// 데몬에 연결하고 `hello` 까지 마친다.
 pub fn connect() -> Result<(Client, HelloResult), Unavailable> {
+    match open()? {
+        (client, Ok(info)) => Ok((client, info)),
+        (_, Err(Mismatch { daemon_version, .. })) => {
+            Err(Unavailable::Unusable(ClientError::VersionMismatch {
+                ours: env!("CARGO_PKG_VERSION").into(),
+                theirs: daemon_version,
+            }))
+        }
+    }
+}
+
+/// 연산 목록이 다른(다른 빌드의) 데몬. 이 연결로는 `stats`·`shutdown` 만 쓸 수 있다.
+#[derive(Debug)]
+pub struct Mismatch {
+    /// 데몬 프로그램 버전.
+    pub daemon_version: String,
+    /// 데몬 pid(알면).
+    pub pid: Option<u64>,
+}
+
+/// 연결하고 `hello` 를 보낸다. 연산 목록만 다르면 연결을 돌려주고 `Err(Mismatch)` 로 알린다
+/// (업그레이드한 `wz` 가 옛 데몬을 멈출 수 있게).
+fn open() -> Result<(Client, Result<HelloResult, Mismatch>), Unavailable> {
     let endpoint =
         Endpoint::for_current_user().map_err(|e| Unavailable::Unusable(ClientError::Connect(e)))?;
     let mut client = match Client::connect(&endpoint, Duration::from_secs(1)) {
@@ -84,19 +107,28 @@ pub fn connect() -> Result<(Client, HelloResult), Unavailable> {
     let params =
         hello_params().map_err(|e| Unavailable::Unusable(ClientError::Protocol(e.message)))?;
     match client.hello(&params, Duration::from_secs(2)) {
-        Ok(info) => Ok((client, info)),
+        Ok(info) => Ok((client, Ok(info))),
         Err(ClientError::Rpc(err)) if err.code == error_code::VERSION_MISMATCH => {
-            let theirs = err
-                .data
-                .as_ref()
-                .and_then(|d| d.get("daemon_version"))
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-                .to_owned();
-            Err(Unavailable::Unusable(ClientError::VersionMismatch {
-                ours: env!("CARGO_PKG_VERSION").into(),
-                theirs,
-            }))
+            let data = err.data.unwrap_or(Value::Null);
+            let protocol = data.get("protocol").and_then(Value::as_u64);
+            if protocol != Some(u64::from(wz_ipc::PROTOCOL_VERSION)) {
+                return Err(Unavailable::Unusable(ClientError::VersionMismatch {
+                    ours: format!("protocol {}", wz_ipc::PROTOCOL_VERSION),
+                    theirs: format!(
+                        "protocol {}",
+                        protocol.map_or("?".into(), |p| p.to_string())
+                    ),
+                }));
+            }
+            let mismatch = Mismatch {
+                daemon_version: data
+                    .get("daemon_version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_owned(),
+                pid: data.get("pid").and_then(Value::as_u64),
+            };
+            Ok((client, Err(mismatch)))
         }
         Err(err) => Err(Unavailable::Unusable(err)),
     }
@@ -146,11 +178,14 @@ pub fn run_op(
     };
     let params = CallParams {
         op: op.into(),
-        input: input.clone(),
+        input: with_absolute_paths(op, input.clone()),
         artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
     };
     match client.call(&params, CallOptions::default(), |_| {}) {
         Ok(value) => Outcome::Done(Ok(value)),
+        Err(ClientError::Rpc(err)) if err.code == error_code::RESULT_IN_FILE => {
+            Outcome::Done(read_result_file(err.data.as_ref()))
+        }
         Err(ClientError::Rpc(err)) if err.code == error_code::OPERATION_FAILED => {
             let app = err
                 .data
@@ -176,6 +211,45 @@ pub fn run_op(
             }
         }
     }
+}
+
+/// 데몬은 작업 디렉터리가 다르다. 연산 입력 중 실제 파일·폴더 경로인 필드를 이 프로세스 기준
+/// 절대 경로로 바꿔 보낸다. 가상 경로(`node.get` 의 `path` 등)는 건드리지 않는다.
+fn with_absolute_paths(op: &str, mut input: Value) -> Value {
+    if let Value::Object(map) = &mut input {
+        for field in filesystem_fields(op) {
+            if let Some(Value::String(text)) = map.get_mut(*field) {
+                let path = Path::new(text.as_str());
+                if !text.is_empty() && path.is_relative() {
+                    *text = absolute(path).to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
+    input
+}
+
+/// 연산 입력 중 파일 시스템 경로인 최상위 필드.
+fn filesystem_fields(op: &str) -> &'static [&'static str] {
+    match op {
+        "archive.detect" => &["path"],
+        "archive.diff" => &["old", "new"],
+        _ => &["root"],
+    }
+}
+
+/// 데몬이 상한을 넘는 결과를 파일로 넘겼다. 읽고 지운다.
+fn read_result_file(data: Option<&Value>) -> Result<Value, AppError> {
+    let path = data
+        .and_then(|d| d.get("path"))
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| AppError::internal("데몬이 결과 파일 경로를 주지 않았다"))?;
+    let bytes = std::fs::read(&path)
+        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
+    let _ = std::fs::remove_file(&path);
+    serde_json::from_slice(&bytes)
+        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -216,7 +290,7 @@ pub fn cmd_daemon_start(idle_exit: Option<u64>) -> Result<(), Box<dyn std::error
         }
         Err(Unavailable::NotRunning) => {}
     }
-    let log = log_path();
+    let log = log_path()?;
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -267,37 +341,72 @@ fn detach(command: &mut std::process::Command) {
 #[cfg(not(any(unix, windows)))]
 fn detach(_: &mut std::process::Command) {}
 
-fn log_path() -> PathBuf {
-    std::env::temp_dir().join("wzcr").join("wzd.log")
+/// 사용자별 로그 위치. Unix 는 소켓과 같은 사용자 전용(0700) 폴더, Windows 는 사용자 임시 폴더.
+/// `/tmp/wzcr` 처럼 여러 사용자가 나눠 쓰는 곳에 두면 먼저 만든 사용자만 쓸 수 있다.
+fn log_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if cfg!(windows) {
+        return Ok(std::env::temp_dir().join("wzcr").join("wzd.log"));
+    }
+    let endpoint = Endpoint::for_current_user()?;
+    endpoint.prepare_for_listen()?;
+    Ok(endpoint
+        .path()
+        .parent()
+        .map_or_else(|| PathBuf::from("wzd.log"), |dir| dir.join("wzd.log")))
 }
 
-/// `wz daemon stop`.
+/// `wz daemon stop`. 다른 빌드의 데몬도 멈춘다.
 pub fn cmd_daemon_stop() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut client, info) = match connect() {
-        Ok(connected) => connected,
+    let (mut client, hello) = match open() {
+        Ok(opened) => opened,
         Err(Unavailable::NotRunning) => {
             println!("데몬이 실행 중이 아니다");
             return Ok(());
         }
         Err(Unavailable::Unusable(err)) => return Err(err.to_string().into()),
     };
+    let pid = match &hello {
+        Ok(info) => Some(u64::from(info.pid)),
+        Err(mismatch) => mismatch.pid,
+    };
     client.request(method::SHUTDOWN, Value::Null, Duration::from_secs(5))?;
     drop(client);
+    let pid = pid.map_or_else(|| "?".to_owned(), |p| p.to_string());
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if matches!(connect(), Err(Unavailable::NotRunning)) {
-            println!("데몬을 멈췄다 (pid {})", info.pid);
+        if matches!(open(), Err(Unavailable::NotRunning)) {
+            println!("데몬을 멈췄다 (pid {pid})");
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!("데몬(pid {})이 10초 안에 끝나지 않았다", info.pid).into())
+    Err(format!("데몬(pid {pid})이 10초 안에 끝나지 않았다").into())
 }
 
 /// `wz daemon status`: 떠 있으면 0, 아니면 3.
 pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut client, info) = match connect() {
-        Ok(connected) => connected,
+    let (mut client, info) = match open() {
+        Ok((client, Ok(info))) => (client, info),
+        Ok((_, Err(mismatch))) => {
+            let pid = mismatch
+                .pid
+                .map_or_else(|| "?".to_owned(), |p| p.to_string());
+            if json {
+                let report = serde_json::json!({
+                    "running": true,
+                    "compatible": false,
+                    "pid": mismatch.pid,
+                    "daemon_version": mismatch.daemon_version,
+                });
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "다른 빌드의 데몬이 실행 중이다 (pid {pid}, 버전 {}). `wz daemon stop` 뒤 다시 시작한다",
+                    mismatch.daemon_version
+                );
+            }
+            std::process::exit(1);
+        }
         Err(Unavailable::NotRunning) => {
             if json {
                 println!("{}", serde_json::json!({ "running": false }));
@@ -310,7 +419,7 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     };
     let stats = client.request(method::STATS, Value::Null, Duration::from_secs(5))?;
     if json {
-        let report = serde_json::json!({ "running": true, "hello": info, "stats": stats });
+        let report = serde_json::json!({ "running": true, "compatible": true, "hello": info, "stats": stats });
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
@@ -325,4 +434,55 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_filesystem_fields_become_absolute() {
+        let out = with_absolute_paths(
+            "node.get",
+            serde_json::json!({ "root": "Data", "path": "Item/01000000.img" }),
+        );
+        assert!(Path::new(out["root"].as_str().unwrap()).is_absolute());
+        assert_eq!(out["path"], "Item/01000000.img", "가상 경로는 그대로");
+        let out = with_absolute_paths(
+            "archive.diff",
+            serde_json::json!({ "old": "a.wz", "new": "/x/b.wz", "old_offset": 5 }),
+        );
+        assert!(Path::new(out["old"].as_str().unwrap()).is_absolute());
+        assert_eq!(out["new"], "/x/b.wz");
+        let out = with_absolute_paths("archive.detect", serde_json::json!({ "path": "c.wz" }));
+        assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
+    }
+
+    /// 새 연산이 파일 경로 필드를 더하면 `filesystem_fields` 도 고쳐야 한다. 설명에 파일·폴더가
+    /// 들어 있고 가상 경로·오프셋이 아닌 문자열 필드를 파일 경로로 본다.
+    #[test]
+    fn every_filesystem_input_is_listed() {
+        for op in Registry::builtin().describe().unwrap() {
+            let Some(props) = op.input_schema.get("properties").and_then(Value::as_object) else {
+                continue;
+            };
+            for (name, schema) in props {
+                let text = schema
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let is_string = schema.get("type") == Some(&Value::from("string"));
+                let looks_like_fs = (text.contains("파일") || text.contains("폴더"))
+                    && !text.contains("가상 경로")
+                    && !text.contains("오프셋");
+                if is_string && looks_like_fs {
+                    assert!(
+                        filesystem_fields(op.name).contains(&name.as_str()),
+                        "{}.{name} 이 filesystem_fields 에 없다",
+                        op.name
+                    );
+                }
+            }
+        }
+    }
 }

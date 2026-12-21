@@ -1,0 +1,32 @@
+# cargo xtask lint-ratchet 기준선 (이슈 #63). 손으로 늘리지 않는다.
+# 줄였으면 `cargo xtask lint-ratchet --update` 로 낮춘다.
+
+[corpus-builder]
+expect_used = 2
+
+[wz-avatar]
+expect_used = 7
+unwrap_used = 3
+
+[wz-cli]
+expect_used = 2
+unwrap_used = 3
+
+[wz-config]
+expect_used = 1
+unwrap_used = 2
+
+[wz-core]
+expect_used = 17
+unwrap_used = 2
+
+[wz-db]
+expect_used = 6
+unwrap_used = 3
+
+[wz-diff]
+unwrap_used = 1
+
+[wz-openapi]
+expect_used = 2
+unwrap_used = 2

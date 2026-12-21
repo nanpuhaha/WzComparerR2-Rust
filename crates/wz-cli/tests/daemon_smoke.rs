@@ -159,6 +159,39 @@ fn daemon_and_in_process_outputs_are_identical() {
         }
     }
 
+    // 상대 경로는 클라이언트 작업 디렉터리 기준이다(데몬의 작업 디렉터리가 아니다).
+    let relative = [
+        ("archive.detect", json!({ "path": "Item/Item_000.wz" })),
+        ("node.list", json!({ "root": ".", "path": "Item" })),
+        (
+            "archive.diff",
+            json!({ "old": "Item/Item_000.wz", "new": "String/String_000.wz", "limit": 3 }),
+        ),
+    ];
+    for (op, input) in relative {
+        let input = input.to_string();
+        let run = |mode: &str| {
+            Command::new(env!("CARGO_BIN_EXE_wz"))
+                .args(["--daemon", mode, "call", op, "--input", &input])
+                .current_dir(&root)
+                .env("WZ_DAEMON_SOCKET", &daemon.socket)
+                .env("TMPDIR", dir.path())
+                .output()
+                .unwrap()
+        };
+        let (off, on) = (run("off"), run("require"));
+        assert_eq!(
+            on.status.code(),
+            Some(0),
+            "{op} {input}: {}",
+            String::from_utf8_lossy(&on.stdout)
+        );
+        assert_eq!(
+            on.stdout, off.stdout,
+            "{op} {input}: 상대 경로 결과가 다르다"
+        );
+    }
+
     let status = daemon.wz(&["daemon", "status", "--json"]);
     let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(report["running"], true);

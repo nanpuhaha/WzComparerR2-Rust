@@ -10,7 +10,7 @@ WzComparerR2-Rust의 기존 crate 경계를 검사하고 Kagamia·seotbeo 호환
 
 | 순서 | PR | 선행 PR | 변경 파일 |
 |---|---|---|---|
-| 1 | Workspace 경계 · L1–2 | 없음 | `deny.toml`, `scripts/check-crate-boundaries.py` |
+| 1 | Workspace 경계 · L1–2 | 없음 | `deny.toml`, `cargo xtask verify-deny-cases` |
 | 2 | Rust 경계 자동 검사 · L2 | 1 | `.github/workflows/crate-boundaries.yml` |
 | 3 | 독립 GUI 경계 · L1–2 | 2 | `crates/wz-gui/deny.toml`, 경계 스크립트와 워크플로 |
 | 4 | 릴리스 호환성 검증 · L3 | 없음 | `scripts/test-release-parity.ps1`, `tools/release-parity/`, `crates/wz-core/examples/release_ms_inventory.rs`, `docs/release-parity-testing.md` |
@@ -29,11 +29,11 @@ PR 1과 4는 기준 브랜치에서 독립적으로 시작할 수 있다. 각 PR
 ## PR 1. Workspace crate 경계
 
 - [ ] 기존 구조를 `deny.toml`에 반영한다. `wgpu`의 직접 소비자는 `wz-render`, `wz-render`의 직접 소비자는 `wz-avatar`와 `wz-cli`, `wz-avatar`의 직접 소비자는 `wz-cli`, `mlua`의 직접 소비자는 `wz-lua`로 제한한다. `wrappers`는 금지 crate의 바로 위 부모를 검사한다. 공개 API의 타입 노출은 레이어 1의 계약으로 리뷰한다.
-- [ ] 로컬 후보 `a8460d2`의 `deny.toml`과 재현 스크립트를 검토해 사용한다. Python 3과 `cargo-deny 0.20.2`로 PR 커밋의 루트에서 아래 명령을 실행한다. 스크립트는 사례마다 임시 Git worktree에 manifest를 수정하고 종료 후 정리한다. 후보의 정책과 도구 버전을 로그에 남긴다.
+- [ ] 로컬 후보 `a8460d2`의 `deny.toml`과 재현 스크립트를 검토해 사용한다. `cargo-deny 0.20.2`로 PR 커밋의 루트에서 아래 명령을 실행한다. `verify-deny-cases`는 사례마다 임시 Git worktree에 manifest를 수정하고 종료 후 정리한다. 후보의 정책과 도구 버전을 로그에 남긴다.
 
 ```powershell
 cargo deny --color never check bans
-python scripts/check-crate-boundaries.py
+cargo xtask verify-deny-cases
 ```
 
 | 임시 변경 | 실제 검사에서 요구하는 결과 |

@@ -21,8 +21,9 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify, RwLock, Semaphore};
 use wz_app::{AppError, ArtifactPolicy, Cost, Engine, OpContext, Registry};
 use wz_ipc::{
-    error_code, method, CallParams, CancelParams, Connection, Endpoint, HelloParams, HelloResult,
-    Incoming, Listener, ProgressParams, Request, Response, RpcError, Writer, PROTOCOL_VERSION,
+    error_code, method, CallParams, CancelParams, Connection, Endpoint, FrameError, HelloParams,
+    HelloResult, Incoming, Listener, ProgressParams, Request, Response, RpcError, Writer,
+    PROTOCOL_VERSION,
 };
 
 /// stderr 한 줄 로그. stdout 은 쓰지 않는다(서비스 관리자가 stderr 를 로그로 모은다).
@@ -179,9 +180,9 @@ fn clean_stale_temp_files(dir: &Path) {
     for entry in entries.flatten() {
         let path = entry.path();
         let is_temp = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.starts_with("tmp-"));
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_artifact_temp_name);
         let old = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -192,6 +193,19 @@ fn clean_stale_temp_files(dir: &Path) {
             let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// `wz_app` 산출물 기록기가 만드는 임시 이름(`<sha256 64자>.tmp-<pid>-<n>`)인가.
+/// 사용자가 고른 디렉터리일 수 있으니 이 모양이 아니면 지우지 않는다.
+fn is_artifact_temp_name(name: &str) -> bool {
+    let Some((hash, rest)) = name.split_once(".tmp-") else {
+        return false;
+    };
+    let Some((pid, n)) = rest.split_once('-') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && digits(pid) && digits(n)
 }
 
 #[derive(Debug)]
@@ -281,7 +295,7 @@ type InFlight = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 async fn handle_connection(mut conn: Connection, state: &Arc<State>) {
     let writer = conn.writer();
     let in_flight: InFlight = Arc::default();
-    let mut hello_done = false;
+    let mut access = Access::None;
     while let Ok(Some(message)) = conn.next().await {
         state.touch();
         let request = match message {
@@ -305,15 +319,23 @@ async fn handle_connection(mut conn: Connection, state: &Arc<State>) {
         let Some(id) = request.id.clone() else {
             continue; // 그 밖의 알림은 무시한다.
         };
-        if !hello_done && request.method != method::HELLO {
-            let error = RpcError::new(error_code::NOT_INITIALIZED, "먼저 hello 를 보내야 한다");
+        if !access.allows(&request.method) {
+            let error = match access {
+                Access::None => {
+                    RpcError::new(error_code::NOT_INITIALIZED, "먼저 hello 를 보내야 한다")
+                }
+                _ => RpcError::new(
+                    error_code::VERSION_MISMATCH,
+                    "연산 목록이 다른 클라이언트는 stats·shutdown 만 쓸 수 있다",
+                ),
+            };
             let _ = writer.send(&Response::err(id, error)).await;
             continue;
         }
         let reply = match request.method.as_str() {
             method::HELLO => {
-                let reply = hello(state, request.params);
-                hello_done = reply.error.is_none();
+                let (reply, granted) = hello(state, request.params);
+                access = granted;
                 Some(reply.with_id(id))
             }
             method::CALL => {
@@ -365,14 +387,34 @@ impl WithId for Response {
     }
 }
 
-fn hello(state: &State, params: Value) -> Response {
+/// 연결이 쓸 수 있는 메서드.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    /// `hello` 전.
+    None,
+    /// 프로토콜은 같고 연산 목록이 다르다(다른 빌드의 `wz`). 데몬을 멈추거나 상태를 볼 수만 있다.
+    /// 그래야 업그레이드한 `wz` 가 옛 데몬을 `wz daemon stop` 으로 내릴 수 있다.
+    Admin,
+    /// 모두.
+    Full,
+}
+
+impl Access {
+    fn allows(self, method: &str) -> bool {
+        match self {
+            Self::None => method == method::HELLO,
+            Self::Admin => matches!(method, method::HELLO | method::STATS | method::SHUTDOWN),
+            Self::Full => true,
+        }
+    }
+}
+
+fn hello(state: &State, params: Value) -> (Response, Access) {
     let params: HelloParams = match serde_json::from_value(params) {
         Ok(p) => p,
         Err(err) => {
-            return Response::err(
-                Value::Null,
-                RpcError::new(error_code::INVALID_PARAMS, err.to_string()),
-            )
+            let error = RpcError::new(error_code::INVALID_PARAMS, err.to_string());
+            return (Response::err(Value::Null, error), Access::None);
         }
     };
     let result = HelloResult {
@@ -383,20 +425,26 @@ fn hello(state: &State, params: Value) -> Response {
     };
     if params.protocol != PROTOCOL_VERSION || params.registry_hash != state.fingerprint {
         let data = serde_json::to_value(&result).unwrap_or(Value::Null);
-        return Response::err(
-            Value::Null,
-            RpcError::new(
-                error_code::VERSION_MISMATCH,
-                "데몬과 클라이언트의 프로토콜이나 연산 목록이 다르다. 데몬을 다시 시작한다",
-            )
-            .with_data(data),
-        );
+        let error = RpcError::new(
+            error_code::VERSION_MISMATCH,
+            "데몬과 클라이언트의 프로토콜이나 연산 목록이 다르다. 데몬을 다시 시작한다",
+        )
+        .with_data(data);
+        let access = if params.protocol == PROTOCOL_VERSION {
+            Access::Admin
+        } else {
+            Access::None
+        };
+        return (Response::err(Value::Null, error), access);
     }
     match serde_json::to_value(result) {
-        Ok(value) => Response::ok(Value::Null, value),
-        Err(err) => Response::err(
-            Value::Null,
-            RpcError::new(error_code::INTERNAL_ERROR, err.to_string()),
+        Ok(value) => (Response::ok(Value::Null, value), Access::Full),
+        Err(err) => (
+            Response::err(
+                Value::Null,
+                RpcError::new(error_code::INTERNAL_ERROR, err.to_string()),
+            ),
+            Access::None,
         ),
     }
 }
@@ -430,6 +478,10 @@ fn spawn_call(state: &Arc<State>, writer: &Writer, in_flight: &InFlight, id: Val
     let state = Arc::clone(state);
     let writer = writer.clone();
     let in_flight = Arc::clone(in_flight);
+    let result_dir = params
+        .artifact_dir
+        .as_ref()
+        .map_or_else(|| state.artifact_dir.clone(), PathBuf::from);
     state.calls.fetch_add(1, Ordering::SeqCst);
     tokio::spawn(async move {
         let reply = run_call(&state, &writer, id.clone(), params, cancel).await;
@@ -438,8 +490,55 @@ fn spawn_call(state: &Arc<State>, writer: &Writer, in_flight: &InFlight, id: Val
         }
         state.calls.fetch_sub(1, Ordering::SeqCst);
         state.touch();
-        let _ = writer.send(&reply).await;
+        if let Err(FrameError::TooLarge { limit }) = writer.send(&reply).await {
+            let fallback = oversized_reply(&result_dir, reply, limit);
+            let _ = writer.send(&fallback).await;
+        }
     });
+}
+
+/// 결과가 IPC 한 줄 상한을 넘으면 파일로 쓰고 그 경로를 알린다(클라이언트가 읽고 지운다).
+/// 같은 사용자의 프로세스끼리만 오가므로 산출물 디렉터리에 둔다.
+fn oversized_reply(dir: &Path, reply: Response, limit: usize) -> Response {
+    let id = reply.id.clone();
+    let Some(result) = reply.result else {
+        // 오류 응답이 상한을 넘을 일은 거의 없다. 넘으면 짧은 오류로 바꾼다.
+        let error = RpcError::new(error_code::INTERNAL_ERROR, "오류 응답이 IPC 상한을 넘었다");
+        return Response::err(id, error);
+    };
+    match write_result_file(dir, &result) {
+        Ok(path) => Response::err(
+            id,
+            RpcError::new(
+                error_code::RESULT_IN_FILE,
+                format!("결과가 {limit} 바이트를 넘어 파일로 넘긴다"),
+            )
+            .with_data(json!({ "path": path })),
+        ),
+        Err(err) => Response::err(
+            id,
+            RpcError::new(
+                error_code::INTERNAL_ERROR,
+                format!("결과가 IPC 상한을 넘었고 파일로도 쓰지 못했다: {err}"),
+            ),
+        ),
+    }
+}
+
+fn write_result_file(dir: &Path, result: &Value) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    std::fs::create_dir_all(dir)?;
+    let name = format!(
+        "result-{}-{}.json",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let path = dir.join(name);
+    let bytes = serde_json::to_vec(result).map_err(std::io::Error::other)?;
+    let partial = path.with_extension("json.partial");
+    std::fs::write(&partial, bytes)?;
+    std::fs::rename(&partial, &path)?;
+    Ok(path)
 }
 
 async fn run_call(
@@ -460,48 +559,63 @@ async fn run_call(
         );
         return operation_failed(id, &error);
     };
-    let _gate = state.reload_gate.read().await;
-    let Ok(_permit) = state.semaphore(entry.meta().cost).acquire().await else {
-        return operation_failed(id, &AppError::internal("데몬이 닫히는 중이다"));
-    };
-
+    let cost = entry.meta().cost;
     // 진행률은 blocking 스레드에서 채널로 넘기고, 하트비트와 함께 이 작업이 보낸다.
     let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<String>();
     let artifact_dir = params
         .artifact_dir
         .map_or_else(|| state.artifact_dir.clone(), PathBuf::from);
     let worker_state = Arc::clone(state);
+    let worker_cancel = Arc::clone(&cancel);
+    let started = Arc::new(AtomicBool::new(false));
+    let worker_started = Arc::clone(&started);
     let op = params.op;
     let input = params.input;
-    let mut work = tokio::task::spawn_blocking(move || {
-        let cx =
-            OpContext::new(cancel, ArtifactPolicy::new(artifact_dir)).with_progress(move |p| {
-                let _ = progress_tx.send(p.message.clone());
-            });
-        worker_state
-            .registry
-            .dispatch(&worker_state.engine, &op, input, &cx)
-    });
+    // reload 문·비용 등급 자리를 기다리는 동안에도 하트비트와 취소가 살아 있어야 한다.
+    // 그래서 기다림과 실행을 한 future 로 묶고 아래 루프에서 하트비트와 함께 돌린다.
+    let work = async move {
+        let _gate = worker_state.reload_gate.read().await;
+        let Ok(_permit) = worker_state.semaphore(cost).acquire().await else {
+            return Err(AppError::internal("데몬이 닫히는 중이다"));
+        };
+        worker_started.store(true, Ordering::SeqCst);
+        let blocking_state = Arc::clone(&worker_state);
+        tokio::task::spawn_blocking(move || {
+            let cx = OpContext::new(worker_cancel, ArtifactPolicy::new(artifact_dir))
+                .with_progress(move |p| {
+                    let _ = progress_tx.send(p.message.clone());
+                });
+            blocking_state
+                .registry
+                .dispatch(&blocking_state.engine, &op, input, &cx)
+        })
+        .await
+        .unwrap_or_else(|join| Err(AppError::internal(format!("연산이 끝나지 않았다: {join}"))))
+    };
+    tokio::pin!(work);
 
     let mut heartbeat = tokio::time::interval(state.heartbeat);
     heartbeat.tick().await; // 첫 틱은 바로 온다.
+    let mut cancel_poll = tokio::time::interval(Duration::from_millis(100));
     let result = loop {
         tokio::select! {
-            joined = &mut work => break joined,
+            result = &mut work => break result,
             Some(message) = progress_rx.recv() => {
                 send_progress(writer, &id, Some(message)).await;
                 heartbeat.reset();
             }
             _ = heartbeat.tick() => send_progress(writer, &id, None).await,
+            // 자리를 기다리다 취소되면 기다림을 그만둔다(실행 중이면 연산이 스스로 멈춘다).
+            _ = cancel_poll.tick() => {
+                if cancel.load(Ordering::Relaxed) && !started.load(Ordering::SeqCst) {
+                    break Err(AppError::new(wz_app::ErrorCode::Cancelled, "취소됐다"));
+                }
+            }
         }
     };
     match result {
-        Ok(Ok(output)) => Response::ok(id, output),
-        Ok(Err(error)) => operation_failed(id, &error),
-        Err(join) => operation_failed(
-            id,
-            &AppError::internal(format!("연산이 끝나지 않았다: {join}")),
-        ),
+        Ok(output) => Response::ok(id, output),
+        Err(error) => operation_failed(id, &error),
     }
 }
 
@@ -523,4 +637,33 @@ fn operation_failed(id: Value, error: &AppError) -> Response {
         id,
         RpcError::new(error_code::OPERATION_FAILED, error.message.clone()).with_data(data),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_generated_temp_names_are_cleaned() {
+        let hash = "a".repeat(64);
+        assert!(is_artifact_temp_name(&format!("{hash}.tmp-123-0")));
+        assert!(!is_artifact_temp_name("report.tmp-backup"));
+        assert!(!is_artifact_temp_name(&format!("{hash}.tmp-123")));
+        assert!(!is_artifact_temp_name(&format!("{hash}.tmp-12x-0")));
+        assert!(!is_artifact_temp_name(&format!(
+            "{}.tmp-1-2",
+            "a".repeat(63)
+        )));
+        assert!(!is_artifact_temp_name(&format!("{hash}.png")));
+    }
+
+    #[test]
+    fn admin_access_only_allows_stats_and_shutdown() {
+        assert!(Access::Admin.allows(method::SHUTDOWN));
+        assert!(Access::Admin.allows(method::STATS));
+        assert!(!Access::Admin.allows(method::CALL));
+        assert!(!Access::Admin.allows(method::RELOAD));
+        assert!(!Access::None.allows(method::STATS));
+        assert!(Access::Full.allows(method::CALL));
+    }
 }
