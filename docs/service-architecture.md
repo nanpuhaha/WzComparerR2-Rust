@@ -1,0 +1,143 @@
+# 서비스 구조: CLI · MCP · 데몬 · GUI
+
+> 결정 기록: [ADR-0007](adr/0007-in-process-first-optional-daemon.md) · 추적 이슈: #54
+
+`wz` 하나로 사람(CLI)과 AI 에이전트(MCP)가 같은 연산을 쓰고, 상주 데몬이 열린
+아카이브와 캐시를 공유하며, 사용자는 `wz-gui`를 직접 실행한다. 데몬은 필수가 아니라
+가속기다. 꺼져 있으면 모든 표면이 같은 코드를 자기 프로세스 안에서 실행한다.
+
+## 1. 계층
+
+```text
+ AI 에이전트 ──stdio──▶ wz mcp (wz-mcp) ─┐
+ 터미널·스크립트 ─────▶ wz <명령> (wz-cli)─┤ 실행기: 데몬이 있으면 IPC, 없으면 프로세스 안
+                                           ├──────────────▶ wz-app (프로세스 안)
+                                           └─ 로컬 소켓 ──▶ wz daemon run (wz-daemon) ─▶ wz-app (상주 캐시)
+ 사용자 ─────────────▶ wz-gui ───────────────────────────▶ wz-app (프로세스 안, 데몬 비의존)
+                                                            │
+                     도메인 크레이트 (wz-core, wz-db, wz-image, wz-diff, wz-pool, …) ◀┘
+```
+
+## 2. `wz-app`: 공유 서비스 계층
+
+동기 라이브러리다. tokio·clap·stdout을 모른다.
+
+```rust
+pub trait Operation: Send + Sync + 'static {
+    const NAME: &'static str;                 // "node.get" 같은 안정 이름
+    type Input: DeserializeOwned + JsonSchema;
+    type Output: Serialize + JsonSchema;
+    fn meta() -> OpMeta;                      // 설명, 효과, 비용 등급, 노출 표면, 필요 기능
+    fn run(engine: &Engine, input: Self::Input, cx: &OpContext) -> Result<Self::Output, AppError>;
+}
+```
+
+- 레지스트리는 명시적 목록 `ops::ALL`. `dispatch(engine, name, Value, cx)`가 데몬과 MCP의 유일한 입구다.
+- `OpMeta.effect`: `ReadOnly | WritesFiles | Network | ExecutesCode`. MCP에는 `ReadOnly`와 산출물 디렉터리 쓰기만 나간다.
+- `OpContext`: 취소 토큰, 진행률 콜백, 산출물 정책. CLI의 Ctrl-C, MCP 취소 알림, IPC 연결 끊김이 같은 토큰을 켠다.
+  tokio는 이미 시작한 `spawn_blocking` 작업을 멈출 수 없으므로 취소는 협조적이다. 연산은 반복 단위마다(최소 100 ms 간격)와 산출물·파일을 쓰기 직전에 `cx.check_cancelled()`를 부른다. 취소된 연산은 산출물을 남기지 않는다. 연산마다 "실행 중 취소" 테스트를 둔다.
+- `Engine`: `ArchiveCache`, `wz-pool::ByteBudgetLru` 캐시(기본 512 MiB), 데이터 루트별 문자열 색인, `stats()`.
+  - 아카이브 키는 정규화 경로 + 크기 + 수정 시각 + 파일 정체성(Unix는 장치·inode·ctime, Windows는 볼륨 일련번호·파일 인덱스)이다. 패처가 새 파일로 교체(rename)하면 정체성이 바뀌어 새로 연다.
+  - 데몬은 연산마다 키를 다시 확인한다(파일 메타데이터만 읽으므로 싸다). 열 때 헤더 앞부분(최대 64 KiB) 해시도 저장해 앞부분이 바뀐 덮어쓰기를 잡는다.
+  - 같은 파일을 제자리에서 덮어쓰면서 크기·정체성을 유지하고 수정 시각까지 되돌리면, 64 KiB 뒤의 변경은 메타데이터로도 헤더 해시로도 구별할 수 없다. 전체 해시는 매 호출 비용이 너무 커서 하지 않는다. 이 경우는 `wz daemon reload`(또는 데몬 재시작)가 **필수**라고 사용자 문서에 적는다. 패처처럼 새 파일로 교체하는 일반 경로는 정체성이 바뀌어 자동으로 잡힌다. 그 밖에 데몬 결과가 단독 실행 결과와 다르면 버그로 다룬다(CI `daemon-smoke`가 비교).
+  - `ByteBudgetLru`의 동시 교체 시 바이트 카운터가 틀어지는 문제(#67)를 데몬(#60) 전에 고친다.
+- `Workspace`: 데이터 루트를 `Character/Weapon/01302000.img/info/icon` 같은 가상 경로로 연다. 기존 `--offset` 인자는 유지한다.
+- `AppError { code, message, details }`: 안정 코드 하나가 CLI 종료 코드, JSON-RPC 오류, MCP `isError`에 대응한다.
+- `Artifact { mime, bytes_len, sha256, location: Inline | File }`: 큰 바이너리는 경로로 넘긴다.
+- 패닉 격리: `dispatch`가 연산마다 `catch_unwind`. 지금 릴리스 프로필은 `panic = "abort"`라서 `catch_unwind`가 듣지 않는다. `wz-app`을 들이는 #57에서 `panic = "unwind"`로 바꾸고, 그 전에는 데몬을 내보내지 않는다.
+- `wz-app`은 clap을 쓰지 않는다. `wz-cli`가 연산마다 clap 인자 구조체를 두고 `From<Args> for Input`으로 바꾼다. (`wz-app`에 `clap` 기능을 두면 `wz-cli`가 켠 기능이 Cargo의 기능 통합으로 같은 그래프의 `wz-mcp → wz-app`에도 켜져 `wz-mcp`에 clap이 들어온다.) 인자와 입력이 어긋나지 않게 `wz-cli` 테스트가 연산마다 "인자 → 입력 JSON이 입력 스키마를 통과"를 확인한다.
+
+기존 CLI 명령 95개를 전부 옮기지 않는다. MCP P0 연산과 사람이 자주 쓰는 명령부터 옮기고,
+`*-fixture`·`oracle`·`corpus`·`probe` 같은 개발용 명령은 CLI에 둔다. 옮길 때 기존 `--json`
+출력은 바이트 단위로 유지한다(C# 오라클 차분이 의존).
+
+## 3. CLI
+
+- 전역 옵션 `--daemon auto|require|off` (환경 변수 `WZ_DAEMON`). `auto`는 "데몬이 있으면 쓴다". 데몬을 자동으로 띄우지 않는다. CI와 오라클 차분은 `off`.
+- 새 명령: `wz ops [--json]`, `wz call <op> --input <json>`, `wz mcp`, `wz daemon run|start|stop|status|install|uninstall`, `wz gui`.
+- stdout에는 결과만, 진행률과 경고는 stderr. 종료 코드: 0 성공, 1 기타, 2 입력 오류, 3 찾을 수 없음, 4 데몬 필요.
+
+## 4. MCP (`wz-mcp`, `wz mcp`)
+
+- 전송: stdio만. rmcp HTTP 서버 기능은 `rand`를 끌어와 ADR-0005와 충돌한다.
+- 라이브러리: `rmcp` 3.x, `server`·`macros`·`transport-io`, default-features 끔. 도구는 레지스트리에서 동적으로 등록한다.
+- 데몬이 있으면 IPC로 중계하고 없으면 프로세스 안 `Engine`을 쓴다. 로그는 stderr만(stdout은 프로토콜 전용).
+
+| 우선순위 | 도구 | 기존 명령 |
+| --- | --- | --- |
+| P0 | `wz_detect`, `wz_list`, `wz_get_node`, `wz_search`, `wz_lookup`, `wz_export_image`, `wz_diff` | `detect`, `tree`, `image`/`dump`, `query`, `db2-*`, `export-png`, `diff` |
+| P1 | `wz_item`, `wz_skill`, `wz_mob`, `wz_map`, `wz_npc`, `wz_tooltip_text`, `wz_export_sound`, `wz_export_xml` | `*-model`, `*-tooltip(s)`, `sound`, `export-xml` |
+| P2 | `wz_render_avatar`, `wz_render_tooltip`, `wz_render_map`, `wz_easy_compare` | `avatar --render`, `item-tooltip-render`, `easy-compare` |
+
+내보내지 않는 것: `lua-run`, `open-api-fetch`, `patch`, `updater-plan`, 개발용 명령.
+
+- 목록 응답은 `limit`(기본 200, 최대 2000)·`cursor`·`truncated`.
+- PNG는 1 MiB 이하면 이미지 콘텐츠, 넘으면 `wz://artifact/{sha256}` 리소스 링크와 파일 경로. 산출물은 사용자 캐시 디렉터리 아래 내용 해시 이름으로 저장한다.
+- 리소스: `wz://node/{path}`, `wz://artifact/{sha256}`, `wz://engine/stats`.
+- 연산은 `spawn_blocking` + 비용 등급별 세마포어. 취소는 위 `OpContext`의 협조적 규칙을 따른다.
+
+## 5. 데몬 (`wz-ipc`, `wz-daemon`)
+
+- 사용자당 하나. 단일 인스턴스는 `std::fs::File::try_lock`.
+- IPC: `interprocess` 로컬 소켓 + 줄 단위 JSON-RPC 2.0. Linux 추상 네임스페이스는 권한으로 막을 수 없어 쓰지 않는다.
+  - Linux `$XDG_RUNTIME_DIR/wzcr/wzd.sock` (없으면 `/tmp/wzcr-<uid>/`, 0700)
+  - macOS `$TMPDIR/wzcr/wzd.sock`
+  - Windows `\\.\pipe\wzcr-<user>` + 현재 사용자 전용 보안 기술자
+- 메서드: `hello`(프로토콜 버전·레지스트리 해시 확인. 다르면 아래 모드별 규칙을 따른다), `call`, `cancel`, `$/progress`, `stats`, `reload`, `shutdown`.
+- 프레임 상한: 한 줄(요청·응답)은 최대 8 MiB다. 수신기는 줄을 끝까지 버퍼링하기 전에 길이를 세고, 넘으면 JSON을 파싱하지 않고 `frame_too_large` 오류를 보낸 뒤 연결을 닫는다. 큰 결과는 IPC로 보내지 않고 산출물 파일 경로로 넘긴다.
+- 기한: 연결 1초, `hello` 응답 2초. `call` 진행 중에는 데몬이 5초마다 `$/progress`(하트비트)를 보내고, 클라이언트는 30초 동안 아무 메시지도 받지 못하면 `cancel`을 보내고 `daemon_unresponsive` 오류로 끝낸다.
+- 연결 실패·`hello` 실패(버전 불일치 포함)·기한 초과일 때 모드별 규칙: `auto`는 stderr에 경고하고 프로세스 안 실행으로 넘어간다. `require`는 실행하지 않고 종료 코드 4(데몬 필요)로 끝난다. `off`는 처음부터 연결하지 않는다.
+- `auto`에서 `call` 도중 실패는 `ReadOnly` 연산만 프로세스 안에서 다시 실행하고, 파일을 쓰는 연산은 결과가 불확실하므로 다시 실행하지 않고 오류로 알린다.
+- 설정 `daemon.toml`(사용자 설정 디렉터리): `data_roots`, `cache_budget_mb`, `artifact_dir`, `idle_exit`, `log_level`.
+- Windows에서 열린 아카이브가 게임 패처를 막지 않도록 유휴 핸들을 해제하고 `reload`를 둔다.
+
+### 서비스 등록 (사용자 수준)
+
+| OS | 방식 |
+| --- | --- |
+| Linux | `~/.config/systemd/user/wzcr.service` + `systemctl --user enable --now wzcr` |
+| macOS | `~/Library/LaunchAgents/io.github.nanpuhaha.wzcr.plist` + `launchctl bootstrap gui/<uid>` |
+| Windows | 작업 스케줄러 로그온 작업 → `wz daemon start`가 `CREATE_NO_WINDOW`로 `daemon run` 실행 |
+
+`--print`는 파일 내용과 명령만 보여 준다. Windows 서비스(SCM)는 관리자 권한과 세션 0 문제로 쓰지 않는다.
+
+## 6. GUI (`wz-gui`)
+
+- 사용자가 직접 실행하는 독립 바이너리로 유지한다(ADR-0003). `wz gui`는 같은 폴더의 `wz-gui`를 찾아 띄우기만 한다.
+- 데몬에 의존하지 않는다. 기존 워커 스레드 구조를 유지하고 워커가 부르는 로직을 `wz-app` 연산으로 바꾼다.
+- 화면 표시는 지금처럼 `wz-gui`가 wgpu를 직접 쓴다.
+
+## 7. 크레이트 경계
+
+| 크레이트 | 의존해도 되는 것 | 의존하면 안 되는 것 |
+| --- | --- | --- |
+| 도메인 (`wz-core` 등) | 지금 규칙 그대로 | `wz-app` 이상, `tokio` |
+| `wz-app` | 도메인, `serde`, `serde_json`, `schemars`; 기능 `render`·`lua`·`network` | `tokio`, `rmcp`, `interprocess`, `clap`, `wz-ipc`, `wz-mcp`, `wz-daemon` |
+| `wz-ipc` | `serde`, `serde_json`, `interprocess`, `tokio`(`server` 기능) | 모든 `wz-*` |
+| `wz-mcp` | `wz-app`, `wz-ipc`, `rmcp`, `tokio`, `tracing` | `wz-daemon`, `clap` |
+| `wz-daemon` | `wz-app`, `wz-ipc`, `tokio`, `tracing`, `toml` | `rmcp`, `clap` |
+| `wz-cli` | 위 전부 | — |
+| `wz-gui` | `wz-app` 및 기존 의존성 | `wz-ipc`, `wz-mcp`, `wz-daemon` |
+
+`cargo deny`(전이 의존성 그래프)와 `cargo xtask verify-arch`(직접 의존성·소스 `use` 경로)가 함께 강제한다. 지금 `deny.toml`이 강제하는 것은 기존 경계(wgpu·렌더러·Lua)뿐이다. `verify-arch`는 #56에서 들어오고, 새 크레이트의 `deny.toml` 규칙은 각 크레이트를 추가하는 PR(#57·#59·#60)에서 같이 넣는다. 규칙 없이 크레이트를 추가하면 `verify-arch`가 실패한다.
+rmcp `server` 기능의 `uuid` v4는 `getrandom` wrappers에 추가한다(세션 ID 전용, 결정성 무관).
+
+## 8. 검사
+
+WzComparerR2-rs의 `xtask`(의존성 0개)를 옮긴다.
+
+- `verify-arch`: 크레이트별 직접 의존성 허용 목록 + 소스 금지 경로, 추적 금지 파일(`.wz`, `.ms`, `upstream/`).
+- `gate`: verify-arch → fmt → clippy `-D warnings` → test → doc → cargo deny bans → wz-gui. CI는 `cargo xtask gate`를 Linux·Windows·macOS에서 실행.
+- 새 크레이트는 `[workspace.lints]`(`unwrap_used`·`expect_used`·`panic`·`print_stdout` 등 deny)를 처음부터 쓴다. 기존 크레이트는 `lint-ratchet`으로 늘지 않게만 한다.
+- `scripts/check-crate-boundaries.py`는 `cargo xtask verify-deny-cases`로 옮긴다.
+- 골든: `wz ops --json` 스키마, MCP 스모크, 서비스 템플릿, 데몬/단독 실행 출력 동일성.
+
+## 9. 단계
+
+| 단계 | 이슈 | 관문 |
+| --- | --- | --- |
+| 0 | #55 문서, #56 xtask 이식 | 3 OS에서 `cargo xtask gate` 통과 |
+| 1 | #57 `wz-app` 골격, #58 P0 연산·가상 경로 | 기존 `--json` 출력 불변, `wz ops` 스키마 골든 |
+| 2 | #59 MCP stdio | MCP 스모크 골든 |
+| 3 | #60 데몬, #61 서비스 등록, #63 래칫·deny 사례 | 데몬/단독 출력 바이트 동일 |
+| 4 | #62 GUI를 `wz-app` 위로, #64 P1·P2 도구 | `wz-gui --smoke`, 도구별 스모크 |
