@@ -38,6 +38,12 @@ fn data_root(dir: &Path, font: Option<&[u8]>) -> PathBuf {
         corpus_builder::item_tooltip_pkg1(),
     )
     .unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Pet")).unwrap();
+    std::fs::write(
+        data.join("Item").join("Pet").join("Pet_000.wz"),
+        corpus_builder::pet_item_pkg1(),
+    )
+    .unwrap();
     if let Some(font) = font {
         std::fs::create_dir_all(data.join("Etc")).unwrap();
         std::fs::write(
@@ -281,6 +287,7 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
         no_revive_lines: &text.no_revive_lines,
         icon: Some((2, 2, icon)),
         origin: (0, 2),
+        req_level: text.req_level,
     };
     let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
     assert_eq!((rendered.image.width, rendered.image.height), (w, h));
@@ -314,6 +321,7 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
         no_revive_lines: &text.no_revive_lines,
         icon: Some((3, 1, icon)),
         origin: (1, 1),
+        req_level: text.req_level,
     };
     let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
     assert_eq!(uol.image.bytes, wz_image::encode_png_rgba8(w, h, &rgba));
@@ -368,6 +376,7 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
             no_revive_lines: &a.no_revive_lines,
             icon: Some((2, 2, icon)),
             origin: (0, 2),
+            req_level: a.req_level,
         };
         let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
         assert_eq!(
@@ -385,4 +394,68 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
     )
     .unwrap();
     assert_eq!(plain["width"], 300);
+    assert_eq!(plain["text"]["req_level"], 30);
+
+    // 요구 레벨(`info/reqLevel`)은 아이콘 오른쪽에 그리고 설명을 내린다.
+    let req = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000001",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    let t = &req.text;
+    let draw = |req_level| {
+        let spec = wz_avatar::ItemTooltipSpec {
+            title: &t.title,
+            desc: &t.desc,
+            top_attributes: &t.top_attributes,
+            bottom_attributes: &t.bottom_attributes,
+            expire_lines: &t.expire_lines,
+            no_revive_lines: &t.no_revive_lines,
+            icon: None,
+            origin: (0, 0),
+            req_level,
+        };
+        let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+        wz_image::encode_png_rgba8(w, h, &rgba)
+    };
+    assert_eq!(req.image.bytes, draw(30));
+    assert_ne!(req.image.bytes, draw(0));
+
+    // 펫처럼 이미지 자체가 아이템이어도 그린다(`Item/Pet/5000000.img`).
+    let pet =
+        wz_app::ops::item_tooltip_image(&engine, &root, "Item/Pet/5000000.img", "String", &cx())
+            .unwrap();
+    assert_eq!(pet.id, "5000000");
+    assert_eq!(pet.text.req_level, 10);
+    let pet_texels = corpus_builder::outlink_texels(2, 2, 5);
+    let pet_icon: Vec<u8> = pet_texels
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let pt = &pet.text;
+    let spec = wz_avatar::ItemTooltipSpec {
+        title: &pt.title,
+        desc: &pt.desc,
+        top_attributes: &pt.top_attributes,
+        bottom_attributes: &pt.bottom_attributes,
+        expire_lines: &pt.expire_lines,
+        no_revive_lines: &pt.no_revive_lines,
+        icon: Some((2, 2, pet_icon)),
+        origin: (0, 2),
+        req_level: 10,
+    };
+    let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+    assert_eq!(pet.image.bytes, wz_image::encode_png_rgba8(w, h, &rgba));
+
+    // 이름 끝에 공백이 있는 아이템: ID 는 공백을 지우고 읽고, 노드는 원래 이름으로 찾는다.
+    let spaced = call(
+        &engine,
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000005 " }),
+    )
+    .unwrap();
+    assert_eq!(spaced["id"], "02000005 ");
 }

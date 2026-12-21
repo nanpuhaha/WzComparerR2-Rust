@@ -18,7 +18,7 @@
     "result": {
       "content": [
         {
-          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"아이템 노드(`<이미지>.img/<ID>`) 경로가 아니다: Item/Consume/0200.img\"}}",
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"아이템 경로(`<이미지>.img/<ID>` 또는 펫처럼 이미지 자체가 아이템인 `<ID>.img`)가 아니다: Item/Consume/0200.img\"}}",
           "type": "text"
         }
       ],

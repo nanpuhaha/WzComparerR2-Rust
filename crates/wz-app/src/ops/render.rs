@@ -41,12 +41,15 @@ pub struct ItemTooltipText {
     pub desc: String,
     /// 제목 아래 속성 태그(`GetItemAttributeString`).
     pub top_attributes: Vec<String>,
-    /// 설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서, 마지막에 `desc_leftalign`).
+    /// 설명 아래 줄. 원본 순서대로 교환 가능·포인트·제작서 기간·횟수·캐시 안내·정액제·펫 주문서·
+    /// 성향 경험치, 그다음 `desc_leftalign`·경험치 아이템·제작서 사용 제한조건.
     pub bottom_attributes: Vec<String>,
     /// 사용 기간 줄(`consumableFrom`·`endUseDate`).
     pub expire_lines: Vec<String>,
     /// 생명의 물 줄(`noRevive`).
     pub no_revive_lines: Vec<String>,
+    /// 요구 레벨(`info/reqLevel`, 원본 `ItemPropType.reqLevel`). 없으면 0.
+    pub req_level: i64,
 }
 
 /// `item.tooltip_image` 출력.
@@ -136,30 +139,53 @@ pub fn item_tooltip_image(
 ) -> Result<RenderedItemTooltip, AppError> {
     let ws = Workspace::open(root)?;
     let segments = workspace::split_path(path)?;
-    let id_text = segments.last().copied().unwrap_or("").to_owned();
     let not_item = || {
         AppError::invalid_input(format!(
-            "아이템 노드(`<이미지>.img/<ID>`) 경로가 아니다: {path}"
+            "아이템 경로(`<이미지>.img/<ID>` 또는 펫처럼 이미지 자체가 아이템인 `<ID>.img`)가 아니다: {path}"
         ))
     };
-    // `<이미지>.img/<ID>` 모양이어야 한다(`info/level/info/1` 같은 숫자 속성은 아이템이 아니다).
-    let in_image = segments.len() >= 2
-        && segments[segments.len() - 2]
-            .to_ascii_lowercase()
-            .ends_with(".img");
-    let id: i32 = match id_text.parse() {
-        Ok(id) if in_image => id,
-        _ => return Err(not_item()),
+    let last = segments.last().copied().unwrap_or("");
+    // 펫(`Item/Pet/5000000.img`)처럼 이미지 자체가 아이템이면 `None`, 아니면 이미지 안 노드 이름.
+    // ID 는 원본(`parse_item_id`)처럼 공백을 지우고 읽지만, 노드는 원래 이름으로 찾는다
+    // (실데이터에 `02439339 ` 같은 이름이 있다).
+    let (id_text, child) = match last.to_ascii_lowercase().strip_suffix(".img") {
+        Some(_) => (last[..last.len() - 4].to_owned(), None),
+        None => {
+            // `<이미지>.img/<ID>` 모양이어야 한다(`info/level/info/1` 같은 숫자 속성은 아이템이 아니다).
+            let in_image = segments.len() >= 2
+                && segments[segments.len() - 2]
+                    .to_ascii_lowercase()
+                    .ends_with(".img");
+            if !in_image {
+                return Err(not_item());
+            }
+            (last.to_owned(), Some(last.to_owned()))
+        }
     };
-    let Located::Node { image, .. } = ws.resolve(engine, path, cx)? else {
-        return Err(not_item());
+    let id: i32 = id_text.trim().parse().map_err(|_| not_item())?;
+    let image = match ws.resolve(engine, path, cx)? {
+        Located::Node { image, .. } if child.is_some() => image,
+        Located::Image(image) if child.is_none() => image,
+        _ => return Err(not_item()),
     };
     let linker = string_table(engine, &ws, strings, cx)?;
     cx.check_cancelled()?;
 
     let image_root = workspace::parse(&image)?;
-    let (node, info_path) = resolve_item(&image_root, &id_text)
-        .ok_or_else(|| AppError::not_found(format!("아이템 노드의 UOL 을 풀지 못했다: {path}")))?;
+    let (node, info_path) = match &child {
+        Some(name) => resolve_item(&image_root, name).ok_or_else(|| {
+            AppError::not_found(format!("아이템 노드의 UOL 을 풀지 못했다: {path}"))
+        })?,
+        // 이미지 자체가 아이템이면 `info` 가 있어야 한다(`model.rs` 의 `item_candidates` 와 같은 기준).
+        None if image_root
+            .object_children()
+            .iter()
+            .any(|c| c.name.as_ref() == "info") =>
+        {
+            (image_root.clone(), vec!["info".to_owned()])
+        }
+        None => return Err(not_item()),
+    };
     let text = item_tooltip_text(&node, id, &linker);
     let icon = match icon_canvas(&image_root, &node, &info_path) {
         Some((canvas, png)) => {
@@ -193,6 +219,7 @@ pub fn item_tooltip_image(
         no_revive_lines: &text.no_revive_lines,
         icon,
         origin,
+        req_level: text.req_level,
     };
     let (width, height, rgba) =
         wz_avatar::render_item_tooltip(ws.root(), &spec).ok_or_else(|| {
@@ -351,6 +378,7 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
             info_text("endUseDate").as_deref(),
         ),
         no_revive_lines,
+        req_level: props.get("reqLevel").copied().unwrap_or(0),
     }
 }
 

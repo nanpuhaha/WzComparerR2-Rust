@@ -2201,7 +2201,7 @@
                 "description": "툴팁 이미지에 그린 문자열(원본 `ItemTooltipRender2` 의 부분별).",
                 "properties": {
                   "bottom_attributes": {
-                    "description": "설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서, 마지막에 `desc_leftalign`).",
+                    "description": "설명 아래 줄. 원본 순서대로 교환 가능·포인트·제작서 기간·횟수·캐시 안내·정액제·펫 주문서·\n성향 경험치, 그다음 `desc_leftalign`·경험치 아이템·제작서 사용 제한조건.",
                     "items": {
                       "type": "string"
                     },
@@ -2225,6 +2225,11 @@
                     },
                     "type": "array"
                   },
+                  "req_level": {
+                    "description": "요구 레벨(`info/reqLevel`, 원본 `ItemPropType.reqLevel`). 없으면 0.",
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "title": {
                     "description": "제목(이름. 313xxxx·501xxxx 는 ` (OFF)` 가 붙고, `String` 에 없으면 `(null)`).",
                     "type": "string"
@@ -2243,7 +2248,8 @@
                   "top_attributes",
                   "bottom_attributes",
                   "expire_lines",
-                  "no_revive_lines"
+                  "no_revive_lines",
+                  "req_level"
                 ],
                 "type": "object"
               }
