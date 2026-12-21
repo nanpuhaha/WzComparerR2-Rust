@@ -363,10 +363,13 @@ impl Operation for SkillTooltip {
                 input.path
             ))
         };
-        let id = segments
-            .last()
-            .and_then(|name| name.parse::<i32>().ok())
-            .ok_or_else(not_skill)?;
+        // `<이미지>.img/skill/<숫자 ID>` 자리만 받는다. `SkillTooltip::from_node` 는 없는 필드를
+        // 기본값으로 채우므로 `life/0` 같은 숫자 노드도 툴팁처럼 보이게 만든다.
+        let id = match segments.as_slice() {
+            [.., image, "skill", id] if image.ends_with(".img") => id.parse::<i32>().ok(),
+            _ => None,
+        }
+        .ok_or_else(not_skill)?;
         let Located::Node { node, .. } = ws.resolve(engine, &input.path, cx)? else {
             return Err(not_skill());
         };

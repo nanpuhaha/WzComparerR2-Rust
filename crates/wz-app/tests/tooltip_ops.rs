@@ -282,12 +282,14 @@ fn skill_tooltip_matches_skill_tooltip_from_node() {
     assert_eq!(out["tooltip"]["name"], "(null)");
     assert_eq!(out["tooltip"]["max_level"], 10);
 
-    // 스킬 노드가 아닌 경로는 invalid_input.
-    let err = call(
-        &engine,
-        "skill.tooltip",
-        json!({ "root": root, "path": "Skill/100.img/skill" }),
-    )
-    .unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+    // 스킬 노드가 아닌 경로는 invalid_input. 이름이 숫자여도 `skill` 바로 아래가 아니면 안 된다.
+    for path in ["Skill/100.img/skill", "Skill/100000000.img/life/0"] {
+        let err = call(
+            &engine,
+            "skill.tooltip",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{path}: {err:?}");
+    }
 }
