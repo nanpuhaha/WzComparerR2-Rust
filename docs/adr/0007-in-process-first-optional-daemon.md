@@ -8,8 +8,10 @@ run an operation inside its own process. The daemon (`wz daemon run`) only keeps
 per-user local socket. When it is not running, `wz` and `wz mcp` fall back to in-process
 execution, and `wz-gui` never depends on it.
 
-Chosen for stability: no surface fails because another process is missing or crashed,
-and outputs are identical with or without the daemon.
+Chosen for stability: no surface depends on another process being up, and outputs are
+identical with or without the daemon. One exception is stated on purpose: if the daemon
+dies during a call that writes files, the client reports an error instead of re-running
+the call, because the outcome is uncertain. Read-only calls are re-run in-process.
 
 **Consequences**:
 
