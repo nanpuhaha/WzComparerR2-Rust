@@ -19,6 +19,8 @@ pub struct Header {
     pub profile: String,
     /// 헤더 길이.
     pub header_size: u32,
+    /// 디렉터리 블록 시작 위치(원본 `Wz_Header.DirStartPosition`).
+    pub dir_start_position: i64,
     /// 능력치 비트(원본 `Wz_Capabilities`).
     pub capabilities: u32,
     /// PKG2 `hash1`(16진수).
@@ -47,8 +49,12 @@ pub struct Version {
 pub struct DetectOutput {
     /// 파일 크기(바이트).
     pub file_size: u64,
-    /// 헤더 정보.
-    pub header: Header,
+    /// 헤더 정보. 알아보지 못하면 없고 `header_error` 가 있다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<Header>,
+    /// 헤더를 알아보지 못한 이유(감지기 메시지 그대로).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_error: Option<String>,
     /// 버전 감지 결과. 헤더는 읽었지만 버전을 못 정하면 없고 `version_error` 가 있다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<Version>,
@@ -80,16 +86,38 @@ impl Operation for ArchiveDetect {
         let path = std::path::Path::new(&input.path);
         let source = wz_pool::open_file(path).map_err(AppError::from)?;
         let file_size = source.len().map_err(AppError::from)?;
-        let detected = wz_core::detect::detect(source.as_ref()).map_err(|err| {
-            AppError::new(
-                crate::ErrorCode::UnsupportedFormat,
-                format!("헤더를 알아보지 못했다: {err}"),
-            )
-        })?;
+        let detected = match wz_core::detect::detect(source.as_ref()) {
+            Ok(detected) => detected,
+            Err(err) => {
+                return Ok(DetectOutput {
+                    file_size,
+                    header: None,
+                    header_error: Some(err.to_string()),
+                    version: None,
+                    version_error: None,
+                })
+            }
+        };
         cx.check_cancelled()?;
+        // 오프셋 계산이 아니라 헤더 해석이다(원본 `Wz_File.cs:210,219`).
+        let dir_start_position = if detected.profile.starts_with("PKG1") {
+            i64::from(detected.header_len)
+                + if detected.capabilities.encver_missing {
+                    0
+                } else {
+                    2
+                }
+        } else if detected.capabilities.pkg2_random_header
+            || detected.capabilities.pkg2_random_header64
+        {
+            i64::from(detected.header_len)
+        } else {
+            i64::from(detected.header_len) + 8
+        };
         let header = Header {
             profile: detected.profile.clone(),
             header_size: detected.header_len,
+            dir_start_position,
             capabilities: detected.capabilities.bits(),
             hash1: detected.hash1.map(|h| format!("{h:#018x}")),
             hash2: detected.hash2.map(|h| format!("{h:#018x}")),
@@ -113,7 +141,8 @@ impl Operation for ArchiveDetect {
         cx.check_cancelled()?;
         Ok(DetectOutput {
             file_size,
-            header,
+            header: Some(header),
+            header_error: None,
             version,
             version_error,
         })

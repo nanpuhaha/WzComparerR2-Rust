@@ -57,18 +57,19 @@ pub fn cmd_export_png(
     sub_node: Option<&str>,
     out_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (archive, root, effective_sub) = load_target_node(wz, target_path, sub_node)?;
-    let target = match effective_sub.as_deref() {
-        Some(sub) => find_child_path(&root, sub)
-            .ok_or_else(|| format!("하위 노드를 찾을 수 없습니다: {sub}"))?,
-        None => &root,
+    // 경로 해석과 디코딩은 `canvas.export_png` 와 같은 `wz-app` 함수가 한다. `--node` 는 경로 뒤에
+    // 붙인다(`a.img` + `b/c` → `a.img/b/c`).
+    let path = match sub_node {
+        Some(sub) => format!("{}/{sub}", target_path.trim_end_matches('/')),
+        None => target_path.to_owned(),
     };
-    let png_ref = target
-        .first_canvas()
-        .ok_or_else(|| "대상 노드에 Canvas(PNG)가 없습니다.".to_string())?;
-    let (w, h, rgba) = decode_png_ref_to_rgba(&png_ref, archive.source())
-        .map_err(|e| format!("PNG 디코딩 실패: {e}"))?;
-    let bytes = encode_png_rgba8(w, h, &rgba);
+    let image = wz_app::ops::export_png(
+        &wz_app::Engine::default(),
+        wz,
+        &path,
+        &super::ops::local_context(),
+    )?;
+    let (w, h, bytes) = (image.width, image.height, image.bytes);
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }

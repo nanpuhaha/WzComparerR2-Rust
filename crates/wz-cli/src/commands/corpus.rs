@@ -195,48 +195,44 @@ pub fn cmd_corpus(out: &std::path::Path) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 pub fn cmd_detect(path: &std::path::Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    use wz_core::detect::detect;
+    use wz_app::ops::{ArchiveDetect, DetectInput};
+    use wz_app::{Engine, Operation as _};
 
-    let src = wz_pool::open_file(path)?;
-    let file_size = src.len()?;
+    let out = ArchiveDetect::run(
+        &Engine::default(),
+        DetectInput {
+            path: path.to_string_lossy().into_owned(),
+        },
+        &super::ops::local_context(),
+    )?;
+    let file_size = out.file_size;
 
     if json {
         // 함정: 사람이 읽는 출력의 **한국어 라벨** 은 콘솔 인코딩(cp949 등)으로
         // 깨질 수 있다. 스크립트가 파싱하려면 키가 ASCII 인 JSON 이 안전하다.
-        //
-        // `DirStartPosition` 은 오프셋 계산이 아니라 **헤더 해석** 결과다
-        // (원본 `Wz_File.cs:210,219`). C# `Wz_Header.DirStartPosition` 과
-        // 같은 값이어야 하므로 여기서 직접 계산한다.
-        let d = detect(src.as_ref());
-        let dir_start = match &d {
-            Ok(d) if d.profile.starts_with("PKG1") => {
-                d.header_len as i64 + if d.capabilities.encver_missing { 0 } else { 2 }
-            }
-            Ok(d) if d.capabilities.pkg2_random_header || d.capabilities.pkg2_random_header64 => {
-                d.header_len as i64
-            }
-            Ok(d) => d.header_len as i64 + 8,
-            Err(_) => -1,
-        };
-
-        let hex = |v: Option<u64>| match v {
-            Some(h) => format!("\"{h:#018x}\""),
+        // 이 모양은 C# 오라클과 맞춘 것이라 `archive.detect` 출력을 그대로 쓰지 않고 옮겨 적는다.
+        let hex = |v: Option<&String>| match v {
+            Some(h) => format!("\"{h}\""),
             None => "null".to_string(),
         };
 
         println!("{{");
         println!("  \"fileSize\": {file_size},");
-        println!("  \"dirStartPosition\": {dir_start},");
-        match &d {
-            Ok(d) => {
-                println!("  \"profile\": {},", serde_json::to_string(&d.profile)?);
-                println!("  \"headerSize\": {},", d.header_len);
-                println!("  \"capabilities\": {},", d.capabilities.bits());
-                println!("  \"hash1\": {},", hex(d.hash1));
-                println!("  \"hash2\": {}", hex(d.hash2));
+        match (&out.header, &out.header_error) {
+            (Some(h), _) => {
+                println!("  \"dirStartPosition\": {},", h.dir_start_position);
+                println!("  \"profile\": {},", serde_json::to_string(&h.profile)?);
+                println!("  \"headerSize\": {},", h.header_size);
+                println!("  \"capabilities\": {},", h.capabilities);
+                println!("  \"hash1\": {},", hex(h.hash1.as_ref()));
+                println!("  \"hash2\": {}", hex(h.hash2.as_ref()));
             }
-            Err(e) => {
-                println!("  \"error\": {},", serde_json::to_string(&e.to_string())?);
+            (None, error) => {
+                println!("  \"dirStartPosition\": -1,");
+                println!(
+                    "  \"error\": {},",
+                    serde_json::to_string(error.as_deref().unwrap_or_default())?
+                );
                 println!("  \"headerSize\": null,");
                 println!("  \"capabilities\": null,");
                 println!("  \"hash1\": null,");
@@ -247,20 +243,20 @@ pub fn cmd_detect(path: &std::path::Path, json: bool) -> Result<(), Box<dyn std:
         return Ok(());
     }
 
-    println!("파일: {}", src.describe());
+    println!("파일: {}", path.display());
     println!("크기: {file_size} 바이트");
 
-    match detect(src.as_ref()) {
-        Ok(d) => {
-            println!("프로파일: {}", d.profile);
-            if let Some(h) = d.hash1 {
-                println!("hash1: {h:#018x}");
+    match (&out.header, &out.header_error) {
+        (Some(h), _) => {
+            println!("프로파일: {}", h.profile);
+            if let Some(v) = &h.hash1 {
+                println!("hash1: {v}");
             }
-            if let Some(h) = d.hash2 {
-                println!("hash2: {h:#018x}");
+            if let Some(v) = &h.hash2 {
+                println!("hash2: {v}");
             }
             Ok(())
         }
-        Err(e) => Err(format!("감지 실패: {e}").into()),
+        (None, error) => Err(format!("감지 실패: {}", error.as_deref().unwrap_or_default()).into()),
     }
 }
