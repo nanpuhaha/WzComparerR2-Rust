@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::{Receiver, Sender};
 use wz_app::{AppError, ArtifactPolicy, Engine, OpContext};
@@ -41,6 +41,8 @@ pub struct AppOps {
     engine: Arc<Engine>,
     done_tx: Sender<OpsDone>,
     done_rx: Receiver<OpsDone>,
+    /// 결과를 보낸 뒤 깨울 egui 컨텍스트. 입력이 없어 멈춘 화면도 결과가 오면 다시 그린다.
+    waker: Arc<OnceLock<egui::Context>>,
 }
 
 impl Default for AppOps {
@@ -50,6 +52,7 @@ impl Default for AppOps {
             engine: Arc::default(),
             done_tx,
             done_rx,
+            waker: Arc::default(),
         }
     }
 }
@@ -93,12 +96,25 @@ impl AppOps {
         .map(|image| image.bytes)
     }
 
+    /// 워커가 결과를 보낸 뒤 다시 그리게 할 컨텍스트. 처음 한 번만 정해진다.
+    pub fn set_waker(&self, ctx: &egui::Context) {
+        let _ = self.waker.get_or_init(|| ctx.clone());
+    }
+
+    /// 결과를 보내고 UI 를 깨운다. 깨우기는 보낸 뒤라야 다음 프레임이 결과를 받는다.
+    fn publish(&self, done: OpsDone) {
+        let _ = self.done_tx.send(done);
+        if let Some(ctx) = self.waker.get() {
+            ctx.request_repaint();
+        }
+    }
+
     /// 워커에서 [`AppOps::children`] 을 부르고 [`OpsDone::Children`] 을 보낸다.
     pub fn request_children(&self, root: PathBuf, path: String) {
         let ops = self.clone();
         std::thread::spawn(move || {
             let result = ops.children(&root, &path).map_err(|err| err.message);
-            let _ = ops.done_tx.send(OpsDone::Children { root, path, result });
+            ops.publish(OpsDone::Children { root, path, result });
         });
     }
 
@@ -110,7 +126,7 @@ impl AppOps {
                 .export_png(&root, &path)
                 .map_err(|err| err.message)
                 .and_then(|png| std::fs::write(&out, png).map_err(|err| err.to_string()));
-            let _ = ops.done_tx.send(OpsDone::Png { out, result });
+            ops.publish(OpsDone::Png { out, result });
         });
     }
 
@@ -228,6 +244,13 @@ mod tests {
         let wz = dir.path().join("Props.wz");
         std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
         let ops = AppOps::default();
+        let ctx = egui::Context::default();
+        let woken = Arc::new(AtomicBool::new(false));
+        let flag = woken.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        ops.set_waker(&ctx);
         let expected = ops.children(&wz, "/canvas.img").unwrap();
         ops.request_children(wz.clone(), "/canvas.img".into());
         let out = dir.path().join("canvas.png");
@@ -258,6 +281,15 @@ mod tests {
             }
         }
         assert_eq!(got_children.unwrap(), expected);
+        // 입력이 없어도 결과가 오면 다시 그리게 했다(보낸 직후 깨우므로 잠깐 기다린다).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !woken.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "워커가 UI 를 깨우지 않았다"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert_eq!(
             std::fs::read(&out).unwrap(),
             ops.export_png(&wz, "/canvas.img").unwrap()

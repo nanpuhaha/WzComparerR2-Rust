@@ -180,6 +180,7 @@ fn request_image_children(state: &mut AppState, path: &str) {
 /// 워커가 끝낸 `wz-app` 연산 결과를 받는다. 매 프레임 부른다.
 pub fn poll_ops(state: &mut AppState, ctx: &egui::Context) {
     use crate::app_ops::OpsDone;
+    state.ops.set_waker(ctx);
     let mut changed = false;
     while let Some(done) = state.ops.try_recv() {
         changed = true;
