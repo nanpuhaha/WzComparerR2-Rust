@@ -1,0 +1,423 @@
+//! `tooltip.image`: 툴팁 문자열 연산과 같은 문자열을 PNG 로 그린다(#108).
+//!
+//! 종류마다 `mob.tooltip`·`map.tooltip`·`skill.tooltip`·`quest.tooltip` 과 같은 함수로 문자열을
+//! 만들고, 장비는 `info` 노드의 능력치 줄로 만든 뒤, `wz_avatar::render_tooltip_bitmap`(CPU 합성,
+//! GPU 불필요)으로 그린다. 경로 여러 개를 한 번에 받아 일괄 저장(`MainForm` 의 툴팁 저장·`모든
+//! 툴팁 저장`)을 대신한다. 픽셀은 원본 GDI+ 와 같지 않다(ADR-0008).
+
+use serde::{Deserialize, Serialize};
+use wz_core::image::{ImageValue, Node};
+use wz_db::StringLinker;
+
+use super::canvas::{CanvasPixels, PngImage};
+use super::model::load_image;
+use super::string::string_table;
+use super::tooltip::{default_strings, map_tooltip_model, mob_locations, mob_tooltip_model};
+use crate::workspace::{self, Located, Workspace};
+use crate::{
+    AppError, Artifact, Cost, Effect, Engine, ErrorCode, Needs, OpContext, OpMeta, Operation,
+    Surfaces,
+};
+
+/// 한 번에 받는 경로 수 상한.
+pub const MAX_TOOLTIP_PATHS: usize = 50;
+
+/// 툴팁 종류.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TooltipKind {
+    /// 몬스터 이미지(`Mob/8800000.img`).
+    Mob,
+    /// 맵 이미지(`Map/Map/Map1/100000000.img`).
+    Map,
+    /// 스킬 노드(`Skill/100.img/skill/1001003`).
+    Skill,
+    /// 퀘스트 이미지(`Quest/QuestData/1000.img`).
+    Quest,
+    /// 장비 이미지(`Character/Weapon/01302000.img`).
+    Gear,
+}
+
+/// `tooltip.image` 입력.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TooltipImageInput {
+    /// 데이터 루트 폴더(`String` 과 게임 폰트 `Etc/*.wz` 의 `Font.img` 를 함께 읽는다).
+    pub root: String,
+    /// 툴팁 종류. `paths` 는 모두 이 종류의 가상 경로다.
+    pub kind: TooltipKind,
+    /// 가상 경로 1..=50 개. 하나가 실패해도 나머지는 그린다.
+    pub paths: Vec<String>,
+    /// `String` 이미지들이 있는 가상 경로(기본 `String`).
+    #[serde(default = "default_strings")]
+    pub strings: String,
+}
+
+/// 실패한 경로의 오류.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct TooltipImageError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+/// 경로 하나의 결과.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TooltipImageItem {
+    /// 정규화된 경로.
+    pub path: String,
+    /// 그린 제목. 실패하면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 그린 줄.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    /// 너비(픽셀).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// 높이(픽셀).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// PNG.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub png: Option<Artifact>,
+    /// 이 경로가 실패한 이유.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<TooltipImageError>,
+}
+
+/// `tooltip.image` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TooltipImageOutput {
+    /// 받은 순서대로.
+    pub items: Vec<TooltipImageItem>,
+}
+
+/// 그린 툴팁 하나.
+#[derive(Debug)]
+pub struct RenderedTooltip {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub image: PngImage,
+}
+
+/// 경로 하나의 결과(정규화된 경로, 그림 또는 오류).
+pub type TooltipResult = (String, Result<RenderedTooltip, AppError>);
+
+/// 문자열과 아이콘.
+struct TooltipText {
+    title: String,
+    lines: Vec<String>,
+    icon: Option<(u32, u32, Vec<u8>)>,
+}
+
+fn child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    node.object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == name)
+}
+
+/// `node` 의 `icon` 캔버스(링크를 따라간 픽셀). `node_path` 는 이미지 안에서 `node` 의 경로로,
+/// `icon` 이 UOL 이면 이 경로를 기준으로 푼다(`chara_node::bitmap_origin` 과 같다).
+fn icon_of(
+    engine: &Engine,
+    ws: &Workspace,
+    archive: &std::sync::Arc<wz_core::WzArchive>,
+    image_root: &Node,
+    node: &Node,
+    node_path: &[String],
+    cx: &OpContext,
+) -> Result<Option<(u32, u32, Vec<u8>)>, AppError> {
+    let Some(mut icon) = child(node, "icon") else {
+        return Ok(None);
+    };
+    if let Some(ImageValue::Uol(target)) = &icon.value {
+        match wz_avatar::chara_node::resolve_uol(image_root, node_path, target) {
+            Some(target) => icon = target,
+            None => return Ok(None),
+        }
+    }
+    let Some(ImageValue::Png(png)) = &icon.value else {
+        return Ok(None);
+    };
+    let pixels = CanvasPixels::with_root(
+        engine,
+        std::sync::Arc::clone(archive),
+        image_root,
+        Some(ws.root()),
+        cx,
+    )
+    .decode(icon, png)?;
+    Ok(Some(pixels))
+}
+
+fn not_kind(kind: &str, path: &str) -> AppError {
+    AppError::invalid_input(format!("{kind}이(가) 아니다: {path}"))
+}
+
+fn tooltip_text(
+    engine: &Engine,
+    ws: &Workspace,
+    linker: &StringLinker,
+    kind: TooltipKind,
+    path: &str,
+    cx: &OpContext,
+) -> Result<TooltipText, AppError> {
+    let root = ws.root();
+    match kind {
+        TooltipKind::Mob => {
+            let (node, _) = load_image(engine, root, path, cx)?;
+            let lookup = Some(root)
+                .filter(|r| r.is_dir())
+                .map(wz_avatar::DataRootLookup::new);
+            let lookup = lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup);
+            let locations = mob_locations(engine, ws, &node, cx)?;
+            let (_, tooltip) = mob_tooltip_model(&node, linker, lookup, locations.as_ref())
+                .ok_or_else(|| not_kind("몬스터 이미지", path))?;
+            let (title, lines) = wz_avatar::mob_tooltip_lines(&tooltip);
+            Ok(TooltipText {
+                title,
+                lines,
+                icon: None,
+            })
+        }
+        TooltipKind::Map => {
+            let (node, _) = load_image(engine, root, path, cx)?;
+            let (_, text) =
+                map_tooltip_model(&node, linker).ok_or_else(|| not_kind("맵 이미지", path))?;
+            let (title, lines) = wz_avatar::map_tooltip_lines(&text);
+            Ok(TooltipText {
+                title,
+                lines,
+                icon: None,
+            })
+        }
+        TooltipKind::Skill => {
+            let segments = workspace::split_path(path)?;
+            // 이미지 안에서 스킬 노드의 경로(`skill/<ID>`). 아이콘 UOL 의 기준이다.
+            let inner: Vec<String> = segments
+                .iter()
+                .position(|s| s.ends_with(".img"))
+                .map(|at| segments[at + 1..].iter().map(|s| (*s).to_owned()).collect())
+                .unwrap_or_default();
+            let id = match segments.as_slice() {
+                [.., image, "skill", id] if image.ends_with(".img") => id.parse::<i32>().ok(),
+                _ => None,
+            }
+            .ok_or_else(|| not_kind("스킬 노드(`<이미지>.img/skill/<ID>`)", path))?;
+            let Located::Node { image, node } = ws.resolve(engine, path, cx)? else {
+                return Err(not_kind("스킬 노드", path));
+            };
+            let sr = linker.string_skill.get(&id);
+            let name = sr
+                .map(|sr| sr.name.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "(null)".into());
+            let desc = sr.and_then(|sr| sr.desc.clone());
+            let tooltip = wz_db::SkillTooltip::from_node(&node, id, name, desc);
+            let image_root = workspace::parse(&image)?;
+            let icon = icon_of(engine, ws, &image.archive, &image_root, &node, &inner, cx)?;
+            // `lines` 첫 줄은 이름이라 제목과 겹친다. 원본처럼 레벨 줄 다음에 설명을 둔다.
+            let mut lines: Vec<String> = tooltip.lines.into_iter().skip(1).collect();
+            lines.extend(tooltip.desc.filter(|d| !d.is_empty()));
+            Ok(TooltipText {
+                title: tooltip.name,
+                lines,
+                icon,
+            })
+        }
+        TooltipKind::Quest => {
+            let (node, _) = load_image(engine, root, path, cx)?;
+            let quest = wz_avatar::Quest::create_from_node(&node, &[], &node, None, None)
+                .ok_or_else(|| not_kind("퀘스트 이미지(`<숫자 ID>.img`)", path))?;
+            let title = quest.name.clone().unwrap_or_else(|| quest.id.to_string());
+            // 요약 첫 줄은 이름이라 제목과 겹친다.
+            let mut lines = quest.summary_lines();
+            if quest.name.is_some() && !lines.is_empty() {
+                lines.remove(0);
+            }
+            Ok(TooltipText {
+                title,
+                lines,
+                icon: None,
+            })
+        }
+        TooltipKind::Gear => {
+            let Located::Image(image) = ws.resolve(engine, path, cx)? else {
+                return Err(not_kind("장비 이미지(`<ID>.img`)", path));
+            };
+            let id = workspace::split_path(path)?
+                .last()
+                .and_then(|name| name.strip_suffix(".img"))
+                .and_then(|id| id.trim().parse::<i32>().ok())
+                .ok_or_else(|| not_kind("장비 이미지(`<ID>.img`)", path))?;
+            let image_root = workspace::parse(&image)?;
+            let info = child(&image_root, "info").ok_or_else(|| not_kind("장비 이미지", path))?;
+            let title = linker
+                .string_eqp
+                .get(&id)
+                .map(|sr| sr.name.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{id:08}"));
+            let mut lines = wz_avatar::gear_stat_lines(info);
+            let star = wz_avatar::gear_max_star(info);
+            if star > 0 {
+                lines.push(format!("최대 스타포스 : {star}"));
+            }
+            let icon = icon_of(
+                engine,
+                ws,
+                &image.archive,
+                &image_root,
+                info,
+                &["info".to_owned()],
+                cx,
+            )?;
+            Ok(TooltipText { title, lines, icon })
+        }
+    }
+}
+
+/// `tooltip.image` 와 `wz tooltip-images` 가 함께 쓰는 렌더. 경로마다 결과를 받은 순서대로 돌려준다.
+///
+/// # Errors
+///
+/// 경로 수가 범위를 벗어나거나, 게임 폰트가 없거나, `String` 을 읽지 못하거나, 취소되면
+/// [`AppError`]. 경로 하나의 실패는 그 결과에 담는다.
+pub fn tooltip_images(
+    engine: &Engine,
+    input: &TooltipImageInput,
+    cx: &OpContext,
+) -> Result<Vec<TooltipResult>, AppError> {
+    if input.paths.is_empty() || input.paths.len() > MAX_TOOLTIP_PATHS {
+        return Err(AppError::invalid_input(format!(
+            "paths 는 1..={MAX_TOOLTIP_PATHS} 개다: {}개",
+            input.paths.len()
+        )));
+    }
+    let ws = Workspace::open(input.root.as_ref())?;
+    let font_missing = || {
+        AppError::not_found(
+            "게임 폰트(`Etc/*.wz` 의 `Font.img/NotoSansMP-Medium`)를 데이터 루트에서 찾지 못했다",
+        )
+    };
+    let linker = string_table(engine, &ws, &input.strings, cx)?;
+    let mut out = Vec::with_capacity(input.paths.len());
+    for path in &input.paths {
+        cx.check_cancelled()?;
+        let normalized = workspace::split_path(path)
+            .map(|s| s.join("/"))
+            .unwrap_or_else(|_| path.clone());
+        let result = match tooltip_text(engine, &ws, &linker, input.kind, path, cx) {
+            Ok(mut text) => {
+                // 렌더러는 한 줄에 줄바꿈을 그리지 않으므로 여러 줄 설명은 미리 나눈다.
+                text.lines = physical_lines(text.lines);
+                // 그리지 못하는 이유는 폰트가 없는 것뿐이고, 그러면 모든 경로가 실패하므로 연산 오류다.
+                let (width, height, rgba) = wz_avatar::render_tooltip_bitmap(
+                    ws.root(),
+                    &text.title,
+                    &text.lines,
+                    text.icon,
+                )
+                .ok_or_else(font_missing)?;
+                Ok(RenderedTooltip {
+                    title: text.title,
+                    lines: text.lines,
+                    image: PngImage {
+                        width,
+                        height,
+                        bytes: wz_image::encode_png_rgba8(width, height, &rgba),
+                    },
+                })
+            }
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) => Err(err),
+        };
+        out.push((normalized, result));
+    }
+    Ok(out)
+}
+
+/// 줄바꿈이 든 줄(스킬·퀘스트 설명 등)을 그려질 줄로 나눈다(`map_tooltip_lines` 의 `.lines()` 와 같다).
+fn physical_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .flat_map(|line| {
+            if line.contains(['\n', '\r']) {
+                line.lines().map(str::to_owned).collect()
+            } else {
+                vec![line]
+            }
+        })
+        .collect()
+}
+
+/// `tooltip.image`: 몬스터·맵·스킬·퀘스트·장비 툴팁을 PNG 로(여러 경로 한 번에, GPU 불필요).
+#[derive(Debug)]
+pub struct TooltipImage;
+
+impl Operation for TooltipImage {
+    const NAME: &'static str = "tooltip.image";
+    type Input = TooltipImageInput;
+    type Output = TooltipImageOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "툴팁 PNG(몬스터·맵·스킬·퀘스트·장비). 문자열 연산과 같은 문자열을 게임 폰트로 CPU 합성한다. 경로 50개까지 한 번에",
+            effect: Effect::ReadOnly,
+            cost: Cost::Heavy,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: TooltipImageInput,
+        cx: &OpContext,
+    ) -> Result<TooltipImageOutput, AppError> {
+        let mut items = Vec::new();
+        for (path, result) in tooltip_images(engine, &input, cx)? {
+            items.push(match result {
+                Ok(t) => TooltipImageItem {
+                    path,
+                    png: Some(cx.artifacts().store(&t.image.bytes, "image/png", "png")?),
+                    width: Some(t.image.width),
+                    height: Some(t.image.height),
+                    title: Some(t.title),
+                    lines: t.lines,
+                    error: None,
+                },
+                Err(err) => TooltipImageItem {
+                    path,
+                    title: None,
+                    lines: Vec::new(),
+                    width: None,
+                    height: None,
+                    png: None,
+                    error: Some(TooltipImageError {
+                        code: err.code,
+                        message: err.message,
+                    }),
+                },
+            });
+        }
+        Ok(TooltipImageOutput { items })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::physical_lines;
+
+    #[test]
+    fn multiline_descriptions_become_separate_lines() {
+        let lines = vec![
+            "[마스터 레벨 : 20]".to_owned(),
+            "첫 줄\n둘째 줄\r\n셋째 줄".to_owned(),
+        ];
+        assert_eq!(
+            physical_lines(lines),
+            ["[마스터 레벨 : 20]", "첫 줄", "둘째 줄", "셋째 줄"]
+        );
+    }
+}
