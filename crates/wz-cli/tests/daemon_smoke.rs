@@ -20,6 +20,10 @@ impl Daemon {
     }
 
     fn start_with(dir: &Path, extra: &[&str]) -> Self {
+        Self::start_env(dir, extra, &[])
+    }
+
+    fn start_env(dir: &Path, extra: &[&str], envs: &[(&str, &Path)]) -> Self {
         // 테스트마다 따로 띄우도록 소켓 위치를 정한다.
         // 테스트가 동시에 돌므로 데몬마다 다른 파이프 이름을 쓴다(Windows 는 파이프가 기계 전체에 하나).
         let socket = if cfg!(windows) {
@@ -35,6 +39,7 @@ impl Daemon {
         let child = Command::new(env!("CARGO_BIN_EXE_wz"))
             .args(["daemon", "run", "--idle-exit", "120"])
             .args(extra)
+            .envs(envs.iter().map(|(k, v)| (*k, *v)))
             .env("WZ_DAEMON_SOCKET", &socket)
             .spawn()
             .unwrap();
@@ -373,6 +378,73 @@ fn idle_release_closes_archive_handles() {
     let dir = tempfile::tempdir().unwrap();
     let root = data_root(dir.path());
     let daemon = Daemon::start_with(dir.path(), &["--idle-release", "1"]);
+    check_idle_release(&daemon, &root);
+}
+
+/// `daemon.toml`(#60) 의 `idle_release_secs` 도 같은 효과다.
+#[test]
+fn daemon_toml_sets_idle_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let config = dir.path().join("daemon.toml");
+    std::fs::write(&config, "idle_release_secs = 1\n").unwrap();
+    let daemon = Daemon::start_env(dir.path(), &[], &[("WZ_DAEMON_CONFIG", &config)]);
+    check_idle_release(&daemon, &root);
+}
+
+/// 틀린 설정 파일은 데몬을 띄우지 않고 무엇이 틀렸는지 알린다. `wz daemon config` 는 파일 값을 보여 준다.
+#[test]
+fn daemon_toml_errors_and_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("daemon.toml");
+    std::fs::write(&config, "idle_release_secs = 7\nmax_open_archives = 3\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["daemon", "config", "--json"])
+        .env("WZ_DAEMON_CONFIG", &config)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["effective"]["idle_release_secs"], 7);
+    assert_eq!(report["effective"]["max_open_archives"], 3);
+    assert_eq!(report["effective"]["file"], json!(config));
+
+    std::fs::write(&config, "idle_exit = 5\n").unwrap();
+    let socket = dir.path().join("sock").join("d.sock");
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["daemon", "run"])
+        .env("WZ_DAEMON_CONFIG", &config)
+        .env(
+            "WZ_DAEMON_SOCKET",
+            if cfg!(windows) {
+                std::ffi::OsString::from(format!("wz-bad-config-{}", std::process::id()))
+            } else {
+                socket.into_os_string()
+            },
+        )
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("idle_exit") && stderr.contains("daemon.toml"),
+        "{stderr}"
+    );
+
+    // 가리킨 파일이 없으면 오류다(기본 위치와 달리 조용히 넘어가지 않는다).
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["daemon", "config"])
+        .env("WZ_DAEMON_CONFIG", dir.path().join("missing.toml"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+}
+
+fn check_idle_release(daemon: &Daemon, root: &Path) {
     let out = daemon.wz(&[
         "--daemon",
         "require",

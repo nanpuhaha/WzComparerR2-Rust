@@ -325,6 +325,8 @@ const RULES: &[Rule] = &[
             "serde_json",
             "regex",
             "sha2",
+            // `daemon.toml`(#60).
+            "toml",
         ],
         forbidden_source: &["wgpu", "mlua", "eframe", "egui"],
     },
