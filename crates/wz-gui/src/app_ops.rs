@@ -362,6 +362,7 @@ mod tests {
                     result.unwrap();
                     got_png = Some(());
                 }
+                OpsDone::Anim { .. } => panic!("애니메이션은 요청하지 않았다"),
             }
         }
         assert_eq!(got_children.unwrap(), expected);
@@ -403,5 +404,84 @@ mod tests {
             .children(Path::new("/definitely/not/here.wz"), "/a.img")
             .unwrap_err();
         assert_eq!(err.code, wz_app::ErrorCode::NotFound);
+    }
+
+    /// 인스펙터 저장(#52): 1x1 + `_outlink` 캔버스도 `_Canvas` 팩의 픽셀로 저장한다.
+    #[test]
+    fn inspector_saves_follow_outlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let mob = dir.path().join("Data").join("Mob");
+        std::fs::create_dir_all(mob.join("_Canvas")).unwrap();
+        let (main, canvas) = corpus_builder::outlink_mob_pkg1();
+        let pack = mob.join("Mob_000.wz");
+        std::fs::write(&pack, main).unwrap();
+        std::fs::write(mob.join("_Canvas").join("_Canvas_000.wz"), canvas).unwrap();
+        let archive = Arc::new(wz_core::WzArchive::open(&pack).unwrap());
+        let image = archive
+            .parse_image_at(archive.find_entry_offset("0100100.img").unwrap())
+            .unwrap();
+        let move_node = image
+            .object_children()
+            .iter()
+            .find(|c| c.name.as_ref() == "move")
+            .unwrap()
+            .clone();
+
+        let ops = AppOps::default();
+        let png_out = dir.path().join("canvas.png");
+        ops.request_canvas_png(
+            Arc::clone(&archive),
+            Some(pack.clone()),
+            move_node.clone(),
+            png_out.clone(),
+        );
+        let gif_out = dir.path().join("move.gif");
+        ops.request_anim(
+            archive,
+            Some(pack.clone()),
+            move_node,
+            gif_out.clone(),
+            true,
+        );
+        let (mut png_done, mut gif_done) = (false, false);
+        while !(png_done && gif_done) {
+            match ops
+                .done_rx
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap()
+            {
+                OpsDone::Png { out, result } => {
+                    assert_eq!(out, png_out);
+                    result.unwrap();
+                    png_done = true;
+                }
+                OpsDone::Anim { out, result } => {
+                    assert_eq!(out, gif_out);
+                    result.unwrap();
+                    gif_done = true;
+                }
+                OpsDone::Children { .. } => panic!("자식 목록은 요청하지 않았다"),
+            }
+        }
+        // `move/0` 은 `_Canvas` 의 3x2 캔버스다. 같은 함수로 데이터 루트에서 만든 PNG 와 같다.
+        let expected = wz_app::ops::export_png(
+            &Engine::default(),
+            &dir.path().join("Data"),
+            "Mob/0100100.img/move/0",
+            &AppOps::context(),
+        )
+        .unwrap();
+        assert_eq!((expected.width, expected.height), (3, 2));
+        assert_eq!(std::fs::read(&png_out).unwrap(), expected.bytes);
+        // GIF 는 origin 을 맞춘 3x3 캔버스다(논리 화면 크기는 헤더 6~9 바이트).
+        let gif = std::fs::read(&gif_out).unwrap();
+        assert_eq!(&gif[..3], b"GIF");
+        assert_eq!(
+            (
+                u16::from_le_bytes([gif[6], gif[7]]),
+                u16::from_le_bytes([gif[8], gif[9]])
+            ),
+            (3, 3)
+        );
     }
 }
