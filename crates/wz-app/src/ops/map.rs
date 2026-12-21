@@ -297,7 +297,13 @@ fn resource_of(map: &MapData, item: SceneRef) -> Option<(String, Vec<String>)> {
     }
 }
 
+/// 큰 스프라이트를 겹치는 동안 취소를 보는 간격(행).
+const CANCEL_ROWS: i64 = 64;
+
 /// straight alpha 위에 straight alpha 스프라이트를 겹친다(source-over).
+///
+/// `left`·`top` 은 출력 기준 좌표로, 월드 좌표에서 빼다가 넘치지 않게 `i64` 로 받는다.
+/// `cancelled` 가 참을 돌려주면 그 자리에서 멈추고 `false` 를 돌려준다.
 #[allow(clippy::too_many_arguments)]
 fn blit(
     dst: &mut [u8],
@@ -306,19 +312,29 @@ fn blit(
     src: &[u8],
     src_w: i32,
     src_h: i32,
-    left: i32,
-    top: i32,
+    left: i64,
+    top: i64,
     flip: bool,
     alpha: u8,
-) {
-    if alpha == 0 {
-        return;
+    cancelled: &dyn Fn() -> bool,
+) -> bool {
+    if alpha == 0 || src_w <= 0 || src_h <= 0 {
+        return true;
     }
+    let (dst_w, dst_h, src_w, src_h) = (
+        i64::from(dst_w),
+        i64::from(dst_h),
+        i64::from(src_w),
+        i64::from(src_h),
+    );
     let x0 = left.max(0);
     let y0 = top.max(0);
-    let x1 = (left + src_w).min(dst_w);
-    let y1 = (top + src_h).min(dst_h);
+    let x1 = left.saturating_add(src_w).min(dst_w);
+    let y1 = top.saturating_add(src_h).min(dst_h);
     for y in y0..y1 {
+        if (y - y0) % CANCEL_ROWS == 0 && cancelled() {
+            return false;
+        }
         let sy = y - top;
         for x in x0..x1 {
             let sx = if flip {
@@ -326,8 +342,12 @@ fn blit(
             } else {
                 x - left
             };
-            let s = ((sy * src_w + sx) * 4) as usize;
-            let d = ((y * dst_w + x) * 4) as usize;
+            let (Ok(s), Ok(d)) = (
+                usize::try_from((sy * src_w + sx) * 4),
+                usize::try_from((y * dst_w + x) * 4),
+            ) else {
+                continue;
+            };
             let (Some(sp), Some(dp)) = (src.get(s..s + 4), dst.get(d..d + 4)) else {
                 continue;
             };
@@ -349,6 +369,7 @@ fn blit(
             dst[d..d + 4].copy_from_slice(&out);
         }
     }
+    true
 }
 
 /// `map.render` 와 `wz map-render` 가 함께 쓰는 렌더.
@@ -397,7 +418,12 @@ pub fn render_map(
 
     let rect = match (input.rect, map.info.vrect) {
         (Some(rect), _) => rect.to_rect(),
-        (None, Some(vr)) => RectI::new(vr.left, vr.top, vr.right - vr.left, vr.bottom - vr.top),
+        (None, Some(vr)) => RectI::new(
+            vr.left,
+            vr.top,
+            vr.right.saturating_sub(vr.left),
+            vr.bottom.saturating_sub(vr.top),
+        ),
         (None, None) => {
             // 배경 없이 레이어만 먼저 펼쳐 범위를 잡는다.
             let probe =
@@ -454,22 +480,28 @@ pub fn render_map(
     };
     let (w, h) = (rect.width, rect.height);
     let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+    let cancelled = || cx.is_cancelled();
     for draw in &draws {
+        cx.check_cancelled()?;
         let Some(Some(sprite)) = sprites.get(&draw.item) else {
             continue;
         };
-        blit(
+        let done = blit(
             &mut rgba,
             w,
             h,
             &sprite.rgba,
             sprite.info.width,
             sprite.info.height,
-            draw.left - rect.x,
-            draw.top - rect.y,
+            i64::from(draw.left) - i64::from(rect.x),
+            i64::from(draw.top) - i64::from(rect.y),
             draw.flip,
             draw.alpha,
+            &cancelled,
         );
+        if !done {
+            return Err(AppError::cancelled());
+        }
         match draw.item {
             SceneRef::Back(_) => counts.backs += 1,
             SceneRef::Obj(_) => counts.objects += 1,
@@ -535,21 +567,71 @@ mod tests {
         // 2x1 소스: 빨강(불투명), 파랑(반투명).
         let src = [255, 0, 0, 255, 0, 0, 255, 128];
         let mut dst = vec![0u8; 3 * 4];
-        blit(&mut dst, 3, 1, &src, 2, 1, 1, 0, false, 255);
+        blit(&mut dst, 3, 1, &src, 2, 1, 1, 0, false, 255, &|| false);
         assert_eq!(&dst[4..8], &[255, 0, 0, 255]);
         // 빈 곳 위 반투명은 색은 그대로, 알파만 반.
         assert_eq!(&dst[8..12], &[0, 0, 255, 128]);
 
         // 반전하면 파랑이 왼쪽, 화면 밖(-1)은 잘린다.
         let mut dst = vec![0u8; 2 * 4];
-        blit(&mut dst, 2, 1, &src, 2, 1, -1, 0, true, 255);
+        blit(&mut dst, 2, 1, &src, 2, 1, -1, 0, true, 255, &|| false);
         assert_eq!(&dst[0..4], &[255, 0, 0, 255]);
         assert_eq!(&dst[4..8], &[0, 0, 0, 0]);
 
         // 불투명 위 반투명은 섞인다.
         let mut dst = vec![255, 255, 255, 255];
-        blit(&mut dst, 1, 1, &[0, 0, 0, 255], 1, 1, 0, 0, false, 128);
+        blit(
+            &mut dst,
+            1,
+            1,
+            &[0, 0, 0, 255],
+            1,
+            1,
+            0,
+            0,
+            false,
+            128,
+            &|| false,
+        );
         assert_eq!(dst, vec![127, 127, 127, 255]);
+
+        // 월드 좌표가 i32 끝에 있어도 넘치지 않고 화면 밖으로 잘린다.
+        let mut dst = vec![0u8; 4];
+        let left = i64::from(0) - i64::from(i32::MIN);
+        assert!(blit(
+            &mut dst,
+            1,
+            1,
+            &src,
+            2,
+            1,
+            left,
+            0,
+            false,
+            255,
+            &|| false
+        ));
+        assert!(blit(
+            &mut dst,
+            1,
+            1,
+            &src,
+            2,
+            1,
+            i64::from(i32::MIN) * 2,
+            0,
+            true,
+            255,
+            &|| false
+        ));
+        assert_eq!(dst, vec![0, 0, 0, 0]);
+
+        // 취소되면 바로 멈춘다.
+        let mut dst = vec![0u8; 4];
+        assert!(!blit(&mut dst, 1, 1, &src, 2, 1, 0, 0, false, 255, &|| {
+            true
+        }));
+        assert_eq!(dst, vec![0, 0, 0, 0]);
     }
 
     fn leaf(name: &str, value: ImageValue) -> Node {

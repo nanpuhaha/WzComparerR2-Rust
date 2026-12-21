@@ -55,12 +55,13 @@ pub struct SceneDraw {
 
 /// 왼쪽 위 좌표. 반전이면 origin 도 거울처럼 뒤집힌다(XNA `SpriteEffects.FlipHorizontally`).
 fn top_left(x: i32, y: i32, sprite: &SceneSprite, flip: bool) -> (i32, i32) {
+    // 파일 값이 i32 끝에 있어도 넘치지 않게 포화 연산을 쓴다.
     let ox = if flip {
-        sprite.width - sprite.origin.0
+        sprite.width.saturating_sub(sprite.origin.0)
     } else {
         sprite.origin.0
     };
-    (x - ox, y - sprite.origin.1)
+    (x.saturating_sub(ox), y.saturating_sub(sprite.origin.1))
 }
 
 /// 레이어(오브젝트·타일)의 그리기 순서. 레이어 0..=7, 각 레이어에서 오브젝트 다음 타일.
@@ -178,8 +179,8 @@ fn push_back(
     let alpha = back.alpha.clamp(0, 255) as u8;
     for ty in t..b {
         for tx in l..r {
-            let x = pos[0] as i32 + tx * cx;
-            let y = pos[1] as i32 + ty * cy;
+            let x = (pos[0] as i32).saturating_add(tx.saturating_mul(cx));
+            let y = (pos[1] as i32).saturating_add(ty.saturating_mul(cy));
             let (left, top) = top_left(x, y, sprite, back.flip);
             out.push(SceneDraw {
                 item: SceneRef::Back(i),
@@ -262,16 +263,16 @@ pub fn layer_bounds(draws: &[SceneDraw]) -> Option<RectI> {
     let (mut l, mut t, mut r, mut b) = (
         first.left,
         first.top,
-        first.left + first.width,
-        first.top + first.height,
+        first.left.saturating_add(first.width),
+        first.top.saturating_add(first.height),
     );
     for d in it {
         l = l.min(d.left);
         t = t.min(d.top);
-        r = r.max(d.left + d.width);
-        b = b.max(d.top + d.height);
+        r = r.max(d.left.saturating_add(d.width));
+        b = b.max(d.top.saturating_add(d.height));
     }
-    Some(RectI::new(l, t, r - l, b - t))
+    Some(RectI::new(l, t, r.saturating_sub(l), b.saturating_sub(t)))
 }
 
 #[cfg(test)]
