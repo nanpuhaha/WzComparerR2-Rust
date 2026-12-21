@@ -14,11 +14,17 @@ wz-core.workspace = true
 wz-db.workspace = true
 wz-image.workspace = true
 wz-pool.workspace = true
-wz-render.workspace = true
+# `scene` 의 GPU 배치 변환(`into_sprite_batch`)만 쓴다. 모델(장비·몹·맵 …)만 필요한 `wz-app` 은
+# 기본 기능을 끄고 렌더러 없이 쓴다(#64).
+wz-render = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 fontdue.workspace = true
+
+[features]
+default = ["render"]
+render = ["dep:wz-render"]
 
 [lints.rust]
 unsafe_code = "deny"

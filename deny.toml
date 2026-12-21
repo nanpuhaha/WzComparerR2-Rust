@@ -40,7 +40,8 @@ deny = [
     { name = "wgpu", wrappers = ["wz-render"] },
     # 도메인 crate(core, db, image, diff)는 렌더러를 모른다.
     { name = "wz-render", wrappers = ["wz-avatar", "wz-cli"] },
-    { name = "wz-avatar", wrappers = ["wz-cli"] },
+    # wz-app 은 도메인 모델만 쓰고 렌더러는 끈다(#64, `default-features = false`).
+    { name = "wz-avatar", wrappers = ["wz-cli", "wz-app"] },
     # 순수 Rust 원칙의 유일한 FFI 예외. 위 주석이 말하는 범위를 강제한다.
     { name = "mlua", wrappers = ["wz-lua"] },
     { name = "wz-lua", wrappers = ["wz-cli"] },

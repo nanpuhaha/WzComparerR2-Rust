@@ -57,7 +57,6 @@ const NOT_IN_DOMAIN: &[&str] = &[
 const NOT_IN_APP: &[&str] = &[
     "wgpu",
     "wz_render",
-    "wz_avatar",
     "mlua",
     "wz_lua",
     "wz_cli",
@@ -207,6 +206,8 @@ const RULES: &[Rule] = &[
             "wz-db",
             "wz-image",
             "wz-diff",
+            // 도메인 모델(#64). `render` 기능을 꺼서 wz-render·wgpu 는 들어오지 않는다(deny 케이스).
+            "wz-avatar",
             "serde",
             "serde_json",
             "schemars",

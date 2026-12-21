@@ -29,7 +29,7 @@ deny = [
     { name = "egui-wgpu", wrappers = ["eframe"] },
     # GUI 전용: 앱 레이어인 wz-gui 가 렌더러와 아바타를 쓴다.
     { name = "wz-render", wrappers = ["wz-avatar", "wz-gui"] },
-    { name = "wz-avatar", wrappers = ["wz-gui"] },
+    { name = "wz-avatar", wrappers = ["wz-gui", "wz-app"] },
     { name = "mlua", wrappers = ["wz-lua"] },
     { name = "wz-lua", wrappers = ["wz-gui"] },
     # #62: GUI 는 `wz-app` 을 프로세스 안에서 쓰고 데몬·MCP 쪽 크레이트는 쓰지 않는다.

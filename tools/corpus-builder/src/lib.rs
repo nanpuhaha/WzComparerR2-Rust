@@ -1081,6 +1081,66 @@ pub fn sounds_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("Bgm.img", &body)])
 }
 
+/// `models_pkg1.wz`: 도메인 모델(#64)용 이미지 넷 — 몬스터 `8800000.img`, NPC `1002000.img`,
+/// 맵 `100000000.img`, 스킬북 `100.img`(스킬 `1001003`·`1001004`).
+pub fn models_pkg1() -> Vec<u8> {
+    let mob = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("level", 10);
+        b.value_int("maxHP", 150);
+        b.value_int("maxMP", 20);
+        b.value_int("exp", 15);
+        b.value_int("bodyAttack", 1);
+        b.property_end(info, 5);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let npc = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("shop", 1);
+        b.property_end(info, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let map = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("town", 1);
+        b.value_int("returnMap", 100000000);
+        b.value_string("bgm", "Bgm00/GoPicnic");
+        b.property_end(info, 3);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let skill = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let skills = b.property_begin("skill");
+        for (id, max_level) in [("1001003", 20), ("1001004", 10)] {
+            let one = b.property_begin(id);
+            let common = b.property_begin("common");
+            b.value_int("maxLevel", max_level);
+            b.value_string("mpCon", "3+x");
+            b.property_end(common, 2);
+            b.property_end(one, 1);
+        }
+        b.property_end(skills, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[
+        ("8800000.img", &mob),
+        ("1002000.img", &npc),
+        ("100000000.img", &map),
+        ("100.img", &skill),
+    ])
+}
+
 /// `props_pkg1.wz`: 진짜 이미지 본문 두 개(`canvas.img`, `01000000.img`)를 담은 PKG1 컨테이너.
 ///
 /// 코퍼스 생성기와 다른 크레이트의 테스트(`wz-app`)가 같은 바이트를 쓰도록 여기 둔다.

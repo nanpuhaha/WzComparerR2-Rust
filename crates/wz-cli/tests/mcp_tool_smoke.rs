@@ -85,19 +85,60 @@ fn export_tools_match_golden() {
             ),
         ],
     );
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/mcp_tools/export.json");
-    let text = serde_json::to_string_pretty(&actual).unwrap() + "\n";
+    check_golden("export", &actual);
+}
+
+fn check_golden(name: &str, actual: &Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../golden/mcp_tools/{name}.json"));
+    let text = serde_json::to_string_pretty(actual).unwrap() + "\n";
     if std::env::var_os("WZ_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &text).unwrap();
         return;
     }
     let expected = std::fs::read_to_string(&path)
-        .expect("golden/mcp_tools/export.json 이 없다. WZ_UPDATE_GOLDEN=1 로 만든다")
+        .unwrap_or_else(|_| panic!("{} 이 없다. WZ_UPDATE_GOLDEN=1 로 만든다", path.display()))
         .replace("\r\n", "\n");
     assert_eq!(
         text, expected,
-        "MCP 도구 응답이 골든과 다르다. 의도한 변경이면 WZ_UPDATE_GOLDEN=1 로 갱신"
+        "MCP 도구 응답이 골든({name})과 다르다. 의도한 변경이면 WZ_UPDATE_GOLDEN=1 로 갱신"
     );
+}
+
+#[test]
+fn model_tools_match_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Models.wz"), corpus_builder::models_pkg1()).unwrap();
+    let actual = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "wz_mob_model",
+                json!({ "root": "Models.wz", "path": "8800000.img" }),
+            ),
+            call(
+                3,
+                "wz_npc_model",
+                json!({ "root": "Models.wz", "path": "1002000.img" }),
+            ),
+            call(
+                4,
+                "wz_map_model",
+                json!({ "root": "Models.wz", "path": "100000000.img" }),
+            ),
+            call(
+                5,
+                "wz_skill_model",
+                json!({ "root": "Models.wz", "path": "100.img", "id": "1001003" }),
+            ),
+            call(
+                6,
+                "wz_map_model",
+                json!({ "root": "Models.wz", "path": "8800000.img" }),
+            ),
+        ],
+    );
+    check_golden("models", &actual);
 }

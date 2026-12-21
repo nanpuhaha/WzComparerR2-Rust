@@ -17,6 +17,8 @@ wz-core.workspace = true
 wz-db.workspace = true
 wz-image.workspace = true
 wz-diff.workspace = true
+# 도메인 모델(장비·몹·NPC·맵·스킬). 렌더러(`render` 기능)는 끈다(#64).
+wz-avatar = { path = "../wz-avatar", version = "0.2.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
