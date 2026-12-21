@@ -713,7 +713,8 @@ async fn run_call(
             if error.code == wz_app::ErrorCode::Cancelled {
                 info!(op = %op_name, ms, "호출 취소");
             } else {
-                warn!(op = %op_name, ms, code = ?error.code, "호출 실패: {}", error.message);
+                // 오류 메시지는 입력(경로·커서)을 담을 수 있어 남기지 않는다. 코드만으로 분류한다.
+                warn!(op = %op_name, ms, code = ?error.code, "호출 실패");
             }
             operation_failed(id, &error)
         }

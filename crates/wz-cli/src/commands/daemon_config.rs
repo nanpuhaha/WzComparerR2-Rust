@@ -227,7 +227,7 @@ pub fn cmd_daemon_config(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "  log_file          = {}",
         effective.log_file.as_ref().map_or_else(
-            || "stderr (wz daemon start 는 사용자 임시 폴더의 wzd.log)".to_owned(),
+            || "stderr (wz daemon start 는 사용자 전용 폴더의 wzd.log)".to_owned(),
             |p| p.display().to_string()
         )
     );

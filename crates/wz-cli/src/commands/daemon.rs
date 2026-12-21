@@ -324,6 +324,9 @@ pub fn cmd_daemon_run(flags: &Overrides) -> Result<(), Box<dyn std::error::Error
     // 명령줄 > `daemon.toml` > 기본값.
     let (file_path, file) = super::daemon_config::load()?;
     let effective = super::daemon_config::merge(file_path, &file, flags);
+    // 로그 파일이 소켓 폴더 안이면 로그가 그 폴더를 먼저 일반 권한으로 만들어 버린다.
+    // 사용자 전용(0700) 폴더를 먼저 준비한다.
+    endpoint.prepare_for_listen()?;
     super::daemon_log::init(effective.log_level.filter(), effective.log_file.as_deref())?;
     if let Some(path) = &effective.file {
         tracing::info!("설정 {}", path.display());
@@ -353,6 +356,8 @@ pub fn cmd_daemon_start(flags: &Overrides) -> Result<(), Box<dyn std::error::Err
         Err(Unavailable::NotRunning) => {}
     }
     let (file_path, file) = super::daemon_config::load()?;
+    // 로그 파일이 소켓 폴더 안일 수 있으니 사용자 전용 폴더를 먼저 만든다(`cmd_daemon_run` 과 같은 이유).
+    Endpoint::for_current_user()?.prepare_for_listen()?;
     let log = match super::daemon_config::merge(file_path, &file, flags).log_file {
         Some(path) => path,
         None => log_path()?,

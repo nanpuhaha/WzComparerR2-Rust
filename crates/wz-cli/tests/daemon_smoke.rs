@@ -566,9 +566,37 @@ fn start_passes_log_settings() {
     ]);
     let stop = wz(&["daemon", "stop"]);
     assert!(stop.status.success());
-    assert!(!failed.status.success());
+    assert!(
+        !failed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&failed.stdout)
+    );
     assert!(stdout.contains("start.log"), "{stdout}");
-    let text = std::fs::read_to_string(&log).unwrap();
-    assert!(text.contains("호출 실패"), "{text}");
+    let mut text = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("호출 실패") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        text.contains("호출 실패"),
+        "로그: {text:?}\nstart: {stdout}\ncall stderr: {}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
     assert!(!text.contains("수신"), "warn 이면 시작 줄은 없다:\n{text}");
+}
+
+/// 로그 파일을 아직 없는 소켓 폴더 안에 두어도 폴더가 사용자 전용으로 만들어져 데몬이 뜬다.
+#[cfg(unix)]
+#[test]
+fn log_file_inside_the_socket_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sock").join("wzd.log");
+    let arg = log.display().to_string();
+    let daemon = Daemon::start_with(dir.path(), &["--log-file", &arg]);
+    drop(daemon);
+    assert!(std::fs::read_to_string(&log).unwrap().contains("수신"));
 }
