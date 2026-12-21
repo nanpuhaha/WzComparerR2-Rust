@@ -155,5 +155,70 @@
         }
       }
     }
+  },
+  {
+    "id": 8,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"path\":\"Quest/QuestData/1000.img\",\"tooltip\":{\"act1_reward\":{\"attr_exps\":[],\"exp\":10,\"items\":[{\"count\":3,\"gender\":2,\"id\":2010000,\"job\":0,\"prob\":null}],\"meso\":50,\"pet_tameness\":0,\"pop\":0,\"sps\":[]},\"blocked\":false,\"check1_infoex\":[],\"check1_items\":[{\"count\":1,\"id\":2010007,\"key\":\"item0\"}],\"check1_npc\":2000,\"demand_base\":null,\"desc\":[\"Talk to Roger.\",\"Eat the apple.\",null],\"id\":1000,\"lines\":[\"Roger's Apple\",\"Talk to Roger.\",\"Eat the apple.\",\"경험치 10\",\"메소 50\",\"아이템 2010000 x3\"],\"lv_limit\":false,\"lvmax\":0,\"lvmin\":1,\"name\":\"Roger's Apple\",\"recommend_except\":false}}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "path": "Quest/QuestData/1000.img",
+        "tooltip": {
+          "act1_reward": {
+            "attr_exps": [],
+            "exp": 10,
+            "items": [
+              {
+                "count": 3,
+                "gender": 2,
+                "id": 2010000,
+                "job": 0,
+                "prob": null
+              }
+            ],
+            "meso": 50,
+            "pet_tameness": 0,
+            "pop": 0,
+            "sps": []
+          },
+          "blocked": false,
+          "check1_infoex": [],
+          "check1_items": [
+            {
+              "count": 1,
+              "id": 2010007,
+              "key": "item0"
+            }
+          ],
+          "check1_npc": 2000,
+          "demand_base": null,
+          "desc": [
+            "Talk to Roger.",
+            "Eat the apple.",
+            null
+          ],
+          "id": 1000,
+          "lines": [
+            "Roger's Apple",
+            "Talk to Roger.",
+            "Eat the apple.",
+            "경험치 10",
+            "메소 50",
+            "아이템 2010000 x3"
+          ],
+          "lv_limit": false,
+          "lvmax": 0,
+          "lvmin": 1,
+          "name": "Roger's Apple",
+          "recommend_except": false
+        }
+      }
+    }
   }
 ]

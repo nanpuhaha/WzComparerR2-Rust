@@ -1,5 +1,6 @@
 //! 툴팁 문자열 연산(#64): `item.tooltip`(`ItemTooltipRender2`), `mob.tooltip`(`MobTooltipRenderer`),
-//! `map.tooltip`(`MapTooltipRenderer`), `skill.tooltip`(`SkillTooltipRender2` 머리글).
+//! `map.tooltip`(`MapTooltipRenderer`), `skill.tooltip`(`SkillTooltipRender2` 머리글),
+//! `quest.tooltip`(`QuestTooltipRenderer` 핵심 문자열).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -378,6 +379,78 @@ impl Operation for SkillTooltip {
         Ok(ImageTooltipOutput {
             path: segments.join("/"),
             tooltip: skill_tooltip_json(&node, id, &linker),
+        })
+    }
+}
+
+/// 퀘스트 이미지(`1000.img`)의 `QuestTooltipRenderer` 핵심 문자열: 이름·설명·레벨 제한·수요·
+/// 완료 조건·보상과 요약 줄. 이름이 `<id>.img` 가 아니면 `None`.
+#[must_use]
+pub fn quest_tooltip_json(image: &Node) -> Option<Value> {
+    let quest = wz_avatar::Quest::create_from_node(image, &[], image, None, None)?;
+    let lines = quest.summary_lines();
+    Some(json!({
+        "id": quest.id,
+        "name": quest.name,
+        "desc": quest.desc,
+        "blocked": quest.blocked,
+        "lvmin": quest.lvmin,
+        "lvmax": quest.lvmax,
+        "lv_limit": quest.lv_limit,
+        "recommend_except": quest.recommend_except,
+        "demand_base": quest.demand_base,
+        "check1_npc": quest.check1_npc_id,
+        "check1_items": quest.check1_items,
+        "check1_infoex": quest.check1_infoex,
+        "act1_reward": quest.act1_reward,
+        "lines": lines,
+    }))
+}
+
+/// `quest.tooltip` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuestTooltipInput {
+    /// 데이터 루트 폴더 또는 WZ 파일.
+    pub root: String,
+    /// 퀘스트 이미지 가상 경로(`Quest/QuestData/1000.img`).
+    pub path: String,
+}
+
+/// `quest.tooltip`.
+#[derive(Debug)]
+pub struct QuestTooltip;
+
+impl Operation for QuestTooltip {
+    const NAME: &'static str = "quest.tooltip";
+    type Input = QuestTooltipInput;
+    type Output = ImageTooltipOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "퀘스트 툴팁 문자열(이름·설명·레벨 제한·완료 조건·보상과 요약 줄)",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: QuestTooltipInput,
+        cx: &OpContext,
+    ) -> Result<ImageTooltipOutput, AppError> {
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
+        let tooltip = quest_tooltip_json(&node).ok_or_else(|| {
+            AppError::invalid_input(format!(
+                "퀘스트 이미지(`<숫자 ID>.img`)가 아니다: {}",
+                input.path
+            ))
+        })?;
+        Ok(ImageTooltipOutput {
+            path: workspace::split_path(&input.path)?.join("/"),
+            tooltip,
         })
     }
 }
