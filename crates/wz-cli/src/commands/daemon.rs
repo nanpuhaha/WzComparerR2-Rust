@@ -388,6 +388,8 @@ pub fn cmd_daemon_start(flags: &Overrides) -> Result<(), Box<dyn std::error::Err
         .stdout(std::process::Stdio::null())
         .stderr(stderr);
     detach(&mut command);
+    // Windows 에서 데몬이 우리 출력 파이프를 물려받으면 호출자가 데몬이 끝날 때까지 기다린다(#89).
+    super::detach::keep_std_handles_from_children();
     let mut child = command.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
