@@ -548,6 +548,27 @@ enum Command {
         json: bool,
     },
 
+    /// 몹·맵·스킬·퀘스트·장비 툴팁을 여러 개 PNG 로 저장 (`tooltip.image` 연산과 같다)
+    TooltipImages {
+        /// 툴팁 종류: mob, map, skill, quest, gear
+        #[arg(long, value_parser = ["mob", "map", "skill", "quest", "gear"])]
+        kind: String,
+        /// 데이터 루트 폴더. 게임 폰트(`Etc/*.wz` 의 `Font.img`)도 여기서 읽는다
+        data_root: PathBuf,
+        /// 가상 경로 1..=50 개 (예: Mob/8800000.img)
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// `String` 이미지들이 있는 가상 경로
+        #[arg(long, default_value = "String")]
+        strings: String,
+        /// PNG 를 쓸 폴더 (경로의 `/` 를 `_` 로 바꾼 이름)
+        #[arg(long)]
+        out: PathBuf,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 아바타 한 프레임을 PNG 로 저장 (`avatar.render` 연산과 같다, GPU 불필요)
     AvatarRender {
         /// 데이터 루트 폴더 (`Character/_Canvas/_Canvas_000.wz` 를 읽는다)
@@ -1979,6 +2000,14 @@ fn run_cli() {
             out,
             json,
         } => commands::cmd_item_tooltip_image(&data_root, &path, &strings, &out, json),
+        Command::TooltipImages {
+            kind,
+            data_root,
+            paths,
+            strings,
+            out,
+            json,
+        } => commands::cmd_tooltip_images(&kind, &data_root, paths, &strings, &out, json),
         Command::AvatarRender {
             data_root,
             skin,

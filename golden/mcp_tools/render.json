@@ -93,5 +93,42 @@
       ],
       "isError": true
     }
+  },
+  {
+    "id": 6,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"items\":[{\"error\":{\"code\":\"not_found\",\"message\":\"경로가 없다: Mob/8800000.img (`Mob` 에서 멈춤)\"},\"path\":\"Mob/8800000.img\"}]}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "items": [
+          {
+            "error": {
+              "code": "not_found",
+              "message": "경로가 없다: Mob/8800000.img (`Mob` 에서 멈춤)"
+            },
+            "path": "Mob/8800000.img"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": 7,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"paths 는 1..=50 개다: 0개\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
   }
 ]

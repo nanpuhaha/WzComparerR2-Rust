@@ -351,6 +351,17 @@ fn render_tools_match_golden() {
                 "wz_avatar_render",
                 json!({ "root": "Data", "items": [{ "id": 9999999 }] }),
             ),
+            // 게임 폰트가 없는 데이터 루트: 연산 단위 not_found.
+            call(
+                6,
+                "wz_tooltip_image",
+                json!({ "root": "Data", "kind": "mob", "paths": ["Mob/8800000.img"] }),
+            ),
+            call(
+                7,
+                "wz_tooltip_image",
+                json!({ "root": "Data", "kind": "mob", "paths": [] }),
+            ),
         ],
     );
     check_golden("render", &actual);
