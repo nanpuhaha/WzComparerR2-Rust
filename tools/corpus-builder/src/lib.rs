@@ -1731,6 +1731,172 @@ pub fn avatar_canvas_pkg1() -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+/// 단색 ARGB8888 텍셀(메모리 순서 B, G, R, A). `rgba` 는 `[r, g, b, a]`.
+pub fn solid_texels(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let [r, g, b, a] = rgba;
+    [b, g, r, a].repeat((width * height) as usize)
+}
+
+/// 맵 렌더(#101) 시험용 팩 네 개: `(맵, 타일, 오브젝트, 배경)`.
+///
+/// * 맵 `100000000.img`: `info` VR `(-10,-10)-(30,20)`.
+///   `back/0` `plain` `back/0`(파랑 10x10) 양방향 타일, `rx`·`ry` -100.
+///   `back/1` 앞 배경 `back/1`(빨강 2x2) `(25,15)`, `rx`·`ry` -100.
+///   레이어 0: `obj/0` `objset/a/b/c`(흰 6x4, origin `(3,4)`) `(3,4)` z 0. `info/tS` `tileset`,
+///   `tile/0` `bsc/0`(초록 8x4, z 1) `(0,0)`, `tile/1` `bsc/1`(노랑 8x4, z 0) `(4,0)`.
+///   레이어 1: `obj/0` `objset/a/b/d`(자홍 6x4, origin `(1,4)`) `(20,14)` 반전, `obj/1` 없는 세트 `nope`.
+/// * 타일 `tileset.img`, 오브젝트 `objset.img`, 배경 `plain.img`.
+pub fn map_scene_pkg1() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    fn canvas(
+        b: &mut WzBuilder,
+        name: &str,
+        size: (u32, u32),
+        color: [u8; 4],
+        origin: (i32, i32),
+        z: Option<i32>,
+    ) {
+        let texels = solid_texels(size.0, size.1, color);
+        b.canvas_plain_with_props(name, size.0 as i32, size.1 as i32, &texels, |p| {
+            p.vector2d("origin", origin.0, origin.1);
+            match z {
+                Some(z) => {
+                    p.value_int("z", z);
+                    2
+                }
+                None => 1,
+            }
+        });
+    }
+    let map = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("VRLeft", -10)
+            .value_int("VRTop", -10)
+            .value_int("VRRight", 30)
+            .value_int("VRBottom", 20);
+        b.property_end(info, 4);
+        let back = b.property_begin("back");
+        let item = b.property_begin("0");
+        b.value_string("bS", "plain")
+            .value_int("ani", 0)
+            .value_string("no", "0")
+            .value_int("x", 0)
+            .value_int("y", 0)
+            .value_int("rx", -100)
+            .value_int("ry", -100)
+            .value_int("type", 3)
+            .value_int("a", 255);
+        b.property_end(item, 9);
+        let item = b.property_begin("1");
+        b.value_string("bS", "plain")
+            .value_int("ani", 0)
+            .value_string("no", "1")
+            .value_int("x", 25)
+            .value_int("y", 15)
+            .value_int("rx", -100)
+            .value_int("ry", -100)
+            .value_int("front", 1)
+            .value_int("a", 255);
+        b.property_end(item, 9);
+        b.property_end(back, 2);
+
+        let layer = b.property_begin("0");
+        let info = b.property_begin("info");
+        b.value_string("tS", "tileset");
+        b.property_end(info, 1);
+        let tiles = b.property_begin("tile");
+        for (name, no, x) in [("0", "0", 0), ("1", "1", 4)] {
+            let t = b.property_begin(name);
+            b.value_string("u", "bsc")
+                .value_string("no", no)
+                .value_int("x", x)
+                .value_int("y", 0);
+            b.property_end(t, 4);
+        }
+        b.property_end(tiles, 2);
+        let objs = b.property_begin("obj");
+        let o = b.property_begin("0");
+        b.value_string("oS", "objset")
+            .value_string("l0", "a")
+            .value_string("l1", "b")
+            .value_string("l2", "c")
+            .value_int("x", 3)
+            .value_int("y", 4)
+            .value_int("z", 0);
+        b.property_end(o, 7);
+        b.property_end(objs, 1);
+        b.property_end(layer, 3);
+
+        let layer = b.property_begin("1");
+        let objs = b.property_begin("obj");
+        let o = b.property_begin("0");
+        b.value_string("oS", "objset")
+            .value_string("l0", "a")
+            .value_string("l1", "b")
+            .value_string("l2", "d")
+            .value_int("x", 20)
+            .value_int("y", 14)
+            .value_int("z", 0)
+            .value_int("f", 1);
+        b.property_end(o, 8);
+        let o = b.property_begin("1");
+        b.value_string("oS", "nope")
+            .value_string("l0", "a")
+            .value_string("l1", "b")
+            .value_string("l2", "c")
+            .value_int("x", 0)
+            .value_int("y", 0);
+        b.property_end(o, 6);
+        b.property_end(objs, 2);
+        b.property_end(layer, 1);
+        b.root_property_end(root, 4);
+        b.into_vec()
+    };
+    let tileset = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let u = b.property_begin("bsc");
+        canvas(&mut b, "0", (8, 4), [0, 255, 0, 255], (0, 0), Some(1));
+        canvas(&mut b, "1", (8, 4), [255, 255, 0, 255], (0, 0), Some(0));
+        b.property_end(u, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let objset = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let l0 = b.property_begin("a");
+        let l1 = b.property_begin("b");
+        let l2 = b.property_begin("c");
+        canvas(&mut b, "0", (6, 4), [255, 255, 255, 255], (3, 4), None);
+        b.property_end(l2, 1);
+        let l2 = b.property_begin("d");
+        canvas(&mut b, "0", (6, 4), [255, 0, 255, 255], (1, 4), None);
+        b.property_end(l2, 1);
+        b.property_end(l1, 2);
+        b.property_end(l0, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let plain = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let back = b.property_begin("back");
+        canvas(&mut b, "0", (10, 10), [0, 0, 255, 255], (0, 0), None);
+        canvas(&mut b, "1", (2, 2), [255, 0, 0, 255], (0, 0), None);
+        b.property_end(back, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    (
+        pkg1_with_images(&[("100000000.img", &map)]),
+        pkg1_with_images(&[("tileset.img", &tileset)]),
+        pkg1_with_images(&[("objset.img", &objset)]),
+        pkg1_with_images(&[("plain.img", &plain)]),
+    )
+}
+
 /// 게임 폰트를 가진 `Etc` 팩: `Font.img/NotoSansMP-Medium` `RawData` 에 `font` 바이트를 담는다.
 pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
     let body = {

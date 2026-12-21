@@ -9,6 +9,7 @@ mod diff;
 mod easy;
 mod engine;
 mod export;
+mod map;
 mod model;
 mod node;
 mod query;
@@ -31,6 +32,9 @@ pub use easy::{
 };
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
+pub use map::{
+    render_map, MapRect, MapRender, MapRenderCounts, MapRenderInput, MapRenderOutput, RenderedMap,
+};
 pub use model::{
     chara_data_root, gear_model, image_model, item_data_root, item_models, skill_models,
     GearContext, GearModel, ImageModel, ItemModel, MapModel, MobModel, NpcModel, SkillModel,
@@ -80,6 +84,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<QuestTooltip>(),
     OpEntry::of::<ItemTooltipImage>(),
     OpEntry::of::<AvatarRender>(),
+    OpEntry::of::<MapRender>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),
     OpEntry::of::<EngineStatsOp>(),

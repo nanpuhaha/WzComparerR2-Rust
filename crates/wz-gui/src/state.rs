@@ -93,9 +93,20 @@ pub struct WorldMapTextures {
     pub fogs: Vec<Option<egui::TextureHandle>>,
 }
 
+/// 맵 레이어의 오브젝트·타일 이미지 한 장.
+pub struct MapLayerImage {
+    /// 타일이면 참, 오브젝트면 거짓.
+    pub tile: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 pub struct MapImages {
-    pub tiles: Vec<(i32, i32, u32, u32, Vec<u8>)>,
-    pub objs: Vec<(i32, i32, u32, u32, Vec<u8>)>,
+    /// 오브젝트·타일을 `wz_db::map_scene::layer_order` 순서(그리는 순서)로.
+    pub layers: Vec<MapLayerImage>,
     pub reactors: Vec<crate::reactor::ReactorView>,
     pub backgrounds: Vec<crate::background::BackgroundLayer>,
     pub waters: Vec<crate::water::WaterLayer>,
@@ -187,8 +198,8 @@ pub struct AppState {
     pub data_root: Option<std::path::PathBuf>,
     pub string_linker: Option<wz_db::StringLinker>,
     pub string_linker_status: String,
-    pub map_tile_images: Vec<(i32, i32, u32, u32, Vec<u8>)>,
-    pub map_obj_images: Vec<(i32, i32, u32, u32, Vec<u8>)>,
+    /// 오브젝트·타일, 그리는 순서(`map.render` 와 같은 `layer_order`).
+    pub map_layer_images: Vec<MapLayerImage>,
     pub map_reactor_images: Vec<crate::reactor::ReactorView>,
     pub map_reactor_time: f64,
     pub map_reactor_last: f64,
@@ -394,8 +405,7 @@ impl Default for AppState {
             data_root: None,
             string_linker: None,
             string_linker_status: "StringLinker 미로드".into(),
-            map_tile_images: Vec::new(),
-            map_obj_images: Vec::new(),
+            map_layer_images: Vec::new(),
             map_reactor_images: Vec::new(),
             map_reactor_time: 0.0,
             map_reactor_last: 0.0,
