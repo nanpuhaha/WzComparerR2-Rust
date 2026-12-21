@@ -26,6 +26,7 @@ wz-config.workspace = true
 wz-lua.workspace = true
 wz-render.workspace = true
 wz-app.workspace = true
+wz-mcp.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

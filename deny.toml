@@ -29,8 +29,10 @@ deny = [
     # - zip: `wz updater-plan` 의 아카이브 읽기. `ZipWriter` 임시 이름 생성용이며
     #   WZ 파싱/비교 결과에는 쓰이지 않는다. zip 9 부터 비-wasm 에서 항상
     #   의존하므로 wrapper 로 명시한다.
-    # 두 경로 모두 운영 파이프라인의 결정론에 영향을 주지 않는다.
-    { name = "getrandom", wrappers = ["tempfile", "zip"] },
+    # - uuid: rmcp 서버가 세션·요청 식별자(v4)를 만든다. MCP 전송 계층의 식별자일 뿐
+    #   WZ 파싱/비교 결과에는 쓰이지 않는다(#59).
+    # 세 경로 모두 운영 파이프라인의 결정론에 영향을 주지 않는다.
+    { name = "getrandom", wrappers = ["tempfile", "zip", "uuid"] },
     # unsafe wrapper 금지 — #[allow(unsafe_code)]는 크레이트별로 명시적 opt-in 한다.
     { name = "rusticata-tiny-badgers" },
     # ADR-4(crates/wz-render/src/lib.rs 의 "리포트 ADR-4", docs/gui-architecture.md §3.3):
@@ -43,7 +45,10 @@ deny = [
     { name = "mlua", wrappers = ["wz-lua"] },
     { name = "wz-lua", wrappers = ["wz-cli"] },
     # ADR-0007: 서비스 계층은 표면 크레이트만 쓴다. 표면 크레이트를 추가하는 PR 이 여기 넣는다.
-    { name = "wz-app", wrappers = ["wz-cli"] },
+    { name = "wz-app", wrappers = ["wz-cli", "wz-mcp"] },
+    # MCP 는 wz-mcp 만 안다(#59). 다른 표면(CLI)은 wz-mcp 를 통해서만 쓴다.
+    { name = "rmcp", wrappers = ["wz-mcp"] },
+    { name = "wz-mcp", wrappers = ["wz-cli"] },
 ]
 
 [licenses]

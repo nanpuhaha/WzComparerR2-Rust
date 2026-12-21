@@ -1,0 +1,1210 @@
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "capabilities": {
+        "resources": {},
+        "tools": {}
+      },
+      "instructions": "WzComparerR2-Rust: MapleStory WZ 파일 읽기 도구. 경로는 `Character/Weapon/01302000.img/info/icon` 같은 가상 경로다. 목록 도구는 limit/cursor 로 나눠 받는다.",
+      "protocolVersion": "2025-06-18",
+      "serverInfo": {
+        "name": "wz",
+        "version": "0.2.0"
+      }
+    }
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "tools": [
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "archive.detect"
+          },
+          "description": "WZ 파일의 컨테이너 프로파일·헤더·클라이언트 버전(hashVersion) 감지",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`archive.detect` 입력.",
+            "properties": {
+              "path": {
+                "description": "WZ 파일 경로.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "title": "DetectInput",
+            "type": "object"
+          },
+          "name": "wz_archive_detect",
+          "outputSchema": {
+            "$defs": {
+              "Header": {
+                "description": "헤더에서 읽은 컨테이너 정보.",
+                "properties": {
+                  "capabilities": {
+                    "description": "능력치 비트(원본 `Wz_Capabilities`).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "hash1": {
+                    "description": "PKG2 `hash1`(16진수).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "hash2": {
+                    "description": "PKG2 `hash2`(16진수).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "header_size": {
+                    "description": "헤더 길이.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "profile": {
+                    "description": "컨테이너 프로파일(`PKG1`, `PKG2_32B_HEADER` …).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "profile",
+                  "header_size",
+                  "capabilities"
+                ],
+                "type": "object"
+              },
+              "Version": {
+                "description": "확정된 클라이언트 버전 정보.",
+                "properties": {
+                  "hash_version": {
+                    "description": "`hashVersion`(16진수).",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "이 프로파일을 고른 이유.",
+                    "type": "string"
+                  },
+                  "root_entry_count": {
+                    "description": "루트 블록 엔트리 수.",
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "wz_version": {
+                    "description": "클라이언트 버전(KMST).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "wz_version",
+                  "hash_version",
+                  "root_entry_count",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`archive.detect` 출력.",
+            "properties": {
+              "file_size": {
+                "description": "파일 크기(바이트).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "header": {
+                "$ref": "#/$defs/Header",
+                "description": "헤더 정보."
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Version"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "버전 감지 결과. 헤더는 읽었지만 버전을 못 정하면 없고 `version_error` 가 있다."
+              },
+              "version_error": {
+                "description": "버전 감지 실패 이유.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "file_size",
+              "header"
+            ],
+            "title": "DetectOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "node.list"
+          },
+          "description": "가상 경로의 자식 목록(디렉터리·이미지·속성). limit/cursor 로 나눠 받는다",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`node.list` 입력.",
+            "properties": {
+              "cursor": {
+                "default": null,
+                "description": "이전 응답의 `next_cursor`. 그사이 목록이 바뀌었으면 오류이고 처음부터 다시 받는다.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "limit": {
+                "default": 200,
+                "description": "최대 개수(1~5000, 기본 200).",
+                "format": "uint",
+                "maximum": 5000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "path": {
+                "default": "",
+                "description": "가상 경로(`Character/Weapon`). 비우면 루트.",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더 또는 WZ 파일.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root"
+            ],
+            "title": "ListInput",
+            "type": "object"
+          },
+          "name": "wz_node_list",
+          "outputSchema": {
+            "$defs": {
+              "Child": {
+                "description": "목록의 한 줄.",
+                "properties": {
+                  "children": {
+                    "description": "속성 노드의 자식 수. 디렉터리·이미지는 펼치기 전이라 없다.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "$ref": "#/$defs/NodeKind",
+                    "description": "종류."
+                  },
+                  "name": {
+                    "description": "이름.",
+                    "type": "string"
+                  },
+                  "value_type": {
+                    "description": "속성 노드의 값 타입(`Int`, `Canvas` …). 디렉터리·이미지는 없다.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "NodeKind": {
+                "description": "노드 종류.",
+                "oneOf": [
+                  {
+                    "const": "directory",
+                    "description": "디렉터리(폴더·WZ 디렉터리 블록).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image",
+                    "description": "`.img` 이미지. 들어가면 속성 노드가 나온다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "property",
+                    "description": "이미지 안의 속성 노드.",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "description": "`node.list` 출력.",
+            "properties": {
+              "children": {
+                "description": "이번에 돌려준 자식.",
+                "items": {
+                  "$ref": "#/$defs/Child"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "$ref": "#/$defs/NodeKind",
+                "description": "이 경로의 종류."
+              },
+              "next_cursor": {
+                "description": "다음 쪽을 받을 커서.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "total": {
+                "description": "자식 전체 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "뒤에 더 있으면 true.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "kind",
+              "total",
+              "children",
+              "truncated"
+            ],
+            "title": "ListOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "node.get"
+          },
+          "description": "가상 경로 노드의 값과 depth 단계까지의 하위 노드",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`node.get` 입력.",
+            "properties": {
+              "depth": {
+                "default": 1,
+                "description": "하위 노드를 몇 단계까지 값과 함께 펼칠지(0~8, 기본 1). 디렉터리도 이 깊이까지 펼친다.",
+                "format": "uint",
+                "maximum": 8,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "max_nodes": {
+                "default": 500,
+                "description": "펼칠 노드 수 상한(1~5000, 기본 500).",
+                "format": "uint",
+                "maximum": 5000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "path": {
+                "description": "가상 경로(`Character/Weapon/01302000.img/info/icon`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더 또는 WZ 파일.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "GetInput",
+            "type": "object"
+          },
+          "name": "wz_node_get",
+          "outputSchema": {
+            "$defs": {
+              "NodeKind": {
+                "description": "노드 종류.",
+                "oneOf": [
+                  {
+                    "const": "directory",
+                    "description": "디렉터리(폴더·WZ 디렉터리 블록).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image",
+                    "description": "`.img` 이미지. 들어가면 속성 노드가 나온다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "property",
+                    "description": "이미지 안의 속성 노드.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "NodeView": {
+                "description": "노드 하나와 (펼친 경우) 자식.",
+                "properties": {
+                  "child_count": {
+                    "description": "자식 수. 펼치지 않은 디렉터리·이미지는 열어 보기 전이라 없다.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "children": {
+                    "description": "펼친 자식. `depth` 에 닿았거나 노드 상한을 넘으면 없다.",
+                    "items": {
+                      "$ref": "#/$defs/NodeView"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "$ref": "#/$defs/NodeKind",
+                    "description": "종류."
+                  },
+                  "name": {
+                    "description": "이름.",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "값(속성 노드만). 캔버스·소리는 크기 같은 정보만 담는다."
+                  },
+                  "value_type": {
+                    "description": "값 타입(속성 노드만).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`node.get` 출력.",
+            "properties": {
+              "node": {
+                "$ref": "#/$defs/NodeView",
+                "description": "노드."
+              },
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "truncated": {
+                "description": "노드 상한 때문에 덜 펼쳤으면 true.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "node",
+              "truncated"
+            ],
+            "title": "GetOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "node.search"
+          },
+          "description": "가상 경로 아래에서 이름(과 값)에 문자열이 들어 있는 노드 찾기",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`node.search` 입력.",
+            "properties": {
+              "limit": {
+                "default": 200,
+                "description": "최대 결과 수(1~5000, 기본 200).",
+                "format": "uint",
+                "maximum": 5000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "max_images": {
+                "default": 200,
+                "description": "안으로 들어가 볼 이미지 수 상한(1~5000, 기본 200). 넘으면 `truncated`.",
+                "format": "uint",
+                "maximum": 5000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "name": {
+                "description": "이름에 들어 있어야 하는 문자열(대소문자 무시).",
+                "type": "string"
+              },
+              "path": {
+                "default": "",
+                "description": "검색을 시작할 가상 경로. 비우면 루트.",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더 또는 WZ 파일.",
+                "type": "string"
+              },
+              "value_contains": {
+                "default": null,
+                "description": "이 문자열이 값(문자열·숫자)에 들어 있어야 한다(대소문자 무시). 없으면 이름만 본다.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "root",
+              "name"
+            ],
+            "title": "SearchInput",
+            "type": "object"
+          },
+          "name": "wz_node_search",
+          "outputSchema": {
+            "$defs": {
+              "NodeKind": {
+                "description": "노드 종류.",
+                "oneOf": [
+                  {
+                    "const": "directory",
+                    "description": "디렉터리(폴더·WZ 디렉터리 블록).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image",
+                    "description": "`.img` 이미지. 들어가면 속성 노드가 나온다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "property",
+                    "description": "이미지 안의 속성 노드.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "SearchHit": {
+                "description": "검색 결과 한 줄.",
+                "properties": {
+                  "kind": {
+                    "$ref": "#/$defs/NodeKind",
+                    "description": "종류."
+                  },
+                  "path": {
+                    "description": "가상 경로.",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "값(속성 노드만)."
+                  },
+                  "value_type": {
+                    "description": "값 타입(속성 노드만).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`node.search` 출력.",
+            "properties": {
+              "hits": {
+                "description": "찾은 노드(깊이 우선 순서).",
+                "items": {
+                  "$ref": "#/$defs/SearchHit"
+                },
+                "type": "array"
+              },
+              "images_scanned": {
+                "description": "안을 본 이미지 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "limit·max_images·방문 상한에 닿아 덜 찾았을 수 있으면 true.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "hits",
+              "images_scanned",
+              "truncated"
+            ],
+            "title": "SearchOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "string.lookup"
+          },
+          "description": "String.wz 이름표(아이템·장비·스킬·맵·몬스터·NPC)를 ID나 이름으로 찾기",
+          "inputSchema": {
+            "$defs": {
+              "StringKind": {
+                "description": "이름표 종류. `String.wz` 의 이미지 묶음과 같다.",
+                "oneOf": [
+                  {
+                    "const": "item",
+                    "description": "소비·설치·기타·캐시·펫 아이템(`Consume.img` 등).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "eqp",
+                    "description": "장비(`Eqp.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "skill",
+                    "description": "스킬(`Skill.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "map",
+                    "description": "맵(`Map.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "mob",
+                    "description": "몬스터(`Mob.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "npc",
+                    "description": "NPC(`Npc.img`).",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "`string.lookup` 입력.",
+            "properties": {
+              "id": {
+                "default": null,
+                "description": "이 ID 하나만 찾는다.",
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/StringKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다."
+              },
+              "limit": {
+                "default": 50,
+                "description": "최대 결과 수(1~1000, 기본 50).",
+                "format": "uint",
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "name_contains": {
+                "default": null,
+                "description": "이름에 이 문자열이 들어 있는 것을 찾는다(대소문자 무시).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "default": "String",
+                "description": "`String` 이미지들이 있는 가상 경로(기본 `String`). 루트가 `String.wz` 파일 하나면 `\"\"`.",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더 또는 WZ 파일.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root"
+            ],
+            "title": "LookupInput",
+            "type": "object"
+          },
+          "name": "wz_string_lookup",
+          "outputSchema": {
+            "$defs": {
+              "StringKind": {
+                "description": "이름표 종류. `String.wz` 의 이미지 묶음과 같다.",
+                "oneOf": [
+                  {
+                    "const": "item",
+                    "description": "소비·설치·기타·캐시·펫 아이템(`Consume.img` 등).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "eqp",
+                    "description": "장비(`Eqp.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "skill",
+                    "description": "스킬(`Skill.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "map",
+                    "description": "맵(`Map.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "mob",
+                    "description": "몬스터(`Mob.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "npc",
+                    "description": "NPC(`Npc.img`).",
+                    "type": "string"
+                  }
+                ]
+              },
+              "StringMatch": {
+                "description": "찾은 이름표 하나.",
+                "properties": {
+                  "desc": {
+                    "description": "설명.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "full_path": {
+                    "description": "`String` 안 위치(`Eqp.img/Eqp/Weapon/1302000`).",
+                    "type": "string"
+                  },
+                  "id": {
+                    "description": "ID.",
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "$ref": "#/$defs/StringKind",
+                    "description": "종류."
+                  },
+                  "map_name": {
+                    "description": "맵 이름(맵).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "description": "이름.",
+                    "type": "string"
+                  },
+                  "street_name": {
+                    "description": "거리 이름(맵).",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "name",
+                  "full_path"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`string.lookup` 출력.",
+            "properties": {
+              "matches": {
+                "description": "찾은 이름표(종류 순서, 종류 안에서는 ID 순서).",
+                "items": {
+                  "$ref": "#/$defs/StringMatch"
+                },
+                "type": "array"
+              },
+              "truncated": {
+                "description": "limit 에 닿아 더 있을 수 있으면 true.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "matches",
+              "truncated"
+            ],
+            "title": "LookupOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "canvas.export_png"
+          },
+          "description": "가상 경로의 캔버스를 PNG 로(작으면 Base64, 크면 산출물 파일)",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`canvas.export_png` 입력.",
+            "properties": {
+              "path": {
+                "description": "캔버스 노드의 가상 경로(`Item/Consume/0200.img/02000000/info/icon`). 캔버스가 아닌 노드면\n그 아래 처음 나오는 캔버스를 쓴다(`wz export-png` 와 같다).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더 또는 WZ 파일.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "ExportPngInput",
+            "type": "object"
+          },
+          "name": "wz_canvas_export_png",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "description": "`canvas.export_png` 출력.",
+            "properties": {
+              "height": {
+                "description": "높이(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "png": {
+                "$ref": "#/$defs/Artifact",
+                "description": "PNG. 작으면 응답 안에, 크면 산출물 디렉터리의 파일로."
+              },
+              "width": {
+                "description": "너비(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "path",
+              "width",
+              "height",
+              "png"
+            ],
+            "title": "ExportPngOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "archive.diff"
+          },
+          "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",
+          "inputSchema": {
+            "$defs": {
+              "PngMode": {
+                "description": "캔버스를 같다고 볼 기준(원본 `WzFileComparer.PngComparison`).",
+                "oneOf": [
+                  {
+                    "const": "size",
+                    "description": "너비·높이.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "size_and_data",
+                    "description": "너비·높이·데이터 길이(원본 기본값).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "pixel",
+                    "description": "너비·높이·포맷·배율이 같을 때 압축을 푼 픽셀 바이트까지.",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "`archive.diff` 입력.",
+            "properties": {
+              "cursor": {
+                "default": null,
+                "description": "이전 응답의 `next_cursor`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "limit": {
+                "default": 500,
+                "description": "한 번에 돌려줄 차이 수(1~5000, 기본 500).",
+                "format": "uint",
+                "maximum": 5000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "new": {
+                "description": "새 버전 WZ 파일.",
+                "type": "string"
+              },
+              "new_offset": {
+                "default": null,
+                "description": "새 파일 안 이미지 오프셋(`old_offset` 이 없으면 같은 값).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "old": {
+                "description": "이전 버전 WZ 파일.",
+                "type": "string"
+              },
+              "old_offset": {
+                "default": null,
+                "description": "이전 파일 안 이미지 오프셋. 주면 이미지 하나끼리 비교한다(`new_offset` 이 없으면 같은 값).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "png_comparison": {
+                "$ref": "#/$defs/PngMode",
+                "description": "캔버스 비교 기준(기본 `size_and_data`)."
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ],
+            "title": "DiffInput",
+            "type": "object"
+          },
+          "name": "wz_archive_diff",
+          "outputSchema": {
+            "$defs": {
+              "ChangeKind": {
+                "description": "차이 종류.",
+                "oneOf": [
+                  {
+                    "const": "append",
+                    "description": "새 파일에만 있다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "delete",
+                    "description": "이전 파일에만 있다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "changed",
+                    "description": "값이 바뀌었다.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "DiffEntry": {
+                "description": "차이 하나.",
+                "properties": {
+                  "description": {
+                    "description": "설명.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "$ref": "#/$defs/ChangeKind",
+                    "description": "종류."
+                  },
+                  "new_value": {
+                    "description": "새 값.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "old_value": {
+                    "description": "이전 값.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "path": {
+                    "description": "노드 경로(`root/…`).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "kind",
+                  "description"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`archive.diff` 출력.",
+            "properties": {
+              "items": {
+                "description": "이번에 돌려준 차이.",
+                "items": {
+                  "$ref": "#/$defs/DiffEntry"
+                },
+                "type": "array"
+              },
+              "next_cursor": {
+                "description": "다음 쪽을 받을 커서.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "total": {
+                "description": "차이 전체 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "truncated": {
+                "description": "뒤에 더 있으면 true.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "total",
+              "items",
+              "truncated"
+            ],
+            "title": "DiffOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "engine.stats"
+          },
+          "description": "열린 아카이브 수와 캐시 적중·실패 횟수",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "입력 없음.",
+            "title": "NoInput",
+            "type": "object"
+          },
+          "name": "wz_engine_stats",
+          "outputSchema": {
+            "description": "[`Engine::stats`] 결과.",
+            "properties": {
+              "archive_hits": {
+                "description": "캐시 적중.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "archive_misses": {
+                "description": "캐시 실패(새로 연 횟수).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "open_archives": {
+                "description": "열려 있는 아카이브 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "open_archives",
+              "archive_hits",
+              "archive_misses"
+            ],
+            "title": "EngineStats",
+            "type": "object"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"archive_hits\":0,\"archive_misses\":0,\"open_archives\":0}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "archive_hits": 0,
+        "archive_misses": 0,
+        "open_archives": 0
+      }
+    }
+  },
+  {
+    "id": 4,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"not_found\",\"message\":\"데이터 루트가 없다: does/not/exist\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]
