@@ -530,7 +530,10 @@ fn avatar_render_composes_the_loader_parts_in_order() {
             alpha: 255,
         })
         .collect();
-    let composed = wz_avatar::compose(&sources).unwrap();
+    let mut composed = wz_avatar::compose(&sources).unwrap();
+    // 반투명 픽셀이 있어야 straight alpha 변환을 시험한다.
+    assert!(composed.rgba.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
+    wz_app::ops::unpremultiply(&mut composed.rgba);
     let (min, _, _) = wz_avatar::bounding_box(&sources).unwrap();
     assert_eq!(out["width"], composed.width);
     assert_eq!(out["height"], composed.height);
@@ -547,6 +550,28 @@ fn avatar_render_composes_the_loader_parts_in_order() {
         rendered.image.bytes,
         wz_image::encode_png_rgba8(composed.width, composed.height, &composed.rgba)
     );
+}
+
+#[test]
+fn avatar_render_unpremultiplies_for_png() {
+    // `compose` 는 RGB 에 알파가 곱해진 값을 낸다: 흰색 반투명은 회색이 된다.
+    let mut px = vec![128u8, 128, 128, 128, 0, 0, 0, 0, 10, 20, 30, 255];
+    wz_app::ops::unpremultiply(&mut px);
+    assert_eq!(px, vec![255, 255, 255, 128, 0, 0, 0, 0, 10, 20, 30, 255]);
+}
+
+#[test]
+fn avatar_render_frame_without_action_uses_stand1() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let engine = Engine::default();
+    let render = |input: Value| call(&engine, "avatar.render", input).unwrap();
+    let default = render(json!({ "root": root }));
+    let frame1 = render(json!({ "root": root, "frame": 1 }));
+    let explicit = render(json!({ "root": root, "action": "stand1", "frame": 1 }));
+    assert_eq!(frame1["parts"], explicit["parts"]);
+    assert_eq!(frame1["png"], explicit["png"]);
+    assert_ne!(frame1["parts"], default["parts"]);
 }
 
 #[test]

@@ -2508,7 +2508,7 @@
         },
         "frame": {
           "default": null,
-          "description": "동작의 프레임 번호(기본 0).",
+          "description": "동작의 프레임 번호(기본 0). `action` 없이 주면 `stand1` 의 프레임이다.",
           "format": "uint",
           "minimum": 0,
           "type": [

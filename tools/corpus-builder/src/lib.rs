@@ -1602,7 +1602,7 @@ pub fn pet_item_pkg1() -> Vec<u8> {
 /// 아바타 렌더(#97) 시험용 `Character` 캔버스 팩 두 개: `(몸·머리, 모자)`.
 ///
 /// * `Character/_Canvas/_Canvas_000.wz`: `00002000.img/stand1/0/body`(4x6, origin `(2,6)`, z `body`,
-///   map `navel (0,-2)`, seed 4), `00012000.img/front/head`(4x4, origin `(2,4)`, z `head`, map
+///   map `navel (0,-2)`, seed 4), `stand1/1/body`(5x6, origin `(3,6)`, seed 9), `00012000.img/front/head`(4x4, origin `(2,4)`, z `head`, map
 ///   `neck (0,0)`, seed 5).
 /// * `Character/Cap/_Canvas/_Canvas_000.wz`: `01002000.img/default/default`(3x2, origin `(1,2)`,
 ///   z `cap`, map `brow (0,0)`, seed 6).
@@ -1632,7 +1632,10 @@ pub fn avatar_canvas_pkg1() -> (Vec<u8>, Vec<u8>) {
         let frame = b.property_begin("0");
         part(&mut b, "body", (4, 6, 4), (2, 6), "body", ("navel", 0, -2));
         b.property_end(frame, 1);
-        b.property_end(action, 1);
+        let frame = b.property_begin("1");
+        part(&mut b, "body", (5, 6, 9), (3, 6), "body", ("navel", 0, -2));
+        b.property_end(frame, 1);
+        b.property_end(action, 2);
         b.root_property_end(root, 1);
         b.into_vec()
     };

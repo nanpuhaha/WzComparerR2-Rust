@@ -499,7 +499,7 @@ pub struct AvatarRenderInput {
     /// 몸 동작(`stand1`·`walk1` …). 생략하면 `stand1`.
     #[serde(default)]
     pub action: Option<String>,
-    /// 동작의 프레임 번호(기본 0).
+    /// 동작의 프레임 번호(기본 0). `action` 없이 주면 `stand1` 의 프레임이다.
     #[serde(default)]
     pub frame: Option<usize>,
 }
@@ -610,10 +610,24 @@ fn avatar_slot(item: &AvatarItem) -> Result<String, AppError> {
         })
 }
 
+/// 알파가 곱해진 RGBA8 을 straight alpha 로 되돌린다. 알파 0·255 픽셀은 그대로다.
+pub fn unpremultiply(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        let a = u32::from(px[3]);
+        if a == 0 || a == 255 {
+            continue;
+        }
+        for c in &mut px[..3] {
+            *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+        }
+    }
+}
+
 /// 아바타 한 프레임을 CPU 로 합성한다. `wz avatar-render` 와 `avatar.render` 가 쓴다.
 ///
 /// 파트는 `wz_avatar::load_avatar_with_equipment_and_mix`(GUI 아바타 패널과 같은 로더)가 정한
-/// 위치·순서 그대로 겹친다(`wz_avatar::compose`, straight alpha).
+/// 위치·순서 그대로 겹치고(`wz_avatar::compose`), PNG 용으로 straight alpha 로 되돌린다
+/// ([`unpremultiply`]).
 ///
 /// # Errors
 ///
@@ -635,8 +649,15 @@ pub fn render_avatar(
         .iter()
         .map(|item| Ok((avatar_slot(item)?, item.id)))
         .collect::<Result<Vec<_>, AppError>>()?;
+    // 로더는 동작을 줄 때만 `body_frame` 을 읽는다. 동작 없이 프레임만 주면 기본 동작
+    // `stand1` 의 그 프레임을 그린다.
+    let action = input
+        .action
+        .clone()
+        .filter(|a| !a.is_empty())
+        .or_else(|| input.frame.map(|_| "stand1".to_owned()));
     let mix = wz_avatar::MixOptions {
-        body_action: input.action.clone().filter(|a| !a.is_empty()),
+        body_action: action,
         body_frame: input.frame,
         ..wz_avatar::MixOptions::default()
     };
@@ -662,8 +683,11 @@ pub fn render_avatar(
         .collect();
     let (min, _, _) =
         wz_avatar::bounding_box(&sources).ok_or_else(|| AppError::not_found("그릴 파트가 없다"))?;
-    let composed = wz_avatar::compose(&sources)
+    let mut composed = wz_avatar::compose(&sources)
         .map_err(|err| AppError::new(crate::ErrorCode::CorruptData, err.to_string()))?;
+    // `compose` 는 대상 RGB 를 알파가 곱해진 값으로 쌓는다(오라클 합성기 계약). PNG 는
+    // straight alpha 라 반투명 부분이 두 번 어두워지지 않게 되돌린다.
+    unpremultiply(&mut composed.rgba);
     cx.check_cancelled()?;
     Ok(RenderedAvatar {
         image: PngImage {

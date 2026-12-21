@@ -31,11 +31,11 @@
     "result": {
       "content": [
         {
-          "text": "{\"height\":6,\"origin_x\":-2,\"origin_y\":-6,\"parts\":[{\"height\":6,\"slot\":\"body\",\"width\":4,\"x\":-2,\"y\":-6},{\"height\":4,\"slot\":\"head\",\"width\":4,\"x\":-2,\"y\":-4},{\"height\":2,\"slot\":\"cap\",\"width\":3,\"x\":-1,\"y\":-2}],\"png\":{\"bytes_len\":170,\"location\":{\"base64\":\"iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAcUlEQVR4nAFmAJn/ABYMAVuQeWHPCgI+Q29aRbcAAikkK1E/LZ8SEA4TOCkZhwCjhWn8mX5l5Itxm+p2XkbQAHaJcdRVQEO3dF9LuTo7KZoA3cGj/jMhDam1mHv9fmKK+wCTeWDhlnpv+F9zcNV9cVbuT3Qq3qEweEwAAAAASUVORK5CYII=\",\"kind\":\"inline\"},\"mime\":\"image/png\",\"sha256\":\"00aa4c386f07ef144b7ac7c0baa241c445f027801a4004054c010fae2de82a66\"},\"width\":4}",
+          "text": "{\"height\":6,\"origin_x\":-2,\"origin_y\":-6,\"parts\":[{\"height\":6,\"slot\":\"body\",\"width\":4,\"x\":-2,\"y\":-6},{\"height\":4,\"slot\":\"head\",\"width\":4,\"x\":-2,\"y\":-4},{\"height\":2,\"slot\":\"cap\",\"width\":3,\"x\":-1,\"y\":-2}],\"png\":{\"bytes_len\":170,\"location\":{\"base64\":\"iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAcUlEQVR4nAFmAJn/AD4iA1uxlXfPJgjsQ5t9YLcADPPVK4JlSJ/y17wTak0vhwClh2r8q41x5Jd7qeqRc1bQAI6liNR2WV23oINnuWBiRJoA3sKk/k0yFKm2mXz9gGSM+wCniW3hmn1y+HKKhtWGeVzuz/o0PEXglAYAAAAASUVORK5CYII=\",\"kind\":\"inline\"},\"mime\":\"image/png\",\"sha256\":\"35e2ab52c0d5c22ce7eb416870c8e2989b0ab160327d10fc70dc73a73de156a9\"},\"width\":4}",
           "type": "text"
         },
         {
-          "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAcUlEQVR4nAFmAJn/ABYMAVuQeWHPCgI+Q29aRbcAAikkK1E/LZ8SEA4TOCkZhwCjhWn8mX5l5Itxm+p2XkbQAHaJcdRVQEO3dF9LuTo7KZoA3cGj/jMhDam1mHv9fmKK+wCTeWDhlnpv+F9zcNV9cVbuT3Qq3qEweEwAAAAASUVORK5CYII=",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAcUlEQVR4nAFmAJn/AD4iA1uxlXfPJgjsQ5t9YLcADPPVK4JlSJ/y17wTak0vhwClh2r8q41x5Jd7qeqRc1bQAI6liNR2WV23oINnuWBiRJoA3sKk/k0yFKm2mXz9gGSM+wCniW3hmn1y+HKKhtWGeVzuz/o0PEXglAYAAAAASUVORK5CYII=",
           "mimeType": "image/png",
           "type": "image"
         }
@@ -71,11 +71,11 @@
         "png": {
           "bytes_len": 170,
           "location": {
-            "base64": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAcUlEQVR4nAFmAJn/ABYMAVuQeWHPCgI+Q29aRbcAAikkK1E/LZ8SEA4TOCkZhwCjhWn8mX5l5Itxm+p2XkbQAHaJcdRVQEO3dF9LuTo7KZoA3cGj/jMhDam1mHv9fmKK+wCTeWDhlnpv+F9zcNV9cVbuT3Qq3qEweEwAAAAASUVORK5CYII=",
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAcUlEQVR4nAFmAJn/AD4iA1uxlXfPJgjsQ5t9YLcADPPVK4JlSJ/y17wTak0vhwClh2r8q41x5Jd7qeqRc1bQAI6liNR2WV23oINnuWBiRJoA3sKk/k0yFKm2mXz9gGSM+wCniW3hmn1y+HKKhtWGeVzuz/o0PEXglAYAAAAASUVORK5CYII=",
             "kind": "inline"
           },
           "mime": "image/png",
-          "sha256": "00aa4c386f07ef144b7ac7c0baa241c445f027801a4004054c010fae2de82a66"
+          "sha256": "35e2ab52c0d5c22ce7eb416870c8e2989b0ab160327d10fc70dc73a73de156a9"
         },
         "width": 4
       }

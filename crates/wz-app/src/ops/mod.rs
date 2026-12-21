@@ -35,7 +35,7 @@ pub use query::{
     QueryMatch, QueryOutcome,
 };
 pub use render::{
-    item_tooltip_image, item_tooltip_text, render_avatar, AvatarItem, AvatarRender,
+    item_tooltip_image, item_tooltip_text, render_avatar, unpremultiply, AvatarItem, AvatarRender,
     AvatarRenderInput, AvatarRenderOutput, AvatarRenderPart, ItemTooltipImage,
     ItemTooltipImageInput, ItemTooltipImageOutput, ItemTooltipText, RenderedAvatar,
     RenderedItemTooltip,
