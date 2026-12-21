@@ -161,7 +161,8 @@ pub fn expectation(op: &str) -> Option<OpExpectation> {
         OpExpectation {
             op: "diff",
             expectation: Expectation::Uncomparable,
-            reason: "Comparer/WzFileComparer 는 핀 커밋에서 빌드 불가한 WzComparerR2.csproj 안에 있다 (#28 실측).",
+            reason: "Comparer/WzFileComparer 는 핀 커밋에서 빌드 불가한 WzComparerR2.csproj 안에 있다 (#28 실측). \
+                     배포본 WzComparerR2.dll 참조로 짝을 만들면 Advisory 를 거쳐 Gate 로 올린다 (#113 판단, #119).",
         },
         OpExpectation {
             op: "mapscene",
