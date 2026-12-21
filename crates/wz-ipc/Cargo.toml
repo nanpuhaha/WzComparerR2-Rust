@@ -1,0 +1,37 @@
+[package]
+name = "wz-ipc"
+description = "데몬과 클라이언트가 주고받는 줄 단위 JSON-RPC 2.0과 로컬 소켓 (ADR-0007)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# 데몬 쪽 tokio 수신기.
+server = ["dep:tokio", "interprocess/tokio"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+interprocess = { version = "2.4.11", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt", "io-util", "sync", "time", "macros"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# 현재 사용자 uid (unsafe 없이).
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+widestring = "1.0.2"
+
+[dev-dependencies]
+# 통합 테스트가 수신기를 쓴다. `cargo test --workspace` 에서도 켜지도록 자기 자신을 기능과 함께 건다.
+wz-ipc = { path = ".", features = ["server"] }
+interprocess = { version = "2.4.11", default-features = false }
+serde_json.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "io-util", "sync", "time", "macros"] }
+
+[lints]
+workspace = true
