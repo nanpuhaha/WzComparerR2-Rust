@@ -75,7 +75,8 @@ cargo run -p wz-cli -- diff old.wz new.wz
 ## 문서
 
 - [`GLOSSARY.md`](GLOSSARY.md) — WZ/문자열/아바타/맵/검증 도메인 용어
-- [`docs/adr/`](docs/adr/) — 아키텍처 결정 기록 (ADR 0001~0006)
+- [`docs/adr/`](docs/adr/) — 아키텍처 결정 기록 (ADR 0001~0007)
+- [`docs/service-architecture.md`](docs/service-architecture.md) — CLI·MCP·데몬·GUI 공유 서비스 구조
 - [`docs/known-bugs.md`](docs/known-bugs.md) — 원본 C# 버그와 포팅 시 수정 사항
 - [`docs/oracle-spec.md`](docs/oracle-spec.md) — C# 오라클 차분 검증 스펙
 - [`docs/differential.md`](docs/differential.md) — 차분 스크립트 사용법
