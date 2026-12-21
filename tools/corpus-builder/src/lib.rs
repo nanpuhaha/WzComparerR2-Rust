@@ -1268,8 +1268,8 @@ pub fn item_strings_pkg1() -> Vec<u8> {
 }
 
 /// `world_strings_pkg1.wz`: `Mob.img`(8800000 "Zakum"), `Npc.img`(1002000 "Phil"),
-/// `Map.img`(victoria/100000000 "Victoria Road"·"Henesys"·설명). 몬스터·맵 툴팁(#64) 시험용으로
-/// `models_pkg1()` 의 이미지들과 짝이다.
+/// `Map.img`(victoria/100000000 "Victoria Road"·"Henesys"·설명), `Skill.img`(1001003 "Iron Body").
+/// 몬스터·맵·스킬 툴팁(#64) 시험용으로 `models_pkg1()` 의 이미지들과 짝이다.
 pub fn world_strings_pkg1() -> Vec<u8> {
     let mob = {
         let mut b = WzBuilder::new();
@@ -1303,7 +1303,22 @@ pub fn world_strings_pkg1() -> Vec<u8> {
         b.root_property_end(root, 1);
         b.into_vec()
     };
-    pkg1_with_images(&[("Mob.img", &mob), ("Npc.img", &npc), ("Map.img", &map)])
+    let skill = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let one = b.property_begin("1001003");
+        b.value_string("name", "Iron Body");
+        b.value_string("desc", "Raises your defense for a while.");
+        b.property_end(one, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[
+        ("Mob.img", &mob),
+        ("Npc.img", &npc),
+        ("Map.img", &map),
+        ("Skill.img", &skill),
+    ])
 }
 
 /// `mob_location_pkg1.wz`: `MobLocation.img` — 8800000 은 맵 100000000 과 999999999(이름 없음).

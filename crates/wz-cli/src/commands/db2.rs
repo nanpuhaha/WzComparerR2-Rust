@@ -4746,26 +4746,8 @@ pub fn cmd_skill_tooltips(
                 if !seen.insert(id) {
                     continue;
                 }
-                let sr = linker.string_skill.get(&id);
-                let name = sr
-                    .map(|sr| sr.name.clone())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "(null)".into());
-                let desc = sr.and_then(|sr| sr.desc.clone());
-                let tooltip = wz_db::SkillTooltip::from_node(skill, id, name, desc.clone());
-                let desc_summary = desc.as_deref().map(|d| wz_db::parse_skill_summary(d, 1));
-                rows.push(serde_json::json!({
-                    "id": id,
-                    "name": tooltip.name,
-                    "max_level": tooltip.max_level,
-                    "pre_bb": tooltip.pre_bb,
-                    "hyper_stat": tooltip.hyper_stat,
-                    "req_level": tooltip.req_level,
-                    "req_skills": tooltip.req_skills,
-                    "desc": desc.clone(),
-                    "desc_summary": desc_summary,
-                    "lines": tooltip.lines,
-                }));
+                // `skill.tooltip`(#64)과 같은 함수.
+                rows.push(wz_app::ops::skill_tooltip_json(skill, id, &linker));
             }
         }
     }

@@ -221,3 +221,73 @@ fn map_tooltip_reads_names_life_and_bgm() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
 }
+
+#[test]
+fn skill_tooltip_matches_skill_tooltip_from_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    std::fs::create_dir_all(root.join("Skill")).unwrap();
+    std::fs::create_dir_all(root.join("String")).unwrap();
+    std::fs::write(
+        root.join("Skill").join("Skill_000.wz"),
+        corpus_builder::models_pkg1(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("String").join("String_000.wz"),
+        corpus_builder::world_strings_pkg1(),
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "skill.tooltip",
+        json!({ "root": root, "path": "Skill/100.img/skill/1001003" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Skill/100.img/skill/1001003");
+    let tooltip = &out["tooltip"];
+    assert_eq!(tooltip["name"], "Iron Body");
+    assert_eq!(tooltip["max_level"], 20);
+    assert_eq!(tooltip["desc"], "Raises your defense for a while.");
+
+    // 예전 CLI 처럼 직접 만든 결과와 같다.
+    let image = named_image(&root.join("Skill").join("Skill_000.wz"), "100.img");
+    let skills = image
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "skill")
+        .unwrap();
+    let node = skills
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "1001003")
+        .unwrap();
+    let expected = wz_db::SkillTooltip::from_node(
+        node,
+        1_001_003,
+        "Iron Body".into(),
+        Some("Raises your defense for a while.".into()),
+    );
+    assert_eq!(tooltip["lines"], json!(expected.lines));
+    assert_eq!(tooltip["req_skills"], json!(expected.req_skills));
+
+    // 이름표가 없는 스킬은 `(null)`.
+    let out = call(
+        &engine,
+        "skill.tooltip",
+        json!({ "root": root, "path": "Skill/100.img/skill/1001004" }),
+    )
+    .unwrap();
+    assert_eq!(out["tooltip"]["name"], "(null)");
+    assert_eq!(out["tooltip"]["max_level"], 10);
+
+    // 스킬 노드가 아닌 경로는 invalid_input.
+    let err = call(
+        &engine,
+        "skill.tooltip",
+        json!({ "root": root, "path": "Skill/100.img/skill" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+}

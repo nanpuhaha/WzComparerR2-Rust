@@ -1,5 +1,5 @@
 //! 툴팁 문자열 연산(#64): `item.tooltip`(`ItemTooltipRender2`), `mob.tooltip`(`MobTooltipRenderer`),
-//! `map.tooltip`(`MapTooltipRenderer`).
+//! `map.tooltip`(`MapTooltipRenderer`), `skill.tooltip`(`SkillTooltipRender2` 머리글).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -292,6 +292,89 @@ impl Operation for MapTooltip {
         Ok(ImageTooltipOutput {
             path: workspace::split_path(&input.path)?.join("/"),
             tooltip,
+        })
+    }
+}
+
+/// 스킬 노드(`Skill/100.img/skill/1001003`)의 `SkillTooltipRender2` 머리글 문자열: 이름·마스터 레벨·
+/// 선행 스킬·설명(과 1레벨 요약)·줄. 이름이 없으면 `(null)`.
+#[must_use]
+pub fn skill_tooltip_json(skill: &Node, id: i32, linker: &StringLinker) -> Value {
+    let sr = linker.string_skill.get(&id);
+    let name = sr
+        .map(|sr| sr.name.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "(null)".into());
+    let desc = sr.and_then(|sr| sr.desc.clone());
+    let tooltip = wz_db::SkillTooltip::from_node(skill, id, name, desc.clone());
+    let desc_summary = desc.as_deref().map(|d| wz_db::parse_skill_summary(d, 1));
+    json!({
+        "id": id,
+        "name": tooltip.name,
+        "max_level": tooltip.max_level,
+        "pre_bb": tooltip.pre_bb,
+        "hyper_stat": tooltip.hyper_stat,
+        "req_level": tooltip.req_level,
+        "req_skills": tooltip.req_skills,
+        "desc": desc,
+        "desc_summary": desc_summary,
+        "lines": tooltip.lines,
+    })
+}
+
+/// `skill.tooltip` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SkillTooltipInput {
+    /// 데이터 루트 폴더.
+    pub root: String,
+    /// 스킬 노드의 가상 경로(`Skill/100.img/skill/1001003`).
+    pub path: String,
+    /// `String` 이미지들이 있는 가상 경로(기본 `String`).
+    #[serde(default = "default_strings")]
+    pub strings: String,
+}
+
+/// `skill.tooltip`.
+#[derive(Debug)]
+pub struct SkillTooltip;
+
+impl Operation for SkillTooltip {
+    const NAME: &'static str = "skill.tooltip";
+    type Input = SkillTooltipInput;
+    type Output = ImageTooltipOutput;
+
+    fn meta() -> OpMeta {
+        image_tooltip_meta(
+            "스킬 툴팁 머리글 문자열(이름·마스터 레벨·선행 스킬·설명·요약). String 이미지와 함께 읽는다",
+        )
+    }
+
+    fn run(
+        engine: &Engine,
+        input: SkillTooltipInput,
+        cx: &OpContext,
+    ) -> Result<ImageTooltipOutput, AppError> {
+        let ws = Workspace::open(input.root.as_ref())?;
+        let segments = workspace::split_path(&input.path)?;
+        let not_skill = || {
+            AppError::invalid_input(format!(
+                "스킬 노드(`<이미지>.img/skill/<ID>`) 경로가 아니다: {}",
+                input.path
+            ))
+        };
+        let id = segments
+            .last()
+            .and_then(|name| name.parse::<i32>().ok())
+            .ok_or_else(not_skill)?;
+        let Located::Node { node, .. } = ws.resolve(engine, &input.path, cx)? else {
+            return Err(not_skill());
+        };
+        let linker = string_table(engine, &ws, &input.strings, cx)?;
+        cx.check_cancelled()?;
+        Ok(ImageTooltipOutput {
+            path: segments.join("/"),
+            tooltip: skill_tooltip_json(&node, id, &linker),
         })
     }
 }

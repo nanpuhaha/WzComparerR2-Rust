@@ -26,8 +26,8 @@ pub use model::{
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use string::StringLookup;
 pub use tooltip::{
-    map_tooltip_json, mob_tooltip_json, ImageTooltipInput, ImageTooltipOutput, ItemTooltip,
-    MapTooltip, MobTooltip,
+    map_tooltip_json, mob_tooltip_json, skill_tooltip_json, ImageTooltipInput, ImageTooltipOutput,
+    ItemTooltip, MapTooltip, MobTooltip, SkillTooltip, SkillTooltipInput,
 };
 
 use crate::OpEntry;
@@ -51,6 +51,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<ItemTooltip>(),
     OpEntry::of::<MobTooltip>(),
     OpEntry::of::<MapTooltip>(),
+    OpEntry::of::<SkillTooltip>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<EngineStatsOp>(),
 ];
