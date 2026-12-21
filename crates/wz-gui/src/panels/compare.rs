@@ -11,9 +11,9 @@
 //   순서교환 Yes/No 루프           → `순서 교환` 버튼
 //   StateInfo/StateDetail          → `status` 문자열 (페이지별 건수)
 //
-// 미이식(GDI): `AssetSink` 로 이미지 저장 훅은 HTML 태그와 함께 연결되지만
-// 실제 PNG/MP3 바이트 산출은 CLI 와 동일하게 하지 않는다. `ResolvePngLink`
-// 해석도 원본과 달리 본 Rust 포팅에서 아직 승격하지 않았다 (옵션만 노출).
+// `OutputPng` 를 켜면 CLI·`archive.easy_compare` 와 같은 `wz_app::ops::EasyAssetWriter` 가
+// 바뀐 캔버스·사운드를 `{page}_files/` 에 PNG·MP3 로 쓴다(#107). `ResolvePngLink`
+// 해석은 원본과 달리 아직 승격하지 않았다 (옵션만 노출).
 
 use std::path::PathBuf;
 
@@ -50,6 +50,15 @@ pub fn run_compare_blocking(
             .to_string());
     }
 
+    let not_cancelled = || false;
+    let writer = if opts.output_png {
+        Some(
+            wz_app::ops::EasyAssetWriter::open(new_path, old_path, None, &not_cancelled)
+                .map_err(|e| e.message)?,
+        )
+    } else {
+        None
+    };
     let mut report = EasyReport::default();
     easy_compare_files(
         &new_file,
@@ -58,7 +67,7 @@ pub fn run_compare_blocking(
         &mut report,
         opts,
         &SystemClock,
-        None,
+        writer.as_ref().map(|w| w as &dyn wz_diff::AssetSink),
     )
     .map_err(|e| e.to_string())?;
     let index = report.index_document(new_version, old_version);

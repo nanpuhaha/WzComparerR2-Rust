@@ -25,8 +25,9 @@ pub use canvas::{
 };
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use easy::{
-    easy_compare, ArchiveEasyCompare, EasyCompareFile, EasyCompareInput, EasyCompareOutput,
-    EasyComparePage, EasySummary,
+    easy_compare, ArchiveEasyCompare, AssetLimits, EasyAssetCounts, EasyAssetWriter,
+    EasyCompareFile, EasyCompareInput, EasyCompareOutput, EasyComparePage, EasyImageOptions,
+    EasySummary,
 };
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};

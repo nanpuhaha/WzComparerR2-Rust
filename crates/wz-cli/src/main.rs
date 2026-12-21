@@ -225,6 +225,22 @@ enum Command {
         /// HTML 출력 디렉터리
         #[arg(long)]
         out: PathBuf,
+
+        /// 바뀐 캔버스·사운드를 PNG·MP3 로 함께 쓴다 (원본 -OutputPng)
+        #[arg(long)]
+        output_png: bool,
+
+        /// 더해진 이미지도 펼쳐 쓴다 (원본 -OutputAddedImg)
+        #[arg(long)]
+        output_added_img: bool,
+
+        /// 빠진 이미지도 펼쳐 쓴다 (원본 -OutputRemovedImg)
+        #[arg(long)]
+        output_removed_img: bool,
+
+        /// PNG 파일 이름을 노드 경로의 MD5 로 쓴다
+        #[arg(long)]
+        hash_png_file_name: bool,
     },
 
     /// 이미지 내부 리소스 / 캔버스 덤프
@@ -1848,7 +1864,21 @@ fn run_cli() {
             old_wz,
             new_wz,
             out,
-        } => cmd_easy_compare(&old_wz, &new_wz, &out),
+            output_png,
+            output_added_img,
+            output_removed_img,
+            hash_png_file_name,
+        } => cmd_easy_compare(
+            &old_wz,
+            &new_wz,
+            &out,
+            &wz_app::ops::EasyImageOptions {
+                output_png,
+                output_added_img,
+                output_removed_img,
+                hash_png_file_name,
+            },
+        ),
         Command::Dump { wz, offset, json } => cmd_dump(&wz, offset, json),
         Command::Avatar {
             demo,

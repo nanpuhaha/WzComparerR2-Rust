@@ -5,10 +5,15 @@
 //! 디렉터리 쓰기만 나간다). 그래서 효과는 [`Effect::ReadOnly`] 이고, 데몬 호출이 실패하면 CLI 가
 //! 프로세스 안에서 다시 돌려도 안전하다.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use wz_diff::{easy_compare_files, load_easy_file, Clock, EasyOptions, EasyReport};
+use wz_core::image::{PngRef, SoundRef};
+use wz_core::WzArchive;
+use wz_diff::{
+    easy_compare_files, load_easy_file, AssetSide, AssetSink, Clock, EasyOptions, EasyReport,
+};
 
 use crate::{
     AppError, Artifact, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces,
@@ -22,6 +27,62 @@ pub struct EasyCompareInput {
     pub old: String,
     /// 새 버전 WZ 파일.
     pub new: String,
+    /// 바뀐 캔버스·사운드를 PNG·MP3 로 함께 낸다(원본 `-OutputPng`). 보고서가 `<타입>_files/`
+    /// 아래 파일을 링크한다.
+    #[serde(default)]
+    pub output_png: bool,
+    /// 더해진 이미지도 펼쳐 낸다(원본 `-OutputAddedImg`).
+    #[serde(default)]
+    pub output_added_img: bool,
+    /// 빠진 이미지도 펼쳐 낸다(원본 `-OutputRemovedImg`).
+    #[serde(default)]
+    pub output_removed_img: bool,
+    /// PNG 파일 이름을 노드 경로의 MD5 로 쓴다(원본 "PNG 파일명 해시").
+    #[serde(default)]
+    pub hash_png_file_name: bool,
+}
+
+/// 보고서 옵션(원본 `EasyComparer` 의 이미지 산출 옵션).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EasyImageOptions {
+    /// `-OutputPng`.
+    pub output_png: bool,
+    /// `-OutputAddedImg`.
+    pub output_added_img: bool,
+    /// `-OutputRemovedImg`.
+    pub output_removed_img: bool,
+    /// PNG 파일 이름 해시.
+    pub hash_png_file_name: bool,
+}
+
+/// 산출물로 돌려줄 때(MCP·데몬) 이미지·사운드 파일 상한. 넘으면 나머지는 쓰지 않고 센다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssetLimits {
+    /// 파일 수.
+    pub max_files: usize,
+    /// 바이트 합.
+    pub max_bytes: u64,
+}
+
+impl AssetLimits {
+    /// `archive.easy_compare` 가 쓰는 상한: 1000개, 128 MiB.
+    pub const ARTIFACTS: Self = Self {
+        max_files: 1000,
+        max_bytes: 128 << 20,
+    };
+}
+
+/// 이미지·사운드 파일 집계.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct EasyAssetCounts {
+    /// 쓴 파일 수.
+    pub written: usize,
+    /// 쓴 바이트 합.
+    pub bytes: u64,
+    /// 상한·취소로 쓰지 않은 파일 수. 보고서의 링크는 남는다.
+    pub skipped: usize,
+    /// 풀거나 쓰지 못한 파일 수(원본도 기록만 하고 넘어간다).
+    pub failed: usize,
 }
 
 /// 타입 페이지 하나의 집계.
@@ -59,7 +120,10 @@ pub struct EasyCompareOutput {
     pub old_version: i32,
     /// 타입 페이지 집계.
     pub pages: Vec<EasyComparePage>,
-    /// `index.html`·`style.css`·타입 페이지.
+    /// 이미지·사운드 파일 집계(`output_png` 를 켰을 때만 0 이 아니다).
+    pub assets: EasyAssetCounts,
+    /// `index.html`·`style.css`·타입 페이지, 그다음 이미지·사운드(`<타입>_files/…`, 이름순).
+    /// 이름은 `/` 로 나눈 상대 경로라 같은 구조로 두면 서로 링크된다.
     pub files: Vec<EasyCompareFile>,
 }
 
@@ -74,7 +138,7 @@ impl Operation for ArchiveEasyCompare {
 
     fn meta() -> OpMeta {
         OpMeta {
-            summary: "두 WZ 파일의 EasyComparer HTML 보고서(index·style·타입 페이지를 산출물로). 구조화 차이는 archive.diff",
+            summary: "두 WZ 파일의 EasyComparer HTML 보고서(index·style·타입 페이지, output_png 면 바뀐 캔버스 PNG·사운드도 산출물로). 구조화 차이는 archive.diff",
             effect: Effect::ReadOnly,
             cost: Cost::Heavy,
             surfaces: Surfaces::ALL,
@@ -96,25 +160,35 @@ impl Operation for ArchiveEasyCompare {
             .filter_map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
             .max()
             .unwrap_or(std::time::UNIX_EPOCH);
+        let images = EasyImageOptions {
+            output_png: input.output_png,
+            output_added_img: input.output_added_img,
+            output_removed_img: input.output_removed_img,
+            hash_png_file_name: input.hash_png_file_name,
+        };
         let summary = easy_compare(
             Path::new(&input.old),
             Path::new(&input.new),
             &scratch.0,
             &wz_diff::FixedClock::at(modified),
+            &images,
+            Some(AssetLimits::ARTIFACTS),
             cx,
         )?;
         let mut names = vec!["index.html".to_owned(), "style.css".to_owned()];
         names.extend(summary.pages.iter().map(|page| page.file.clone()));
+        let mut assets = Vec::new();
+        collect_files(&scratch.0, &scratch.0, &mut assets)?;
+        assets.retain(|name| !names.contains(name));
+        assets.sort();
+        names.extend(assets);
         let files = names
             .into_iter()
             .map(|name| {
+                cx.check_cancelled()?;
                 let bytes = std::fs::read(scratch.0.join(&name))
                     .map_err(|err| AppError::internal(format!("{name}: {err}")))?;
-                let (mime, ext) = if name.ends_with(".css") {
-                    ("text/css", "css")
-                } else {
-                    ("text/html", "html")
-                };
+                let (mime, ext) = mime_of(&name);
                 Ok(EasyCompareFile {
                     content: cx.artifacts().store(&bytes, mime, ext)?,
                     name,
@@ -126,9 +200,41 @@ impl Operation for ArchiveEasyCompare {
             new_version: summary.new_version,
             old_version: summary.old_version,
             pages: summary.pages,
+            assets: summary.assets,
             files,
         })
     }
+}
+
+/// 산출물 MIME·확장자.
+fn mime_of(name: &str) -> (&'static str, &'static str) {
+    match name.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("css") => ("text/css", "css"),
+        Some("png") => ("image/png", "png"),
+        Some("mp3") => ("audio/mpeg", "mp3"),
+        _ => ("text/html", "html"),
+    }
+}
+
+/// `dir` 아래 파일을 `root` 기준 `/` 상대 경로로 모은다.
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), AppError> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|err| AppError::internal(format!("{}: {err}", dir.display())))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|err| AppError::internal(format!("{}: {err}", dir.display())))?
+            .path();
+        if path.is_dir() {
+            collect_files(root, &path, out)?;
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            let parts: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            out.push(parts.join("/"));
+        }
+    }
+    Ok(())
 }
 
 /// 연산마다 쓰고 지우는 임시 폴더.
@@ -169,10 +275,126 @@ pub struct EasySummary {
     pub old_version: i32,
     /// 타입 페이지 집계.
     pub pages: Vec<EasyComparePage>,
+    /// 이미지·사운드 파일 집계.
+    pub assets: EasyAssetCounts,
+}
+
+/// 비교한 두 아카이브에서 캔버스·사운드를 풀어 보고서 폴더에 쓰는 [`AssetSink`].
+/// [`easy_compare`] 와 GUI 비교 패널이 함께 쓴다.
+pub struct EasyAssetWriter<'a> {
+    new: WzArchive,
+    old: WzArchive,
+    limits: Option<AssetLimits>,
+    counts: RefCell<EasyAssetCounts>,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl std::fmt::Debug for EasyAssetWriter<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EasyAssetWriter")
+            .field("limits", &self.limits)
+            .field("counts", &self.counts)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> EasyAssetWriter<'a> {
+    /// 비교에 쓴 두 WZ 파일을 다시 연다(캔버스 참조의 오프셋은 각 파일 기준이다). `limits` 가
+    /// 있으면 그 수·크기까지만 쓰고, `cancelled` 가 참이면 남은 파일은 건너뛴다.
+    ///
+    /// # Errors
+    ///
+    /// 파일을 열지 못하면 `unsupported_format`.
+    pub fn open(
+        new: &Path,
+        old: &Path,
+        limits: Option<AssetLimits>,
+        cancelled: &'a dyn Fn() -> bool,
+    ) -> Result<Self, AppError> {
+        let open = |path: &Path| {
+            WzArchive::open(path).map_err(|err| {
+                AppError::new(
+                    crate::ErrorCode::UnsupportedFormat,
+                    format!("{}: {err}", path.display()),
+                )
+            })
+        };
+        Ok(Self {
+            new: open(new)?,
+            old: open(old)?,
+            limits,
+            counts: RefCell::default(),
+            cancelled,
+        })
+    }
+
+    /// 지금까지의 집계.
+    #[must_use]
+    pub fn counts(&self) -> EasyAssetCounts {
+        *self.counts.borrow()
+    }
+
+    fn archive(&self, side: AssetSide) -> &WzArchive {
+        match side {
+            AssetSide::New => &self.new,
+            AssetSide::Old => &self.old,
+        }
+    }
+
+    /// 상한·취소를 보고 `make` 로 만든 바이트를 `path` 에 쓴다.
+    fn write(&self, path: &Path, make: impl FnOnce() -> Option<Vec<u8>>) {
+        let mut counts = self.counts.borrow_mut();
+        let full = self
+            .limits
+            .is_some_and(|limits| counts.written >= limits.max_files);
+        if full || (self.cancelled)() {
+            counts.skipped += 1;
+            return;
+        }
+        let Some(bytes) = make() else {
+            counts.failed += 1;
+            return;
+        };
+        let len = bytes.len() as u64;
+        if self
+            .limits
+            .is_some_and(|limits| counts.bytes + len > limits.max_bytes)
+        {
+            counts.skipped += 1;
+            return;
+        }
+        if std::fs::write(path, &bytes).is_err() {
+            counts.failed += 1;
+            return;
+        }
+        counts.written += 1;
+        counts.bytes += len;
+    }
+}
+
+impl AssetSink for EasyAssetWriter<'_> {
+    fn save_png(&self, path: &Path, side: AssetSide, png: &PngRef) {
+        let source = self.archive(side).source();
+        self.write(path, || {
+            let (width, height, rgba) = wz_image::decode_png_ref_to_rgba(png, source).ok()?;
+            Some(wz_image::encode_png_rgba8(width, height, &rgba))
+        });
+    }
+
+    fn save_sound(&self, path: &Path, side: AssetSide, sound: &SoundRef) {
+        let source = self.archive(side).source();
+        self.write(path, || {
+            wz_core::extract_sound(source, sound)
+                .ok()
+                .map(|extracted| extracted.bytes)
+        });
+    }
 }
 
 /// `wz easy-compare` 와 `archive.easy_compare` 가 함께 쓰는 비교. `out` 폴더에 `index.html`·
-/// `style.css`·`<타입>.html` 을 쓴다(원본 `EasyCompareWzFiles` 의 비-Base 경로, PNG·MP3 산출 없음).
+/// `style.css`·`<타입>.html` 을 쓴다(원본 `EasyCompareWzFiles` 의 비-Base 경로). `images` 의
+/// `output_png` 가 켜지면 바뀐 캔버스·사운드를 `<타입>_files/` 에 PNG·MP3 로 쓰고, `limits` 가 있으면
+/// 그 수·크기까지만 쓴다(원본 `OutputNodeValue`).
 ///
 /// # Errors
 ///
@@ -183,6 +405,8 @@ pub fn easy_compare(
     new: &Path,
     out: &Path,
     clock: &dyn Clock,
+    images: &EasyImageOptions,
+    limits: Option<AssetLimits>,
     cx: &OpContext,
 ) -> Result<EasySummary, AppError> {
     let load = |path: &Path| {
@@ -209,14 +433,29 @@ pub fn easy_compare(
         ));
     }
     let opts = EasyOptions {
-        output_png: false,
-        output_added_img: false,
-        output_removed_img: false,
+        output_png: images.output_png,
+        output_added_img: images.output_added_img,
+        output_removed_img: images.output_removed_img,
+        hash_png_file_name: images.hash_png_file_name,
         ..EasyOptions::default()
     };
+    let cancelled = || cx.is_cancelled();
+    let sink = if images.output_png {
+        Some(EasyAssetWriter::open(new, old, limits, &cancelled)?)
+    } else {
+        None
+    };
     let mut report = EasyReport::default();
-    easy_compare_files(&new_file, &old_file, out, &mut report, &opts, clock, None)
-        .map_err(|err| AppError::internal(err.to_string()))?;
+    easy_compare_files(
+        &new_file,
+        &old_file,
+        out,
+        &mut report,
+        &opts,
+        clock,
+        sink.as_ref().map(|s| s as &dyn AssetSink),
+    )
+    .map_err(|err| AppError::internal(err.to_string()))?;
     cx.check_cancelled()?;
     std::fs::write(
         out.join("index.html"),
@@ -242,5 +481,6 @@ pub fn easy_compare(
                 removed: page.removed,
             })
             .collect(),
+        assets: sink.map(|s| s.counts()).unwrap_or_default(),
     })
 }

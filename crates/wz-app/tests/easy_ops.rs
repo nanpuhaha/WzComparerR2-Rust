@@ -16,6 +16,15 @@ fn cx(dir: &Path) -> OpContext {
     )
 }
 
+/// 시험이 동시에 돌면 다른 시험의 임시 폴더가 "남은 폴더" 검사에 걸리므로 연산 호출을 한 줄로 세운다.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn call(dir: &Path, input: Value) -> Result<Value, wz_app::AppError> {
     Registry::builtin().dispatch(&Engine::default(), "archive.easy_compare", input, &cx(dir))
 }
@@ -37,6 +46,7 @@ fn base64_decode(text: &str) -> Vec<u8> {
 
 #[test]
 fn easy_compare_returns_the_report_files_as_artifacts() {
+    let _serial = serial();
     let dir = tempfile::tempdir().unwrap();
     let old = dir.path().join("old").join("Item_000.wz");
     let new = dir.path().join("new").join("Item_000.wz");
@@ -57,6 +67,8 @@ fn easy_compare_returns_the_report_files_as_artifacts() {
         &new,
         &folder,
         &wz_diff::FixedClock("2026-01-01 00:00:00.000".into()),
+        &wz_app::ops::EasyImageOptions::default(),
+        None,
         &cx(dir.path()),
     )
     .unwrap();
@@ -122,6 +134,7 @@ fn easy_compare_returns_the_report_files_as_artifacts() {
 
 #[test]
 fn easy_compare_errors() {
+    let _serial = serial();
     let dir = tempfile::tempdir().unwrap();
     let wz = dir.path().join("Item_000.wz");
     std::fs::write(&wz, corpus_builder::models_pkg1()).unwrap();
@@ -133,4 +146,156 @@ fn easy_compare_errors() {
     assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
     let err = call(dir.path(), json!({ "old": wz, "new": dir.path() })).unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+}
+
+/// `Etc_000.wz` 두 버전(`corpus_builder::easy_png_pkg1`)을 `dir/old`·`dir/new` 에 둔다.
+fn png_pair(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let old = dir.join("old").join("Etc_000.wz");
+    let new = dir.join("new").join("Etc_000.wz");
+    for (path, newer) in [(&old, false), (&new, true)] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, corpus_builder::easy_png_pkg1(newer)).unwrap();
+    }
+    (old, new)
+}
+
+/// PNG 헤더(IHDR)의 크기.
+fn png_size(bytes: &[u8]) -> (u32, u32) {
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    let be = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+    (be(16), be(20))
+}
+
+#[test]
+fn easy_compare_outputs_changed_canvases_and_sounds() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = png_pair(dir.path());
+    let out = call(
+        dir.path(),
+        json!({
+            "old": old, "new": new,
+            "output_png": true, "output_added_img": true, "output_removed_img": true,
+        }),
+    )
+    .unwrap();
+    let files: Vec<(&str, Vec<u8>)> = out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                base64_decode(f["content"]["location"]["base64"].as_str().unwrap()),
+            )
+        })
+        .collect();
+    let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
+    // 원본 `OutputNodeValue` 이름 규칙: `<이미지 안 경로를 . 로>_<new|old>.png`, `_Canvas` 가 든
+    // 이름은 하위 폴더, 펼친 추가·제거 이미지는 열 0(`_new`).
+    assert_eq!(
+        names,
+        [
+            "index.html",
+            "style.css",
+            "Etc.html",
+            "Etc_files/_Canvas/_Canvas.img.c_new.png",
+            "Etc_files/_Canvas/_Canvas.img.c_old.png",
+            "Etc_files/a.img.added_new.png",
+            "Etc_files/a.img.bgm_new.mp3",
+            "Etc_files/a.img.bgm_old.mp3",
+            "Etc_files/a.img.change_new.png",
+            "Etc_files/a.img.change_old.png",
+            "Etc_files/a.img.removed_old.png",
+            "Etc_files/fresh.img.y_new.png",
+            "Etc_files/gone.img.x_new.png",
+        ]
+    );
+    let file = |name: &str| &files.iter().find(|(n, _)| *n == name).unwrap().1;
+    assert_eq!(png_size(file("Etc_files/a.img.change_new.png")), (3, 3));
+    assert_eq!(png_size(file("Etc_files/a.img.change_old.png")), (2, 2));
+    assert_eq!(
+        png_size(file("Etc_files/_Canvas/_Canvas.img.c_new.png")),
+        (4, 4)
+    );
+    // 빠진 이미지(`gone.img`)는 이전 파일에서 푼다.
+    assert_eq!(png_size(file("Etc_files/gone.img.x_new.png")), (2, 2));
+    assert!(!file("Etc_files/a.img.bgm_new.mp3").is_empty());
+    let page = String::from_utf8(file("Etc.html").clone()).unwrap();
+    for link in [
+        "<img src=\"Etc_files/a.img.change_new.png\" />",
+        "<audio controls src=\"Etc_files/a.img.bgm_old.mp3\"",
+    ] {
+        assert!(page.contains(link), "{link}");
+    }
+    assert_eq!(
+        out["assets"],
+        json!({ "written": 10, "bytes": out["assets"]["bytes"], "skipped": 0, "failed": 0 })
+    );
+    let total: u64 = files[3..].iter().map(|(_, b)| b.len() as u64).sum();
+    assert_eq!(out["assets"]["bytes"], total);
+
+    // 해시 이름: 노드 경로의 MD5.
+    let hashed = call(
+        dir.path(),
+        json!({ "old": old, "new": new, "output_png": true, "hash_png_file_name": true }),
+    )
+    .unwrap();
+    let hashed: Vec<&str> = hashed["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .filter(|n| n.ends_with(".png"))
+        .collect();
+    assert!(
+        hashed.contains(&"Etc_files/a0eced4f8d656950c2d2bef49b4c3bcc_new.png"),
+        "{hashed:?}"
+    );
+}
+
+#[test]
+fn easy_compare_limits_asset_files() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = png_pair(dir.path());
+    let out = dir.path().join("report");
+    std::fs::create_dir_all(&out).unwrap();
+    let summary = wz_app::ops::easy_compare(
+        &old,
+        &new,
+        &out,
+        &wz_diff::FixedClock("2026-01-01 00:00:00.000".into()),
+        &wz_app::ops::EasyImageOptions {
+            output_png: true,
+            output_added_img: true,
+            output_removed_img: true,
+            hash_png_file_name: false,
+        },
+        Some(wz_app::ops::AssetLimits {
+            max_files: 3,
+            max_bytes: u64::MAX,
+        }),
+        &cx(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(summary.assets.written, 3);
+    assert_eq!(summary.assets.skipped, 7);
+    assert_eq!(summary.assets.failed, 0);
+
+    // 옵션 없이는 이전처럼 HTML 만 쓴다.
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let summary = wz_app::ops::easy_compare(
+        &old,
+        &new,
+        &plain,
+        &wz_diff::FixedClock("2026-01-01 00:00:00.000".into()),
+        &wz_app::ops::EasyImageOptions::default(),
+        Some(wz_app::ops::AssetLimits::ARTIFACTS),
+        &cx(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(summary.assets, wz_app::ops::EasyAssetCounts::default());
+    assert!(!plain.join("Etc_files").exists());
 }

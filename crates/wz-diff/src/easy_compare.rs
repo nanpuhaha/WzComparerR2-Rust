@@ -15,12 +15,12 @@
 //!
 //! - `CompareImg`/`OutputImg` 의 **비트맵 합성** (`Bitmap`/`Graphics`)
 //! - 툴팁 PNG 생성 (`SaveTooltip` 계열) — WinForms/CharaSim/GDI++ 전부 의존
-//! - 실제 PNG/MP3 파일 저장 (`OutputPng` 경로)
 //!
 //! 이미지 태그(`<img>`/`<audio>`)와 `_Canvas` 하위 폴더 규칙, 파일명
-//! 해싱/치환 규칙은 **HTML 문자열 수준에서 그대로** 재현한다. 실제 파일을
-//! 쓰는 부분만 [`AssetSink`] 훅으로 비워 두었다. 나중에 Rust 디코더가
-//! 붙으면 이 훅만 구현하면 된다.
+//! 해싱/치환 규칙은 **HTML 문자열 수준에서 그대로** 재현한다. 실제 PNG/MP3
+//! 파일(`OutputPng`)은 [`AssetSink`] 가 쓴다. 이 크레이트는 픽셀을 풀지 않으므로
+//! 어느 파일(신/구)의 캔버스·사운드인지([`AssetSide`])와 원본 참조를 넘기고,
+//! 디코딩과 저장은 호출자(`wz-app`)가 한다.
 //!
 //! # 원본과 다른 점 (문서화된 범위)
 //!
@@ -39,7 +39,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use wz_core::dirtree::{node_type, DirBlock};
-use wz_core::image::{ImageValue, PngRef};
+use wz_core::image::{ImageValue, PngRef, SoundRef};
 use wz_db::NodeValue;
 
 use crate::PngComparison;
@@ -163,13 +163,25 @@ pub struct EasySound {
     pub data_len: u32,
 }
 
-/// `OutputPng` 가 켤 때 실제 파일을 쓰는 훅.
+/// 캔버스·사운드가 어느 파일에서 왔는가.
 ///
-/// 현재 구현은 아무것도 쓰지 않는다. HTML 태그/경로는 원본과 동일하게
-/// 생성되므로, 훅이 비어 있으면 "태그만 있고 파일은 없는" 페이지가 된다.
+/// 원본 `OutputImg` 는 제거된 이미지도 열 번호 0(`_new` 접미사)으로 쓰므로, 파일 이름의 열만으로는
+/// 신/구를 알 수 없다. 그래서 따로 넘긴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetSide {
+    /// 새 버전 파일.
+    New,
+    /// 이전 버전 파일.
+    Old,
+}
+
+/// `OutputPng` 가 켜졌을 때 실제 파일을 쓰는 훅.
+///
+/// HTML 태그/경로는 훅과 상관없이 원본과 같게 만든다. 훅이 없으면 "태그만 있고 파일은 없는"
+/// 페이지가 된다. `path` 는 쓸 파일의 전체 경로이고, 부모 폴더는 이미 있다.
 pub trait AssetSink {
-    fn save_png(&self, path: &Path, png: &EasyPng);
-    fn save_sound(&self, path: &Path, sound: &EasySound);
+    fn save_png(&self, path: &Path, side: AssetSide, png: &PngRef);
+    fn save_sound(&self, path: &Path, side: AssetSide, sound: &SoundRef);
 }
 
 /// `OutputNodeValue` 가 보는 값.
@@ -1047,14 +1059,15 @@ fn output_file(
         s.push_str(NL);
     }
 
-    // 3) 이미지 테이블 (HTML만; 실제 파일은 AssetSink).
+    // 3) 이미지 테이블. 이미지·사운드 파일과 그 링크는 `{page}_files` 폴더 기준이다
+    //    (원본 `CompareImg`/`OutputImg` 에 넘기는 `srcDirPath`). 실제 파일은 AssetSink 가 쓴다.
+    let stem = html_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| kind.to_string());
+    let src_dir = output_dir.join(format!("{stem}_files"));
     if opts.output_png {
-        // 원본은 `OutputPng` 일 때 `{page}_files` 폴더를 만든다.
-        let stem = html_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| kind.to_string());
-        let _ = fs::create_dir_all(output_dir.join(format!("{stem}_files")));
+        let _ = fs::create_dir_all(&src_dir);
     }
 
     for diff in diffs {
@@ -1071,7 +1084,7 @@ fn output_file(
                         &diff.new_path_to_file,
                         &anchor,
                         &menu_anchor,
-                        output_dir,
+                        &src_dir,
                         opts,
                         assets,
                         None,
@@ -1090,7 +1103,7 @@ fn output_file(
                         &diff.new_path_to_file,
                         &anchor,
                         &menu_anchor,
-                        output_dir,
+                        &src_dir,
                         opts,
                         assets,
                         Some(EasyDiffType::Append),
@@ -1109,7 +1122,7 @@ fn output_file(
                         &diff.old_path_to_file,
                         &anchor,
                         &menu_anchor,
-                        output_dir,
+                        &src_dir,
                         opts,
                         assets,
                         Some(EasyDiffType::Remove),
@@ -1205,6 +1218,7 @@ fn render_img_table(
                     diff.old_present,
                     diff.old_link.as_ref(),
                     0,
+                    AssetSide::Old,
                     output_dir,
                     opts,
                     assets,
@@ -1215,6 +1229,7 @@ fn render_img_table(
                     diff.new_present,
                     diff.new_link.as_ref(),
                     0,
+                    AssetSide::New,
                     output_dir,
                     opts,
                     assets,
@@ -1232,6 +1247,7 @@ fn render_img_table(
             diff.new_present,
             diff.new_link.as_ref(),
             0,
+            AssetSide::New,
             output_dir,
             opts,
             assets,
@@ -1242,6 +1258,7 @@ fn render_img_table(
             diff.old_present,
             diff.old_link.as_ref(),
             1,
+            AssetSide::Old,
             output_dir,
             opts,
             assets,
@@ -1366,6 +1383,7 @@ fn output_node_value(
     present: bool,
     link: Option<&EasyValue>,
     col: usize,
+    side: AssetSide,
     output_dir: &Path,
     opts: &EasyOptions,
     assets: Option<&dyn AssetSink>,
@@ -1380,6 +1398,7 @@ fn output_node_value(
             true,
             None,
             col,
+            side,
             output_dir,
             opts,
             assets,
@@ -1420,14 +1439,8 @@ fn output_node_value(
                     dir = output_dir.join(canvas);
                     let _ = fs::create_dir_all(&dir);
                 }
-                let png_meta = EasyPng {
-                    width: png.width,
-                    height: png.height,
-                    data_len: png.data_len,
-                    format: png.format,
-                };
                 if let Some(sink) = assets {
-                    sink.save_png(&dir.join(&file_name), &png_meta);
+                    sink.save_png(&dir.join(&file_name), side, png);
                 }
                 let prefix = if is_canvas {
                     // 원본 `Path.Combine(outputDirName, canvas)`.
@@ -1461,12 +1474,8 @@ fn output_node_value(
                 file_path.push_str(".mp3");
                 file_path = remove_invalid_chars(&file_path);
 
-                let sound_meta = EasySound {
-                    ms: sound.duration,
-                    data_len: sound.data_len,
-                };
                 if let Some(sink) = assets {
-                    sink.save_sound(&output_dir.join(&file_path), &sound_meta);
+                    sink.save_sound(&output_dir.join(&file_path), side, sound);
                 }
                 let dir_name = output_dir
                     .file_name()
@@ -1854,10 +1863,12 @@ where
         .clone()
         .map(|s| s.to_string())
         .unwrap_or_default();
-    let image_root = entry
-        .offset
-        .and_then(parse)
-        .map(|root| Box::new(easy_node_from_wz(&root)));
+    // 이미지 안 노드의 경로(`FullPathToFile`)는 이미지 이름부터 시작한다.
+    let image_root = entry.offset.and_then(parse).map(|root| {
+        let mut node = easy_node_from_wz(&root);
+        node.name.clone_from(&name);
+        Box::new(node)
+    });
     EasyNode {
         name,
         value: Some(EasyValue::Image {
