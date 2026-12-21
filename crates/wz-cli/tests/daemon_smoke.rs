@@ -223,3 +223,19 @@ fn require_without_daemon_exits_4_and_auto_falls_back() {
     assert_eq!(auto.status.code(), Some(0));
     assert!(auto.stderr.is_empty(), "데몬이 없을 때 auto 는 조용하다");
 }
+
+/// `wz daemon stop` 은 잠금이 풀린 뒤에 끝나므로 바로 이어서 다시 띄울 수 있다.
+#[test]
+fn stop_then_start_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Daemon::start(dir.path());
+    let stop = first.wz(&["daemon", "stop"]);
+    assert!(
+        stop.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
+    drop(first);
+    let second = Daemon::start(dir.path());
+    assert!(second.wz(&["daemon", "status"]).status.success());
+}
