@@ -238,6 +238,36 @@ const RULES: &[Rule] = &[
         ],
     },
     Rule {
+        // 데몬 IPC(ADR-0007): 프로토콜·소켓만 안다. 연산은 JSON 으로 나르고 wz-* 를 쓰지 않는다.
+        krate: "wz-ipc",
+        allowed_deps: &[
+            "serde",
+            "serde_json",
+            "interprocess",
+            "tokio",
+            "rustix",
+            "widestring",
+            "wz-ipc",
+        ],
+        forbidden_source: &[
+            "wz_app",
+            "wz_core",
+            "wz_db",
+            "wz_image",
+            "wz_diff",
+            "wz_pool",
+            "wz_render",
+            "wz_avatar",
+            "wz_lua",
+            "wz_mcp",
+            "wz_cli",
+            "rmcp",
+            "clap",
+            "eframe",
+            "egui",
+        ],
+    },
+    Rule {
         // 헤드리스 CLI: 렌더러·Lua 는 각 크레이트의 API 로만 쓰고 wgpu·mlua 를 직접 만지지 않는다.
         krate: "wz-cli",
         allowed_deps: &[
