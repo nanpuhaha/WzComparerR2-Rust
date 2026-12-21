@@ -79,6 +79,25 @@ impl Clock for FixedClock {
     }
 }
 
+impl FixedClock {
+    /// `time` 을 `yyyy-MM-dd HH:mm:ss.fff`(UTC)로 고정한 클록. 같은 입력에 같은 보고서를 내야
+    /// 할 때(파일 수정 시각 등) 쓴다.
+    #[must_use]
+    pub fn at(time: std::time::SystemTime) -> Self {
+        let dur = time
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Self(format_unix(dur))
+    }
+}
+
+fn format_unix(dur: std::time::Duration) -> String {
+    let secs = i64::try_from(dur.as_secs()).unwrap_or(i64::MAX);
+    let millis = dur.subsec_millis();
+    let (y, mo, d, h, mi, sec) = civil_from_unix(secs);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{sec:02}.{millis:03}")
+}
+
 /// 시스템 클록.
 ///
 /// 원본 `DateTime.Now` 는 로컬 시간이지만, Rust 표준 라이브러리만으로
@@ -89,13 +108,7 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> String {
-        let dur = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let secs = dur.as_secs() as i64;
-        let millis = dur.subsec_millis();
-        let (y, mo, d, h, mi, sec) = civil_from_unix(secs);
-        format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{sec:02}.{millis:03}")
+        FixedClock::at(std::time::SystemTime::now()).0
     }
 }
 

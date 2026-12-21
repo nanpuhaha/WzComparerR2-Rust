@@ -2491,6 +2491,209 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "archive.easy_compare"
+          },
+          "description": "두 WZ 파일의 EasyComparer HTML 보고서(index·style·타입 페이지를 산출물로). 구조화 차이는 archive.diff",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`archive.easy_compare` 입력.",
+            "properties": {
+              "new": {
+                "description": "새 버전 WZ 파일.",
+                "type": "string"
+              },
+              "old": {
+                "description": "이전 버전 WZ 파일(단일 타입, `Character_000.wz` 등).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ],
+            "title": "EasyCompareInput",
+            "type": "object"
+          },
+          "name": "wz_archive_easy_compare",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "EasyCompareFile": {
+                "description": "보고서 파일 하나.",
+                "properties": {
+                  "content": {
+                    "$ref": "#/$defs/Artifact",
+                    "description": "내용."
+                  },
+                  "name": {
+                    "description": "파일 이름. 같은 폴더에 이 이름으로 두면 서로 링크된다.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "content"
+                ],
+                "type": "object"
+              },
+              "EasyComparePage": {
+                "description": "타입 페이지 하나의 집계.",
+                "properties": {
+                  "added": {
+                    "description": "더해진 노드 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "changed": {
+                    "description": "바뀐 노드 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "file": {
+                    "description": "페이지 파일 이름(`Character.html`).",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "WZ 타입(`Character` …).",
+                    "type": "string"
+                  },
+                  "removed": {
+                    "description": "빠진 노드 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "file",
+                  "changed",
+                  "added",
+                  "removed"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`archive.easy_compare` 출력.",
+            "properties": {
+              "files": {
+                "description": "`index.html`·`style.css`·타입 페이지.",
+                "items": {
+                  "$ref": "#/$defs/EasyCompareFile"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "description": "WZ 타입.",
+                "type": "string"
+              },
+              "new_version": {
+                "description": "새 파일 버전.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "old_version": {
+                "description": "이전 파일 버전.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "pages": {
+                "description": "타입 페이지 집계.",
+                "items": {
+                  "$ref": "#/$defs/EasyComparePage"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "new_version",
+              "old_version",
+              "pages",
+              "files"
+            ],
+            "title": "EasyCompareOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "engine.stats"
           },
           "description": "열린 아카이브 수와 캐시 적중·실패 횟수",

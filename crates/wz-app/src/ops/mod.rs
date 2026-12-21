@@ -6,6 +6,7 @@
 mod archive;
 mod canvas;
 mod diff;
+mod easy;
 mod engine;
 mod export;
 mod model;
@@ -23,6 +24,10 @@ pub use canvas::{
     anim_frames, anim_frames_in, export_png, export_png_in, CanvasExportPng, CanvasPixels, PngImage,
 };
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
+pub use easy::{
+    easy_compare, ArchiveEasyCompare, EasyCompareFile, EasyCompareInput, EasyCompareOutput,
+    EasyComparePage, EasySummary,
+};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
 pub use model::{
@@ -72,5 +77,6 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<QuestTooltip>(),
     OpEntry::of::<ItemTooltipImage>(),
     OpEntry::of::<ArchiveDiff>(),
+    OpEntry::of::<ArchiveEasyCompare>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

@@ -502,6 +502,9 @@ fn mime_of(path: &Path) -> &'static str {
         Some("png") => "image/png",
         Some("gif") => "image/gif",
         Some("json") => "application/json",
+        // `archive.easy_compare` 보고서(#97).
+        Some("html") => "text/html",
+        Some("css") => "text/css",
         _ => "application/octet-stream",
     }
 }
@@ -562,6 +565,24 @@ mod tests {
     #[test]
     fn tool_names_have_no_dots() {
         assert_eq!(tool_name("node.list"), "wz_node_list");
+    }
+
+    #[test]
+    fn file_backed_report_artifacts_keep_their_mime_type() {
+        // 256 KiB 를 넘어 파일로 저장된 `archive.easy_compare` 페이지를 리소스로 읽을 때.
+        let dir = std::env::temp_dir().join(format!("wz-mcp-mime-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sha = "a".repeat(64);
+        for (ext, mime) in [("html", "text/html"), ("css", "text/css")] {
+            let path = dir.join(format!("{sha}.{ext}"));
+            std::fs::write(&path, b"<html></html>").unwrap();
+            assert_eq!(mime_of(&path), mime);
+            let read = read_artifact(&dir, &sha, "wz://artifact/x").unwrap();
+            let json = serde_json::to_value(&read).unwrap();
+            assert_eq!(json["mimeType"], mime, "{json}");
+            std::fs::remove_file(&path).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

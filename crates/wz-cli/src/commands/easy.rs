@@ -1,8 +1,6 @@
 use std::path::Path;
 
-use wz_diff::easy_compare::{
-    easy_compare_files, load_easy_file, EasyOptions, EasyReport, SystemClock,
-};
+use wz_diff::easy_compare::SystemClock;
 
 /// `wz easy-compare <old_wz> <new_wz> --out <dir>`.
 ///
@@ -12,53 +10,29 @@ pub fn cmd_easy_compare(
     new_wz: &Path,
     out: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (old_file, old_version) =
-        load_easy_file(old_wz).map_err(Box::<dyn std::error::Error>::from)?;
-    let (new_file, new_version) =
-        load_easy_file(new_wz).map_err(Box::<dyn std::error::Error>::from)?;
-
-    if new_file.kind == "Base" || old_file.kind == "Base" {
-        return Err("Base WZ 의 하위 파일 분할 비교는 아직 미이식입니다. \
-             단일 타입 WZ(Character_000.wz 등)를 지정하세요."
-            .into());
-    }
-
-    let opts = EasyOptions {
-        // 1차 범위: PNG/MP3 실제 산출 없음.
-        output_png: false,
-        output_added_img: false,
-        output_removed_img: false,
-        ..EasyOptions::default()
-    };
-    let mut report = EasyReport::default();
-    easy_compare_files(
-        &new_file,
-        &old_file,
+    // 읽기·비교·HTML 쓰기는 `archive.easy_compare` 와 같은 `wz_app::ops::easy_compare` 가 한다.
+    let summary = wz_app::ops::easy_compare(
+        old_wz,
+        new_wz,
         out,
-        &mut report,
-        &opts,
         &SystemClock,
-        None,
+        &super::ops::local_context(),
     )?;
-
-    let index = report.index_document(new_version, old_version);
-    std::fs::write(out.join("index.html"), index.as_bytes())?;
-
     println!(
         "=== EasyComparer HTML 출력 ===\n대상: {} ({} ← {})",
-        new_file.kind, new_version, old_version
+        summary.kind, summary.new_version, summary.old_version
     );
-    for page in &report.pages {
+    for page in &summary.pages {
         println!(
             "{}: 변경 {} / 추가 {} / 제거 {} → {}",
             page.kind,
             page.changed,
             page.added,
             page.removed,
-            page.path.display()
+            out.join(&page.file).display()
         );
     }
-    println!("index.html, style.css, {}.html", new_file.kind);
+    println!("index.html, style.css, {}.html", summary.kind);
     Ok(())
 }
 
