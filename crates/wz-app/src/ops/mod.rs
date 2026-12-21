@@ -11,6 +11,7 @@ mod export;
 mod model;
 mod node;
 mod string;
+mod tooltip;
 
 pub use archive::ArchiveDetect;
 pub use archive::{detect_file, DetectInput, DetectOutput};
@@ -24,6 +25,7 @@ pub use model::{
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use string::StringLookup;
+pub use tooltip::ItemTooltip;
 
 use crate::OpEntry;
 
@@ -43,6 +45,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<SkillModel>(),
     OpEntry::of::<ItemModel>(),
     OpEntry::of::<GearModel>(),
+    OpEntry::of::<ItemTooltip>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

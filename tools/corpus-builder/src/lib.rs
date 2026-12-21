@@ -1242,6 +1242,22 @@ pub fn strings_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("Eqp.img", &eqp), ("Mob.img", &mob)])
 }
 
+/// `item_strings_pkg1.wz`: `Consume.img` 하나 — `2000000` { name "Red Potion", desc "Recovers 50 HP." }.
+/// 아이템 툴팁(#64) 시험용. `models_pkg1()` 의 `0200.img/02000000` 과 짝이다.
+pub fn item_strings_pkg1() -> Vec<u8> {
+    let consume = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let potion = b.property_begin("2000000");
+        b.value_string("name", "Red Potion");
+        b.value_string("desc", "Recovers 50 HP.");
+        b.property_end(potion, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Consume.img", &consume)])
+}
+
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;

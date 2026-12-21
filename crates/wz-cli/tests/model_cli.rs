@@ -107,3 +107,33 @@ fn item_and_gear_commands_match_the_ops() {
     let model = op("gear.model", json!({ "root": wz, "path": "01302000.img" }))["model"].clone();
     assert_eq!(rows, json!([{ "image": "01302000.img", "gear": model }]));
 }
+
+/// `wz item-tooltip --json` 과 `item.tooltip` 은 같은 결과(경로 필드만 다르다).
+#[test]
+fn item_tooltip_command_matches_the_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Data");
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Consume")).unwrap();
+    let string_wz = data.join("String").join("String_000.wz");
+    let item_wz = data.join("Item").join("Consume").join("Consume_000.wz");
+    std::fs::write(&string_wz, corpus_builder::item_strings_pkg1()).unwrap();
+    std::fs::write(&item_wz, corpus_builder::models_pkg1()).unwrap();
+
+    let cli_out = cli(&[
+        "item-tooltip".as_ref(),
+        item_wz.as_os_str(),
+        "0200.img".as_ref(),
+        "02000000".as_ref(),
+        "--string".as_ref(),
+        string_wz.as_os_str(),
+        "--json".as_ref(),
+    ]);
+    let mut op_out = op(
+        "item.tooltip",
+        json!({ "root": data, "path": "Item/Consume/0200.img/02000000" }),
+    );
+    op_out.as_object_mut().unwrap().remove("path");
+    assert_eq!(cli_out, op_out);
+    assert_eq!(cli_out["name"], "Red Potion");
+}

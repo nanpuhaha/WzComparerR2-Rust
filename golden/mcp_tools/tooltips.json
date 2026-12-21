@@ -1,0 +1,36 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"attributes\":[],\"auto_desc\":\"\",\"desc\":\"Recovers 50 HP.\",\"id\":\"02000000\",\"name\":\"Red Potion\",\"path\":\"Item/Consume/0200.img/02000000\"}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "attributes": [],
+        "auto_desc": "",
+        "desc": "Recovers 50 HP.",
+        "id": "02000000",
+        "name": "Red Potion",
+        "path": "Item/Consume/0200.img/02000000"
+      }
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"아이템 노드(`<이미지>.img/<ID>`) 경로가 아니다: Item/Consume/0200.img\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]

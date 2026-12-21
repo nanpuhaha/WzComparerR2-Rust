@@ -152,3 +152,37 @@ fn model_tools_match_golden() {
     );
     check_golden("models", &actual);
 }
+
+#[test]
+fn tooltip_tools_match_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Data");
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Consume")).unwrap();
+    std::fs::write(
+        data.join("String").join("String_000.wz"),
+        corpus_builder::item_strings_pkg1(),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("Item").join("Consume").join("Consume_000.wz"),
+        corpus_builder::models_pkg1(),
+    )
+    .unwrap();
+    let actual = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "wz_item_tooltip",
+                json!({ "root": "Data", "path": "Item/Consume/0200.img/02000000" }),
+            ),
+            call(
+                3,
+                "wz_item_tooltip",
+                json!({ "root": "Data", "path": "Item/Consume/0200.img" }),
+            ),
+        ],
+    );
+    check_golden("tooltips", &actual);
+}
