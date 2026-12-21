@@ -9,9 +9,7 @@ use crossbeam_channel;
 use super::*;
 use crate::state::{AppState, LoadMsg, TreeRow};
 use wz_core::dirtree::node_type as nt;
-use wz_core::dirtree::{DirTree, RawEntry};
-use wz_core::image::{ImageValue, Node as ImageNode};
-use wz_core::WzArchive;
+use wz_core::dirtree::DirTree;
 
 // ── 파일 열기 ─────────────────────────────────────────────────────────
 
@@ -108,7 +106,6 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
 pub fn build_rows(
     rows: &mut Vec<TreeRow>,
     tree: &DirTree,
-    archive: Option<&WzArchive>,
     state: &mut AppState,
     depth: usize,
     parent_path: &str,
@@ -143,7 +140,7 @@ pub fn build_rows(
 
         if expanded && e.node_type == nt::IMAGE {
             if !state.image_children.contains_key(&path) {
-                let children = parse_image_children(archive, e);
+                let children = image_children(state, &path);
                 state.image_children.insert(path.clone(), children);
             }
             if let Some(children) = state.image_children.get(&path) {
@@ -162,43 +159,17 @@ pub fn build_rows(
     }
 }
 
-fn parse_image_children(archive: Option<&WzArchive>, e: &RawEntry) -> Vec<(String, String)> {
-    let Some(arch) = archive else {
+/// 이미지 자식 목록. `node.list` 와 같은 코드(`wz-app`)로 읽는다.
+fn image_children(state: &mut AppState, path: &str) -> Vec<(String, String)> {
+    let Some(root) = state.archive_path.clone() else {
         return vec![];
     };
-    let Some(off) = e.offset else {
-        return vec![];
-    };
-    let Ok(node) = arch.parse_image_at(off) else {
-        return vec![];
-    };
-    let mut out = Vec::new();
-    if let Some(ImageValue::Property(p)) = &node.value {
-        for c in &p.children {
-            out.push((c.name.to_string(), value_kind(c)));
+    match state.ops.children(&root, path) {
+        Ok(children) => children,
+        Err(err) => {
+            state.status = format!("자식 목록을 읽지 못했다 ({path}): {}", err.message);
+            vec![]
         }
-    }
-    for c in &node.children {
-        out.push((c.name.to_string(), value_kind(c)));
-    }
-    out
-}
-
-pub fn value_kind(n: &ImageNode) -> String {
-    match &n.value {
-        Some(ImageValue::Png(_)) => "canvas".into(),
-        Some(ImageValue::Property(_)) => "prop".into(),
-        Some(ImageValue::Int(_))
-        | Some(ImageValue::Short(_))
-        | Some(ImageValue::Long(_))
-        | Some(ImageValue::Uint(_))
-        | Some(ImageValue::Float(_))
-        | Some(ImageValue::Double(_))
-        | Some(ImageValue::Bool(_)) => "val".into(),
-        Some(ImageValue::Str(_)) => "str".into(),
-        Some(ImageValue::Vector(_)) => "vec".into(),
-        Some(ImageValue::Uol(_)) => "uol".into(),
-        _ => "node".into(),
     }
 }
 
@@ -258,26 +229,21 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
                     ui.close();
                 }
                 if ui.button("Canvas PNG 저장").clicked() {
-                    if let Some(arch) = state.shared_archive.lock().unwrap().clone() {
-                        if let Some(off) = arch.find_entry_offset(&row.path) {
-                            if let Ok(node) = arch.parse_image_at(off) {
-                                if let Some(png) = node.first_canvas() {
-                                    if let Ok((w, h, rgba)) =
-                                        wz_image::decode_png_ref_to_rgba(&png, arch.source())
-                                    {
-                                        if let Some(out) = rfd::FileDialog::new()
-                                            .add_filter("PNG", &["png"])
-                                            .set_file_name(format!("{}.png", row.name))
-                                            .save_file()
-                                        {
-                                            let _ = std::fs::write(
-                                                out,
-                                                wz_image::encode_png_rgba8(w, h, &rgba),
-                                            );
-                                        }
+                    // `wz export-png`·`canvas.export_png` 와 같은 변환(이미지 아래 첫 캔버스).
+                    if let Some(root) = state.archive_path.clone() {
+                        match state.ops.export_png(&root, &row.path) {
+                            Ok(png) => {
+                                if let Some(out) = rfd::FileDialog::new()
+                                    .add_filter("PNG", &["png"])
+                                    .set_file_name(format!("{}.png", row.name))
+                                    .save_file()
+                                {
+                                    if let Err(err) = std::fs::write(&out, png) {
+                                        state.status = format!("PNG 저장 실패: {err}");
                                     }
                                 }
                             }
+                            Err(err) => state.status = format!("PNG 저장 실패: {}", err.message),
                         }
                     }
                     ui.close();

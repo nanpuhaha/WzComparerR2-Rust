@@ -11,10 +11,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
     let tree = state.tree.clone().unwrap();
-    let archive = state.shared_archive.lock().unwrap().clone();
 
     let mut rows = Vec::new();
-    async_io::build_rows(&mut rows, &tree, archive.as_deref(), state, 0, "");
+    async_io::build_rows(&mut rows, &tree, state, 0, "");
     if !state.search.is_empty() {
         let q = state.search.to_lowercase();
         rows.retain(|r| r.name.to_lowercase().contains(&q));

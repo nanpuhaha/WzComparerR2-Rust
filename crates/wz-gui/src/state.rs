@@ -164,6 +164,8 @@ pub struct AppState {
     pub shared_archive: Arc<Mutex<Option<Arc<WzArchive>>>>,
     pub tree: Option<DirTree>,
     pub image_children: HashMap<String, Vec<(String, String)>>,
+    /// `wz-app` 연산(CLI·MCP 와 같은 코드).
+    pub ops: crate::app_ops::AppOps,
     pub expanded: HashSet<String>,
     pub selected: Option<String>,
     pub image_textures: HashMap<String, TextureHandle>,
@@ -369,6 +371,7 @@ impl Default for AppState {
             shared_archive: Arc::new(Mutex::new(None)),
             tree: None,
             image_children: HashMap::new(),
+            ops: crate::app_ops::AppOps::default(),
             expanded: HashSet::new(),
             selected: None,
             image_textures: HashMap::new(),

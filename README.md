@@ -112,6 +112,16 @@ wz daemon install --print  # 쓸 파일과 명령만 보기
 
 `--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
 
+## GUI
+
+`wz gui` 는 `wz` 와 같은 폴더의 `wz-gui` 를 띄웁니다(다른 곳에 있으면 `WZ_GUI` 로 경로를 줍니다). GUI 는 데몬 없이 CLI·MCP 와 같은 `wz-app` 연산을 프로세스 안에서 쓰므로, 트리의 자식 목록과 "Canvas PNG 저장" 결과가 `wz call node.list`·`wz export-png` 와 같습니다.
+
+```bash
+cargo build --release --manifest-path crates/wz-gui/Cargo.toml   # wz-gui 만들기
+wz gui                       # 띄우고 바로 돌아온다
+wz gui --wait -- --smoke Data/Map.wz   # `--` 뒤는 GUI 인자, --wait 은 GUI 종료 코드로 끝난다
+```
+
 ## 문서
 
 - [`GLOSSARY.md`](GLOSSARY.md) — WZ/문자열/아바타/맵/검증 도메인 용어
