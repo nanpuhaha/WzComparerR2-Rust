@@ -241,3 +241,24 @@ fn quest_tooltips_command_matches_the_op() {
     assert_eq!(rows, json!([op_out["tooltip"]]));
     assert_eq!(rows[0]["name"], "Roger's Apple");
 }
+
+/// `wz query --json` 은 `node.query` 와 같은 결과(경로·값)를 낸다.
+#[test]
+fn query_command_matches_the_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Models.wz");
+    std::fs::write(&wz, corpus_builder::models_pkg1()).unwrap();
+    let rows = cli(&[
+        "query".as_ref(),
+        wz.as_os_str(),
+        "--prop".as_ref(),
+        "info/price>=5".as_ref(),
+        "--json".as_ref(),
+    ]);
+    let out = op(
+        "node.query",
+        json!({ "root": wz, "props": ["info/price>=5"], "limit": 5000, "max_images": 5000 }),
+    );
+    assert_eq!(rows, out["results"]);
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+}

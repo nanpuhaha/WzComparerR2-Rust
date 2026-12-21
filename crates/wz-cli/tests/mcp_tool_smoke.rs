@@ -231,3 +231,36 @@ fn tooltip_tools_match_golden() {
     );
     check_golden("tooltips", &actual);
 }
+
+#[test]
+fn query_tool_matches_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    let consume = dir.path().join("Data").join("Item").join("Consume");
+    std::fs::create_dir_all(&consume).unwrap();
+    std::fs::write(
+        consume.join("Consume_000.wz"),
+        corpus_builder::models_pkg1(),
+    )
+    .unwrap();
+    let actual = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "wz_node_query",
+                json!({ "root": "Data", "props": ["info/price>=5"] }),
+            ),
+            call(
+                3,
+                "wz_node_query",
+                json!({ "root": "Data", "path": "Item/Consume/0200.img", "props": ["info/price>=10"] }),
+            ),
+            call(
+                4,
+                "wz_node_query",
+                json!({ "root": "Data", "props": ["info/price"] }),
+            ),
+        ],
+    );
+    check_golden("query", &actual);
+}
