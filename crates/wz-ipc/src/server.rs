@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::sync::Mutex;
 
 use crate::frame::{encode, FrameError, MAX_FRAME};
-use crate::protocol::{error_code, Incoming, Response, RpcError};
+use crate::protocol::{error_code, method, Incoming, Response, RpcError};
 use crate::Endpoint;
 
 /// 연결을 받는 수신기.
@@ -77,7 +77,7 @@ impl Connection {
         self.writer.clone()
     }
 
-    /// 다음 메시지. 연결이 끝나면 `Ok(None)`. 해석할 수 없는 줄은 `Ok(Some(Err(..)))` 로
+    /// 다음 메시지. 연결이 끝나거나 클라이언트가 `$/bye` 를 보내면 `Ok(None)`. 해석할 수 없는 줄은 `Ok(Some(Err(..)))` 로
     /// 돌려주므로 호출자가 오류 응답을 보내고 계속 읽는다.
     ///
     /// 한 줄이 [`MAX_FRAME`] 을 넘으면 JSON 을 해석하지 않고 `frame_too_large` 오류를 보낸 뒤
@@ -87,7 +87,11 @@ impl Connection {
     /// 상한 초과나 읽기 실패.
     pub async fn next(&mut self) -> Result<Option<Result<Incoming, RpcError>>, FrameError> {
         match read_frame_async(&mut self.reader, MAX_FRAME).await {
-            Ok(Some(line)) => Ok(Some(Incoming::parse(&line))),
+            Ok(Some(line)) => match Incoming::parse(&line) {
+                // 클라이언트가 연결을 놓았다. 닫아서 클라이언트의 읽기 스레드도 끝나게 한다.
+                Ok(Incoming::Request(request)) if request.method == method::BYE => Ok(None),
+                parsed => Ok(Some(parsed)),
+            },
             Ok(None) => Ok(None),
             Err(FrameError::TooLarge { limit }) => {
                 let error = RpcError::new(

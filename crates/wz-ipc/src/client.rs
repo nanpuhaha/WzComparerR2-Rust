@@ -1,13 +1,16 @@
 //! 동기 클라이언트. CLI 가 tokio 없이 쓴다.
 //!
-//! 소켓은 비차단으로 연다(Windows 이름 있는 파이프에는 읽기·쓰기 시간 제한이 없기 때문이다).
-//! * 받는 쪽은 별도 스레드가 바이트를 읽어 줄로 나눠 채널로 넘긴다. 그래서 응답·하트비트를 기한을
-//!   두고 기다릴 수 있다. 클라이언트를 버리면 읽기 스레드가 곧 끝나고 연결이 닫힌다.
-//! * 쓰기도 기한 안에서만 다시 시도한다. 데몬이 읽지 않아 버퍼가 차도 호출이 끝없이 막히지 않는다.
+//! 연결마다 스레드 두 개를 둔다. 이름 있는 파이프(Windows)에는 읽기·쓰기 시간 제한이 없고,
+//! 비차단 모드에서는 "아직 자료 없음"과 "연결 끝"을 구별할 수 없어서다.
+//! * 읽기 스레드: 줄을 읽어 채널로 넘긴다. 그래서 응답·하트비트를 기한을 두고 기다릴 수 있다.
+//! * 쓰기 스레드: 줄을 쓰고 끝났다고 알린다. 호출자는 기한까지만 기다린다. 기한이 지나면 그 연결은
+//!   줄이 반쯤 남았을 수 있으므로 닫힌 것으로 보고 더 쓰지 않는다.
+//! * 클라이언트를 버리면 `$/bye` 를 보낸다. 수신기는 그 줄을 받으면 연결을 닫고, 그러면 읽기 스레드도
+//!   끝난다.
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +19,7 @@ use interprocess::ConnectWaitMode;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::frame::{encode, Decoder, FrameError, MAX_FRAME};
+use crate::frame::{encode, read_frame, FrameError, MAX_FRAME};
 use crate::protocol::{
     method, CallParams, CancelParams, HelloParams, HelloResult, Incoming, ProgressParams, Request,
     RpcError, PROTOCOL_VERSION,
@@ -123,22 +126,34 @@ type Inbox = Receiver<Result<Incoming, ClientError>>;
 /// 데몬과의 연결 하나. 요청은 한 번에 하나씩 보낸다.
 #[derive(Debug)]
 pub struct Client {
-    stream: Arc<Stream>,
+    outbox: Option<Sender<Outgoing>>,
     inbox: Inbox,
     next_id: u64,
-    /// 켜면 읽기 스레드가 끝난다.
+    /// 쓰기가 실패했거나 기한을 넘겼다. 이 연결로는 더 보내지 않는다.
     closed: Arc<AtomicBool>,
+}
+
+/// 쓰기 스레드에 넘기는 한 줄. `done` 으로 결과를 돌려받는다(없으면 기다리지 않는다).
+#[derive(Debug)]
+struct Outgoing {
+    line: Vec<u8>,
+    done: Option<SyncSender<io::Result<()>>>,
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
+        if let Some(outbox) = self.outbox.take() {
+            if !self.closed.load(Ordering::Relaxed) {
+                if let Ok(mut line) = encode(&Request::notification(method::BYE, Value::Null)) {
+                    line.push(b'\n');
+                    let _ = outbox.send(Outgoing { line, done: None });
+                }
+            }
+            // outbox 를 버리면 쓰기 스레드는 남은 줄을 쓰고 끝난다.
+        }
         self.closed.store(true, Ordering::Relaxed);
     }
 }
-
-/// 비차단 소켓을 다시 볼 때까지 쉬는 시간. 처음엔 짧게, 오래 비면 길게.
-const POLL_MIN: Duration = Duration::from_micros(200);
-const POLL_MAX: Duration = Duration::from_millis(20);
 
 /// 끊긴 연결에 남은 `cancel` 처럼 실패해도 되는 쓰기의 기한.
 const BEST_EFFORT_WRITE: Duration = Duration::from_secs(1);
@@ -154,20 +169,27 @@ impl Client {
         let stream = ConnectOptions::new()
             .name(name)
             .wait_mode(ConnectWaitMode::Timeout(timeout))
-            .nonblocking_stream(true)
             .connect_sync()
             .map_err(ClientError::Connect)?;
         let stream = Arc::new(stream);
         let closed = Arc::new(AtomicBool::new(false));
+
         let (tx, inbox) = mpsc::channel();
-        let reader_stream = Arc::clone(&stream);
-        let reader_closed = Arc::clone(&closed);
+        let reader = Arc::clone(&stream);
         std::thread::Builder::new()
             .name("wz-ipc-reader".into())
-            .spawn(move || read_loop(&reader_stream, &reader_closed, &tx))
+            .spawn(move || read_loop(&reader, &tx))
             .map_err(ClientError::Connect)?;
+
+        let (outbox, pending) = mpsc::channel::<Outgoing>();
+        let writer_closed = Arc::clone(&closed);
+        std::thread::Builder::new()
+            .name("wz-ipc-writer".into())
+            .spawn(move || write_loop(&stream, &pending, &writer_closed))
+            .map_err(ClientError::Connect)?;
+
         Ok(Self {
-            stream,
+            outbox: Some(outbox),
             inbox,
             next_id: 1,
             closed,
@@ -309,106 +331,79 @@ impl Client {
         Ok(id)
     }
 
-    /// 한 줄을 기한 안에 다 쓴다. 비차단 소켓이 `WouldBlock` 이면 잠시 쉬고 다시 쓴다.
+    /// 한 줄을 쓰기 스레드에 넘기고 기한까지 끝나길 기다린다.
     ///
-    /// 줄의 일부만 쓴 채 실패하면 데몬 쪽에 끝나지 않은 줄이 남는다. 그 뒤 메시지는 그 줄에 붙어
-    /// 깨지므로, 연결을 닫고 이후 쓰기는 [`ClientError::Closed`] 로 거절한다(다시 연결해야 한다).
+    /// 실패하거나 기한을 넘기면 데몬 쪽에 끝나지 않은 줄이 남았을 수 있다. 그 뒤 메시지는 그 줄에
+    /// 붙어 깨지므로 연결을 닫힌 것으로 보고, 이후 쓰기는 [`ClientError::Closed`] 로 거절한다
+    /// (다시 연결해야 한다).
     fn write(&self, message: &Request, deadline: Instant) -> Result<(), ClientError> {
         if self.closed.load(Ordering::Relaxed) {
             return Err(ClientError::Closed);
         }
-        let result = self.write_line(message, deadline);
-        if let Err((written, _)) = &result {
-            if *written > 0 {
-                self.closed.store(true, Ordering::Relaxed);
-            }
-        }
-        result.map_err(|(_, err)| err)
-    }
-
-    /// 쓴 바이트 수와 함께 실패를 돌려준다.
-    fn write_line(&self, message: &Request, deadline: Instant) -> Result<(), (usize, ClientError)> {
-        let mut line = encode(message).map_err(|err| (0, err.into()))?;
+        let mut line = encode(message)?;
         if line.len() > MAX_FRAME {
-            return Err((0, FrameError::TooLarge { limit: MAX_FRAME }.into()));
+            return Err(FrameError::TooLarge { limit: MAX_FRAME }.into());
         }
         line.push(b'\n');
-        let mut rest = line.as_slice();
-        let mut pause = POLL_MIN;
-        while !rest.is_empty() {
-            match (&*self.stream).write(rest) {
-                Ok(0) => return Err((line.len() - rest.len(), ClientError::Closed)),
-                Ok(n) => {
-                    rest = &rest[n..];
-                    pause = POLL_MIN;
-                }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        let timeout = ClientError::Timeout {
-                            method: "write",
-                            after: deadline.saturating_duration_since(Instant::now()),
-                        };
-                        return Err((line.len() - rest.len(), timeout));
-                    }
-                    std::thread::sleep(pause);
-                    pause = (pause * 2).min(POLL_MAX);
-                }
-                Err(err) => return Err((line.len() - rest.len(), FrameError::Io(err).into())),
-            }
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let sent = self.outbox.as_ref().map(|outbox| {
+            outbox.send(Outgoing {
+                line,
+                done: Some(done_tx),
+            })
+        });
+        if !matches!(sent, Some(Ok(()))) {
+            self.closed.store(true, Ordering::Relaxed);
+            return Err(ClientError::Closed);
         }
-        Ok(())
+        let left = deadline.saturating_duration_since(Instant::now());
+        let result = match done_rx.recv_timeout(left) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(err)) => Err(ClientError::from(FrameError::Io(err))),
+            Err(RecvTimeoutError::Timeout) => Err(ClientError::Timeout {
+                method: "write",
+                after: left,
+            }),
+            Err(RecvTimeoutError::Disconnected) => Err(ClientError::Closed),
+        };
+        self.closed.store(true, Ordering::Relaxed);
+        result
     }
 }
 
-/// 읽기 스레드. 클라이언트가 버려지면(`closed`) 끝나고, 그때 연결이 닫힌다.
-fn read_loop(
-    stream: &Stream,
-    closed: &AtomicBool,
-    tx: &mpsc::Sender<Result<Incoming, ClientError>>,
-) {
-    let mut decoder = Decoder::new(MAX_FRAME);
-    let mut chunk = vec![0_u8; 64 * 1024];
-    let mut pause = POLL_MIN;
-    let deliver = |line: &[u8]| {
-        let message = Incoming::parse(line).map_err(|err| ClientError::Protocol(err.message));
-        tx.send(message).is_ok()
-    };
-    while !closed.load(Ordering::Relaxed) {
-        let mut reader = stream;
-        match reader.read(&mut chunk) {
-            Ok(0) => {
-                if let Some(line) = decoder.finish() {
-                    deliver(&line);
-                }
-                let _ = tx.send(Err(ClientError::Closed));
-                return;
+/// 읽기 스레드. 연결이 끝나면(데몬이 닫거나 `$/bye` 뒤) 끝난다.
+fn read_loop(stream: &Stream, tx: &mpsc::Sender<Result<Incoming, ClientError>>) {
+    let mut reader = BufReader::new(stream);
+    loop {
+        let message = match read_frame(&mut reader, MAX_FRAME) {
+            Ok(Some(line)) => {
+                Incoming::parse(&line).map_err(|err| ClientError::Protocol(err.message))
             }
-            Ok(n) => {
-                pause = POLL_MIN;
-                match decoder.push(&chunk[..n]) {
-                    Ok(lines) => {
-                        for line in lines {
-                            if !deliver(&line) {
-                                return;
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        let _ = tx.send(Err(err.into()));
-                        return;
-                    }
-                }
-            }
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(POLL_MAX);
-            }
-            Err(err) => {
-                let _ = tx.send(Err(FrameError::Io(err).into()));
-                return;
-            }
+            Ok(None) => Err(ClientError::Closed),
+            Err(err) => Err(err.into()),
+        };
+        let stop = message.is_err();
+        if tx.send(message).is_err() || stop {
+            return;
+        }
+    }
+}
+
+/// 쓰기 스레드. 받은 줄을 차례로 쓴다. 쓰기가 실패하면 연결을 닫힌 것으로 표시하고 끝난다.
+/// 클라이언트가 버려지면(채널이 닫히면) 남은 줄을 쓰고 끝난다.
+fn write_loop(stream: &Stream, pending: &Receiver<Outgoing>, closed: &AtomicBool) {
+    let mut writer = stream;
+    for outgoing in pending {
+        let result = writer
+            .write_all(&outgoing.line)
+            .and_then(|()| writer.flush());
+        let failed = result.is_err();
+        if let Some(done) = outgoing.done {
+            let _ = done.send(result);
+        }
+        if failed {
+            closed.store(true, Ordering::Relaxed);
+            return;
         }
     }
 }

@@ -22,6 +22,8 @@ pub mod method {
     pub const RELOAD: &str = "reload";
     /// 데몬 종료.
     pub const SHUTDOWN: &str = "shutdown";
+    /// 클라이언트 → 데몬: 이 연결을 더 쓰지 않는다(알림). 수신기는 연결을 닫는다.
+    pub const BYE: &str = "$/bye";
 }
 
 /// 오류 코드. -32768..=-32000 은 JSON-RPC 예약 범위이고, 이 프로토콜 몫은 -32000 아래다.
