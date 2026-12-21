@@ -139,6 +139,8 @@ pub fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         seconds: Semaphore::new(4),
         heavy: Semaphore::new(1),
         reload_gate: RwLock::new(()),
+        all_calls: Mutex::new(HashMap::new()),
+        next_call: AtomicUsize::new(0),
         connections: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
         last_activity: Mutex::new(Instant::now()),
@@ -220,6 +222,9 @@ struct State {
     heavy: Semaphore,
     /// `call` 은 읽기, `reload` 는 쓰기로 잡는다. 진행 중인 호출이 끝나야 아카이브를 닫는다.
     reload_gate: RwLock<()>,
+    /// 진행 중인 모든 호출의 취소 토큰(종료할 때 한꺼번에 켠다).
+    all_calls: Mutex<HashMap<usize, Arc<AtomicBool>>>,
+    next_call: AtomicUsize,
     connections: AtomicUsize,
     calls: AtomicUsize,
     last_activity: Mutex<Instant>,
@@ -285,6 +290,22 @@ async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonErr
                 }
             }
         }
+    }
+    drop(listener);
+    // 진행 중인 호출을 모두 취소하고 끝나길 잠시 기다린다. 잠금은 그 뒤 run 이 끝날 때 푼다.
+    if let Ok(calls) = state.all_calls.lock() {
+        for flag in calls.values() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+    let drained = tokio::time::timeout(Duration::from_secs(5), async {
+        while state.calls.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    if drained.is_err() {
+        log!("취소한 호출이 5초 안에 끝나지 않았다");
     }
     Ok(())
 }
@@ -475,6 +496,10 @@ fn spawn_call(state: &Arc<State>, writer: &Writer, in_flight: &InFlight, id: Val
     if let Ok(mut map) = in_flight.lock() {
         map.insert(key.clone(), Arc::clone(&cancel));
     }
+    let call_no = state.next_call.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut all) = state.all_calls.lock() {
+        all.insert(call_no, Arc::clone(&cancel));
+    }
     let state = Arc::clone(state);
     let writer = writer.clone();
     let in_flight = Arc::clone(in_flight);
@@ -487,6 +512,9 @@ fn spawn_call(state: &Arc<State>, writer: &Writer, in_flight: &InFlight, id: Val
         let reply = run_call(&state, &writer, id.clone(), params, cancel).await;
         if let Ok(mut map) = in_flight.lock() {
             map.remove(&key);
+        }
+        if let Ok(mut all) = state.all_calls.lock() {
+            all.remove(&call_no);
         }
         state.calls.fetch_sub(1, Ordering::SeqCst);
         state.touch();
@@ -526,19 +554,40 @@ fn oversized_reply(dir: &Path, reply: Response, limit: usize) -> Response {
 }
 
 fn write_result_file(dir: &Path, result: &Value) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     std::fs::create_dir_all(dir)?;
-    let name = format!(
-        "result-{}-{}.json",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let path = dir.join(name);
     let bytes = serde_json::to_vec(result).map_err(std::io::Error::other)?;
-    let partial = path.with_extension("json.partial");
-    std::fs::write(&partial, bytes)?;
-    std::fs::rename(&partial, &path)?;
-    Ok(path)
+    // 공유 임시 폴더일 수 있다. 다른 사용자가 미리 만든 파일·심볼릭 링크를 따라가지 않도록
+    // 새 파일로만 연다(create_new = O_EXCL). 이미 있으면 다음 이름을 쓴다.
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    for _ in 0..16 {
+        let name = format!(
+            "result-{}-{nanos}-{}.json",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(&bytes)?;
+                file.flush()?;
+                return Ok(path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "결과 파일 이름을 만들지 못했다",
+    ))
 }
 
 async fn run_call(

@@ -448,12 +448,15 @@ mod tests {
         );
         assert!(Path::new(out["root"].as_str().unwrap()).is_absolute());
         assert_eq!(out["path"], "Item/01000000.img", "가상 경로는 그대로");
+        // 이미 절대 경로인 값은 그대로 둔다(Windows 는 드라이브가 있어야 절대 경로다).
+        let fixed = std::env::temp_dir().join("b.wz").display().to_string();
         let out = with_absolute_paths(
             "archive.diff",
-            serde_json::json!({ "old": "a.wz", "new": "/x/b.wz", "old_offset": 5 }),
+            serde_json::json!({ "old": "a.wz", "new": fixed, "old_offset": 5 }),
         );
         assert!(Path::new(out["old"].as_str().unwrap()).is_absolute());
-        assert_eq!(out["new"], "/x/b.wz");
+        assert_eq!(out["new"], fixed.as_str());
+        assert_eq!(out["old_offset"], 5);
         let out = with_absolute_paths("archive.detect", serde_json::json!({ "path": "c.wz" }));
         assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
     }
