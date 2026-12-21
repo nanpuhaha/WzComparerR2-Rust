@@ -10,8 +10,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use wz_avatar::chara_node::{child, BitmapOriginRef};
 use wz_avatar::{
-    gear_model_json, item_model_json, level_fix_flag, parse_additions_from_info, parse_level_node,
-    Addition, Gear, GearDeps, GearLevelInfo, Item, Morph,
+    level_fix_flag, parse_additions_from_info, parse_level_node, Addition, Gear, GearDeps,
+    GearLevelInfo, Morph,
 };
 use wz_core::image::Node;
 use wz_core::WzArchive;
@@ -322,24 +322,6 @@ pub fn cmd_morphs(
     Ok(())
 }
 
-/// `Item.CreateFromNode` 후보 — 이미지가 단일 아이템(Pet)인지, 하위
-/// 노드가 아이템들인지 판별한다. 반환값은 `(노드, UOL 기준 경로)`.
-fn item_candidates<'a>(image: &'a Node, image_name: &str) -> Vec<(&'a Node, Vec<String>)> {
-    let single = image_name
-        .strip_suffix(".img")
-        .is_some_and(|id| id.parse::<i32>().is_ok())
-        && child(image, "info").is_some();
-    if single {
-        vec![(image, Vec::new())]
-    } else {
-        image
-            .object_children()
-            .iter()
-            .map(|node| (node, vec![node.name.to_string()]))
-            .collect()
-    }
-}
-
 /// `wz items-model <wz> [--image NAME] [--limit N]` — `Item` 모델 JSON.
 ///
 /// 이름이 비슷한 `wz item-tooltip`(문자열/속성 태그)과 달리 이 명령은
@@ -357,17 +339,9 @@ pub fn cmd_items_model(
             break;
         }
         let node = load_image(&loaded, &name)?;
-        let mut items = Vec::new();
-        for (item_node, base) in item_candidates(&node, &name) {
-            if remaining == 0 {
-                break;
-            }
-            let Some(item) = Item::create_from_node(&node, &base, item_node) else {
-                continue;
-            };
-            items.push(item_model_json(&item));
-            remaining -= 1;
-        }
+        // `item.model` 과 같은 함수.
+        let (items, _) = wz_app::ops::item_models(&node, None, remaining);
+        remaining -= items.len();
         if !items.is_empty() {
             rows.push(json!({ "image": name, "items": items }));
         }
@@ -394,16 +368,8 @@ pub fn cmd_gear_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let data_root = find_data_root(wz);
-    let deps = data_root.as_deref().map(GearDeps::load).unwrap_or_default();
-    let destiny = data_root
-        .as_deref()
-        .map(wz_avatar::load_destiny_weapons)
-        .unwrap_or_default();
-    let astra = data_root
-        .as_deref()
-        .map(wz_avatar::load_astra_sub_weapons)
-        .unwrap_or_default();
+    // `gear.model` 과 같은 함수. 데이터 루트의 표는 한 번만 읽는다.
+    let gear_cx = wz_app::ops::GearContext::load(wz_app::ops::item_data_root(wz).as_deref());
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -411,12 +377,12 @@ pub fn cmd_gear_model(
             break;
         }
         let node = load_image(&loaded, &name)?;
-        let Some(gear) = Gear::create_from_node(&node, &[], &node, &deps) else {
+        let Some(gear) = wz_app::ops::gear_model(&node, &gear_cx) else {
             continue;
         };
         rows.push(json!({
             "image": name,
-            "gear": gear_model_json(&gear, &destiny, &astra),
+            "gear": gear,
         }));
         remaining -= 1;
     }

@@ -1,8 +1,9 @@
-//! `mob.model`·`npc.model`·`map.model`·`skill.model` — 도메인 모델(#64).
+//! `mob.model`·`npc.model`·`map.model`·`skill.model`·`item.model`·`gear.model` — 도메인 모델(#64).
 //!
 //! 원본 `Mob`/`Npc`/`Map`/`Skill.CreateFromNode` 의 이식(`wz-avatar`)을 그대로 부른다. CLI 의
 //! `wz mob-model` 등도 같은 함수([`image_model`]·[`skill_models`])를 쓴다.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,89 @@ pub fn skill_models(image: &Node, only: Option<&str>, limit: usize) -> (Vec<Valu
         out.push(wz_avatar::skill_model_json(&skill));
     }
     (out, false)
+}
+
+/// `Item`·`Etc` 폴더가 함께 있는 데이터 루트. 장비의 `ItemOption.img` 등을 읽을 때 쓴다.
+/// `path` 가 그런 폴더면 그것, 아니면 위로 올라가며 찾는다(`wz gear-model` 과 같다).
+#[must_use]
+pub fn item_data_root(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|dir| {
+        (dir.join("Item").is_dir() && dir.join("Etc").is_dir()).then(|| dir.to_path_buf())
+    })
+}
+
+/// 이미지 안의 아이템 후보: 이름이 ID 인 이미지(`5000000.img`)에 `info` 가 있으면 이미지 자체,
+/// 아니면 이미지의 자식들(`0200.img/02000000` …).
+fn item_candidates(image: &Node) -> Vec<(&Node, Vec<String>)> {
+    let single = image
+        .name
+        .strip_suffix(".img")
+        .is_some_and(|id| id.parse::<i32>().is_ok())
+        && image
+            .object_children()
+            .iter()
+            .any(|c| c.name.as_ref() == "info");
+    if single {
+        vec![(image, Vec::new())]
+    } else {
+        image
+            .object_children()
+            .iter()
+            .map(|node| (node, vec![node.name.to_string()]))
+            .collect()
+    }
+}
+
+/// 아이템 이미지의 `Item` 모델들. `only` 가 있으면 그 노드 이름(`02000000`, 이미지 자체면
+/// `5000000.img` 의 `5000000`) 하나만, `limit` 개까지. 둘째 값은 `limit` 에 걸려 남은 것이 있었는지다.
+#[must_use]
+pub fn item_models(image: &Node, only: Option<&str>, limit: usize) -> (Vec<Value>, bool) {
+    let mut out = Vec::new();
+    for (node, base) in item_candidates(image) {
+        let name = node.name.strip_suffix(".img").unwrap_or(&node.name);
+        if only.is_some_and(|id| name != id) {
+            continue;
+        }
+        let Some(item) = wz_avatar::Item::create_from_node(image, &base, node) else {
+            continue;
+        };
+        if out.len() == limit {
+            return (out, true);
+        }
+        out.push(wz_avatar::item_model_json(&item));
+    }
+    (out, false)
+}
+
+/// 장비 모델에 필요한 데이터 루트의 표(`ItemOption.img` 등, 운명 무기, 아스트라 보조무기).
+/// 여러 장비를 처리할 때 한 번만 읽는다.
+#[derive(Debug, Default)]
+pub struct GearContext {
+    deps: wz_avatar::GearDeps,
+    destiny: BTreeMap<i32, Vec<i32>>,
+    astra: BTreeMap<i32, wz_avatar::AstraSubWeaponInfo>,
+}
+
+impl GearContext {
+    /// 데이터 루트에서 읽는다. 없으면 빈 표다(그 분기는 건너뛴다).
+    #[must_use]
+    pub fn load(data_root: Option<&Path>) -> Self {
+        let Some(root) = data_root else {
+            return Self::default();
+        };
+        Self {
+            deps: wz_avatar::GearDeps::load(root),
+            destiny: wz_avatar::load_destiny_weapons(root),
+            astra: wz_avatar::load_astra_sub_weapons(root),
+        }
+    }
+}
+
+/// 장비 이미지(`01302000.img`)의 `Gear` 모델. 장비가 아니면 `None`.
+#[must_use]
+pub fn gear_model(image: &Node, cx: &GearContext) -> Option<Value> {
+    wz_avatar::Gear::create_from_node(image, &[], image, &cx.deps)
+        .map(|gear| wz_avatar::gear_model_json(&gear, &cx.destiny, &cx.astra))
 }
 
 /// 가상 경로의 이미지를 읽고 루트 이름을 `<id>.img` 로 맞춘다(모델은 이름에서 ID 를 읽는다).
@@ -302,6 +386,113 @@ impl Operation for SkillModel {
             path: workspace::split_path(&input.path)?.join("/"),
             skills,
             truncated,
+        })
+    }
+}
+
+/// `item.model` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ItemModelInput {
+    /// 데이터 루트 폴더 또는 WZ 파일.
+    pub root: String,
+    /// 아이템 이미지 가상 경로(`Item/Consume/0200.img`, `Item/Pet/5000000.img`).
+    pub path: String,
+    /// 이 아이템 ID(`02000000`) 하나만.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// 최대 개수(1~5000, 기본 200).
+    #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 5000))]
+    pub limit: usize,
+}
+
+/// `item.model` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct ItemModelOutput {
+    /// 정규화된 경로.
+    pub path: String,
+    /// 아이템 모델들(`wz items-model` 의 `items` 와 같다).
+    pub items: Vec<Value>,
+    /// `limit` 에 걸려 더 있으면 true.
+    pub truncated: bool,
+}
+
+/// `item.model`.
+#[derive(Debug)]
+pub struct ItemModel;
+
+impl Operation for ItemModel {
+    const NAME: &'static str = "item.model";
+    type Input = ItemModelInput;
+    type Output = ItemModelOutput;
+
+    fn meta() -> OpMeta {
+        model_meta("아이템 이미지의 Item 모델(Item.CreateFromNode). id 로 하나만, limit 개까지")
+    }
+
+    fn run(
+        engine: &Engine,
+        input: ItemModelInput,
+        cx: &OpContext,
+    ) -> Result<ItemModelOutput, AppError> {
+        if !(1..=5000).contains(&input.limit) {
+            return Err(AppError::invalid_input(format!(
+                "limit 는 1~5000 이어야 한다: {}",
+                input.limit
+            )));
+        }
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
+        let (items, truncated) = item_models(&node, input.id.as_deref(), input.limit);
+        if items.is_empty() {
+            return Err(match &input.id {
+                Some(id) => AppError::not_found(format!("아이템이 없다: {}/{id}", input.path)),
+                None => AppError::invalid_input(format!("아이템 이미지가 아니다: {}", input.path)),
+            });
+        }
+        cx.check_cancelled()?;
+        Ok(ItemModelOutput {
+            path: workspace::split_path(&input.path)?.join("/"),
+            items,
+            truncated,
+        })
+    }
+}
+
+/// `gear.model`.
+#[derive(Debug)]
+pub struct GearModel;
+
+impl Operation for GearModel {
+    const NAME: &'static str = "gear.model";
+    type Input = ImageModelInput;
+    type Output = ImageModelOutput;
+
+    fn meta() -> OpMeta {
+        model_meta(
+            "장비 이미지의 Gear 모델(Gear.CreateFromNode: 요구치·옵션·잠재·강화 …). \
+             데이터 루트면 ItemOption 등도 읽는다",
+        )
+    }
+
+    fn run(
+        engine: &Engine,
+        input: ImageModelInput,
+        cx: &OpContext,
+    ) -> Result<ImageModelOutput, AppError> {
+        let ws = Workspace::open(input.root.as_ref())?;
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
+        let gear_cx = GearContext::load(item_data_root(ws.root()).as_deref());
+        cx.check_cancelled()?;
+        let model = gear_model(&node, &gear_cx).ok_or_else(|| {
+            AppError::invalid_input(format!(
+                "장비 이미지가 아니다(이름이 장비 ID 가 아니다): {}",
+                input.path
+            ))
+        })?;
+        Ok(ImageModelOutput {
+            path: workspace::split_path(&input.path)?.join("/"),
+            model,
         })
     }
 }

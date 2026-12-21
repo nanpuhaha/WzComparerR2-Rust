@@ -138,6 +138,16 @@ fn model_tools_match_golden() {
                 "wz_map_model",
                 json!({ "root": "Models.wz", "path": "8800000.img" }),
             ),
+            call(
+                7,
+                "wz_item_model",
+                json!({ "root": "Models.wz", "path": "0200.img", "id": "02000000" }),
+            ),
+            call(
+                8,
+                "wz_gear_model",
+                json!({ "root": "Models.wz", "path": "01302000.img" }),
+            ),
         ],
     );
     check_golden("models", &actual);
