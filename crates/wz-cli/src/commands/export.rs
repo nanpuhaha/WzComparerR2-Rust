@@ -59,16 +59,20 @@ pub fn cmd_export_png(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 경로 해석과 디코딩은 `canvas.export_png` 와 같은 `wz-app` 함수가 한다. `--node` 는 경로 뒤에
     // 붙인다(`a.img` + `b/c` → `a.img/b/c`).
-    let path = match sub_node {
-        Some(sub) => format!("{}/{sub}", target_path.trim_end_matches('/')),
-        None => target_path.to_owned(),
+    let with_node = |target: &str| match sub_node {
+        Some(sub) => format!("{}/{sub}", target.trim_end_matches('/')),
+        None => target.to_owned(),
     };
-    let image = wz_app::ops::export_png(
-        &wz_app::Engine::default(),
-        wz,
-        &path,
-        &super::ops::local_context(),
-    )?;
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let image = match wz_app::ops::export_png(&engine, wz, &with_node(target_path), &cx) {
+        // 예전 `find_entry_offset` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
+        Err(err) if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") => {
+            let target = format!("{}.img", target_path.trim_end_matches('/'));
+            wz_app::ops::export_png(&engine, wz, &with_node(&target), &cx).map_err(|_| err)?
+        }
+        other => other?,
+    };
     let (w, h, bytes) = (image.width, image.height, image.bytes);
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

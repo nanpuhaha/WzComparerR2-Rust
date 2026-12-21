@@ -11,7 +11,7 @@ mod node;
 mod string;
 
 pub use archive::ArchiveDetect;
-pub use archive::{DetectInput, DetectOutput};
+pub use archive::{detect_file, DetectInput, DetectOutput};
 pub use canvas::{export_png, CanvasExportPng, PngImage};
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use engine::EngineStatsOp;

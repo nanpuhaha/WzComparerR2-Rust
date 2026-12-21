@@ -195,14 +195,10 @@ pub fn cmd_corpus(out: &std::path::Path) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 pub fn cmd_detect(path: &std::path::Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    use wz_app::ops::{ArchiveDetect, DetectInput};
-    use wz_app::{Engine, Operation as _};
-
-    let out = ArchiveDetect::run(
-        &Engine::default(),
-        DetectInput {
-            path: path.to_string_lossy().into_owned(),
-        },
+    // 경로를 문자열로 바꾸지 않는다(UTF-8 이 아닌 파일 이름도 그대로 연다).
+    let out = wz_app::ops::detect_file(
+        &wz_app::Engine::default(),
+        path,
         &super::ops::local_context(),
     )?;
     let file_size = out.file_size;
