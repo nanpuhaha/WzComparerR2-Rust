@@ -572,6 +572,23 @@ enum Command {
         json: bool,
     },
 
+    /// 맵 장면(배경·오브젝트·타일)을 PNG 로 저장 (`map.render` 연산과 같다, GPU 불필요)
+    MapRender {
+        /// 데이터 루트 폴더 (`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다)
+        data_root: PathBuf,
+        /// 맵 이미지 가상 경로 (예: Map/Map/Map1/100000000.img)
+        path: String,
+        /// 그릴 월드 사각형 `left,top,right,bottom`. 생략하면 맵의 VR 범위
+        #[arg(long, allow_hyphen_values = true)]
+        rect: Option<String>,
+        /// 출력 PNG 경로
+        #[arg(long)]
+        out: PathBuf,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// ItemTooltip 오프스크린 렌더(파서→배치→아이콘→폰트) 해시 출력
     ItemTooltipRender {
         /// Data 루트
@@ -1988,6 +2005,13 @@ fn run_cli() {
             out,
             json,
         } => commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json),
+        Command::MapRender {
+            data_root,
+            path,
+            rect,
+            out,
+            json,
+        } => commands::cmd_map_render(&data_root, &path, rect.as_deref(), &out, json),
         Command::ItemTooltipRender {
             data_root,
             fixture,

@@ -476,7 +476,10 @@ impl<'a> CanvasPixels<'a> {
 }
 
 /// 이미지 노드에서 이름 조각을 따라 내려간다(같은 이름이면 마지막 것, 가상 경로와 같다).
-fn walk<'n, 's>(mut node: &'n Node, path: impl IntoIterator<Item = &'s str>) -> Option<&'n Node> {
+pub(super) fn walk<'n, 's>(
+    mut node: &'n Node,
+    path: impl IntoIterator<Item = &'s str>,
+) -> Option<&'n Node> {
     for segment in path.into_iter().filter(|s| !s.is_empty()) {
         node = workspace::named_child(node, segment)?;
     }
@@ -484,7 +487,7 @@ fn walk<'n, 's>(mut node: &'n Node, path: impl IntoIterator<Item = &'s str>) -> 
 }
 
 /// 취소만 오류로 넘기고, 나머지 실패는 "찾지 못함"으로 바꾼다(링크는 없는 것처럼 다룬다).
-fn soft<T>(result: Result<T, AppError>) -> Result<Option<T>, AppError> {
+pub(super) fn soft<T>(result: Result<T, AppError>) -> Result<Option<T>, AppError> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(err) if err.code == ErrorCode::Cancelled => Err(err),
