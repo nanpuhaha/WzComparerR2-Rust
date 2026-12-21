@@ -151,62 +151,89 @@ impl WzServer {
                 input.insert("root".into(), Value::String(root.display().to_string()));
             }
         }
-        let semaphore = match op.meta.cost {
+        let op_name = op.name;
+        let joined = self
+            .blocking(op.meta.cost, move |inner| {
+                let cx = OpContext::new(
+                    cancel,
+                    ArtifactPolicy::new(inner.config.artifact_dir.clone()),
+                );
+                inner
+                    .registry
+                    .dispatch(&inner.engine, op_name, Value::Object(input), &cx)
+            })
+            .await;
+        match joined {
+            Ok(Ok(output)) => success_result(output),
+            Ok(Err(err)) => error_result(&err),
+            Err(err) => error_result(&err),
+        }
+    }
+
+    /// 동기 작업을 비용 등급의 동시 실행 한도 안에서 `spawn_blocking` 으로 돌린다.
+    /// 아카이브 열기·이미지 파싱이 런타임 작업자를 붙잡지 않게 하려는 것이다.
+    async fn blocking<T, F>(&self, cost: Cost, work: F) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Inner) -> T + Send + 'static,
+    {
+        let semaphore = match cost {
             Cost::Instant => &self.inner.instant,
             Cost::Seconds => &self.inner.seconds,
             Cost::Heavy => &self.inner.heavy,
         };
         let Ok(_permit) = semaphore.acquire().await else {
-            return error_result(&AppError::internal("서버가 닫히는 중이다"));
+            return Err(AppError::internal("서버가 닫히는 중이다"));
         };
         let inner = Arc::clone(&self.inner);
-        let op_name = op.name;
-        let joined = tokio::task::spawn_blocking(move || {
-            let cx = OpContext::new(
-                cancel,
-                ArtifactPolicy::new(inner.config.artifact_dir.clone()),
-            );
-            inner
-                .registry
-                .dispatch(&inner.engine, op_name, Value::Object(input), &cx)
-        })
-        .await;
-        match joined {
-            Ok(Ok(output)) => success_result(output),
-            Ok(Err(err)) => error_result(&err),
-            Err(err) => error_result(&AppError::internal(format!("작업이 끝나지 않았다: {err}"))),
-        }
+        tokio::task::spawn_blocking(move || work(&inner))
+            .await
+            .map_err(|err| AppError::internal(format!("작업이 끝나지 않았다: {err}")))
     }
 
-    fn read(&self, uri: &str) -> Result<ResourceContents, McpError> {
+    /// 리소스를 읽는다. 파일·아카이브를 건드리는 읽기는 도구 호출과 같은
+    /// 실행 경로(동시 실행 한도 + `spawn_blocking` + 요청 취소)를 탄다.
+    async fn read(&self, uri: &str, cancel: Arc<AtomicBool>) -> Result<ResourceContents, McpError> {
         if uri == "wz://engine/stats" {
             let stats = serde_json::to_string_pretty(&self.inner.engine.stats())
                 .map_err(|err| McpError::internal_error(err.to_string(), None))?;
             return Ok(json_contents(stats, uri));
         }
         if let Some(sha) = uri.strip_prefix("wz://artifact/") {
-            return self.read_artifact(sha, uri);
+            let (sha, owned_uri) = (sha.to_owned(), uri.to_owned());
+            return self
+                .blocking(Cost::Instant, move |inner| {
+                    read_artifact(&inner.config.artifact_dir, &sha, &owned_uri)
+                })
+                .await
+                .map_err(|err| McpError::internal_error(err.message, None))?;
         }
         if let Some(path) = uri.strip_prefix("wz://node/") {
-            let Some(root) = &self.inner.config.data_root else {
+            let Some(root) = self.inner.config.data_root.clone() else {
                 return Err(McpError::resource_not_found(
                     "wz://node 는 --data-root 를 준 서버에서만 읽을 수 있다",
                     None,
                 ));
             };
-            let cx = OpContext::new(
-                Arc::new(AtomicBool::new(false)),
-                ArtifactPolicy::new(self.inner.config.artifact_dir.clone()),
-            );
-            let out = self
+            let cost = self
                 .inner
-                .registry
-                .dispatch(
-                    &self.inner.engine,
-                    "node.get",
-                    json!({ "root": root, "path": percent_decode(path), "depth": 1 }),
-                    &cx,
-                )
+                .tools
+                .iter()
+                .find(|(_, op)| op.name == "node.get")
+                .map_or(Cost::Seconds, |(_, op)| op.meta.cost);
+            let input = json!({ "root": root, "path": percent_decode(path), "depth": 1 });
+            let out = self
+                .blocking(cost, move |inner| {
+                    let cx = OpContext::new(
+                        cancel,
+                        ArtifactPolicy::new(inner.config.artifact_dir.clone()),
+                    );
+                    inner
+                        .registry
+                        .dispatch(&inner.engine, "node.get", input, &cx)
+                })
+                .await
+                .and_then(|result| result)
                 .map_err(|err| McpError::resource_not_found(err.message, None))?;
             let text = serde_json::to_string_pretty(&out)
                 .map_err(|err| McpError::internal_error(err.to_string(), None))?;
@@ -217,31 +244,30 @@ impl WzServer {
             None,
         ))
     }
+}
 
-    fn read_artifact(&self, sha: &str, uri: &str) -> Result<ResourceContents, McpError> {
-        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(McpError::invalid_params(
-                format!("잘못된 산출물 이름: {sha}"),
-                None,
-            ));
-        }
-        let dir = &self.inner.config.artifact_dir;
-        let found = std::fs::read_dir(dir).ok().and_then(|entries| {
-            entries
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| p.file_stem().and_then(|s| s.to_str()) == Some(sha) && p.is_file())
-        });
-        let Some(path) = found else {
-            return Err(McpError::resource_not_found(
-                format!("산출물이 없다: {sha}"),
-                None,
-            ));
-        };
-        let bytes = std::fs::read(&path)
-            .map_err(|err| McpError::internal_error(format!("{}: {err}", path.display()), None))?;
-        Ok(ResourceContents::blob(base64(&bytes), uri).with_mime_type(mime_of(&path)))
+fn read_artifact(dir: &Path, sha: &str, uri: &str) -> Result<ResourceContents, McpError> {
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(McpError::invalid_params(
+            format!("잘못된 산출물 이름: {sha}"),
+            None,
+        ));
     }
+    let found = std::fs::read_dir(dir).ok().and_then(|entries| {
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.file_stem().and_then(|s| s.to_str()) == Some(sha) && p.is_file())
+    });
+    let Some(path) = found else {
+        return Err(McpError::resource_not_found(
+            format!("산출물이 없다: {sha}"),
+            None,
+        ));
+    };
+    let bytes = std::fs::read(&path)
+        .map_err(|err| McpError::internal_error(format!("{}: {err}", path.display()), None))?;
+    Ok(ResourceContents::blob(base64(&bytes), uri).with_mime_type(mime_of(&path)))
 }
 
 impl ServerHandler for WzServer {
@@ -282,13 +308,7 @@ impl ServerHandler for WzServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&cancel);
-        let ct = context.ct.clone();
-        let watcher = tokio::spawn(async move {
-            ct.cancelled().await;
-            flag.store(true, Ordering::Relaxed);
-        });
+        let (cancel, watcher) = cancel_flag(&context);
         let result = self.call(&request.name, request.arguments, cancel).await;
         watcher.abort();
         Ok(CallToolResponse::Complete(result))
@@ -327,13 +347,30 @@ impl ServerHandler for WzServer {
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
-        let contents = self.read(&request.uri)?;
+        let (cancel, watcher) = cancel_flag(&context);
+        let contents = self.read(&request.uri, cancel).await;
+        watcher.abort();
+        let contents = contents?;
         Ok(ReadResourceResponse::Complete(ReadResourceResult::new(
             vec![contents],
         )))
     }
+}
+
+/// 요청의 취소 토큰을 연산이 보는 플래그로 잇는다. 끝나면 돌려받은 감시 작업을 멈춘다.
+fn cancel_flag(
+    context: &RequestContext<RoleServer>,
+) -> (Arc<AtomicBool>, tokio::task::JoinHandle<()>) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let ct = context.ct.clone();
+    let watcher = tokio::spawn(async move {
+        ct.cancelled().await;
+        flag.store(true, Ordering::Relaxed);
+    });
+    (cancel, watcher)
 }
 
 /// 연산 설명 → MCP 도구.
