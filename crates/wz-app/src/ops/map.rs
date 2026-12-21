@@ -121,6 +121,10 @@ struct LoadedImage {
     root: Node,
 }
 
+fn too_large(err: map_scene::SceneTooLarge) -> AppError {
+    AppError::invalid_input(format!("{err}. rect 를 줄여라"))
+}
+
 /// 리소스 이미지·안쪽 경로별로 한 번 디코딩한 스프라이트.
 type SpriteCache = HashMap<(String, Vec<String>), Option<Arc<Sprite>>>;
 
@@ -396,7 +400,8 @@ pub fn render_map(
         (None, Some(vr)) => RectI::new(vr.left, vr.top, vr.right - vr.left, vr.bottom - vr.top),
         (None, None) => {
             // 배경 없이 레이어만 먼저 펼쳐 범위를 잡는다.
-            let probe = map_scene::map_scene(&map, RectI::new(0, 0, 0, 0), lookup);
+            let probe =
+                map_scene::map_scene(&map, RectI::new(0, 0, 0, 0), lookup).map_err(too_large)?;
             map_scene::layer_bounds(&probe).ok_or_else(|| {
                 AppError::invalid_input("그릴 범위가 없다: 맵에 VR 도 오브젝트·타일도 없다")
             })?
@@ -424,7 +429,7 @@ pub fn render_map(
         )));
     }
 
-    let draws = map_scene::map_scene(&map, rect, lookup);
+    let draws = map_scene::map_scene(&map, rect, lookup).map_err(too_large)?;
     if let Some(err) = failure.borrow_mut().take() {
         return Err(err);
     }

@@ -143,6 +143,12 @@ fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
     }
 }
 
+/// 맵 타일·오브젝트 레이어 텍스처 키. 다른 키 대역(배경 2, 파티클 600+, 10_000..90_000)과
+/// 겹치지 않게 1_000_000 부터 쓴다.
+fn layer_key(i: usize) -> GpuKey {
+    GpuKey(1_000_000 + i as u32)
+}
+
 fn reactor_key(view: usize, stage: usize, hit: bool, frame: usize) -> GpuKey {
     GpuKey(
         20_000 + view as u32 * 1024 + (if hit { 32 } else { 0 }) + stage as u32 * 64 + frame as u32,
@@ -684,7 +690,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 // 오브젝트·타일: 이미 `layer_order` 순서다. z 는 -500 부터 그 순서대로 조금씩 올린다.
                 for (i, layer) in state.map_layer_images.iter().enumerate() {
                     state.viewport_cached_layers.push((
-                        GpuKey(100 + i as u32),
+                        layer_key(i),
                         [
                             layer.x as f32,
                             layer.y as f32,
@@ -713,12 +719,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 let _ = rc.create_texture(GpuKey(2), *bw, *bh, bpx);
             }
             for (i, layer) in state.map_layer_images.iter().enumerate() {
-                let _ = rc.create_texture(
-                    GpuKey(100 + i as u32),
-                    layer.width,
-                    layer.height,
-                    &layer.rgba,
-                );
+                let _ = rc.create_texture(layer_key(i), layer.width, layer.height, &layer.rgba);
             }
             for (i, view) in state.map_reactor_images.iter().enumerate() {
                 for (si, (_, animation)) in view.stages.iter().enumerate() {

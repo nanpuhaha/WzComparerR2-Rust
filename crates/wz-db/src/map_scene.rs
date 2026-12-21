@@ -98,6 +98,29 @@ fn back_visible(screen_mode: i32) -> bool {
     screen_mode == 0
 }
 
+/// 한 장면이 펼칠 수 있는 그리기 항목 수 상한. 작은 캔버스를 큰 사각형에 타일로 깔면
+/// 반복마다 항목이 하나씩 생기므로, 합성 전에 목록이 메모리를 다 쓰지 않게 막는다.
+pub const MAX_SCENE_DRAWS: usize = 1 << 21;
+
+/// 그리기 항목이 [`MAX_SCENE_DRAWS`] 를 넘는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneTooLarge {
+    /// 넘기 직전까지 셌거나 더하려던 항목 수(최소치).
+    pub draws: u64,
+}
+
+impl std::fmt::Display for SceneTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "그리기 항목이 너무 많다: {}개 이상 (상한 {MAX_SCENE_DRAWS})",
+            self.draws
+        )
+    }
+}
+
+impl std::error::Error for SceneTooLarge {}
+
 fn back_params(back: &crate::map::BackItem) -> BackgroundParams {
     BackgroundParams {
         x: back.x,
@@ -123,7 +146,7 @@ fn push_back(
     i: usize,
     sprite: &SceneSprite,
     camera: RectI,
-) {
+) -> Result<(), SceneTooLarge> {
     let back = &map.backgrounds[i];
     let params = back_params(back);
     let size = [sprite.width, sprite.height];
@@ -146,6 +169,12 @@ fn push_back(
     } else {
         (0, 0, 1, 1)
     };
+    let count = i64::from((r - l).max(0)) * i64::from((b - t).max(0));
+    let total = out.len() as u64 + count.max(0) as u64;
+    if total > MAX_SCENE_DRAWS as u64 {
+        return Err(SceneTooLarge { draws: total });
+    }
+    out.reserve(count as usize);
     let alpha = back.alpha.clamp(0, 255) as u8;
     for ty in t..b {
         for tx in l..r {
@@ -163,6 +192,7 @@ fn push_back(
             });
         }
     }
+    Ok(())
 }
 
 fn backs(map: &MapData, front: bool) -> Vec<usize> {
@@ -178,18 +208,22 @@ fn backs(map: &MapData, front: bool) -> Vec<usize> {
 /// 장면 전체의 그리기 목록. `camera` 는 렌더할 월드 사각형이다(배경 시차·타일 범위에 쓴다).
 ///
 /// `sprite` 가 `None` 을 돌려준 항목(리소스 없음·스파인 등)은 건너뛴다.
+///
+/// # Errors
+///
+/// 타일 배경을 펼친 항목이 [`MAX_SCENE_DRAWS`] 를 넘으면 [`SceneTooLarge`].
 pub fn map_scene(
     map: &MapData,
     camera: RectI,
     mut sprite: impl FnMut(SceneRef) -> Option<SceneSprite>,
-) -> Vec<SceneDraw> {
+) -> Result<Vec<SceneDraw>, SceneTooLarge> {
     let mut sprites = std::collections::HashMap::new();
     let mut get = |r: SceneRef| *sprites.entry(r).or_insert_with(|| sprite(r));
 
     let mut out = Vec::new();
     for i in backs(map, false) {
         if let Some(s) = get(SceneRef::Back(i)) {
-            push_back(&mut out, map, i, &s, camera);
+            push_back(&mut out, map, i, &s, camera)?;
         }
     }
     let order = layer_order(map, |i| get(SceneRef::Tile(i)).map_or(0, |s| s.z));
@@ -213,10 +247,10 @@ pub fn map_scene(
     }
     for i in backs(map, true) {
         if let Some(s) = get(SceneRef::Back(i)) {
-            push_back(&mut out, map, i, &s, camera);
+            push_back(&mut out, map, i, &s, camera)?;
         }
     }
-    out
+    Ok(out)
 }
 
 /// 오브젝트·타일이 차지하는 월드 사각형(배경 제외). 맵에 `VRLeft` 등이 없을 때 렌더 범위로 쓴다.
@@ -316,7 +350,7 @@ mod tests {
             origin: (2, 3),
             z: 0,
         };
-        let draws = map_scene(&map, RectI::new(0, 0, 100, 100), |_| Some(sprite));
+        let draws = map_scene(&map, RectI::new(0, 0, 100, 100), |_| Some(sprite)).unwrap();
         let items: Vec<SceneRef> = draws.iter().map(|d| d.item).collect();
         assert_eq!(
             items,
@@ -354,11 +388,35 @@ mod tests {
             ..Default::default()
         };
         let camera = RectI::new(0, 0, 50, 10);
-        let draws = map_scene(&map, camera, |_| Some(sprite));
+        let draws = map_scene(&map, camera, |_| Some(sprite)).unwrap();
         let min = draws.iter().map(|d| d.left).min().unwrap();
         let max = draws.iter().map(|d| d.left + d.width).max().unwrap();
         assert!(min <= 0 && max >= 50, "{min}..{max}");
         assert!(draws.iter().all(|d| d.top == 0));
+    }
+
+    #[test]
+    fn tiny_tiled_back_over_a_huge_camera_is_refused() {
+        let map = MapData {
+            backgrounds: vec![BackItem {
+                tile_mode: 3,
+                rx: -100,
+                ry: -100,
+                alpha: 255,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let sprite = SceneSprite {
+            width: 1,
+            height: 1,
+            ..Default::default()
+        };
+        let err = map_scene(&map, RectI::new(0, 0, 8192, 8192), |_| Some(sprite)).unwrap_err();
+        assert!(err.draws > MAX_SCENE_DRAWS as u64, "{err}");
+        // 같은 배경도 작은 사각형이면 그린다.
+        let draws = map_scene(&map, RectI::new(0, 0, 64, 64), |_| Some(sprite)).unwrap();
+        assert!(draws.len() >= 64 * 64);
     }
 
     #[test]
@@ -382,7 +440,7 @@ mod tests {
                 z: 0,
             };
             let camera = RectI::new(0, 0, 50, 10);
-            let draws = map_scene(&map, camera, |_| Some(sprite));
+            let draws = map_scene(&map, camera, |_| Some(sprite)).unwrap();
             for x in 0..50 {
                 assert!(
                     draws.iter().any(|d| d.left <= x && x < d.left + d.width),
