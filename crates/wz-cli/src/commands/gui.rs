@@ -14,7 +14,8 @@ fn gui_file_name() -> String {
     format!("wz-gui{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// `WZ_GUI` 가 있으면 그 경로, 없으면 `wz` 와 같은 폴더의 `wz-gui`.
+/// `WZ_GUI` 가 있으면 그 경로, 없으면 `wz` 와 같은 폴더의 `wz-gui`. 돌려주는 경로는 절대 경로다:
+/// `local-gui` 같은 상대 이름을 그대로 실행하면 `PATH` 에서 다른 프로그램을 찾기 때문이다.
 ///
 /// # Errors
 ///
@@ -28,7 +29,9 @@ pub fn locate(env: Option<OsString>, wz_exe: &Path) -> Result<PathBuf, String> {
         }
     };
     if candidate.is_file() {
-        return Ok(candidate);
+        return std::fs::canonicalize(&candidate)
+            .or_else(|_| std::path::absolute(&candidate))
+            .map_err(|err| format!("{}: {err}", candidate.display()));
     }
     Err(if from_env {
         format!(
@@ -62,9 +65,12 @@ pub fn cmd_gui(args: Vec<OsString>, wait: bool) -> Result<i32, Box<dyn std::erro
             .map_err(|err| format!("{} 실행 실패: {err}", exe.display()))?;
         return Ok(status.code().unwrap_or(1));
     }
+    // 표준 입출력을 모두 끊는다. 하나라도 물려주면 `wz gui` 의 출력을 받는 쪽(스크립트·에이전트)이
+    // GUI 가 닫힐 때까지 끝을 기다린다.
     command
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null());
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     let child = command
         .spawn()
         .map_err(|err| format!("{} 실행 실패: {err}", exe.display()))?;
@@ -90,6 +96,7 @@ mod tests {
 
         let gui = dir.path().join(gui_file_name());
         std::fs::write(&gui, b"").unwrap();
+        let gui = std::fs::canonicalize(&gui).unwrap();
         assert_eq!(locate(None, &wz).unwrap(), gui);
         // 빈 값은 없는 것과 같다.
         assert_eq!(locate(Some(OsString::new()), &wz).unwrap(), gui);
@@ -100,7 +107,21 @@ mod tests {
         std::fs::write(&other, b"").unwrap();
         assert_eq!(
             locate(Some(other.clone().into_os_string()), &wz).unwrap(),
-            other
+            std::fs::canonicalize(&other).unwrap()
         );
+    }
+
+    /// 상대 경로 `WZ_GUI` 는 절대 경로로 바꿔 실행한다(`PATH` 검색을 타지 않는다).
+    #[test]
+    fn relative_override_becomes_absolute() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let name = "wz-gui-relative-test-file";
+        std::fs::write(dir.path().join(name), b"").unwrap();
+        let relative = dir.path().strip_prefix(&cwd).unwrap().join(name);
+        assert!(relative.is_relative());
+        let found = locate(Some(relative.into_os_string()), Path::new("wz")).unwrap();
+        assert!(found.is_absolute(), "{}", found.display());
+        assert_eq!(found, std::fs::canonicalize(dir.path().join(name)).unwrap());
     }
 }

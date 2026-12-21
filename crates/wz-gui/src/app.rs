@@ -36,6 +36,7 @@ impl eframe::App for PocApp {
                 1 => {
                     async_io::poll_load_result(&mut self.state, ui.ctx());
                     async_io::poll_map_images(&mut self.state, ui.ctx());
+                    async_io::poll_ops(&mut self.state, ui.ctx());
                     self.smoke_wait_frames += 1;
                     if self.state.tree.is_some() {
                         self.smoke_phase = 2;
@@ -166,6 +167,7 @@ impl eframe::App for PocApp {
         // 일반 모드
         async_io::poll_load_result(&mut self.state, ui.ctx());
         async_io::poll_map_images(&mut self.state, ui.ctx());
+        async_io::poll_ops(&mut self.state, ui.ctx());
 
         egui::Panel::top("menubar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
@@ -182,6 +184,8 @@ impl eframe::App for PocApp {
                         self.state.tree = None;
                         self.state.archive = None;
                         self.state.archive_path = None;
+                        self.state.image_children.clear();
+                        self.state.pending_children.clear();
                         *self.state.shared_archive.lock().unwrap() = None;
                         self.state.selected = None;
                         self.state.status = "닫힘".into();

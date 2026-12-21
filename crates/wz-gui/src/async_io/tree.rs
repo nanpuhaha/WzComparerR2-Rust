@@ -140,8 +140,15 @@ pub fn build_rows(
 
         if expanded && e.node_type == nt::IMAGE {
             if !state.image_children.contains_key(&path) {
-                let children = image_children(state, &path);
-                state.image_children.insert(path.clone(), children);
+                request_image_children(state, &path);
+                rows.push(TreeRow {
+                    depth: depth + 1,
+                    name: "불러오는 중…".into(),
+                    kind: "…".into(),
+                    path: format!("{}/", path),
+                    expandable: false,
+                    expanded: false,
+                });
             }
             if let Some(children) = state.image_children.get(&path) {
                 for (cn, ct) in children {
@@ -159,17 +166,46 @@ pub fn build_rows(
     }
 }
 
-/// 이미지 자식 목록. `node.list` 와 같은 코드(`wz-app`)로 읽는다.
-fn image_children(state: &mut AppState, path: &str) -> Vec<(String, String)> {
+/// 이미지 자식 목록을 워커에 맡긴다. `node.list` 와 같은 코드(`wz-app`)로 읽고, 결과는
+/// [`poll_ops`] 가 받아 `image_children` 에 넣는다.
+fn request_image_children(state: &mut AppState, path: &str) {
     let Some(root) = state.archive_path.clone() else {
-        return vec![];
+        return;
     };
-    match state.ops.children(&root, path) {
-        Ok(children) => children,
-        Err(err) => {
-            state.status = format!("자식 목록을 읽지 못했다 ({path}): {}", err.message);
-            vec![]
+    if state.pending_children.insert(path.to_string()) {
+        state.ops.request_children(root, path.to_string());
+    }
+}
+
+/// 워커가 끝낸 `wz-app` 연산 결과를 받는다. 매 프레임 부른다.
+pub fn poll_ops(state: &mut AppState, ctx: &egui::Context) {
+    use crate::app_ops::OpsDone;
+    let mut changed = false;
+    while let Some(done) = state.ops.try_recv() {
+        changed = true;
+        match done {
+            OpsDone::Children { root, path, result } => {
+                state.pending_children.remove(&path);
+                // 그사이 다른 파일을 열었으면 버린다.
+                if state.archive_path.as_deref() != Some(root.as_path()) {
+                    continue;
+                }
+                let children = result.unwrap_or_else(|err| {
+                    state.status = format!("자식 목록을 읽지 못했다 ({path}): {err}");
+                    Vec::new()
+                });
+                state.image_children.insert(path, children);
+            }
+            OpsDone::Png { out, result } => {
+                state.status = match result {
+                    Ok(()) => format!("PNG 저장: {}", out.display()),
+                    Err(err) => format!("PNG 저장 실패: {err}"),
+                };
+            }
         }
+    }
+    if changed {
+        ctx.request_repaint();
     }
 }
 
@@ -230,20 +266,15 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
                 }
                 if ui.button("Canvas PNG 저장").clicked() {
                     // `wz export-png`·`canvas.export_png` 와 같은 변환(이미지 아래 첫 캔버스).
+                    // 만들고 쓰는 일은 워커가 하고 결과는 상태 표시줄에 나온다.
                     if let Some(root) = state.archive_path.clone() {
-                        match state.ops.export_png(&root, &row.path) {
-                            Ok(png) => {
-                                if let Some(out) = rfd::FileDialog::new()
-                                    .add_filter("PNG", &["png"])
-                                    .set_file_name(format!("{}.png", row.name))
-                                    .save_file()
-                                {
-                                    if let Err(err) = std::fs::write(&out, png) {
-                                        state.status = format!("PNG 저장 실패: {err}");
-                                    }
-                                }
-                            }
-                            Err(err) => state.status = format!("PNG 저장 실패: {}", err.message),
+                        if let Some(out) = rfd::FileDialog::new()
+                            .add_filter("PNG", &["png"])
+                            .set_file_name(format!("{}.png", row.name))
+                            .save_file()
+                        {
+                            state.status = format!("PNG 만드는 중: {}", out.display());
+                            state.ops.request_png(root, row.path.clone(), out);
                         }
                     }
                     ui.close();

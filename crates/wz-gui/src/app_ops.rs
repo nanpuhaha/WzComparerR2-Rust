@@ -4,80 +4,81 @@
 // 자식 목록·PNG 가 `wz call node.list`·`wz export-png` 와 어긋나지 않는다. GUI 는 데몬에 의존하지
 // 않는다(데몬이 없어도, 다른 빌드의 데몬이 떠 있어도 그대로 동작한다).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use serde::Deserialize;
-use serde_json::{json, Value};
-use wz_app::{AppError, ArtifactPolicy, Engine, OpContext, Registry};
+use crossbeam_channel::{Receiver, Sender};
+use wz_app::{AppError, ArtifactPolicy, Engine, OpContext};
+
+/// 워커가 끝낸 일. UI 스레드가 [`AppOps::try_recv`] 로 매 프레임 받는다.
+#[derive(Debug)]
+pub enum OpsDone {
+    /// 이미지 자식 목록.
+    Children {
+        /// 요청한 아카이브. 그사이 다른 파일을 열었으면 버린다.
+        root: PathBuf,
+        /// 트리 경로(`/이름.img`).
+        path: String,
+        /// `(이름, 트리 종류)` 또는 오류 메시지.
+        result: Result<Vec<(String, String)>, String>,
+    },
+    /// PNG 저장.
+    Png {
+        /// 쓴 파일.
+        out: PathBuf,
+        /// 오류 메시지.
+        result: Result<(), String>,
+    },
+}
 
 /// GUI 가 들고 있는 연산 엔진. 열린 아카이브 캐시를 호출끼리 나눈다.
-#[derive(Debug, Default, Clone)]
+///
+/// 연산은 아카이브 전체 디렉터리를 다시 읽을 수 있으므로 UI 스레드에서 부르지 않는다
+/// (`docs/gui-architecture.md` §5). `request_*` 가 워커 스레드를 띄우고 결과는 채널로 온다.
+#[derive(Debug, Clone)]
 pub struct AppOps {
     engine: Arc<Engine>,
+    done_tx: Sender<OpsDone>,
+    done_rx: Receiver<OpsDone>,
 }
 
-/// `node.list` 응답 가운데 GUI 가 쓰는 부분.
-#[derive(Debug, Deserialize)]
-struct ListPage {
-    children: Vec<ListChild>,
-    #[serde(default)]
-    next_cursor: Option<String>,
+impl Default for AppOps {
+    fn default() -> Self {
+        let (done_tx, done_rx) = crossbeam_channel::unbounded();
+        Self {
+            engine: Arc::default(),
+            done_tx,
+            done_rx,
+        }
+    }
 }
-
-#[derive(Debug, Deserialize)]
-struct ListChild {
-    name: String,
-    #[serde(default)]
-    value_type: Option<String>,
-}
-
-/// 한 번에 받는 자식 수(`node.list` 상한).
-const PAGE: usize = 5000;
 
 impl AppOps {
     fn context() -> OpContext {
-        // GUI 는 산출물을 응답 안 바이트로만 쓰지 않으므로 상한을 넘으면 임시 디렉터리에 쓴다.
+        // 산출물 파일을 쓰는 연산은 부르지 않지만 OpContext 에는 정책이 있어야 한다.
         OpContext::new(
             Arc::new(AtomicBool::new(false)),
             ArtifactPolicy::new(std::env::temp_dir().join("wzcr-gui-artifacts")),
         )
     }
 
-    /// 이름과 JSON 입력으로 연산을 부른다(`wz call` 과 같은 경로).
-    pub fn call(&self, op: &str, input: Value) -> Result<Value, AppError> {
-        Registry::builtin().dispatch(&self.engine, op, input, &Self::context())
-    }
-
     /// `root`(WZ 파일이나 데이터 루트)의 가상 경로 `path` 아래 자식을 `(이름, 트리 종류)` 로.
-    /// 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
+    /// `node.list` 와 같은 코드다. 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
     pub fn children(&self, root: &Path, path: &str) -> Result<Vec<(String, String)>, AppError> {
-        let mut out = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let mut input = json!({
-                "root": root.to_string_lossy(),
-                "path": path.trim_start_matches('/'),
-                "limit": PAGE,
-            });
-            if let Some(cursor) = &cursor {
-                input["cursor"] = json!(cursor);
-            }
-            let page: ListPage =
-                serde_json::from_value(self.call("node.list", input)?).map_err(|err| {
-                    AppError::internal(format!("node.list 응답을 읽지 못했다: {err}"))
-                })?;
-            out.extend(
-                page.children
-                    .into_iter()
-                    .map(|c| (c.name, tree_kind(c.value_type.as_deref()).to_owned())),
-            );
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
-                None => return Ok(out),
-            }
-        }
+        let children = wz_app::ops::list_children(
+            &self.engine,
+            root,
+            path.trim_start_matches('/'),
+            &Self::context(),
+        )?;
+        Ok(children
+            .into_iter()
+            .map(|c| {
+                let kind = tree_kind(c.value_type.as_deref()).to_owned();
+                (c.name, kind)
+            })
+            .collect())
     }
 
     /// `canvas.export_png` 와 `wz export-png` 가 쓰는 변환으로 PNG 파일 바이트를 만든다.
@@ -90,6 +91,32 @@ impl AppOps {
             &Self::context(),
         )
         .map(|image| image.bytes)
+    }
+
+    /// 워커에서 [`AppOps::children`] 을 부르고 [`OpsDone::Children`] 을 보낸다.
+    pub fn request_children(&self, root: PathBuf, path: String) {
+        let ops = self.clone();
+        std::thread::spawn(move || {
+            let result = ops.children(&root, &path).map_err(|err| err.message);
+            let _ = ops.done_tx.send(OpsDone::Children { root, path, result });
+        });
+    }
+
+    /// 워커에서 PNG 를 만들어 `out` 에 쓰고 [`OpsDone::Png`] 을 보낸다.
+    pub fn request_png(&self, root: PathBuf, path: String, out: PathBuf) {
+        let ops = self.clone();
+        std::thread::spawn(move || {
+            let result = ops
+                .export_png(&root, &path)
+                .map_err(|err| err.message)
+                .and_then(|png| std::fs::write(&out, png).map_err(|err| err.to_string()));
+            let _ = ops.done_tx.send(OpsDone::Png { out, result });
+        });
+    }
+
+    /// 끝난 일 하나. 없으면 `None`.
+    pub fn try_recv(&self) -> Option<OpsDone> {
+        self.done_rx.try_recv().ok()
     }
 }
 
@@ -193,6 +220,64 @@ mod tests {
             images += 1;
         }
         assert!(images > 0 && pngs > 0, "합성 코퍼스에 이미지·캔버스가 없다");
+    }
+
+    #[test]
+    fn workers_send_results_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Props.wz");
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        let ops = AppOps::default();
+        let expected = ops.children(&wz, "/canvas.img").unwrap();
+        ops.request_children(wz.clone(), "/canvas.img".into());
+        let out = dir.path().join("canvas.png");
+        ops.request_png(wz.clone(), "/canvas.img".into(), out.clone());
+        let mut got_children = None;
+        let mut got_png = None;
+        while got_children.is_none() || got_png.is_none() {
+            match ops
+                .done_rx
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap()
+            {
+                OpsDone::Children { root, path, result } => {
+                    assert_eq!(
+                        (root.as_path(), path.as_str()),
+                        (wz.as_path(), "/canvas.img")
+                    );
+                    got_children = Some(result.unwrap());
+                }
+                OpsDone::Png {
+                    out: written,
+                    result,
+                } => {
+                    assert_eq!(written, out);
+                    result.unwrap();
+                    got_png = Some(());
+                }
+            }
+        }
+        assert_eq!(got_children.unwrap(), expected);
+        assert_eq!(
+            std::fs::read(&out).unwrap(),
+            ops.export_png(&wz, "/canvas.img").unwrap()
+        );
+    }
+
+    /// 파일 이름이 UTF-8 이 아니어도 열린다(경로를 JSON 문자열로 바꾸지 않는다).
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_archive_paths_still_list() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"Props-\xff.wz"));
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        assert!(!AppOps::default()
+            .children(&wz, "/canvas.img")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
