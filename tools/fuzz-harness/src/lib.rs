@@ -59,18 +59,28 @@ pub fn run_archive(data: &[u8]) {
     let Ok(tree) = archive.read_tree() else {
         return;
     };
-    // 디렉터리 블록은 깊이 우선 전위 순서로 평탄화돼 있다(`DirTree::blocks`).
-    let offsets = std::iter::once(&tree.root)
-        .chain(&tree.blocks)
-        .flat_map(|block| &block.entries)
-        .filter_map(|entry| entry.offset)
-        .take(MAX_IMAGES);
+    let offsets = image_offsets(&tree);
     for offset in offsets {
         if let Ok(node) = archive.parse_image_at(offset) {
             let mut budget = MAX_NODES;
             walk(&node, &mut budget);
         }
     }
+}
+
+/// 파싱할 이미지 오프셋, 앞에서 [`MAX_IMAGES`] 개.
+///
+/// 디렉터리 블록은 깊이 우선 전위 순서로 평탄화돼 있다(`DirTree::blocks`). 디렉터리 항목도
+/// `offset` 을 가지므로, 이미지 항목만 골라야 예산이 디렉터리 표가 아닌 이미지 파서에 쓰인다.
+fn image_offsets(tree: &wz_core::dirtree::DirTree) -> Vec<u64> {
+    use wz_core::dirtree::node_type::{IMAGE, IMAGE_NAMED_BY_REF};
+    std::iter::once(&tree.root)
+        .chain(&tree.blocks)
+        .flat_map(|block| &block.entries)
+        .filter(|entry| matches!(entry.node_type, IMAGE | IMAGE_NAMED_BY_REF))
+        .filter_map(|entry| entry.offset)
+        .take(MAX_IMAGES)
+        .collect()
 }
 
 /// 타깃 본문: 입력 바이트 하나를 받아 파싱하고 결과는 버린다.
@@ -216,4 +226,39 @@ pub fn seeds() -> Vec<Seed> {
     wave.extend_from_slice(&0u16.to_le_bytes());
     out.push(("sound_format", "pcm16".to_owned(), wave));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wz_core::dirtree::{node_type, DirBlock, DirTree, RawEntry};
+
+    fn entry(node_type: u8, offset: u64) -> RawEntry {
+        RawEntry {
+            node_type,
+            name: None,
+            name_ref: None,
+            data_len: 0,
+            cs32: 0,
+            file_pos: offset,
+            offset: Some(offset),
+        }
+    }
+
+    #[test]
+    fn image_budget_skips_directories() {
+        let dirs = (0..MAX_IMAGES as u64 + 2).map(|i| entry(node_type::DIRECTORY, i));
+        let tree = DirTree {
+            root: DirBlock {
+                entries: dirs.collect(),
+            },
+            blocks: vec![DirBlock {
+                entries: vec![
+                    entry(node_type::IMAGE, 100),
+                    entry(node_type::IMAGE_NAMED_BY_REF, 101),
+                ],
+            }],
+        };
+        assert_eq!(image_offsets(&tree), vec![100, 101]);
+    }
 }
