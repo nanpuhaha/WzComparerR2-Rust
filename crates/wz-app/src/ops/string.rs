@@ -185,7 +185,7 @@ impl Operation for StringLookup {
 }
 
 /// `path` 아래 이미지들로 문자열 테이블을 만든다. 같은 파일이면 [`Engine`] 이 들고 있던 것을 쓴다.
-fn string_table(
+pub(crate) fn string_table(
     engine: &Engine,
     ws: &Workspace,
     path: &str,

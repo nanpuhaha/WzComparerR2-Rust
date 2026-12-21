@@ -1577,6 +1577,84 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "item.tooltip"
+          },
+          "description": "아이템 툴팁 문자열(이름·설명·자동 설명·속성 태그). String 이미지와 함께 읽는다",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`item.tooltip` 입력.",
+            "properties": {
+              "path": {
+                "description": "아이템 노드의 가상 경로(`Item/Consume/0200.img/02000000`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더.",
+                "type": "string"
+              },
+              "strings": {
+                "default": "String",
+                "description": "`String` 이미지들이 있는 가상 경로(기본 `String`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "ItemTooltipInput",
+            "type": "object"
+          },
+          "name": "wz_item_tooltip",
+          "outputSchema": {
+            "description": "`item.tooltip` 출력(`wz item-tooltip --json` 과 같다).",
+            "properties": {
+              "attributes": {
+                "description": "속성 태그(거래 불가·교환 가능 …), 원본과 같은 순서.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "auto_desc": {
+                "description": "자동 설명(`autodesc`).",
+                "type": "string"
+              },
+              "desc": {
+                "description": "설명.",
+                "type": "string"
+              },
+              "id": {
+                "description": "아이템 ID(노드 이름 그대로, `02000000`).",
+                "type": "string"
+              },
+              "name": {
+                "description": "이름(`String` 에 없으면 빈 문자열).",
+                "type": "string"
+              },
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "id",
+              "name",
+              "desc",
+              "auto_desc",
+              "attributes"
+            ],
+            "title": "ItemTooltipOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",
