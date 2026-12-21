@@ -1697,12 +1697,20 @@ fn run_cli() {
         Command::Mcp {
             data_root,
             artifact_dir,
-        } => wz_mcp::run_stdio(wz_mcp::Config {
-            data_root,
-            artifact_dir: artifact_dir
-                .unwrap_or_else(|| std::env::temp_dir().join("wzcr-artifacts")),
-        })
-        .map_err(Into::into),
+        } => match commands::daemon::DaemonMode::resolve(cli.daemon) {
+            // `--daemon`/`WZ_DAEMON` 에 따라 도구 호출을 데몬에 맡긴다(기본 auto: 떠 있으면 쓴다).
+            Ok(mode) => wz_mcp::run_stdio(wz_mcp::Config {
+                data_root,
+                artifact_dir: artifact_dir
+                    .unwrap_or_else(|| std::env::temp_dir().join("wzcr-artifacts")),
+                relay: (mode != commands::daemon::DaemonMode::Off).then(|| {
+                    std::sync::Arc::new(commands::daemon::McpRelay { mode })
+                        as std::sync::Arc<dyn wz_mcp::Relay>
+                }),
+            })
+            .map_err(Into::into),
+            Err(message) => Err(message.into()),
+        },
         Command::Config { command } => match command {
             ConfigCommand::Show {
                 file,

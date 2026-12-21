@@ -2,7 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -409,4 +410,37 @@ fn shutdown_cancels_calls_in_flight() {
         started.elapsed()
     );
     let _ = long.join();
+}
+
+/// 클라이언트 쪽 취소 표시가 데몬의 연산을 멈춘다(MCP 요청 취소를 데몬에 중계할 때 쓴다).
+#[test]
+fn caller_cancel_reaches_the_operation() {
+    let ep = endpoint();
+    let daemon = start(config(&ep));
+    let mut client = connect(&ep).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let setter = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        flag.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let result =
+        client.call_cancellable(&sleep_call(30_000), CallOptions::default(), &cancel, |_| {});
+    setter.join().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "취소가 늦었다: {:?}",
+        started.elapsed()
+    );
+    match result {
+        Err(ClientError::Rpc(err)) => {
+            assert_eq!(err.code, error_code::OPERATION_FAILED);
+            let app: wz_app::AppError = serde_json::from_value(err.data.unwrap()).unwrap();
+            assert_eq!(app.code, wz_app::ErrorCode::Cancelled);
+        }
+        other => panic!("취소 오류가 아니다: {other:?}"),
+    }
+    drop(client);
+    shutdown(&ep, daemon);
 }

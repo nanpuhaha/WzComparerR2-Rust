@@ -8,6 +8,8 @@
 //! * 클라이언트의 취소 알림은 연산의 취소 토큰으로 이어진다(협조적 취소).
 //! * 결과는 `structuredContent` 와, 호환을 위해 같은 JSON 텍스트를 함께 보낸다(MCP 사양 권고).
 //!   PNG 같은 산출물은 작으면 이미지 콘텐츠, 크면 `wz://artifact/{sha256}` 리소스 링크로 붙인다.
+//! * [`Config::relay`] 를 주면 연산을 그쪽(예: `wz` 의 데몬 클라이언트)에 먼저 맡긴다. 이 크레이트는
+//!   IPC 를 모른다: 중계 방법은 [`Relay`] 를 구현한 쪽이 정한다(#60).
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -28,6 +30,19 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use wz_app::{AppError, ArtifactPolicy, Cost, Effect, Engine, OpContext, OpDescription, Registry};
 
+/// 연산을 이 프로세스 밖(데몬)에서 실행하는 방법. 블로킹 작업 스레드에서 불린다.
+pub trait Relay: std::fmt::Debug + Send + Sync {
+    /// 연산을 맡긴다. `None` 이면 맡지 않은 것이고(데몬이 없는 등) 서버가 프로세스 안에서 돌린다.
+    /// `cancel` 이 켜지면 가능한 빨리 그 호출을 취소한다.
+    fn call(
+        &self,
+        op: &str,
+        input: &Value,
+        artifact_dir: &Path,
+        cancel: &AtomicBool,
+    ) -> Option<Result<Value, AppError>>;
+}
+
 /// 서버 설정.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -35,6 +50,8 @@ pub struct Config {
     pub data_root: Option<PathBuf>,
     /// 산출물 디렉터리.
     pub artifact_dir: PathBuf,
+    /// 연산을 먼저 맡길 곳(데몬). 없으면 언제나 프로세스 안에서 돌린다.
+    pub relay: Option<Arc<dyn Relay>>,
 }
 
 /// 서버 실행 오류.
@@ -154,13 +171,7 @@ impl WzServer {
         let op_name = op.name;
         let joined = self
             .blocking(op.meta.cost, move |inner| {
-                let cx = OpContext::new(
-                    cancel,
-                    ArtifactPolicy::new(inner.config.artifact_dir.clone()),
-                );
-                inner
-                    .registry
-                    .dispatch(&inner.engine, op_name, Value::Object(input), &cx)
+                inner.dispatch(op_name, Value::Object(input), cancel)
             })
             .await;
         match joined {
@@ -195,9 +206,17 @@ impl WzServer {
     /// 실행 경로(동시 실행 한도 + `spawn_blocking` + 요청 취소)를 탄다.
     async fn read(&self, uri: &str, cancel: Arc<AtomicBool>) -> Result<ResourceContents, McpError> {
         if uri == "wz://engine/stats" {
-            let stats = serde_json::to_string_pretty(&self.inner.engine.stats())
+            // 도구 `wz_engine_stats` 와 같은 길: 데몬에 맡기면 데몬 엔진의 통계다.
+            let stats = self
+                .blocking(Cost::Instant, move |inner| {
+                    inner.dispatch("engine.stats", json!({}), cancel)
+                })
+                .await
+                .and_then(|result| result)
+                .map_err(|err| McpError::internal_error(err.message, None))?;
+            let text = serde_json::to_string_pretty(&stats)
                 .map_err(|err| McpError::internal_error(err.to_string(), None))?;
-            return Ok(json_contents(stats, uri));
+            return Ok(json_contents(text, uri));
         }
         if let Some(sha) = uri.strip_prefix("wz://artifact/") {
             let (sha, owned_uri) = (sha.to_owned(), uri.to_owned());
@@ -223,15 +242,7 @@ impl WzServer {
                 .map_or(Cost::Seconds, |(_, op)| op.meta.cost);
             let input = json!({ "root": root, "path": percent_decode(path), "depth": 1 });
             let out = self
-                .blocking(cost, move |inner| {
-                    let cx = OpContext::new(
-                        cancel,
-                        ArtifactPolicy::new(inner.config.artifact_dir.clone()),
-                    );
-                    inner
-                        .registry
-                        .dispatch(&inner.engine, "node.get", input, &cx)
-                })
+                .blocking(cost, move |inner| inner.dispatch("node.get", input, cancel))
                 .await
                 .and_then(|result| result)
                 .map_err(|err| McpError::resource_not_found(err.message, None))?;
@@ -243,6 +254,22 @@ impl WzServer {
             format!("알 수 없는 리소스: {uri}"),
             None,
         ))
+    }
+}
+
+impl Inner {
+    /// 연산 하나. 중계가 맡으면 그 결과, 아니면 이 프로세스의 [`Engine`] 으로 돌린다.
+    fn dispatch(&self, op: &str, input: Value, cancel: Arc<AtomicBool>) -> Result<Value, AppError> {
+        if let Some(relay) = &self.config.relay {
+            if let Some(result) = relay.call(op, &input, &self.config.artifact_dir, &cancel) {
+                return result;
+            }
+        }
+        let cx = OpContext::new(
+            cancel,
+            ArtifactPolicy::new(self.config.artifact_dir.clone()),
+        );
+        self.registry.dispatch(&self.engine, op, input, &cx)
     }
 }
 
@@ -559,6 +586,7 @@ mod tests {
             Config {
                 data_root: Some(PathBuf::from("/data")),
                 artifact_dir: std::env::temp_dir(),
+                relay: None,
             },
             Registry::builtin(),
         );
@@ -595,5 +623,71 @@ mod tests {
         let big = json!({ "png": { "mime": "image/png", "bytes_len": 3, "sha256": "ab",
             "location": { "kind": "file", "path": "/tmp/ab.png" } } });
         assert_eq!(success_result(big).content.len(), 2);
+    }
+
+    /// 중계가 맡으면 그 결과를 쓰고, `None` 이면 프로세스 안에서 돌린다. 취소 표시도 넘긴다.
+    #[derive(Debug, Default)]
+    struct FakeRelay {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Relay for FakeRelay {
+        fn call(
+            &self,
+            op: &str,
+            input: &Value,
+            _artifact_dir: &Path,
+            cancel: &AtomicBool,
+        ) -> Option<Result<Value, AppError>> {
+            self.calls.lock().unwrap().push(op.to_owned());
+            match op {
+                "engine.stats" => None,
+                _ => Some(Ok(json!({
+                    "relayed": op,
+                    "input": input,
+                    "cancelled": cancel.load(Ordering::Relaxed),
+                }))),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_takes_calls_and_can_decline() {
+        let relay = Arc::new(FakeRelay::default());
+        let server = WzServer::new(
+            Config {
+                data_root: Some(PathBuf::from("/data")),
+                artifact_dir: std::env::temp_dir(),
+                relay: Some(relay.clone()),
+            },
+            Registry::builtin(),
+        );
+        let out = server
+            .call(
+                "wz_node_list",
+                Some(serde_json::from_value(json!({ "path": "Etc" })).unwrap()),
+                Arc::new(AtomicBool::new(true)),
+            )
+            .await;
+        assert_eq!(out.is_error, Some(false));
+        assert_eq!(
+            out.structured_content,
+            Some(json!({
+                "relayed": "node.list",
+                "input": { "path": "Etc", "root": "/data" },
+                "cancelled": true,
+            }))
+        );
+        // 중계가 맡지 않으면 프로세스 안 엔진이 답한다.
+        let out = server
+            .call("wz_engine_stats", None, Arc::new(AtomicBool::new(false)))
+            .await;
+        assert_eq!(out.is_error, Some(false));
+        assert!(out
+            .structured_content
+            .unwrap()
+            .get("open_archives")
+            .is_some());
+        assert_eq!(*relay.calls.lock().unwrap(), ["node.list", "engine.stats"]);
     }
 }

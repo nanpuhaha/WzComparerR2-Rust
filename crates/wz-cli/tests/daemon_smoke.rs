@@ -245,3 +245,118 @@ fn stop_then_start_again() {
     let second = Daemon::start(dir.path());
     assert!(second.wz(&["daemon", "status"]).status.success());
 }
+
+/// `wz mcp` 를 띄워 MCP 요청들을 보내고 id 가 있는 요청의 응답을 순서대로 모은다.
+fn mcp_session(
+    daemon: &Daemon,
+    mode: &str,
+    dir: &Path,
+    calls: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["--daemon", mode, "mcp", "--artifact-dir", "artifacts"])
+        .current_dir(dir)
+        .env("WZ_DAEMON_SOCKET", &daemon.socket)
+        .env_remove("WZ_DAEMON")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut requests = vec![
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "wz-test", "version": "0" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    ];
+    requests.extend_from_slice(calls);
+    let mut responses = Vec::new();
+    for request in &requests {
+        writeln!(stdin, "{request}").unwrap();
+        stdin.flush().unwrap();
+        let Some(id) = request.get("id") else {
+            continue;
+        };
+        loop {
+            let message: serde_json::Value =
+                serde_json::from_str(&lines.next().expect("응답 없이 끝났다").unwrap()).unwrap();
+            if message.get("id") == Some(id) {
+                if id != 1 {
+                    responses.push(message);
+                }
+                break;
+            }
+        }
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    responses
+}
+
+/// `wz mcp` 도 데몬에 맡긴다(#60): `--daemon require` 의 도구 응답이 `off` 와 같고, 데몬 엔진이
+/// 아카이브를 연다.
+#[test]
+fn mcp_relays_tool_calls_to_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let daemon = Daemon::start(dir.path());
+    let call = |id: u64, name: &str, arguments: serde_json::Value| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments } })
+    };
+    // 상대 경로 root 도 데몬에 맞게 절대 경로로 바뀌어야 한다.
+    let calls = [
+        call(2, "wz_node_list", json!({ "root": "Data", "path": "Item" })),
+        call(
+            3,
+            "wz_node_get",
+            json!({ "root": "Data", "path": "Item/01000000.img", "depth": 2 }),
+        ),
+        call(4, "wz_node_list", json!({ "root": "Data", "path": "Nope" })),
+    ];
+    let relayed = mcp_session(&daemon, "require", dir.path(), &calls);
+    let local = mcp_session(&daemon, "off", dir.path(), &calls);
+    assert_eq!(relayed, local);
+    assert_eq!(relayed[0]["result"]["isError"], false, "{}", relayed[0]);
+    assert_eq!(relayed[2]["result"]["isError"], true);
+
+    // 데몬 엔진이 아카이브를 열었다(require 세션의 호출이 데몬에서 돌았다).
+    let stats = daemon.wz(&["--daemon", "require", "call", "engine.stats"]);
+    assert!(stats.status.success());
+    let stats: serde_json::Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert!(
+        stats["archive_misses"].as_u64().unwrap() >= 1,
+        "데몬이 아카이브를 열지 않았다: {stats}"
+    );
+    let _ = root;
+}
+
+/// `--daemon require` 인데 데몬이 없으면 도구 호출이 오류 결과로 돌아온다(서버는 계속 돈다).
+#[test]
+fn mcp_require_without_daemon_reports_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    data_root(dir.path());
+    let absent = Daemon {
+        socket: if cfg!(windows) {
+            format!("wz-mcp-absent-{}", std::process::id())
+        } else {
+            dir.path().join("none").join("d.sock").display().to_string()
+        },
+        child: Command::new(env!("CARGO_BIN_EXE_wz"))
+            .arg("version")
+            .spawn()
+            .unwrap(),
+    };
+    let out = mcp_session(
+        &absent,
+        "require",
+        dir.path(),
+        &[json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "wz_node_list", "arguments": { "root": "Data" } } })],
+    );
+    assert_eq!(out[0]["result"]["isError"], true, "{}", out[0]);
+    let text = out[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("데몬이 필요하다"), "{text}");
+}

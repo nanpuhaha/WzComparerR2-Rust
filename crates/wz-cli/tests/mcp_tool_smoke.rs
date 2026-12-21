@@ -15,6 +15,8 @@ fn call(id: u64, name: &str, arguments: Value) -> Value {
 
 fn session(dir: &std::path::Path, calls: &[Value]) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
+        // 떠 있는 데몬과 상관없이 프로세스 안에서 답한다(골든이 데몬에 따라 바뀌지 않게).
+        .env("WZ_DAEMON", "off")
         .args(["mcp", "--artifact-dir", "artifacts"])
         .current_dir(dir)
         .stdin(Stdio::piped())

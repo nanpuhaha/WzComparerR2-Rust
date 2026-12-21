@@ -42,6 +42,8 @@ fn session() -> Value {
 /// `wz` 를 띄워 요청을 하나씩 보내고, id 가 있는 요청의 응답을 순서대로 모은다.
 fn run(args: &[&std::ffi::OsStr], requests: &[Value]) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
+        // 떠 있는 데몬과 상관없이 프로세스 안에서 답한다(골든이 데몬에 따라 바뀌지 않게).
+        .env("WZ_DAEMON", "off")
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

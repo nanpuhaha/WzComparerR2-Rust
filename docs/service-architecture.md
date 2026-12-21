@@ -62,6 +62,7 @@ pub trait Operation: Send + Sync + 'static {
 - 전송: stdio만. rmcp HTTP 서버 기능은 `rand`를 끌어와 ADR-0005와 충돌한다.
 - 라이브러리: `rmcp` 3.x, `server`·`macros`·`transport-io`, default-features 끔. 도구는 레지스트리에서 동적으로 등록한다.
 - 데몬이 있으면 IPC로 중계하고 없으면 프로세스 안 `Engine`을 쓴다. 로그는 stderr만(stdout은 프로토콜 전용).
+  - 구현: `wz-mcp`는 IPC를 모르고 `Config::relay`(`Relay` 트레이트)만 안다. `wz mcp`가 `--daemon`/`WZ_DAEMON` 모드로 `McpRelay`(`wz-cli`의 데몬 클라이언트)를 넘긴다. 도구 호출마다 데몬에 연결하고(연결 하나는 요청 하나씩), MCP 요청 취소는 `Client::call_cancellable`로 데몬의 `cancel`이 된다. `auto`에서 데몬이 없거나 읽기 전용 연산 호출이 실패하면 프로세스 안에서 돌리고, `require`면 도구 오류 결과(`isError`)로 알린다. `wz://engine/stats`도 같은 길이라 중계 중에는 데몬 엔진 통계다.
 
 | 우선순위 | 도구 | 기존 명령 |
 | --- | --- | --- |
