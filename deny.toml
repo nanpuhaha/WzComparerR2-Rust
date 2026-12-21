@@ -42,6 +42,8 @@ deny = [
     # 순수 Rust 원칙의 유일한 FFI 예외. 위 주석이 말하는 범위를 강제한다.
     { name = "mlua", wrappers = ["wz-lua"] },
     { name = "wz-lua", wrappers = ["wz-cli"] },
+    # ADR-0007: 서비스 계층은 표면 크레이트만 쓴다. 표면 크레이트를 추가하는 PR 이 여기 넣는다.
+    { name = "wz-app", wrappers = ["wz-cli"] },
 ]
 
 [licenses]
