@@ -2237,7 +2237,10 @@ dependencies = [
  "sha2",
  "tempfile",
  "wz-core",
+ "wz-db",
+ "wz-diff",
  "wz-error",
+ "wz-image",
  "wz-pool",
 ]
 

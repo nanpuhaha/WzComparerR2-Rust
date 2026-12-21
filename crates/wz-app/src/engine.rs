@@ -11,6 +11,7 @@ use std::io::Read as _;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use wz_core::WzArchive;
+use wz_db::linker::StringLinker;
 
 use crate::AppError;
 
@@ -51,11 +52,24 @@ struct Slot {
     last_used: u64,
 }
 
+/// 만들어 둔 문자열 테이블. 만든 재료(아카이브 핸들)를 함께 들고 있어, 같은 핸들일 때만 재사용한다.
+#[derive(Debug)]
+struct StringSlot {
+    key: String,
+    archives: Vec<Arc<WzArchive>>,
+    table: Arc<StringLinker>,
+    last_used: u64,
+}
+
+/// 문자열 테이블을 몇 벌까지 들고 있을지.
+const MAX_STRING_TABLES: usize = 4;
+
 /// 공유 상태.
 #[derive(Debug, Default)]
 pub struct Engine {
     config: EngineConfig,
     archives: Mutex<HashMap<ArchiveKey, Slot>>,
+    strings: Mutex<Vec<StringSlot>>,
     clock: AtomicU64,
     /// [`Engine::close_all`] 마다 늘어난다. 여는 도중 닫기가 일어났으면 새 아카이브를 캐시에
     /// 넣지 않는다.
@@ -129,6 +143,63 @@ impl Engine {
         let mut archives = self.lock();
         self.generation.fetch_add(1, Ordering::AcqRel);
         archives.clear();
+        self.lock_strings().clear();
+    }
+
+    /// `key`(데이터 루트와 가상 경로)와 `archives` 로 만든 문자열 테이블을 돌려준다. 같은 키·같은
+    /// 아카이브 핸들(같은 열린 파일)로 만든 것이 있으면 재사용하고, 없으면 `build` 로 만들어 넣는다.
+    ///
+    /// # Errors
+    ///
+    /// `build` 의 오류.
+    pub(crate) fn string_table(
+        &self,
+        key: &str,
+        archives: &[Arc<WzArchive>],
+        build: impl FnOnce() -> Result<StringLinker, AppError>,
+    ) -> Result<Arc<StringLinker>, AppError> {
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        let same = |slot: &StringSlot| {
+            slot.key == key
+                && slot.archives.len() == archives.len()
+                && slot
+                    .archives
+                    .iter()
+                    .zip(archives)
+                    .all(|(a, b)| Arc::ptr_eq(a, b))
+        };
+        if let Some(slot) = self.lock_strings().iter_mut().find(|s| same(s)) {
+            slot.last_used = tick;
+            return Ok(Arc::clone(&slot.table));
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        let table = Arc::new(build()?);
+        let mut strings = self.lock_strings();
+        if self.generation.load(Ordering::Acquire) == generation && !strings.iter().any(same) {
+            strings.push(StringSlot {
+                key: key.to_owned(),
+                archives: archives.to_vec(),
+                table: Arc::clone(&table),
+                last_used: tick,
+            });
+            while strings.len() > MAX_STRING_TABLES {
+                if let Some(oldest) = strings
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, s)| s.last_used)
+                    .map(|(i, _)| i)
+                {
+                    strings.swap_remove(oldest);
+                }
+            }
+        }
+        Ok(table)
+    }
+
+    fn lock_strings(&self) -> MutexGuard<'_, Vec<StringSlot>> {
+        self.strings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// 캐시 통계.
@@ -206,6 +277,28 @@ fn evict(archives: &mut HashMap<ArchiveKey, Slot>, max: usize) {
 mod tests {
     use super::*;
     use crate::ErrorCode;
+
+    #[test]
+    fn string_tables_are_reused_per_key_and_dropped_on_close() {
+        let engine = Engine::default();
+        let builds = std::cell::Cell::new(0);
+        let build = || {
+            builds.set(builds.get() + 1);
+            Ok(StringLinker::new())
+        };
+        let a = engine.string_table("a", &[], build).unwrap();
+        let again = engine.string_table("a", &[], build).unwrap();
+        assert!(Arc::ptr_eq(&a, &again));
+        engine.string_table("b", &[], build).unwrap();
+        assert_eq!(builds.get(), 2);
+        engine.close_all();
+        engine.string_table("a", &[], build).unwrap();
+        assert_eq!(builds.get(), 3);
+        for key in ["c", "d", "e", "f", "g"] {
+            engine.string_table(key, &[], build).unwrap();
+        }
+        assert!(engine.lock_strings().len() <= MAX_STRING_TABLES);
+    }
 
     #[test]
     fn missing_file_is_not_found() {

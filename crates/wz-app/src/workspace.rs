@@ -239,6 +239,24 @@ fn sub_children(sub: Option<&Node>) -> &[Node] {
     sub.map_or(&[], |sub| sub.children.as_slice())
 }
 
+/// 디렉터리 바로 아래 이미지들(이름 순서는 [`children`] 과 같다).
+pub(crate) fn dir_images(
+    engine: &Engine,
+    at: &Located,
+    cx: &OpContext,
+) -> Result<Vec<(String, ImageRef)>, AppError> {
+    let mut out = Vec::new();
+    for c in children(at)? {
+        if c.kind != NodeKind::Image {
+            continue;
+        }
+        if let Some(Located::Image(image)) = child(engine, at, &c.name, cx)? {
+            out.push((c.name, image));
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn parse(image: &ImageRef) -> Result<Node, AppError> {
     image
         .archive
