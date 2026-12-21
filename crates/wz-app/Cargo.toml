@@ -1,0 +1,26 @@
+[package]
+name = "wz-app"
+description = "CLI·MCP·데몬·GUI 가 공유하는 연산 레지스트리와 Engine (ADR-0007)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+# 동기 라이브러리다. tokio·clap·stdout 을 모른다(ADR-0007). 경계는 deny.toml 과
+# `cargo xtask verify-arch` 가 강제한다.
+[dependencies]
+wz-error.workspace = true
+wz-pool.workspace = true
+wz-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

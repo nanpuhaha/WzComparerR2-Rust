@@ -1,0 +1,151 @@
+//! 표면과 무관한 오류.
+//!
+//! 코드 하나가 CLI 종료 코드, JSON-RPC 오류, MCP `isError` 결과에 한 곳에서 대응한다.
+
+use serde::{Deserialize, Serialize};
+use wz_error::{WzError, WzIoError};
+
+/// 안정 오류 코드. 이름은 바깥(에이전트·스크립트)이 의존하므로 바꾸지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// 입력이 스키마나 값 범위에 맞지 않는다.
+    InvalidInput,
+    /// 레지스트리에 없는 연산 이름.
+    UnknownOperation,
+    /// 경로·노드·파일을 찾을 수 없다.
+    NotFound,
+    /// 알 수 없거나 지원하지 않는 포맷.
+    UnsupportedFormat,
+    /// 호출자가 취소했다.
+    Cancelled,
+    /// 렌더러(GPU 어댑터)를 쓸 수 없다.
+    RendererUnavailable,
+    /// 그 밖의 실패. 패닉도 여기로 바뀐다.
+    Internal,
+}
+
+impl ErrorCode {
+    /// CLI 종료 코드. 0 성공, 1 기타, 2 입력 오류, 3 찾을 수 없음.
+    /// (4 "데몬 필요"는 CLI 가 정한다 — 연산 오류가 아니다.)
+    #[must_use]
+    pub fn exit_code(self) -> i32 {
+        match self {
+            Self::InvalidInput | Self::UnknownOperation => 2,
+            Self::NotFound => 3,
+            Self::UnsupportedFormat
+            | Self::Cancelled
+            | Self::RendererUnavailable
+            | Self::Internal => 1,
+        }
+    }
+}
+
+/// 연산 오류.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AppError {
+    /// 안정 코드.
+    pub code: ErrorCode,
+    /// 사람이 읽는 설명.
+    pub message: String,
+    /// 추가 정보(선택).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+}
+
+impl AppError {
+    /// 코드와 메시지로 만든다.
+    #[must_use]
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            details: None,
+        }
+    }
+
+    /// [`ErrorCode::InvalidInput`].
+    #[must_use]
+    pub fn invalid_input(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidInput, message)
+    }
+
+    /// [`ErrorCode::NotFound`].
+    #[must_use]
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+
+    /// [`ErrorCode::Internal`].
+    #[must_use]
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Internal, message)
+    }
+
+    /// [`ErrorCode::Cancelled`].
+    #[must_use]
+    pub fn cancelled() -> Self {
+        Self::new(ErrorCode::Cancelled, "취소됨")
+    }
+
+    /// 추가 정보를 붙인다.
+    #[must_use]
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
+    }
+}
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for AppError {}
+
+impl From<WzError> for AppError {
+    fn from(err: WzError) -> Self {
+        let code = match &err {
+            WzError::NotFound(_) => ErrorCode::NotFound,
+            WzError::Io(WzIoError::Open { source, .. } | WzIoError::OpenBare(source))
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                ErrorCode::NotFound
+            }
+            WzError::Cancelled => ErrorCode::Cancelled,
+            WzError::Format(_) | WzError::Crypto(_) | WzError::Image(_) => {
+                ErrorCode::UnsupportedFormat
+            }
+            WzError::Io(_) | WzError::NotOpen(_) => ErrorCode::Internal,
+        };
+        Self::new(code, err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_serialize_as_stable_snake_case() {
+        let json = serde_json::to_string(&ErrorCode::RendererUnavailable).unwrap();
+        assert_eq!(json, "\"renderer_unavailable\"");
+    }
+
+    #[test]
+    fn exit_codes() {
+        assert_eq!(ErrorCode::InvalidInput.exit_code(), 2);
+        assert_eq!(ErrorCode::UnknownOperation.exit_code(), 2);
+        assert_eq!(ErrorCode::NotFound.exit_code(), 3);
+        assert_eq!(ErrorCode::Internal.exit_code(), 1);
+    }
+
+    #[test]
+    fn maps_domain_errors() {
+        let err: AppError = WzError::NotFound("Character/x.img".into()).into();
+        assert_eq!(err.code, ErrorCode::NotFound);
+        let err: AppError = WzError::Cancelled.into();
+        assert_eq!(err.code, ErrorCode::Cancelled);
+    }
+}

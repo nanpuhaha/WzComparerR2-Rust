@@ -50,6 +50,23 @@ const NOT_IN_DOMAIN: &[&str] = &[
     "eframe",
     "egui",
     "tokio",
+    "wz_app",
+];
+
+/// 서비스 계층(wz-app)은 표면(CLI·MCP·IPC)과 렌더러를 모른다(ADR-0007).
+const NOT_IN_APP: &[&str] = &[
+    "wgpu",
+    "wz_render",
+    "wz_avatar",
+    "mlua",
+    "wz_lua",
+    "wz_cli",
+    "eframe",
+    "egui",
+    "tokio",
+    "clap",
+    "rmcp",
+    "interprocess",
 ];
 
 const RULES: &[Rule] = &[
@@ -178,6 +195,21 @@ const RULES: &[Rule] = &[
             "egui",
             "tokio",
         ],
+    },
+    Rule {
+        // 서비스 계층: 연산 레지스트리와 Engine. 표면별 의존(clap·rmcp·interprocess)은 위 크레이트 몫.
+        krate: "wz-app",
+        allowed_deps: &[
+            "wz-error",
+            "wz-pool",
+            "wz-core",
+            "serde",
+            "serde_json",
+            "schemars",
+            "sha2",
+            "tempfile",
+        ],
+        forbidden_source: NOT_IN_APP,
     },
     Rule {
         // 헤드리스 CLI: 렌더러·Lua 는 각 크레이트의 API 로만 쓰고 wgpu·mlua 를 직접 만지지 않는다.

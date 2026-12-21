@@ -14,6 +14,7 @@ members = [
     "crates/wz-network",
     "crates/wz-lua",
     "crates/wz-cli",
+    "crates/wz-app",
     "tools/corpus-builder",
     "tools/oracle-diff",
     "xtask",
@@ -86,6 +87,8 @@ flate2 = "1.0"
 crc32fast = "1.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# 연산 입력·출력의 JSON Schema(2020-12). MCP 도구 스키마와 `wz ops` 가 여기서 나온다.
+schemars = "1.2"
 regex = "1.11"
 # Updater 의 zip 해제 계획/검증. 압축 해제는 deflate 만 켠다 — 원본
 # `ZipFile.ExtractToDirectory` 가 쓰는 방식과 같고, 불필요한 bzip2/lzma/zstd
@@ -134,7 +137,9 @@ print_stderr = "deny"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# unwind: `wz-app` 의 `Registry::dispatch` 가 연산마다 `catch_unwind` 로 패닉을 격리한다.
+# abort 면 연산 하나의 패닉이 데몬 전체를 죽인다(ADR-0007). 프로필은 패키지별로 다르게 둘 수 없다.
+panic = "unwind"
 strip = "symbols"
 
 [profile.bench]
