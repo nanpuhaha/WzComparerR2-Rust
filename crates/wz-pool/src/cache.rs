@@ -74,7 +74,8 @@ where
 
     pub fn set_budget(&self, bytes: u64) {
         self.budget.store(bytes, Ordering::Relaxed);
-        self.evict_to_budget();
+        let mut order = self.lock_order();
+        self.evict_locked(&mut order);
     }
 
     pub fn current_bytes(&self) -> u64 {
@@ -87,11 +88,9 @@ where
         match found {
             Some(v) => {
                 self.hits.fetch_add(1, Ordering::Relaxed);
-                if let Ok(mut o) = self.order.lock() {
-                    // 캐시가 이미 있으면 LRU 순서를 갱신한다. (없으면 넣지 않는다 —
-                    // `insert` 가 주문된 키만 관리해야 한다.)
-                    o.promote(k);
-                }
+                // 캐시가 이미 있으면 LRU 순서를 갱신한다. (없으면 넣지 않는다 —
+                // `insert` 가 주문된 키만 관리해야 한다.)
+                self.lock_order().promote(k);
                 Some(v)
             }
             None => {
@@ -112,48 +111,58 @@ where
             return v;
         }
         let v = compute();
-        self.insert(k.clone(), v, weight);
-        self.map
-            .get(k)
-            .map(|e| Arc::clone(&e.val))
-            .expect("insert 직후 조회")
+        // 넣은 값을 바로 돌려준다. 예산보다 큰 값이나 다른 스레드의 삽입으로
+        // 곧바로 축출되더라도 호출자는 계산한 값을 받는다.
+        self.put(k.clone(), v, weight)
     }
 
     pub fn insert(&self, k: K, v: V, weight: fn(&V) -> usize) {
-        let w = weight(&v);
-        let entry = Entry {
-            val: Arc::new(v),
-            weight: w,
-        };
-        if let Some(old) = self.map.insert(k.clone(), entry) {
-            self.current.fetch_sub(old.weight as u64, Ordering::Relaxed);
+        self.put(k, v, weight);
+    }
+
+    /// 삽입·교체·축출을 `order` 락 하나 안에서 끝낸다.
+    ///
+    /// 맵·순서·바이트 카운터를 바꾸는 경로(`put`, `remove`, `clear`,
+    /// `set_budget`)는 모두 이 락을 잡으므로, 같은 키를 동시에 교체해도
+    /// `current`가 실제 무게 합에서 벗어나거나 아래로 넘치지 않는다.
+    /// `get`은 맵을 락 없이 읽고, 순서 갱신만 이 락을 잡는다.
+    fn put(&self, k: K, v: V, weight: fn(&V) -> usize) -> Arc<V> {
+        let w = weight(&v) as u64;
+        let val = Arc::new(v);
+        let mut order = self.lock_order();
+        let old = self.map.insert(
+            k.clone(),
+            Entry {
+                val: Arc::clone(&val),
+                weight: w as usize,
+            },
+        );
+        if let Some(old) = old {
+            self.sub_bytes(old.weight as u64);
         }
-        self.current.fetch_add(w as u64, Ordering::Relaxed);
-        if let Ok(mut o) = self.order.lock() {
-            o.put(k.clone(), ());
-        }
-        self.evict_to_budget();
+        self.current.fetch_add(w, Ordering::Relaxed);
+        order.put(k, ());
+        self.evict_locked(&mut order);
+        val
     }
 
     /// 명시적 제거. 제거된 바이트 수를 반환.
     pub fn remove(&self, k: &K) -> u64 {
+        let mut order = self.lock_order();
         let removed = self.map.remove(k).map(|(_, e)| e.weight as u64);
         if let Some(w) = removed {
-            self.current.fetch_sub(w, Ordering::Relaxed);
+            self.sub_bytes(w);
         }
-        if let Ok(mut o) = self.order.lock() {
-            o.pop(k);
-        }
+        order.pop(k);
         self.pins.remove(k);
         removed.unwrap_or(0)
     }
 
     pub fn clear(&self) {
+        let mut order = self.lock_order();
         self.map.clear();
         self.pins.clear();
-        if let Ok(mut o) = self.order.lock() {
-            o.clear();
-        }
+        order.clear();
         self.current.store(0, Ordering::Relaxed);
     }
 
@@ -198,48 +207,47 @@ where
         }
     }
 
+    fn lock_order(&self) -> std::sync::MutexGuard<'_, LruCache<K, ()>> {
+        // 락을 잡은 스레드가 패닉해도 순서 목록은 여전히 일관된 상태다
+        // (각 연산이 한 번의 `put`/`pop`이다). 캐시를 계속 쓴다.
+        self.order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `current`에서 `w`를 뺀다. `order` 락을 잡은 채로 호출한다.
+    /// 계상 오류가 있더라도 0 아래로 넘치지 않는다.
+    fn sub_bytes(&self, w: u64) {
+        // 변경 경로는 모두 `order` 락 안에서 호출되므로 읽고 쓰는 사이에
+        // 다른 변경이 끼어들지 않는다.
+        let c = self.current.load(Ordering::Relaxed);
+        self.current.store(c.saturating_sub(w), Ordering::Relaxed);
+    }
+
     /// 예산을 넘으면 LRU 순으로 (pin 되지 않은) 항목을 제거한다.
-    fn evict_to_budget(&self) {
-        // 모든 항목이 pin 된 경우 무한 루프에 빠지지 않도록 상한을 둔다.
-        let max_steps = self.map.len() + 1;
-        let mut steps = 0usize;
-
+    /// 호출자가 `order` 락을 잡고 있어야 한다.
+    fn evict_locked(&self, order: &mut LruCache<K, ()>) {
         while self.current.load(Ordering::Relaxed) > self.budget.load(Ordering::Relaxed) {
-            steps += 1;
-            if steps > max_steps {
-                break;
-            }
-
             // LRU 순서에서 pin 되지 않은 첫 항목을 고른다.
             //
             // 주의: `lru` 0.18 의 `iter()` 는 **MRU → LRU** 순서다.
             // `.rev()` 로 뒤집어야 진짜 LRU 가 나온다. (방향이 바뀌면 "가장 오래된
             // 항목" 이 아니라 "가장 최근 항목" 을 evict 하게 되어 pin/캐시 정책이
             // 조용히 뒤집힌다.)
-            let victim = {
-                let Ok(mut o) = self.order.lock() else {
-                    return;
-                };
-                let mut candidate = None;
-                for (k, _) in o.iter().rev() {
-                    if !self.is_pinned(k) {
-                        candidate = Some(k.clone());
-                        break;
-                    }
-                }
-                if let Some(k) = &candidate {
-                    o.pop(k);
-                }
-                candidate
-            };
+            let victim = order
+                .iter()
+                .rev()
+                .find(|(k, _)| !self.is_pinned(k))
+                .map(|(k, _)| k.clone());
 
             let Some(k) = victim else {
                 // 전부 pin 됨 — 예산 초과를 허용한다 (순회 중 폭주 방지)
                 break;
             };
+            order.pop(&k);
 
             if let Some((_, e)) = self.map.remove(&k) {
-                self.current.fetch_sub(e.weight as u64, Ordering::Relaxed);
+                self.sub_bytes(e.weight as u64);
                 self.evictions.fetch_add(1, Ordering::Relaxed);
             }
             self.pins.remove(&k);
@@ -440,6 +448,70 @@ mod tests {
             }
         });
         assert!(l.current_bytes() <= 1_000_000);
+    }
+
+    fn actual_bytes(l: &ByteBudgetLru<u64, Blob>) -> u64 {
+        l.map.iter().map(|e| e.weight as u64).sum()
+    }
+
+    #[test]
+    fn get_or_insert_with_returns_oversized_value() {
+        let l = lru_with(50);
+        let v = l.get_or_insert_with(&1, weight, || Blob(vec![0; 1000]));
+        assert_eq!(v.0.len(), 1000, "축출돼도 계산한 값을 돌려준다");
+        assert_eq!(l.len(), 0);
+        assert_eq!(l.current_bytes(), 0);
+    }
+
+    /// #67: 같은 키를 여러 스레드가 서로 다른 무게로 동시에 교체해도
+    /// 카운터가 실제 무게 합과 같고, 아래로 넘쳐 무관한 항목을 비우지 않는다.
+    #[test]
+    fn concurrent_replace_keeps_byte_count_exact() {
+        let l = std::sync::Arc::new(lru_with(1_000_000));
+        // 축출 대상이 되면 안 되는 무관한 항목
+        l.insert(9_999, Blob(vec![0; 10]), weight);
+        std::thread::scope(|s| {
+            for t in 0..8u64 {
+                let l = std::sync::Arc::clone(&l);
+                s.spawn(move || {
+                    for i in 0..2_000u64 {
+                        let k = i % 4; // 같은 키 4개를 모든 스레드가 경쟁
+                        let len = 1 + ((t * 31 + i * 7) % 200) as usize;
+                        l.insert(k, Blob(vec![0; len]), weight);
+                        if i % 13 == 0 {
+                            l.remove(&k);
+                        }
+                        let _ = l.get(&k);
+                    }
+                });
+            }
+        });
+        assert_eq!(l.current_bytes(), actual_bytes(&l));
+        assert!(l.get(&9_999).is_some(), "무관한 항목은 축출되지 않는다");
+        assert_eq!(l.stats().evictions, 0);
+    }
+
+    /// 예산이 빠듯해 축출이 계속 일어나는 상황에서도 카운터가 맞고
+    /// 예산을 넘지 않는다 (pin 없음).
+    #[test]
+    fn concurrent_insert_under_pressure_stays_within_budget() {
+        let l = std::sync::Arc::new(lru_with(2_000));
+        std::thread::scope(|s| {
+            for t in 0..8u64 {
+                let l = std::sync::Arc::clone(&l);
+                s.spawn(move || {
+                    for i in 0..2_000u64 {
+                        let k = (t * 7 + i) % 64; // 같은 키·다른 키가 섞인다
+                        let len = 1 + ((t + i * 13) % 300) as usize;
+                        l.insert(k, Blob(vec![0; len]), weight);
+                    }
+                });
+            }
+        });
+        let actual = actual_bytes(&l);
+        assert_eq!(l.current_bytes(), actual);
+        assert!(actual <= 2_000, "예산 초과: {actual}");
+        assert_eq!(l.len(), l.lock_order().len(), "맵과 순서 목록이 어긋남");
     }
 
     #[test]
