@@ -219,10 +219,14 @@ impl Operation for MobTooltip {
         input: ImageTooltipInput,
         cx: &OpContext,
     ) -> Result<ImageTooltipOutput, AppError> {
-        let (node, data_root) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
         let ws = Workspace::open(input.root.as_ref())?;
         let linker = string_table(engine, &ws, &input.strings, cx)?;
-        let lookup = data_root.map(wz_avatar::DataRootLookup::new);
+        // 등장 위치(`Etc/MobLocation.img`)와 `info/link` 는 받은 데이터 루트에서 바로 찾는다.
+        // 캐릭터 모델용 `chara_data_root` 처럼 `Npc`·`Skill` 폴더까지 요구하지 않는다(`wz mob-tooltip --data` 와 같다).
+        let lookup = Some(ws.root())
+            .filter(|root| root.is_dir())
+            .map(wz_avatar::DataRootLookup::new);
         let lookup = lookup
             .as_ref()
             .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
