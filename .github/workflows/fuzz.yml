@@ -1,0 +1,57 @@
+name: Fuzz
+
+# 신뢰할 수 없는 입력을 직접 파싱하는 경로의 퍼징(#46). 실행 방법·타깃 설명은 fuzz/README.md.
+#
+# 시간 예산: 타깃 5개 × 타깃당 `FUZZ_SECONDS`(기본 300초) = 약 25분, 빌드 포함 잡 하나 45분 안.
+# 회귀 시드(`fuzz/regressions/`)는 이 워크플로가 아니라 ci.yml 의 워크스페이스 시험
+# (`tools/fuzz-harness/tests/regressions.rs`)이 3 OS 에서 매번 돌린다.
+
+on:
+  schedule:
+    # 매주 월요일 03:00 UTC.
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "타깃당 실행 시간(초)"
+        required: false
+        default: "300"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [wz_archive, ms_file, patch_file, texture_decode, sound_format]
+    env:
+      FUZZ_SECONDS: ${{ github.event.inputs.seconds || '300' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: 합성 시드 만들기
+        run: cargo run -p fuzz-harness --bin fuzz-seeds -- fuzz/corpus
+      - name: 회귀 시드를 시작 코퍼스에 더하기
+        run: |
+          mkdir -p "fuzz/corpus/${{ matrix.target }}"
+          if [ -d "fuzz/regressions/${{ matrix.target }}" ]; then
+            cp fuzz/regressions/${{ matrix.target }}/* "fuzz/corpus/${{ matrix.target }}/"
+          fi
+      - name: 퍼징
+        working-directory: fuzz
+        run: >
+          cargo +nightly fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} --
+          -max_total_time=${FUZZ_SECONDS} -timeout=10
+          -rss_limit_mb=2048 -malloc_limit_mb=256 -max_len=262144
+      - name: 실패 입력 올리기
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore

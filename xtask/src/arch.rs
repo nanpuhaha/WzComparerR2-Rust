@@ -37,7 +37,11 @@ struct Rule {
 }
 
 /// 워크스페이스 밖 패키지(ADR-0003 의 GUI, 렌더 스파이크). 자체 `cargo metadata` 로 읽는다.
-const EXTRA_MANIFESTS: &[&str] = &["crates/wz-gui/Cargo.toml", "tools/render-spike/Cargo.toml"];
+const EXTRA_MANIFESTS: &[&str] = &[
+    "crates/wz-gui/Cargo.toml",
+    "tools/render-spike/Cargo.toml",
+    "fuzz/Cargo.toml",
+];
 
 /// GPU·GUI·스크립트·비동기 런타임을 모르는 계층이 공통으로 금지하는 경로.
 const NOT_IN_DOMAIN: &[&str] = &[
@@ -345,6 +349,18 @@ const RULES: &[Rule] = &[
             "serde",
             "serde_json",
         ],
+        forbidden_source: NOT_IN_DOMAIN,
+    },
+    Rule {
+        // 퍼징 타깃 본문·시드·회귀 시험(#46). 신뢰할 수 없는 입력을 받는 파서 계층만 쓴다.
+        krate: "fuzz-harness",
+        allowed_deps: &["wz-core", "wz-image", "wz-pool", "corpus-builder", "flate2"],
+        forbidden_source: NOT_IN_DOMAIN,
+    },
+    Rule {
+        // 워크스페이스 밖 cargo-fuzz 패키지(nightly). 타깃은 fuzz-harness 함수를 부르기만 한다.
+        krate: "wz-fuzz",
+        allowed_deps: &["libfuzzer-sys", "fuzz-harness"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {

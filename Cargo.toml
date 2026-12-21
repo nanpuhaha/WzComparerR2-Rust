@@ -19,6 +19,7 @@ members = [
     "crates/wz-ipc",
     "crates/wz-daemon",
     "tools/corpus-builder",
+    "tools/fuzz-harness",
     "tools/oracle-diff",
     "xtask",
 ]
@@ -27,7 +28,7 @@ members = [
 # 독립 패키지다. 워크스페이스 게이트(cargo deny/test/clippy)에 GUI 의존성이
 # 섞이지 않도록 멤버에서 제외한다. CI 는 `--manifest-path crates/wz-gui/Cargo.toml`
 # 로 별도 빌드한다.
-exclude = ["crates/wz-gui"]
+exclude = ["crates/wz-gui", "fuzz"]
 
 [workspace.package]
 version = "0.2.0"
