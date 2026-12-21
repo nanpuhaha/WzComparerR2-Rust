@@ -78,6 +78,10 @@ fn workspace_steps() -> Vec<(&'static str, Vec<String>)> {
                 "warnings",
             ]),
         ),
+        (
+            "lint-ratchet",
+            args(&["run", "--package", "xtask", "--quiet", "--", "lint-ratchet"]),
+        ),
         ("test", args(&["test", "--workspace"])),
         ("doc", args(&["doc", "--workspace", "--no-deps"])),
     ]
