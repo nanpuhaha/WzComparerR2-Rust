@@ -96,6 +96,65 @@ pub fn cmd_item_tooltip_image(
     Ok(())
 }
 
+/// `wz avatar-render`: `avatar.render` 과 같은 함수로 합성해 PNG 로 저장한다.
+pub fn cmd_avatar_render(
+    data_root: &Path,
+    skin: i32,
+    items: &[String],
+    action: Option<String>,
+    frame: Option<usize>,
+    out_path: &Path,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let items = items
+        .iter()
+        .map(|text| {
+            let (id, slot) = match text.split_once(':') {
+                Some((id, slot)) => (id, Some(slot.trim().to_owned())),
+                None => (text.as_str(), None),
+            };
+            let id = id
+                .trim()
+                .parse()
+                .map_err(|_| format!("--item 은 `ID` 또는 `ID:슬롯` 이다: {text}"))?;
+            Ok(wz_app::ops::AvatarItem { id, slot })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let input = wz_app::ops::AvatarRenderInput {
+        root: data_root.display().to_string(),
+        skin,
+        items,
+        action,
+        frame,
+    };
+    let rendered = wz_app::ops::render_avatar(&input, &super::ops::local_context())?;
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(out_path, &rendered.image.bytes)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "width": rendered.image.width,
+                "height": rendered.image.height,
+                "origin": [rendered.origin.0, rendered.origin.1],
+                "out": out_path.display().to_string(),
+                "parts": rendered.parts,
+            }))?
+        );
+    } else {
+        println!(
+            "PNG 저장 완료: {} ({}x{}, 파트 {}개)",
+            out_path.display(),
+            rendered.image.width,
+            rendered.image.height,
+            rendered.parts.len()
+        );
+    }
+    Ok(())
+}
+
 pub fn cmd_export_anim(
     wz: &Path,
     target_path: &str,

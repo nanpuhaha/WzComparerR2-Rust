@@ -1599,6 +1599,78 @@ pub fn pet_item_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("5000000.img", &pet)])
 }
 
+/// 아바타 렌더(#97) 시험용 `Character` 캔버스 팩 두 개: `(몸·머리, 모자)`.
+///
+/// * `Character/_Canvas/_Canvas_000.wz`: `00002000.img/stand1/0/body`(4x6, origin `(2,6)`, z `body`,
+///   map `navel (0,-2)`, seed 4), `stand1/1/body`(5x6, origin `(3,6)`, seed 9), `00012000.img/front/head`(4x4, origin `(2,4)`, z `head`, map
+///   `neck (0,0)`, seed 5).
+/// * `Character/Cap/_Canvas/_Canvas_000.wz`: `01002000.img/default/default`(3x2, origin `(1,2)`,
+///   z `cap`, map `brow (0,0)`, seed 6), `stand1/0`(같은 3x2)·`stand1/1`(4x3, seed 10).
+pub fn avatar_canvas_pkg1() -> (Vec<u8>, Vec<u8>) {
+    fn part(
+        b: &mut WzBuilder,
+        name: &str,
+        (w, h, seed): (u32, u32, u8),
+        origin: (i32, i32),
+        z: &str,
+        map: (&str, i32, i32),
+    ) {
+        let texels = outlink_texels(w, h, seed);
+        b.canvas_plain_with_props(name, w as i32, h as i32, &texels, |p| {
+            p.vector2d("origin", origin.0, origin.1);
+            p.value_string("z", z);
+            let m = p.property_begin("map");
+            p.vector2d(map.0, map.1, map.2);
+            p.property_end(m, 1);
+            3
+        });
+    }
+    let body = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let action = b.property_begin("stand1");
+        let frame = b.property_begin("0");
+        part(&mut b, "body", (4, 6, 4), (2, 6), "body", ("navel", 0, -2));
+        b.property_end(frame, 1);
+        let frame = b.property_begin("1");
+        part(&mut b, "body", (5, 6, 9), (3, 6), "body", ("navel", 0, -2));
+        b.property_end(frame, 1);
+        b.property_end(action, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let head = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let action = b.property_begin("front");
+        part(&mut b, "head", (4, 4, 5), (2, 4), "head", ("neck", 0, 0));
+        b.property_end(action, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let cap = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let action = b.property_begin("default");
+        part(&mut b, "default", (3, 2, 6), (1, 2), "cap", ("brow", 0, 0));
+        b.property_end(action, 1);
+        // 몸과 같은 프레임을 고르는지 보는 `stand1/0`·`stand1/1`(크기가 다르다).
+        let action = b.property_begin("stand1");
+        for (frame, size) in [("0", (3, 2, 6)), ("1", (4, 3, 10))] {
+            let f = b.property_begin(frame);
+            part(&mut b, "default", size, (1, 2), "cap", ("brow", 0, 0));
+            b.property_end(f, 1);
+        }
+        b.property_end(action, 2);
+        b.root_property_end(root, 2);
+        b.into_vec()
+    };
+    (
+        pkg1_with_images(&[("00002000.img", &body), ("00012000.img", &head)]),
+        pkg1_with_images(&[("01002000.img", &cap)]),
+    )
+}
+
 /// 게임 폰트를 가진 `Etc` 팩: `Font.img/NotoSansMP-Medium` `RawData` 에 `font` 바이트를 담는다.
 pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
     let body = {

@@ -468,3 +468,247 @@ fn icon_canvas<'a>(
         }
     })
 }
+
+fn default_skin() -> i32 {
+    2000
+}
+
+/// `avatar.render` 의 장비 한 개.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AvatarItem {
+    /// 아이템 ID(`1302000`, 머리 `30000`, 얼굴 `20000`).
+    pub id: i32,
+    /// 슬롯(`Cap`·`Coat`·`Weapon`·`Hair`·`Face` …). 생략하면 ID 로 정한다.
+    #[serde(default)]
+    pub slot: Option<String>,
+}
+
+/// `avatar.render` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AvatarRenderInput {
+    /// 데이터 루트 폴더(`Character/_Canvas/_Canvas_000.wz` 를 읽는다).
+    pub root: String,
+    /// 피부(몸 이미지 `0000<skin>.img`, 기본 2000).
+    #[serde(default = "default_skin")]
+    pub skin: i32,
+    /// 착용 장비·머리·얼굴.
+    #[serde(default)]
+    pub items: Vec<AvatarItem>,
+    /// 몸 동작(`stand1`·`walk1` …). 생략하면 `stand1`.
+    #[serde(default)]
+    pub action: Option<String>,
+    /// 동작의 프레임 번호(기본 0). `action` 없이 주면 `stand1` 의 프레임이다.
+    #[serde(default)]
+    pub frame: Option<usize>,
+}
+
+/// 합성한 파트 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct AvatarRenderPart {
+    /// 파트 이름(`body`·`head`·`cap` …).
+    pub slot: String,
+    /// 아바타 좌표의 왼쪽 위.
+    pub x: i32,
+    /// 아바타 좌표의 왼쪽 위.
+    pub y: i32,
+    /// 너비.
+    pub width: u32,
+    /// 높이.
+    pub height: u32,
+}
+
+/// `avatar.render` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct AvatarRenderOutput {
+    /// 너비(픽셀).
+    pub width: u32,
+    /// 높이(픽셀).
+    pub height: u32,
+    /// 이미지 왼쪽 위의 아바타 좌표(발 밑 기준점이 원점).
+    pub origin_x: i32,
+    /// 이미지 왼쪽 위의 아바타 좌표.
+    pub origin_y: i32,
+    /// 그린 순서대로의 파트.
+    pub parts: Vec<AvatarRenderPart>,
+    /// PNG.
+    pub png: Artifact,
+}
+
+/// `avatar.render`: 몸·머리·장비를 합성한 아바타 한 프레임(PNG, GPU 불필요).
+#[derive(Debug)]
+pub struct AvatarRender;
+
+impl Operation for AvatarRender {
+    const NAME: &'static str = "avatar.render";
+    type Input = AvatarRenderInput;
+    type Output = AvatarRenderOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary:
+                "아바타 한 프레임(PNG). 몸·머리·장비 파트를 GUI 와 같은 위치로, 원본 zmap 순서로 CPU 합성한다",
+            effect: Effect::ReadOnly,
+            cost: Cost::Heavy,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        _engine: &Engine,
+        input: AvatarRenderInput,
+        cx: &OpContext,
+    ) -> Result<AvatarRenderOutput, AppError> {
+        let avatar = render_avatar(&input, cx)?;
+        let png = cx
+            .artifacts()
+            .store(&avatar.image.bytes, "image/png", "png")?;
+        Ok(AvatarRenderOutput {
+            width: avatar.image.width,
+            height: avatar.image.height,
+            origin_x: avatar.origin.0,
+            origin_y: avatar.origin.1,
+            parts: avatar.parts,
+            png,
+        })
+    }
+}
+
+/// [`render_avatar`] 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedAvatar {
+    /// PNG.
+    pub image: PngImage,
+    /// 이미지 왼쪽 위의 아바타 좌표.
+    pub origin: (i32, i32),
+    /// 그린 순서대로의 파트.
+    pub parts: Vec<AvatarRenderPart>,
+}
+
+/// 장비 슬롯. 머리(3xxxx·4xxxx·6xxxx)와 얼굴(2xxxx·5xxxx)은 `item_id_to_slot` 에 없어 여기서 정한다.
+fn avatar_slot(item: &AvatarItem) -> Result<String, AppError> {
+    if let Some(slot) = item.slot.as_deref().filter(|s| !s.is_empty()) {
+        if wz_avatar::slot_dir_name(slot).is_none() {
+            return Err(AppError::invalid_input(format!("모르는 슬롯이다: {slot}")));
+        }
+        return Ok(slot.to_owned());
+    }
+    match item.id / 10000 {
+        2 | 5 => return Ok("Face".to_owned()),
+        3 | 4 | 6 => return Ok("Hair".to_owned()),
+        _ => {}
+    }
+    wz_avatar::item_id_to_slot(item.id)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            AppError::invalid_input(format!(
+                "ID 로 슬롯을 정하지 못했다: {} (`slot` 을 주어야 한다)",
+                item.id
+            ))
+        })
+}
+
+/// 알파가 곱해진 RGBA8 을 straight alpha 로 되돌린다. 알파 0·255 픽셀은 그대로다.
+pub fn unpremultiply(rgba: &mut [u8]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a == 0 || a == 255 {
+            continue;
+        }
+        for c in &mut px[..3] {
+            *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+        }
+    }
+}
+
+/// 아바타 한 프레임을 CPU 로 합성한다. `wz avatar-render` 와 `avatar.render` 가 쓴다.
+///
+/// 파트는 `wz_avatar::load_avatar_with_equipment_and_mix`(GUI 아바타 패널과 같은 로더)가 정한
+/// 위치에, 원본 `AvatarCanvas` 의 zmap 순서(`wz_avatar::draw_order`)로 겹치고
+/// (`wz_avatar::compose`), PNG 용으로 straight alpha 로 되돌린다([`unpremultiply`]).
+///
+/// # Errors
+///
+/// 슬롯을 정하지 못하면 `invalid_input`, `Character/_Canvas/_Canvas_000.wz` 나 몸 이미지가 없으면
+/// `not_found`, 취소되면 `cancelled`.
+pub fn render_avatar(
+    input: &AvatarRenderInput,
+    cx: &OpContext,
+) -> Result<RenderedAvatar, AppError> {
+    let root = Path::new(&input.root);
+    if !root.is_dir() {
+        return Err(AppError::not_found(format!(
+            "데이터 루트 폴더가 없다: {}",
+            input.root
+        )));
+    }
+    let equipment = input
+        .items
+        .iter()
+        .map(|item| Ok((avatar_slot(item)?, item.id)))
+        .collect::<Result<Vec<_>, AppError>>()?;
+    // 로더는 동작을 줄 때만 `body_frame` 을 읽는다. 동작 없이 프레임만 주면 기본 동작
+    // `stand1` 의 그 프레임을 그린다.
+    let action = input
+        .action
+        .clone()
+        .filter(|a| !a.is_empty())
+        .or_else(|| input.frame.map(|_| "stand1".to_owned()));
+    let mix = wz_avatar::MixOptions {
+        body_action: action,
+        body_frame: input.frame,
+        ..wz_avatar::MixOptions::default()
+    };
+    cx.check_cancelled()?;
+    let loaded = wz_avatar::load_avatar_with_equipment_and_mix(root, input.skin, &equipment, &mix)
+        .ok_or_else(|| {
+            AppError::not_found(format!(
+                "`Character/_Canvas/_Canvas_000.wz` 에서 몸 이미지 `{:08}.img` 를 찾지 못했다",
+                input.skin
+            ))
+        })?;
+    cx.check_cancelled()?;
+    // 원본처럼 zmap 순서(뒤에서 앞으로)로 겹친다. 장비를 준 순서와 무관하다.
+    let ordered: Vec<&wz_avatar::AvatarPart> = wz_avatar::draw_order(&loaded.zmap, &loaded.parts)
+        .into_iter()
+        .map(|i| &loaded.parts[i])
+        .collect();
+    let sources: Vec<wz_avatar::LayerSource<'_>> = ordered
+        .iter()
+        .map(|p| wz_avatar::LayerSource {
+            rgba: &p.rgba,
+            width: p.width,
+            height: p.height,
+            pos: p.position,
+            alpha: 255,
+        })
+        .collect();
+    let (min, _, _) =
+        wz_avatar::bounding_box(&sources).ok_or_else(|| AppError::not_found("그릴 파트가 없다"))?;
+    let mut composed = wz_avatar::compose(&sources)
+        .map_err(|err| AppError::new(crate::ErrorCode::CorruptData, err.to_string()))?;
+    // `compose` 는 대상 RGB 를 알파가 곱해진 값으로 쌓는다(오라클 합성기 계약). PNG 는
+    // straight alpha 라 반투명 부분이 두 번 어두워지지 않게 되돌린다.
+    unpremultiply(&mut composed.rgba);
+    cx.check_cancelled()?;
+    Ok(RenderedAvatar {
+        image: PngImage {
+            width: composed.width,
+            height: composed.height,
+            bytes: wz_image::encode_png_rgba8(composed.width, composed.height, &composed.rgba),
+        },
+        origin: (min.x, min.y),
+        parts: ordered
+            .iter()
+            .map(|p| AvatarRenderPart {
+                slot: p.slot.clone(),
+                x: p.position.x,
+                y: p.position.y,
+                width: p.width,
+                height: p.height,
+            })
+            .collect(),
+    })
+}
