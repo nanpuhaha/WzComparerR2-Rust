@@ -17,8 +17,14 @@ struct Daemon {
 impl Daemon {
     fn start(dir: &Path) -> Self {
         // 테스트마다 따로 띄우도록 소켓 위치를 정한다.
+        // 테스트가 동시에 돌므로 데몬마다 다른 파이프 이름을 쓴다(Windows 는 파이프가 기계 전체에 하나).
         let socket = if cfg!(windows) {
-            format!("wz-daemon-smoke-{}", std::process::id())
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            format!(
+                "wz-daemon-smoke-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            )
         } else {
             dir.join("sock").join("d.sock").display().to_string()
         };
@@ -222,4 +228,20 @@ fn require_without_daemon_exits_4_and_auto_falls_back() {
     let auto = run("auto");
     assert_eq!(auto.status.code(), Some(0));
     assert!(auto.stderr.is_empty(), "데몬이 없을 때 auto 는 조용하다");
+}
+
+/// `wz daemon stop` 은 잠금이 풀린 뒤에 끝나므로 바로 이어서 다시 띄울 수 있다.
+#[test]
+fn stop_then_start_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Daemon::start(dir.path());
+    let stop = first.wz(&["daemon", "stop"]);
+    assert!(
+        stop.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stop.stderr)
+    );
+    drop(first);
+    let second = Daemon::start(dir.path());
+    assert!(second.wz(&["daemon", "status"]).status.success());
 }

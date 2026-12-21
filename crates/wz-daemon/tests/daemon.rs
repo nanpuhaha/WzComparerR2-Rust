@@ -389,3 +389,24 @@ fn oversized_results_come_back_through_a_file() {
     drop(client);
     shutdown(&ep, daemon);
 }
+
+/// 다른 연결의 긴 호출이 돌고 있어도 종료는 그 호출을 취소하고 바로 끝난다.
+#[test]
+fn shutdown_cancels_calls_in_flight() {
+    let ep = endpoint();
+    let daemon = start(config(&ep));
+    let ep_a = ep.clone();
+    let long = std::thread::spawn(move || {
+        let mut a = connect(&ep_a).unwrap();
+        a.call(&sleep_call(30_000), CallOptions::default(), |_| {})
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let started = Instant::now();
+    shutdown(&ep, daemon);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "종료가 긴 호출을 기다렸다: {:?}",
+        started.elapsed()
+    );
+    let _ = long.join();
+}

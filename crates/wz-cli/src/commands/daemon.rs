@@ -372,15 +372,32 @@ pub fn cmd_daemon_stop() -> Result<(), Box<dyn std::error::Error>> {
     client.request(method::SHUTDOWN, Value::Null, Duration::from_secs(5))?;
     drop(client);
     let pid = pid.map_or_else(|| "?".to_owned(), |p| p.to_string());
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // 소켓이 사라져도 데몬은 취소한 호출을 정리하는 동안 잠금을 쥐고 있다. 잠금이 풀려야
+    // 끝난 것이다(그래야 바로 이어지는 `wz daemon start` 가 성공한다).
+    let lock = wz_daemon::lock_path(&Endpoint::for_current_user()?);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        if matches!(open(), Err(Unavailable::NotRunning)) {
+        if matches!(open(), Err(Unavailable::NotRunning)) && lock_is_free(&lock) {
             println!("데몬을 멈췄다 (pid {pid})");
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!("데몬(pid {pid})이 10초 안에 끝나지 않았다").into())
+    Err(format!("데몬(pid {pid})이 15초 안에 끝나지 않았다").into())
+}
+
+/// 잠금 파일을 잠글 수 있으면(데몬이 놓았으면) 곧 풀고 true.
+fn lock_is_free(path: &Path) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new().read(true).open(path) else {
+        return true; // 파일이 없으면 쥔 데몬도 없다.
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.unlock();
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// `wz daemon status`: 떠 있으면 0, 아니면 3.
@@ -448,12 +465,15 @@ mod tests {
         );
         assert!(Path::new(out["root"].as_str().unwrap()).is_absolute());
         assert_eq!(out["path"], "Item/01000000.img", "가상 경로는 그대로");
+        // 이미 절대 경로인 값은 그대로 둔다(Windows 는 드라이브가 있어야 절대 경로다).
+        let fixed = std::env::temp_dir().join("b.wz").display().to_string();
         let out = with_absolute_paths(
             "archive.diff",
-            serde_json::json!({ "old": "a.wz", "new": "/x/b.wz", "old_offset": 5 }),
+            serde_json::json!({ "old": "a.wz", "new": fixed, "old_offset": 5 }),
         );
         assert!(Path::new(out["old"].as_str().unwrap()).is_absolute());
-        assert_eq!(out["new"], "/x/b.wz");
+        assert_eq!(out["new"], fixed.as_str());
+        assert_eq!(out["old_offset"], 5);
         let out = with_absolute_paths("archive.detect", serde_json::json!({ "path": "c.wz" }));
         assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
     }
