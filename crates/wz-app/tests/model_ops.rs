@@ -142,3 +142,76 @@ fn skill_models_list_filter_and_truncate() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
 }
+
+#[test]
+fn item_and_gear_models_match_wz_avatar() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Models.wz");
+    std::fs::write(&wz, corpus_builder::models_pkg1()).unwrap();
+    let archive = wz_core::WzArchive::open(&wz).unwrap();
+    let engine = Engine::default();
+
+    let consume = image(&archive, "0200.img");
+    let expected: Vec<Value> = consume
+        .object_children()
+        .iter()
+        .map(|node| {
+            let base = [node.name.to_string()];
+            wz_avatar::item_model_json(
+                &wz_avatar::Item::create_from_node(&consume, &base, node).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(expected.len(), 2);
+    let out = call(
+        &engine,
+        "item.model",
+        json!({ "root": wz, "path": "0200.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["items"], json!(expected));
+    assert_eq!(out["truncated"], false);
+    let out = call(
+        &engine,
+        "item.model",
+        json!({ "root": wz, "path": "0200.img", "id": "02000001" }),
+    )
+    .unwrap();
+    assert_eq!(out["items"], json!([expected[1]]));
+    let out = call(
+        &engine,
+        "item.model",
+        json!({ "root": wz, "path": "0200.img", "limit": 1 }),
+    )
+    .unwrap();
+    assert_eq!(out["truncated"], true);
+    let err = call(
+        &engine,
+        "item.model",
+        json!({ "root": wz, "path": "0200.img", "id": "02999999" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+
+    let gear = image(&archive, "01302000.img");
+    let expected = wz_avatar::gear_model_json(
+        &wz_avatar::Gear::create_from_node(&gear, &[], &gear, &wz_avatar::GearDeps::default())
+            .unwrap(),
+        &Default::default(),
+        &Default::default(),
+    );
+    let out = call(
+        &engine,
+        "gear.model",
+        json!({ "root": wz, "path": "01302000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["model"], expected);
+    let err = call(
+        &engine,
+        "gear.model",
+        json!({ "root": wz, "path": "0200.img" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+}

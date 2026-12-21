@@ -19,8 +19,8 @@ pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
 pub use model::{
-    chara_data_root, image_model, skill_models, ImageModel, MapModel, MobModel, NpcModel,
-    SkillModel,
+    chara_data_root, gear_model, image_model, item_data_root, item_models, skill_models,
+    GearContext, GearModel, ImageModel, ItemModel, MapModel, MobModel, NpcModel, SkillModel,
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use string::StringLookup;
@@ -41,6 +41,8 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<NpcModel>(),
     OpEntry::of::<MapModel>(),
     OpEntry::of::<SkillModel>(),
+    OpEntry::of::<ItemModel>(),
+    OpEntry::of::<GearModel>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

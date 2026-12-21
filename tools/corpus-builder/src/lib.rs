@@ -1081,8 +1081,9 @@ pub fn sounds_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("Bgm.img", &body)])
 }
 
-/// `models_pkg1.wz`: 도메인 모델(#64)용 이미지 넷 — 몬스터 `8800000.img`, NPC `1002000.img`,
-/// 맵 `100000000.img`, 스킬북 `100.img`(스킬 `1001003`·`1001004`).
+/// `models_pkg1.wz`: 도메인 모델(#64)용 이미지 — 몬스터 `8800000.img`, NPC `1002000.img`,
+/// 맵 `100000000.img`, 스킬북 `100.img`(스킬 `1001003`·`1001004`), 소비 아이템 `0200.img`
+/// (`02000000`·`02000001`), 장비 `01302000.img`.
 pub fn models_pkg1() -> Vec<u8> {
     let mob = {
         let mut b = WzBuilder::new();
@@ -1133,11 +1134,40 @@ pub fn models_pkg1() -> Vec<u8> {
         b.root_property_end(root, 1);
         b.into_vec()
     };
+    let consume = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        for (id, price) in [("02000000", 5), ("02000001", 10)] {
+            let one = b.property_begin(id);
+            let info = b.property_begin("info");
+            b.value_int("price", price);
+            b.value_int("slotMax", 100);
+            b.property_end(info, 2);
+            b.property_end(one, 1);
+        }
+        b.root_property_end(root, 2);
+        b.into_vec()
+    };
+    let gear = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("reqLevel", 10);
+        b.value_int("incPAD", 17);
+        b.value_int("tuc", 7);
+        b.value_string("islot", "Wp");
+        b.value_string("vslot", "Wp");
+        b.property_end(info, 5);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
     pkg1_with_images(&[
         ("8800000.img", &mob),
         ("1002000.img", &npc),
         ("100000000.img", &map),
         ("100.img", &skill),
+        ("0200.img", &consume),
+        ("01302000.img", &gear),
     ])
 }
 

@@ -81,3 +81,29 @@ fn model_commands_match_the_ops() {
         .clone();
     assert_eq!(rows, json!([{ "image": "100.img", "skills": skills }]));
 }
+
+#[test]
+fn item_and_gear_commands_match_the_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Models.wz");
+    std::fs::write(&wz, corpus_builder::models_pkg1()).unwrap();
+    let wz_arg = wz.as_os_str();
+
+    let rows = cli(&[
+        "items-model".as_ref(),
+        wz_arg,
+        "--image".as_ref(),
+        "0200.img".as_ref(),
+    ]);
+    let items = op("item.model", json!({ "root": wz, "path": "0200.img" }))["items"].clone();
+    assert_eq!(rows, json!([{ "image": "0200.img", "items": items }]));
+
+    let rows = cli(&[
+        "gear-model".as_ref(),
+        wz_arg,
+        "--image".as_ref(),
+        "01302000.img".as_ref(),
+    ]);
+    let model = op("gear.model", json!({ "root": wz, "path": "01302000.img" }))["model"].clone();
+    assert_eq!(rows, json!([{ "image": "01302000.img", "gear": model }]));
+}
