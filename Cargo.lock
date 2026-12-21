@@ -635,6 +635,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuzz-harness"
+version = "0.2.0"
+dependencies = [
+ "corpus-builder",
+ "flate2",
+ "wz-core",
+ "wz-image",
+ "wz-pool",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

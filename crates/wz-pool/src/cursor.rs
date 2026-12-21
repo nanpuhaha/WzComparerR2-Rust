@@ -94,10 +94,28 @@ impl ReadCtx {
         Ok(())
     }
 
-    /// 버퍼를 0으로 채우고 전진. 건너뛸 패딩용.
+    /// `[offset, offset + len)` 이 소스 안에 있으면 끝 위치를 돌려준다.
+    ///
+    /// 길이 필드는 신뢰할 수 없는 입력에서 오므로, 그 길이로 버퍼를 잡기 **전에** 이 검사를
+    /// 거친다(#46 퍼징: 캔버스 `dataLen`·문자열 길이로 수백 MB~GB 할당).
+    fn checked_end(&self, offset: u64, len: usize) -> Result<u64> {
+        let total = self.src.len()?;
+        offset
+            .checked_add(len as u64)
+            .filter(|end| *end <= total)
+            .ok_or(WzError::Io(WzIoError::OutOfBounds {
+                offset,
+                len,
+                file_len: total,
+            }))
+    }
+
+    /// `n`바이트를 건너뛴다. 건너뛸 패딩·페이로드용.
+    ///
+    /// 범위를 넘으면 `read` 와 같은 `OutOfBounds` 에러다. 버퍼를 잡지 않고 범위만 검사한다.
     pub fn skip_bytes(&mut self, n: usize) -> Result<()> {
-        let mut buf = vec![0u8; n];
-        self.read(&mut buf)
+        self.pos = self.checked_end(self.pos, n)?;
+        Ok(())
     }
 
     pub fn read_u8(&mut self) -> Result<u8> {
@@ -157,7 +175,14 @@ impl ReadCtx {
                 file_len: self.src.len().unwrap_or(0),
             }));
         }
-        let len = (end - start) as usize;
+        let len = usize::try_from(end - start).map_err(|_| {
+            WzError::Io(WzIoError::OutOfBounds {
+                offset: start,
+                len: usize::MAX,
+                file_len: self.src.len().unwrap_or(0),
+            })
+        })?;
+        self.checked_end(start, len)?;
         let mut buf = vec![0u8; len];
         self.src.read_at(start, &mut buf)?;
         self.pos = end;
@@ -192,6 +217,7 @@ pub trait ReadCtxExt {
 
 impl ReadCtxExt for ReadCtx {
     fn read_exact_slice(&mut self, len: usize) -> Result<Vec<u8>> {
+        self.checked_end(self.pos, len)?;
         let mut buf = vec![0u8; len];
         self.read(&mut buf)?;
         Ok(buf)
@@ -281,6 +307,17 @@ mod tests {
         let mut b = [0u8; 4];
         sub.read(&mut b).unwrap();
         assert_eq!(b, [16, 17, 18, 19]);
+    }
+
+    #[test]
+    fn length_fields_are_checked_before_allocating() {
+        let mut c = ReadCtx::from_bytes(vec![1u8, 2, 3, 4]);
+        // 범위를 넘는 길이는 할당 없이 에러(`usize::MAX` 를 잡으면 여기서 죽는다).
+        assert!(c.read_exact_slice(usize::MAX).is_err());
+        assert!(c.read_range(0, u64::MAX).is_err());
+        assert_eq!(c.pos(), 0);
+        assert_eq!(c.read_exact_slice(2).unwrap(), vec![1, 2]);
+        assert_eq!(c.read_range(2, 4).unwrap(), vec![3, 4]);
     }
 
     #[test]

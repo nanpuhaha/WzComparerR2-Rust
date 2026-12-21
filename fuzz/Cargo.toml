@@ -1,0 +1,57 @@
+# 신뢰할 수 없는 입력을 직접 파싱하는 경로의 퍼징 타깃(#46).
+#
+# 워크스페이스 밖의 독립 패키지다(루트 `exclude`). nightly 와 cargo-fuzz 가 필요하므로
+# 워크스페이스 게이트에 섞지 않는다. 타깃 본문·시드 생성·회귀 시험은 워크스페이스의
+# `tools/fuzz-harness` 에 있다. 실행 방법은 `fuzz/README.md`.
+[package]
+name = "wz-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fuzz-harness = { path = "../tools/fuzz-harness" }
+
+[[bin]]
+name = "wz_archive"
+path = "fuzz_targets/wz_archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ms_file"
+path = "fuzz_targets/ms_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch_file"
+path = "fuzz_targets/patch_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "texture_decode"
+path = "fuzz_targets/texture_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sound_format"
+path = "fuzz_targets/sound_format.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1

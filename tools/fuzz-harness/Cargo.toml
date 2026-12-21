@@ -1,0 +1,27 @@
+[package]
+name = "fuzz-harness"
+description = "Fuzz target bodies, seed generator and regression-seed tests for untrusted-input parsers (#46)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+publish = false
+
+[lib]
+name = "fuzz_harness"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fuzz-seeds"
+path = "src/bin/fuzz-seeds.rs"
+
+[dependencies]
+wz-core.workspace = true
+wz-image.workspace = true
+wz-pool.workspace = true
+corpus-builder = { path = "../corpus-builder", version = "0.2.0" }
+flate2.workspace = true
+
+[lints.rust]
+# 회귀 시험의 할당 크기 측정기(`tests/regressions.rs`) 한 곳만 `#[expect(unsafe_code)]` 로 연다.
+unsafe_code = "deny"

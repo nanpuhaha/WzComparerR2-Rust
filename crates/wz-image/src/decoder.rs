@@ -155,6 +155,11 @@ pub fn scale_pixels_rgba8(
     let sh = src_h as usize;
     let sx = scale_x as usize;
     let sy = scale_y as usize;
+    // 한 축이라도 0 이면 결과가 비므로 행 루프를 돌지 않는다
+    // (#46 퍼징: RGB565 scale 16 `0 x 4294905856` 이 빈 행을 2억 번 복사해 수십 초).
+    if sw == 0 || sh == 0 || sx == 0 || sy == 0 {
+        return Vec::new();
+    }
     let dst_w = sw * sx;
     let dst_h = sh * sy;
     let dst_stride = dst_w * 4;
@@ -443,6 +448,11 @@ pub fn decode_to_rgba8(
     height: u32,
     raw: &[u8],
 ) -> Result<Vec<u8>> {
+    // 너비나 높이가 0 이면 픽셀이 없다. 다른 축이 거대해도 행·블록 루프를 돌지 않는다
+    // (#46 퍼징: BC7 `0 x 4294901953` 이 빈 루프를 10억 번 돌아 수십 초).
+    if width == 0 || height == 0 {
+        return Ok(Vec::new());
+    }
     if format == TextureFormat::Bc7 {
         let out_w = (width & !3) as usize;
         let out_h = (height & !3) as usize;
@@ -838,6 +848,25 @@ pub fn decode_png_ref_to_rgba(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_sized_textures_decode_to_nothing_without_looping() {
+        // 다른 축이 거대해도 즉시 빈 결과(#46 퍼징 회귀).
+        for format in [
+            TextureFormat::Bc7,
+            TextureFormat::Dxt5,
+            TextureFormat::Argb8888,
+        ] {
+            assert!(decode_to_rgba8(format, 0, u32::MAX, &[])
+                .unwrap()
+                .is_empty());
+            assert!(decode_to_rgba8(format, u32::MAX, 0, &[])
+                .unwrap()
+                .is_empty());
+        }
+        assert!(scale_pixels_rgba8(&[], 0, u32::MAX, 16, 16).is_empty());
+        assert!(scale_pixels_rgba8(&[], u32::MAX, 0, 16, 16).is_empty());
+    }
 
     #[test]
     fn test_argb4444_decoding() {
