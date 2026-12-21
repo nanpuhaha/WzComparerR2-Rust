@@ -555,7 +555,18 @@ fn start_passes_log_settings() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    // `start` 가 돌아온 뒤에도 데몬이 살아 있어야 한다.
+    for round in 0..3 {
+        let status = wz(&["daemon", "status", "--json"]);
+        assert!(
+            status.status.success(),
+            "start 뒤 {round}번째 status 실패: {}\n로그: {:?}",
+            String::from_utf8_lossy(&status.stderr),
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    }
     let failed = wz(&[
         "--daemon",
         "require",
