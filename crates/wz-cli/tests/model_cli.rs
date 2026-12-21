@@ -195,3 +195,37 @@ fn mob_and_map_tooltip_commands_match_the_ops() {
     assert_eq!(cli_maps, json!([op_map["tooltip"]]));
     assert_eq!(cli_maps[0]["map_name"], "Henesys");
 }
+
+/// `wz skill-tooltips --json` 의 한 행은 `skill.tooltip` 과 같다.
+#[test]
+fn skill_tooltips_command_matches_the_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Data");
+    std::fs::create_dir_all(data.join("Skill")).unwrap();
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::write(
+        data.join("Skill").join("Skill_000.wz"),
+        corpus_builder::models_pkg1(),
+    )
+    .unwrap();
+    let string_wz = data.join("String").join("String_000.wz");
+    std::fs::write(&string_wz, corpus_builder::world_strings_pkg1()).unwrap();
+
+    let rows = cli(&[
+        "skill-tooltips".as_ref(),
+        data.as_os_str(),
+        "--string".as_ref(),
+        string_wz.as_os_str(),
+        "--json".as_ref(),
+    ]);
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (row, id) in rows.iter().zip(["1001003", "1001004"]) {
+        let op_out = op(
+            "skill.tooltip",
+            json!({ "root": data, "path": format!("Skill/100.img/skill/{id}") }),
+        );
+        assert_eq!(row, &op_out["tooltip"]);
+    }
+    assert_eq!(rows[0]["name"], "Iron Body");
+}

@@ -179,12 +179,12 @@ fn tooltip_tools_match_golden() {
         ("Map/Map/Map1/Map1_000.wz", corpus_builder::models_pkg1()),
         ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
         ("Etc/Etc_000.wz", corpus_builder::mob_location_pkg1()),
+        ("Skill/Skill_000.wz", corpus_builder::models_pkg1()),
     ] {
         let path = world.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
     }
-    std::fs::create_dir_all(world.join("Skill")).unwrap();
     let actual = session(
         dir.path(),
         &[
@@ -212,6 +212,11 @@ fn tooltip_tools_match_golden() {
                 6,
                 "wz_map_tooltip",
                 json!({ "root": "World", "path": "Map/Map/Map1/8800000.img" }),
+            ),
+            call(
+                7,
+                "wz_skill_tooltip",
+                json!({ "root": "World", "path": "Skill/100.img/skill/1001003" }),
             ),
         ],
     );

@@ -124,5 +124,36 @@
       ],
       "isError": true
     }
+  },
+  {
+    "id": 7,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"path\":\"Skill/100.img/skill/1001003\",\"tooltip\":{\"desc\":\"Raises your defense for a while.\",\"desc_summary\":\"Raises your defense for a while.\",\"hyper_stat\":false,\"id\":1001003,\"lines\":[\"Iron Body\",\"[마스터 레벨 : 20]\"],\"max_level\":20,\"name\":\"Iron Body\",\"pre_bb\":false,\"req_level\":0,\"req_skills\":[]}}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "path": "Skill/100.img/skill/1001003",
+        "tooltip": {
+          "desc": "Raises your defense for a while.",
+          "desc_summary": "Raises your defense for a while.",
+          "hyper_stat": false,
+          "id": 1001003,
+          "lines": [
+            "Iron Body",
+            "[마스터 레벨 : 20]"
+          ],
+          "max_level": 20,
+          "name": "Iron Body",
+          "pre_bb": false,
+          "req_level": 0,
+          "req_skills": []
+        }
+      }
+    }
   }
 ]

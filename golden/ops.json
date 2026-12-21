@@ -1873,6 +1873,68 @@
     }
   },
   {
+    "name": "skill.tooltip",
+    "meta": {
+      "summary": "스킬 툴팁 머리글 문자열(이름·마스터 레벨·선행 스킬·설명·요약). String 이미지와 함께 읽는다",
+      "effect": "read_only",
+      "cost": "heavy",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`skill.tooltip` 입력.",
+      "properties": {
+        "path": {
+          "description": "스킬 노드의 가상 경로(`Skill/100.img/skill/1001003`).",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더.",
+          "type": "string"
+        },
+        "strings": {
+          "default": "String",
+          "description": "`String` 이미지들이 있는 가상 경로(기본 `String`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "SkillTooltipInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "몬스터·맵 툴팁 출력.",
+      "properties": {
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        },
+        "tooltip": {
+          "description": "툴팁 문자열(`wz mob-tooltip`·`wz map-tooltips --json` 의 한 항목과 같다)."
+        }
+      },
+      "required": [
+        "path",
+        "tooltip"
+      ],
+      "title": "ImageTooltipOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "archive.diff",
     "meta": {
       "summary": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",
