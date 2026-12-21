@@ -246,23 +246,21 @@ pub(crate) fn child(
         Located::Dir(dir) => dir_child(engine, dir, name, cx),
         Located::Image(image) => {
             let root = parse(image)?;
-            let found = node_children(&root)
-                .find(|n| &*n.name == name)
-                .map(|node| Located::Node {
-                    image: image.clone(),
-                    node: node.clone(),
-                });
-            Ok(found)
+            Ok(named_child(&root, name).map(|node| Located::Node {
+                image: image.clone(),
+                node: node.clone(),
+            }))
         }
-        Located::Node { image, node } => {
-            Ok(node_children(node)
-                .find(|n| &*n.name == name)
-                .map(|node| Located::Node {
-                    image: image.clone(),
-                    node: node.clone(),
-                }))
-        }
+        Located::Node { image, node } => Ok(named_child(node, name).map(|node| Located::Node {
+            image: image.clone(),
+            node: node.clone(),
+        })),
     }
+}
+
+/// 같은 이름이 여럿이면 마지막 것(`wz-db::Arena::find_child`, `docs/known-bugs.md` 와 같은 규칙).
+fn named_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    node_children(node).filter(|n| &*n.name == name).last()
 }
 
 /// 디렉터리의 자식 이름과 종류. 실제 폴더 → 예전 배치 `.wz` → WZ 블록 순서이고 같은 이름의
@@ -307,8 +305,9 @@ fn dir_child(
     cx: &OpContext,
 ) -> Result<Option<Located>, AppError> {
     // 이미지가 먼저다: 같은 이름의 디렉터리와 이미지는 실제로 함께 나오지 않는다.
-    for (archive, adir) in &dir.parts {
-        for entry in &adir.entries {
+    // 같은 이름의 이미지가 여럿이면 마지막 것이다(속성 노드와 같은 규칙).
+    for (archive, adir) in dir.parts.iter().rev() {
+        for entry in adir.entries.iter().rev() {
             if entry.name != name {
                 continue;
             }
@@ -559,6 +558,23 @@ mod tests {
         };
         let names: Vec<_> = node_children(&canvas).map(|n| &*n.name).collect();
         assert_eq!(names, ["origin", "z", "after"]);
+    }
+
+    #[test]
+    fn duplicate_names_resolve_to_the_last_one() {
+        let mut first = leaf("dup");
+        first.value = Some(ImageValue::Int(1));
+        let mut last = leaf("dup");
+        last.value = Some(ImageValue::Int(2));
+        let parent = Node {
+            name: Arc::from("p"),
+            value: None,
+            children: vec![first, leaf("other"), last],
+        };
+        assert_eq!(
+            named_child(&parent, "dup").and_then(|n| n.value.clone()),
+            Some(ImageValue::Int(2))
+        );
     }
 
     #[test]
