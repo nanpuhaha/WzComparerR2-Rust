@@ -58,7 +58,7 @@
 | 툴팁 이미지 | 같은 렌더러(GDI+) | `item.tooltip_image`(#99), `wz-avatar` 렌더러(장비·스킬·몬스터·맵 등) | 부분 | `crates/wz-app/tests/render_ops.rs`. 다른 툴팁의 연산·일괄 저장 #108. 픽셀은 ADR-0008 |
 | 스킬 툴팁 일괄 내보내기 | `FrmSkillTooltipExport` | `wz skill-tooltip-export`, GUI 패널 | 구현됨 | `csharp-coverage.md` |
 | 모든 툴팁 저장 | `MainForm` 메뉴 | 없음 | 미구현 | #108 |
-| 아바타(부위 선택·위치·합성) | `AvatarCommon/*`, `Avatar/*` | `wz-avatar`, `avatar.render`(#102), GUI 아바타 패널 | 구현됨 | `crates/wz-avatar/tests/chara_loader_parity.rs`, `render_ops.rs` |
+| 아바타(부위 선택·위치·합성) | `AvatarCommon/*`, `Avatar/*` | `wz-avatar`, `avatar.render` 연산(#102, MCP `wz_avatar_render`·`wz avatar-render`), GUI 아바타 패널 | 구현됨 | `crates/wz-avatar/tests/chara_loader_parity.rs`(부위 로딩 C# 대조), `crates/wz-app/tests/render_ops.rs` 의 `avatar_render_*`(그리기 순서·프레임·합성). 픽셀은 ADR-0008 |
 | 캐릭터 능력치·장비 규칙 | `CharaSim/Character*`·`CharaEquip` | `wz character`·`chara-equip`·`gear-upgrade` | 구현됨 | `crates/wz-avatar/tests/character_parity.rs` |
 | CharaSim 창(능력치·장비창·인벤토리, 세트 아이템 정리, 말풍선 반지 합치기) | `CharaSim` UI | 없음 | 미구현 | #110 |
 | OpenAPI(캐릭터·아바타 코드) | `Common/OpenAPI/*` | `wz-openapi`, `wz open-api-fetch`·`avatar-unpack` | 부분 | 오류 경로·해제는 C# 대조. 성공 응답(키 필요) #112 |
