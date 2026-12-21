@@ -316,6 +316,13 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
     {
         bottom.push(replace(left));
     }
+    // 경험치 아이템(`exp_minLev`·`exp_maxLev`): `desc_leftalign` 아래, 같은 아이템의
+    // `info/cantAccountSharable/tooltip` 을 덧붙인다.
+    bottom.extend(wz_db::exp_restriction_lines(
+        props.get("exp_minLev").copied().unwrap_or(0),
+        props.get("exp_maxLev").copied().unwrap_or(0),
+        wz_db::cant_account_sharable_tooltip(item).as_deref(),
+    ));
     // 제작서 `< 사용 제한조건 >`(`spec/recipe`·`reqSkill`·`reqSkillLevel`): 원본은 별도 구분선 아래
     // 맨 끝에 그린다. `reqSkill` 이 없으면 첫 레시피 ID 를 만 단위로 내린 값이 스킬 ID 다.
     if let Some(req) = wz_db::RecipeRequirement::from_item(item) {

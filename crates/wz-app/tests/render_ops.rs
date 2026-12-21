@@ -210,6 +210,12 @@ fn item_tooltip_text_follows_item_tooltip_render2() {
         "#c장착 시 1회에 한해 의지 5, 매력 20의 경험치를 얻을 수 있습니다.(일일제한, 최대치 초과 시 제외)#"
             .to_owned(),
     );
+    expected.extend(wz_db::exp_restriction_lines(
+        1,
+        3,
+        Some("같은 계정 안에서만 옮길 수 있습니다."),
+    ));
+    assert_eq!(expected.len(), 8);
     expected.push("< 사용 제한조건 >".to_owned());
     expected.push("· (null) 4레벨 이상".to_owned());
     assert_eq!(none.bottom_attributes, expected);
