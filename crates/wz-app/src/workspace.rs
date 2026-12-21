@@ -291,6 +291,49 @@ fn named_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     node_children(node).filter(|n| &*n.name == name).last()
 }
 
+/// 디렉터리의 자식을 [`children`] 순서대로 해석한다. [`child`] 와 달리 같은 이름의 이미지가
+/// 여럿이면 엔트리마다 자기 이미지를 준다(`Arena::from_archive` 처럼 하나도 빠뜨리지 않는다).
+/// 오프셋을 풀지 못한 이미지는 `None` 이다. 디렉터리가 아니면 빈 목록.
+pub(crate) fn dir_entries(
+    engine: &Engine,
+    at: &Located,
+    cx: &OpContext,
+) -> Result<Vec<(String, Option<Located>)>, AppError> {
+    let Located::Dir(dir) = at else {
+        return Ok(Vec::new());
+    };
+    // 이름별로 아직 내주지 않은 이미지 엔트리(블록 순서). `dir_children` 도 같은 순서로 이미지를 넣는다.
+    let mut images: std::collections::HashMap<&str, std::collections::VecDeque<Option<ImageRef>>> =
+        std::collections::HashMap::new();
+    for (archive, adir) in &dir.parts {
+        for entry in &adir.entries {
+            if let AKind::Image { offset } = entry.kind {
+                images
+                    .entry(entry.name.as_str())
+                    .or_default()
+                    .push_back(offset.map(|offset| ImageRef {
+                        archive: Arc::clone(archive),
+                        offset,
+                    }));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (name, kind) in dir_children(dir)? {
+        let located = if kind == NodeKind::Image {
+            images
+                .get_mut(name.as_str())
+                .and_then(std::collections::VecDeque::pop_front)
+                .flatten()
+                .map(Located::Image)
+        } else {
+            dir_child(engine, dir, &name, cx)?
+        };
+        out.push((name, located));
+    }
+    Ok(out)
+}
+
 /// 디렉터리의 자식 이름과 종류. 실제 폴더 → 예전 배치 `.wz` → WZ 블록 순서이고 같은 이름의
 /// 디렉터리는 한 번만 나온다.
 fn dir_children(dir: &VDir) -> Result<Vec<(String, NodeKind)>, AppError> {

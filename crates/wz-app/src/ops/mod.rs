@@ -10,6 +10,7 @@ mod engine;
 mod export;
 mod model;
 mod node;
+mod query;
 mod string;
 mod tooltip;
 
@@ -24,6 +25,10 @@ pub use model::{
     GearContext, GearModel, ImageModel, ItemModel, MapModel, MobModel, NpcModel, SkillModel,
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
+pub use query::{
+    infer_value_type, parse_prop_filter, query_nodes, NodeQuery, NodeQueryInput, NodeQueryOutput,
+    QueryMatch, QueryOutcome,
+};
 pub use string::StringLookup;
 pub use tooltip::{
     map_tooltip_json, mob_tooltip_json, quest_tooltip_json, skill_tooltip_json, ImageTooltipInput,
@@ -39,6 +44,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<NodeList>(),
     OpEntry::of::<NodeGet>(),
     OpEntry::of::<NodeSearch>(),
+    OpEntry::of::<NodeQuery>(),
     OpEntry::of::<StringLookup>(),
     OpEntry::of::<CanvasExportPng>(),
     OpEntry::of::<NodeExportXml>(),

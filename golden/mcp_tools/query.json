@@ -1,0 +1,63 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"results\":[{\"path\":\"Item/Consume/0200.img/02000000\",\"value\":\"price: 5\"},{\"path\":\"Item/Consume/0200.img/02000001\",\"value\":\"price: 10\"}],\"truncated\":false}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "results": [
+          {
+            "path": "Item/Consume/0200.img/02000000",
+            "value": "price: 5"
+          },
+          {
+            "path": "Item/Consume/0200.img/02000001",
+            "value": "price: 10"
+          }
+        ],
+        "truncated": false
+      }
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"results\":[{\"path\":\"02000001\",\"value\":\"price: 10\"}],\"truncated\":false}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "results": [
+          {
+            "path": "02000001",
+            "value": "price: 10"
+          }
+        ],
+        "truncated": false
+      }
+    }
+  },
+  {
+    "id": 4,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"속성 조건에 비교 기호(=, ==, !=, <, <=, >, >=)가 없다: info/price\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]
