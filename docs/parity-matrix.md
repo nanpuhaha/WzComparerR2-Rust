@@ -1,0 +1,100 @@
+# 원본 WzComparerR2 기능 패리티 매트릭스 (#43)
+
+원본(KMS 포크 `seotbeo/WzComparerR2`, 솔루션 `WzComparerR2.sln`)의 기능을 **사용자가 쓰는 단위**로 나눠,
+이 저장소에서 어디까지 옮겼는지 적는다. 파일·LOC 단위 감사는 [`csharp-coverage.md`](csharp-coverage.md),
+툴팁 속성별 대조 결과는 [`parity-inventory.md`](parity-inventory.md)에 있다.
+
+상태:
+
+- **구현됨**: 원본과 같은 입력에 같은 결과를 내고, 근거(시험·대조)가 있다.
+- **부분**: 핵심은 있지만 빠진 기능이 있다. 빠진 것은 이슈로 연결한다.
+- **미구현**: 대응 코드가 없다. 이슈로 연결한다.
+- **의도적 제외**: 옮기지 않기로 했다. ADR로 연결한다.
+
+근거의 시험 이름은 `crates/<크레이트>/tests/<파일>` 이다. "C# 대조"는 원본 DLL을 실행한 결과(하네스 fixture)와
+비교하는 시험이다. 실데이터 확인은 Windows 환경에서 한다(게임 데이터는 저장소에 없다, ADR-0004).
+
+## 파일 열기
+
+| 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
+|---|---|---|---|---|
+| WZ 열기(PKG1·PKG2, KMST 버전 감지·`hashVersion` 탐색) | `WzLib/Wz_File`·`Wz_Header`·`WzVersionVerifier` | `wz-core::{detect,detect_version,dirtree,archive}` / `wz detect`·`tree`, `archive.detect`·`archive.tree` | 구현됨 | `wz-core` 단위 시험, 차분 오라클 `tree`·`image` op(`scripts/differential.sh`), #103 퍼징 |
+| 분할 WZ(`_000`)·데이터 루트 가상 경로 | `Wz_Structure` | `wz-app` 작업 공간(`workspace.rs`) | 구현됨 | `crates/wz-app/tests/workspace.rs` |
+| MS 팩(`Data/Packs/*.ms`, v1·v2) | `Compatibility/Ms_File*`·`Ms_ImageV2` | `wz-core::ms` | 부분 | 합성 왕복 시험. 실측 nonce 검증 #27 |
+| Img 단독 열기 | `MainForm.openImg` | 없음 | 미구현 | #104 |
+| Unity 폴더 열기 | `WzComparerR2.UnityLib` | 없음 | 미구현 | #105 |
+| `.patch` 확인·적용 | `Patcher/*`, `FrmPatcher` | `wz-core::patch` / `wz patch`, GUI 패처 패널 | 구현됨 | `wz-core::patch` 시험, #103 퍼징 |
+
+## 뷰어
+
+| 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
+|---|---|---|---|---|
+| 노드 트리·값 보기 | `MainForm`(advTree) | `node.list`·`node.get`, `wz image`, GUI 트리·인스펙터 | 구현됨 | `crates/wz-app/tests/p0_ops.rs` |
+| 메인 창 조작(여러 WZ, 탐색 기록, 일괄 확장·축소, 경로 복사, 검색 결과 탭) | `MainForm` | GUI 일부 | 부분 | #109 |
+| 노드·문자열 검색, 질의 | `SearchWzNode`·`SearchString` | `node.search`·`node.query`, `wz query`, GUI 질의 패널 | 구현됨 | `crates/wz-app/tests/query_ops.rs` |
+| PNG·UOL 링크 따라가기(`source`·`_inlink`·`_outlink`) | `GetLinkedSourceNode` | `wz_app::ops::CanvasPixels` | 구현됨 | `crates/wz-app/tests/canvas_link_ops.rs`(#52) |
+| PNG·오디오 내보내기 | `PNG, 오디오 파일 출력` | `canvas.export_png`·`sound.export`, `wz export-png`·`sound` | 구현됨 | `crates/wz-app/tests/export_ops.rs`, `crates/wz-cli/tests/export_cli.rs` |
+| XML 내보내기 | `XML로 내보내기` | `node.export_xml`, `wz export-xml` | 구현됨 | `export_ops.rs` |
+| 사운드 재생 | `SoundPlayer/*` | `wz-gui::sound_player` | 구현됨 | `csharp-coverage.md` WzComparerR2 표 |
+| 애니메이션 미리보기·GIF/APNG 내보내기 | `FrmGifMaker`, `AnimateEncoderFactory`(BuildIn GIF·APNG) | `wz export-anim`, GUI 인스펙터 | 구현됨 | `export_ops.rs`, `wz-db::common_controls`(`common_controls_parity.rs`, C# 대조) |
+| FFmpeg·인덱스 GIF 인코더, 잘라내기, 오버레이 | `FFmpegEncoder`·`IndexGifEncoder`, `FrmGifClipOptions`, `FrmOverlay*` | 없음 | 미구현 | #106 |
+| 설정 파일 | `Config/*`, `Setting.config` | `wz-config`, `wz config`, GUI 설정 패널 | 구현됨 | `crates/wz-config/tests/roundtrip.rs` |
+| StringLinker(문자열 표) | `StringLinker` | `wz-db::StringLinker`, `string.lookup` | 구현됨 | ADR-0006 |
+
+## 비교
+
+| 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
+|---|---|---|---|---|
+| WZ 비교(트리 차이) | `Comparer/WzFileComparer` | `wz-diff`, `archive.diff`, `wz diff`, GUI 비교 패널 | 구현됨 | `crates/wz-diff/tests/diffdata_parity.rs`(C# 대조) |
+| EasyComparer HTML 보고서 | `Comparer/EasyComparer` | `archive.easy_compare`, `wz easy-compare` | 부분 | `crates/wz-diff/tests/easy_compare_parity.rs`(C# 참조 구현과 바이트 대조), `crates/wz-app/tests/easy_ops.rs`. 이미지 산출 옵션 #107 |
+| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | 없음 | 미구현 | #105 |
+
+## CharaSim
+
+| 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
+|---|---|---|---|---|
+| 모델(장비·아이템·스킬·몬스터·NPC·퀘스트·맵·레시피·세트·변신·패밀리어) | `Common/CharaSim/*` | `wz-avatar` 모델, `*.model` 연산, `wz *-model` | 구현됨 | `crates/wz-avatar/tests/*_models_parity.rs`(C# 대조) |
+| 툴팁 텍스트(아이템·장비·스킬·몬스터·NPC·리액터·맵·퀘스트·업적·월드 아카이브·도움말·캐시 패키지) | `CharaSimControl/*TooltipRender*` | `item/mob/map/skill/quest.tooltip` 연산, `wz item-tooltip` 등 | 구현됨 | `parity-inventory.md`, `crates/wz-avatar/tests/*_parity.rs`·`crates/wz-db/tests/*_parity.rs` |
+| 툴팁 이미지 | 같은 렌더러(GDI+) | `item.tooltip_image`(#99), `wz-avatar` 렌더러(장비·스킬·몬스터·맵 등) | 부분 | `crates/wz-app/tests/render_ops.rs`. 다른 툴팁의 연산·일괄 저장 #108. 픽셀은 ADR-0008 |
+| 스킬 툴팁 일괄 내보내기 | `FrmSkillTooltipExport` | `wz skill-tooltip-export`, GUI 패널 | 구현됨 | `csharp-coverage.md` |
+| 모든 툴팁 저장 | `MainForm` 메뉴 | 없음 | 미구현 | #108 |
+| 아바타(부위 선택·위치·합성) | `AvatarCommon/*`, `Avatar/*` | `wz-avatar`, `avatar.render`(#102), GUI 아바타 패널 | 구현됨 | `crates/wz-avatar/tests/chara_loader_parity.rs`, `render_ops.rs` |
+| 캐릭터 능력치·장비 규칙 | `CharaSim/Character*`·`CharaEquip` | `wz character`·`chara-equip`·`gear-upgrade` | 구현됨 | `crates/wz-avatar/tests/character_parity.rs` |
+| CharaSim 창(능력치·장비창·인벤토리, 세트 아이템 정리, 말풍선 반지 합치기) | `CharaSim` UI | 없음 | 미구현 | #110 |
+| OpenAPI(캐릭터·아바타 코드) | `Common/OpenAPI/*` | `wz-openapi`, `wz open-api-fetch`·`avatar-unpack` | 부분 | 오류 경로·해제는 C# 대조. 성공 응답(키 필요) #112 |
+
+## 맵
+
+| 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
+|---|---|---|---|---|
+| 맵 데이터·카메라·좌표 계산 | `MapRender/MapData`·`Camera`·`MathHelper2` | `wz-db::{map,map_camera,map_math,...}` | 구현됨 | `crates/wz-db/tests/map_math_parity.rs`(C# 대조) |
+| 몹·NPC 이동(행동 상태 기계) | `Patches2/BehaviorController` | `wz-db::behavior` | 구현됨 | `crates/wz-db/tests/behavior_parity.rs`(C# 대조) |
+| 맵 장면 그리기(GUI) | `FrmMapRender2`(XNA) | `wz-gui` + `wz-render`(wgpu) | 부분 | 헤드리스 렌더 #101, Spine #111, UI 프레임 #114 |
+| 미니맵·월드맵 | `MapRender/UI/*` | `wz-db::{map_ui,minimap_panel,worldmap_panel}`, GUI 패널 | 부분 | `crates/wz-db/tests/map_ui_parity.rs`. 프레임·글꼴 그리기 #114 |
+| Spine 애니메이션 | `MapRender`·`Common` Spine | 없음 | 미구현 | #111 |
+
+## 기타 모듈
+
+| 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
+|---|---|---|---|---|
+| DB2(아이템·맵·몹·스킬·NPC 등 표, 아이콘 뷰어) | `WzComparerR2.DB2` | `wz db2*`, GUI 카탈로그 | 구현됨 | `csharp-coverage.md`(실데이터 행 수 대조), `crates/wz-db/tests/db2_bin_parity.rs` |
+| Lua 콘솔 | `WzComparerR2.LuaConsole` | `wz-lua`, `wz lua-run`, GUI 콘솔·편집기 | 부분 | `crates/wz-db/tests/luaeditor_parity.rs`. 문법 강조 그리기 #109 |
+| 채팅(Network) | `WzComparerR2.Network` | `wz-network`, `wz net-*`, GUI 패널 | 부분 | 계약 JSON·프레임 C# 대조, 루프백. 실서버 #112 |
+| 플러그인(.NET DLL 로드·리본 주입) | `WzComparerR2.PluginBase` | 탐색·메타데이터만(`wz plugin-files`·`plugin-metadata`) | 의도적 제외 | ADR-0008. `crates/wz-db/tests/plugin_metadata_parity.rs` |
+| 업데이터(실행 파일 교체) | `WzComparerR2.Updater` | `wz updater-plan`(계획·검증) | 의도적 제외 | ADR-0008 |
+| WinForms 셸(리본·빠른 실행·도킹·글꼴 선택) | `MainForm`(DevComponents) | `wz-gui`(egui) | 의도적 제외 | ADR-0008. 기능 차이는 #109 |
+| GDI+ 픽셀 동등 | `CharaSimControl`, `MapRender/UI` | 게임 폰트 CPU 렌더 | 의도적 제외 | ADR-0008, `windows-capture.md` |
+
+## 원본에 없는 표면
+
+CLI(`wz`), MCP(`wz mcp`), 데몬(`wz daemon`)은 원본에 없다. 모두 `wz-app` 연산 레지스트리 하나를 쓴다
+(ADR-0007, [`service-architecture.md`](service-architecture.md)).
+
+## 자동 대조
+
+| 영역 | 지금 | 연결 |
+|---|---|---|
+| 트리·이미지·통계·스킬 수식 | 차분 오라클 op `tree`·`image`·`stats`·`expr`(`differential-ci.yml`, ADR-0001) | — |
+| 모델·툴팁 텍스트·맵 계산·행동 | C# 하네스 fixture 와 비교(`*_parity.rs`). CI 에서 C# 을 다시 돌리지는 않는다 | #113 |
+| 비교 보고서(diff·EasyComparer) | C# 하네스 fixture 와 비교(`diffdata_parity.rs`·`easy_compare_parity.rs`). 차분 오라클 op 는 없다 | #113 |
+| 신뢰할 수 없는 입력 | 퍼징·회귀 시드(#103) | — |

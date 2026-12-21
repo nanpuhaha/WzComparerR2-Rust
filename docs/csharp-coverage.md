@@ -1,5 +1,7 @@
 # C# 솔루션 전체 파일 커버리지 감사
 
+기능 단위 상태(구현됨·부분·미구현·의도적 제외)와 연결된 이슈·ADR은 [`parity-matrix.md`](parity-matrix.md)에 있다.
+
 원본: `/Users/jwseo/GitHub/WzComparerR2-seotbeo` (macOS, .NET 10).
 LOC는 `*.cs`에서 `obj/`, `bin/`을 제외한 줄 수다.
 
