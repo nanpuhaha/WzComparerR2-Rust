@@ -203,6 +203,10 @@ const RULES: &[Rule] = &[
             "wz-error",
             "wz-pool",
             "wz-core",
+            // 도메인 크레이트(docs/service-architecture.md §6). 렌더러·Lua·네트워크는 아직 아니다.
+            "wz-db",
+            "wz-image",
+            "wz-diff",
             "serde",
             "serde_json",
             "schemars",

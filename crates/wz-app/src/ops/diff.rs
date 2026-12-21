@@ -1,0 +1,217 @@
+//! `archive.diff` — 두 WZ 파일(또는 그 안 이미지 하나씩)의 차이.
+
+use serde::{Deserialize, Serialize};
+use wz_diff::{DiffEngine, DiffItem, DiffType, PngByteSources, PngComparison};
+
+use crate::{AppError, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces};
+
+const DEFAULT_LIMIT: usize = 500;
+const MAX_LIMIT: usize = 5000;
+
+fn default_limit() -> usize {
+    DEFAULT_LIMIT
+}
+
+/// 캔버스를 같다고 볼 기준(원본 `WzFileComparer.PngComparison`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PngMode {
+    /// 너비·높이.
+    Size,
+    /// 너비·높이·데이터 길이(원본 기본값).
+    #[default]
+    SizeAndData,
+    /// 너비·높이·포맷·배율이 같을 때 압축을 푼 픽셀 바이트까지.
+    Pixel,
+}
+
+impl From<PngMode> for PngComparison {
+    fn from(mode: PngMode) -> Self {
+        match mode {
+            PngMode::Size => Self::SizeOnly,
+            PngMode::SizeAndData => Self::SizeAndDataLength,
+            PngMode::Pixel => Self::Pixel,
+        }
+    }
+}
+
+/// `archive.diff` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiffInput {
+    /// 이전 버전 WZ 파일.
+    pub old: String,
+    /// 새 버전 WZ 파일.
+    pub new: String,
+    /// 이전 파일 안 이미지 오프셋. 주면 이미지 하나끼리 비교한다(`new_offset` 이 없으면 같은 값).
+    #[serde(default)]
+    pub old_offset: Option<u64>,
+    /// 새 파일 안 이미지 오프셋(`old_offset` 이 없으면 같은 값).
+    #[serde(default)]
+    pub new_offset: Option<u64>,
+    /// 캔버스 비교 기준(기본 `size_and_data`).
+    #[serde(default)]
+    pub png_comparison: PngMode,
+    /// 한 번에 돌려줄 차이 수(1~5000, 기본 500).
+    #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 5000))]
+    pub limit: usize,
+    /// 이전 응답의 `next_cursor`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+/// 차이 종류.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    /// 새 파일에만 있다.
+    Append,
+    /// 이전 파일에만 있다.
+    Delete,
+    /// 값이 바뀌었다.
+    Changed,
+}
+
+/// 차이 하나.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct DiffEntry {
+    /// 노드 경로(`root/…`).
+    pub path: String,
+    /// 종류.
+    pub kind: ChangeKind,
+    /// 설명.
+    pub description: String,
+    /// 이전 값.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_value: Option<String>,
+    /// 새 값.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_value: Option<String>,
+}
+
+impl From<DiffItem> for DiffEntry {
+    fn from(item: DiffItem) -> Self {
+        Self {
+            path: item.path,
+            kind: match item.diff_type {
+                DiffType::Append => ChangeKind::Append,
+                DiffType::Delete => ChangeKind::Delete,
+                DiffType::Changed => ChangeKind::Changed,
+            },
+            description: item.description,
+            old_value: item.old_value,
+            new_value: item.new_value,
+        }
+    }
+}
+
+/// `archive.diff` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct DiffOutput {
+    /// 차이 전체 수.
+    pub total: usize,
+    /// 이번에 돌려준 차이.
+    pub items: Vec<DiffEntry>,
+    /// 뒤에 더 있으면 true.
+    pub truncated: bool,
+    /// 다음 쪽을 받을 커서.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// `archive.diff`: `wz diff` 와 같은 비교.
+#[derive(Debug)]
+pub struct ArchiveDiff;
+
+impl Operation for ArchiveDiff {
+    const NAME: &'static str = "archive.diff";
+    type Input = DiffInput;
+    type Output = DiffOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",
+            effect: Effect::ReadOnly,
+            cost: Cost::Heavy,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(engine: &Engine, input: DiffInput, cx: &OpContext) -> Result<DiffOutput, AppError> {
+        if input.limit == 0 || input.limit > MAX_LIMIT {
+            return Err(AppError::invalid_input(format!(
+                "limit 는 1~{MAX_LIMIT} 이어야 한다: {}",
+                input.limit
+            )));
+        }
+        let old = engine.archive(input.old.as_ref(), 0)?;
+        let new = engine.archive(input.new.as_ref(), 0)?;
+        cx.check_cancelled()?;
+        let png = PngComparison::from(input.png_comparison);
+        let offsets = match (input.old_offset, input.new_offset) {
+            (Some(o), Some(n)) => Some((o, n)),
+            (Some(o), None) => Some((o, o)),
+            (None, Some(n)) => Some((n, n)),
+            (None, None) => None,
+        };
+        // 비교 한 번은 중간에 멈출 수 없다. 앞뒤로 취소를 본다.
+        let items = match offsets {
+            Some((o, n)) => {
+                let old_root = old.parse_image_at(o).map_err(AppError::from)?;
+                let new_root = new.parse_image_at(n).map_err(AppError::from)?;
+                cx.check_cancelled()?;
+                DiffEngine::diff_core_nodes_with_sources(
+                    Some(&old_root),
+                    Some(&new_root),
+                    "root",
+                    png,
+                    PngByteSources::new(Some(old.source()), Some(new.source())),
+                )
+            }
+            None => {
+                let old_tree = old.read_tree().map_err(AppError::from)?;
+                let new_tree = new.read_tree().map_err(AppError::from)?;
+                cx.check_cancelled()?;
+                DiffEngine::diff_archives_with(&old, &old_tree, &new, &new_tree, "root", png)
+            }
+        };
+        cx.check_cancelled()?;
+
+        let start = match &input.cursor {
+            None => 0,
+            Some(cursor) => cursor_start(cursor, &items)?,
+        };
+        let total = items.len();
+        let end = start.saturating_add(input.limit).min(total);
+        let next_cursor = (end < total).then(|| format!("{end}:{}", items[end - 1].path));
+        Ok(DiffOutput {
+            total,
+            items: items
+                .into_iter()
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .map(DiffEntry::from)
+                .collect(),
+            truncated: next_cursor.is_some(),
+            next_cursor,
+        })
+    }
+}
+
+/// 커서는 `<다음 시작 위치>:<앞 쪽 마지막 경로>` 다(`node.list` 와 같다).
+fn cursor_start(cursor: &str, items: &[DiffItem]) -> Result<usize, AppError> {
+    let invalid = || AppError::invalid_input(format!("잘못된 cursor: {cursor}"));
+    let (start, last) = cursor.split_once(':').ok_or_else(invalid)?;
+    let start: usize = start.parse().map_err(|_| invalid())?;
+    if start == 0 {
+        return Err(invalid());
+    }
+    match items.get(start - 1) {
+        Some(prev) if prev.path == last => Ok(start),
+        _ => Err(AppError::invalid_input(format!(
+            "cursor 이후 결과가 바뀌었다. cursor 없이 처음부터 다시 받아야 한다: {cursor}"
+        ))),
+    }
+}

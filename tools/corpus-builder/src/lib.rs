@@ -1023,10 +1023,6 @@ impl CanvasHeader {
 ///
 /// 코퍼스 생성기와 다른 크레이트의 테스트(`wz-app`)가 같은 바이트를 쓰도록 여기 둔다.
 pub fn props_pkg1() -> Vec<u8> {
-    use wz_core::offset::OffsetCalc;
-    let hv = wz_core::verify::compute_pkg1_hash_version(777);
-    let calc = wz_core::offset::Pkg1OffsetCalc::new(60, hv);
-
     // canvas.img: root Property { caption:int, canvas:Canvas }
     let canvas_body = {
         let mut b = WzBuilder::new();
@@ -1061,18 +1057,57 @@ pub fn props_pkg1() -> Vec<u8> {
         b.into_vec()
     };
 
-    let bodies: [(&str, &[u8]); 2] = [("canvas.img", &canvas_body), ("01000000.img", &gear_body)];
+    pkg1_with_images(&[("canvas.img", &canvas_body), ("01000000.img", &gear_body)])
+}
+
+/// `String.wz` 축소판: `Eqp.img`(장비 이름)와 `Mob.img`(몬스터 이름).
+pub fn strings_pkg1() -> Vec<u8> {
+    let eqp = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let eqp = b.property_begin("Eqp");
+        let weapon = b.property_begin("Weapon");
+        let sword = b.property_begin("1302000");
+        b.value_string("name", "Sword");
+        b.value_string("desc", "A plain sword.");
+        b.property_end(sword, 2);
+        b.property_end(weapon, 1);
+        b.property_end(eqp, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let mob = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        for (id, name) in [("100100", "Snail"), ("100101", "Blue Snail")] {
+            let m = b.property_begin(id);
+            b.value_string("name", name);
+            b.property_end(m, 1);
+        }
+        b.root_property_end(root, 2);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Eqp.img", &eqp), ("Mob.img", &mob)])
+}
+
+/// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
+pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
+    use wz_core::offset::OffsetCalc;
+    let hv = wz_core::verify::compute_pkg1_hash_version(777);
+    let calc = wz_core::offset::Pkg1OffsetCalc::new(60, hv);
+
     let entries: Vec<crate::DirEntrySpec> = bodies
         .iter()
         .map(|(name, body)| crate::DirEntrySpec::image(name, body.len() as i32))
         .collect();
 
     // 1차: 블록 길이와 각 오프셋 필드 위치를 얻는다 (해시 값은 길이에 영향 없음)
-    let (root_block, positions) = crate::dir_block_pkg1_with_positions(&entries, &[0; 2]);
+    let (root_block, positions) =
+        crate::dir_block_pkg1_with_positions(&entries, &vec![0; bodies.len()]);
     let base = 60usize;
     let mut targets = Vec::with_capacity(bodies.len());
     let mut cursor = base + root_block.len();
-    for (_, body) in &bodies {
+    for (_, body) in bodies {
         targets.push(cursor as u32);
         cursor += body.len();
     }
@@ -1088,7 +1123,7 @@ pub fn props_pkg1() -> Vec<u8> {
     let mut file = vec![0u8; cursor];
     file[base..base + root_block.len()].copy_from_slice(&root_block);
     let mut at = base + root_block.len();
-    for (_, body) in &bodies {
+    for (_, body) in bodies {
         file[at..at + body.len()].copy_from_slice(body);
         at += body.len();
     }

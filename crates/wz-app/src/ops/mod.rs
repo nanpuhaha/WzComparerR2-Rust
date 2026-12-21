@@ -4,12 +4,18 @@
 //! 결정적이다(ADR-0007).
 
 mod archive;
+mod canvas;
+mod diff;
 mod engine;
 mod node;
+mod string;
 
 pub use archive::ArchiveDetect;
+pub use canvas::CanvasExportPng;
+pub use diff::ArchiveDiff;
 pub use engine::EngineStatsOp;
 pub use node::{NodeGet, NodeList, NodeSearch};
+pub use string::StringLookup;
 
 use crate::OpEntry;
 
@@ -19,5 +25,8 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<NodeList>(),
     OpEntry::of::<NodeGet>(),
     OpEntry::of::<NodeSearch>(),
+    OpEntry::of::<StringLookup>(),
+    OpEntry::of::<CanvasExportPng>(),
+    OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

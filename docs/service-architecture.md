@@ -72,6 +72,7 @@ pub trait Operation: Send + Sync + 'static {
 내보내지 않는 것: `lua-run`, `open-api-fetch`, `patch`, `updater-plan`, 개발용 명령.
 
 - 목록 응답은 `limit`(기본 200, 최대 5000)·`cursor`·`truncated`.
+- `wz-app` 연산 이름: `archive.detect`, `node.list`, `node.get`, `node.search`, `string.lookup`, `canvas.export_png`, `archive.diff`. `string.lookup`은 지금 `String.wz` 이미지만 읽는다(아이템·장비·스킬·맵·몬스터·NPC). 퀘스트·리액터·세트 아이템처럼 `Quest.wz`·`Etc.wz`가 필요한 표는 P1에서 붙인다. 만든 표는 `Engine`이 4벌까지 들고 있다가 `reload`(`close_all`) 때 버린다.
 - PNG는 1 MiB 이하면 이미지 콘텐츠, 넘으면 `wz://artifact/{sha256}` 리소스 링크와 파일 경로. 산출물은 사용자 캐시 디렉터리 아래 내용 해시 이름으로 저장한다.
 - 리소스: `wz://node/{path}`, `wz://artifact/{sha256}`, `wz://engine/stats`.
 - 연산은 `spawn_blocking` + 비용 등급별 세마포어. 취소는 위 `OpContext`의 협조적 규칙을 따른다.
