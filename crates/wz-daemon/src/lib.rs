@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify, RwLock, Semaphore};
-use wz_app::{AppError, ArtifactPolicy, Cost, Engine, OpContext, Registry};
+use wz_app::{AppError, ArtifactPolicy, Cost, Engine, EngineConfig, OpContext, Registry};
 use wz_ipc::{
     error_code, method, CallParams, CancelParams, Connection, Endpoint, FrameError, HelloParams,
     HelloResult, Incoming, Listener, ProgressParams, Request, Response, RpcError, Writer,
@@ -51,6 +51,8 @@ pub struct DaemonConfig {
     pub heartbeat: Duration,
     /// 내보낼 연산 목록(기본은 내장 연산 전부).
     pub registry: Registry,
+    /// 엔진 설정(열어 둘 아카이브 수 등).
+    pub engine: EngineConfig,
 }
 
 impl DaemonConfig {
@@ -64,6 +66,7 @@ impl DaemonConfig {
             idle_release: Some(DEFAULT_IDLE_RELEASE),
             heartbeat: Duration::from_secs(5),
             registry: Registry::builtin(),
+            engine: EngineConfig::default(),
         }
     }
 }
@@ -139,7 +142,7 @@ pub fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         .build()?;
     let state = Arc::new(State {
         registry,
-        engine: Engine::default(),
+        engine: Engine::new(config.engine.clone()),
         fingerprint,
         artifact_dir: config.artifact_dir.clone(),
         heartbeat: config.heartbeat,

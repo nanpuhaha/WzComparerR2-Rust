@@ -1429,6 +1429,12 @@ enum DaemonCommand {
         #[arg(long)]
         json: bool,
     },
+    /// `daemon.toml` 위치와 실제로 쓸 설정(파일 + 기본값)을 보여 준다
+    Config {
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
     /// 로그온할 때 데몬이 뜨도록 현재 사용자 서비스로 등록 (systemd·launchd·HKCU Run 키)
     Install {
         /// 쓸 파일과 실행할 명령만 보여 주고 아무것도 바꾸지 않는다
@@ -1700,6 +1706,7 @@ fn run_cli() {
                 idle_release,
             } => commands::daemon::cmd_daemon_start(idle_exit, idle_release),
             DaemonCommand::Stop => commands::daemon::cmd_daemon_stop(),
+            DaemonCommand::Config { json } => commands::daemon_config::cmd_daemon_config(json),
             DaemonCommand::Status { json } => commands::daemon::cmd_daemon_status(json),
             DaemonCommand::Install { print } => commands::service::cmd_install(print),
             DaemonCommand::Uninstall { print } => commands::service::cmd_uninstall(print),

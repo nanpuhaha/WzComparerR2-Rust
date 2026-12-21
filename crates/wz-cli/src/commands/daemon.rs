@@ -324,14 +324,22 @@ pub fn cmd_daemon_run(
     artifact_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = Endpoint::for_current_user()?;
-    let mut config = wz_daemon::DaemonConfig::new(
-        endpoint,
-        artifact_dir.unwrap_or_else(|| std::env::temp_dir().join("wzcr-artifacts")),
+    // 명령줄 > `daemon.toml` > 기본값.
+    let (file_path, file) = super::daemon_config::load()?;
+    let effective = super::daemon_config::merge(
+        file_path,
+        &file,
+        &super::daemon_config::Overrides {
+            artifact_dir,
+            idle_exit,
+            idle_release,
+        },
     );
-    config.idle_exit = idle_exit.map(Duration::from_secs);
-    if let Some(secs) = idle_release {
-        config.idle_release = (secs > 0).then(|| Duration::from_secs(secs));
+    if let Some(path) = &effective.file {
+        eprintln!("wz-daemon: 설정 {}", path.display());
     }
+    let mut config = wz_daemon::DaemonConfig::new(endpoint, effective.artifact_dir.clone());
+    effective.apply(&mut config);
     wz_daemon::run(config)?;
     Ok(())
 }
