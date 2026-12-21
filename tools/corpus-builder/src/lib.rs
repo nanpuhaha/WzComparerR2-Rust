@@ -1499,6 +1499,8 @@ pub fn outlink_mob_pkg1() -> (Vec<u8>, Vec<u8>) {
 /// `consumableFrom` `202601010900`, `tradeAvailable` 1. `0200.img/02000001`: 아이콘이 없고
 /// `info/1/exp`(숫자 이름 속성)가 있다. `0200.img/02000002`: `info/icon` 이 UOL
 /// `../../source/icon` 이다. `0200.img/source/icon`: 3x1 캔버스(origin `(1,1)`, seed 7).
+/// `0200.img/02000003`: 아이템 노드 자체가 UOL `02000000`. `0200.img/02000004`: `info` 가 UOL
+/// `../02000000/info`.
 pub fn item_tooltip_pkg1() -> Vec<u8> {
     let consume = {
         let mut b = WzBuilder::new();
@@ -1534,7 +1536,11 @@ pub fn item_tooltip_pkg1() -> Vec<u8> {
             1
         });
         b.property_end(source, 1);
-        b.root_property_end(root, 4);
+        b.uol("02000003", "02000000");
+        let five = b.property_begin("02000004");
+        b.uol("info", "../02000000/info");
+        b.property_end(five, 1);
+        b.root_property_end(root, 6);
         b.into_vec()
     };
     pkg1_with_images(&[("0200.img", &consume)])

@@ -151,15 +151,17 @@ pub fn item_tooltip_image(
         Ok(id) if in_image => id,
         _ => return Err(not_item()),
     };
-    let Located::Node { image, node } = ws.resolve(engine, path, cx)? else {
+    let Located::Node { image, .. } = ws.resolve(engine, path, cx)? else {
         return Err(not_item());
     };
     let linker = string_table(engine, &ws, strings, cx)?;
     cx.check_cancelled()?;
 
-    let text = item_tooltip_text(&node, id, &linker);
     let image_root = workspace::parse(&image)?;
-    let icon = match icon_canvas(&image_root, &node, &id_text) {
+    let (node, info_path) = resolve_item(&image_root, &id_text)
+        .ok_or_else(|| AppError::not_found(format!("아이템 노드의 UOL 을 풀지 못했다: {path}")))?;
+    let text = item_tooltip_text(&node, id, &linker);
+    let icon = match icon_canvas(&image_root, &node, &info_path) {
         Some((canvas, png)) => {
             let (w, h, rgba) = CanvasPixels::with_root(
                 engine,
@@ -324,15 +326,51 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
     }
 }
 
+/// 이미지의 `id` 자식(아이템)과 그 `info` 를 UOL 을 풀어 돌려준다(원본 `Item.CreateFromNode` 처럼
+/// 아이템 노드 자체와 `info` 가 UOL 일 수 있다). 돌려주는 아이템은 `info` 를 푼 노드로 바꾼 사본이고,
+/// 둘째 값은 푼 `info` 의 이미지 안 경로다(아이콘 UOL 의 기준).
+fn resolve_item(image_root: &Node, id: &str) -> Option<(Node, Vec<String>)> {
+    use wz_avatar::chara_node::resolve_uol_path;
+    let child = |node: &Node, name: &str| {
+        node.object_children()
+            .iter()
+            .find(|c| c.name.as_ref() == name)
+            .cloned()
+    };
+    let mut item = child(image_root, id)?;
+    let mut item_path = vec![id.to_owned()];
+    if let Some(ImageValue::Uol(target)) = &item.value {
+        let (resolved, path) = resolve_uol_path(image_root, &[], target)?;
+        item = resolved.clone();
+        item_path = path;
+    }
+    let mut info_path = item_path.clone();
+    info_path.push("info".to_owned());
+    if let Some(info) = child(&item, "info") {
+        if let Some(ImageValue::Uol(target)) = &info.value {
+            let (resolved, path) = resolve_uol_path(image_root, &item_path, target)?;
+            let mut resolved = resolved.clone();
+            resolved.name = info.name.clone();
+            info_path = path;
+            let children = match &mut item.value {
+                Some(ImageValue::Property(p)) => &mut std::sync::Arc::make_mut(p).children,
+                _ => &mut item.children,
+            };
+            if let Some(slot) = children.iter_mut().find(|c| c.name.as_ref() == "info") {
+                *slot = resolved;
+            }
+        }
+    }
+    Some((item, info_path))
+}
+
 /// `info/icon`, 없으면 `info/iconRaw` 캔버스. UOL 이면 이미지 안에서 푼다(원본
-/// `BitmapOrigin.CreateFromNode` 처럼 origin 도 푼 노드의 것을 쓴다).
-///
-/// `item` 은 `image_root` 의 `id` 자식의 사본이다. UOL 은 `image_root` 에서 같은 노드를 찾아
-/// 그 경로(`<id>/info`)를 기준으로 푼다.
+/// `BitmapOrigin.CreateFromNode` 처럼 origin 도 푼 노드의 것을 쓴다). `info_path` 는 `info` 의
+/// 이미지 안 경로다.
 fn icon_canvas<'a>(
     image_root: &'a Node,
     item: &'a Node,
-    id: &str,
+    info_path: &[String],
 ) -> Option<(&'a Node, &'a wz_core::image::PngRef)> {
     let child = |node: &'a Node, name: &str| {
         node.object_children()
@@ -345,8 +383,7 @@ fn icon_canvas<'a>(
         match &node.value {
             Some(ImageValue::Png(png)) => Some((node, png)),
             Some(ImageValue::Uol(target)) => {
-                let base = [id.to_owned(), "info".to_owned()];
-                let target = wz_avatar::chara_node::resolve_uol(image_root, &base, target)?;
+                let target = wz_avatar::chara_node::resolve_uol(image_root, info_path, target)?;
                 match &target.value {
                     Some(ImageValue::Png(png)) => Some((target, png)),
                     _ => None,

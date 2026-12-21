@@ -281,6 +281,65 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
     let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
     assert_eq!(uol.image.bytes, wz_image::encode_png_rgba8(w, h, &rgba));
 
+    // 아이템 노드 자체가 UOL(`02000003`)이거나 `info` 가 UOL(`02000004`)이면 풀어서 같은 줄과
+    // 아이콘을 그린다(제목은 `String` 에 없어 `(null)`).
+    let red = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000000",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    for id in ["02000003", "02000004"] {
+        let alias = wz_app::ops::item_tooltip_image(
+            &engine,
+            &root,
+            &format!("Item/Consume/0200.img/{id}"),
+            "String",
+            &cx(),
+        )
+        .unwrap();
+        let (a, r) = (&alias.text, &red.text);
+        assert_eq!(a.title, "(null)", "{id}");
+        assert_eq!(
+            (
+                &a.top_attributes,
+                &a.bottom_attributes,
+                &a.expire_lines,
+                &a.no_revive_lines
+            ),
+            (
+                &r.top_attributes,
+                &r.bottom_attributes,
+                &r.expire_lines,
+                &r.no_revive_lines
+            ),
+            "{id}"
+        );
+        let texels = corpus_builder::outlink_texels(2, 2, 3);
+        let icon: Vec<u8> = texels
+            .chunks(4)
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect();
+        let spec = wz_avatar::ItemTooltipSpec {
+            title: &a.title,
+            desc: &a.desc,
+            top_attributes: &a.top_attributes,
+            bottom_attributes: &a.bottom_attributes,
+            expire_lines: &a.expire_lines,
+            no_revive_lines: &a.no_revive_lines,
+            icon: Some((2, 2, icon)),
+            origin: (0, 2),
+        };
+        let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+        assert_eq!(
+            alias.image.bytes,
+            wz_image::encode_png_rgba8(w, h, &rgba),
+            "{id}"
+        );
+    }
+
     // 아이콘이 없는 아이템도 그린다.
     let plain = call(
         &engine,
