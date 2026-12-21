@@ -214,6 +214,9 @@ pub fn item_tooltip_image(
 }
 
 /// 원본 `ItemTooltipRender2.RenderItem` 이 그리는 문자열을 부분별로 모은다.
+///
+/// 다른 WZ 이미지를 함께 읽어야 하는 부분(펫 명령어·펫 스킬 요약, 코어 스펙, 샘플·데미지 스킨
+/// 미리보기, 닉네임 태그)은 아직 넣지 않는다.
 #[must_use]
 pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemTooltipText {
     let sr = linker.string_item.get(&id);
@@ -304,6 +307,8 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
             .into_iter()
             .filter(|line| line != no_revive_line),
     );
+    // 성향 경험치(`charismaEXP` 등): 캐시·생명의 물 줄 다음, `desc_leftalign` 앞.
+    bottom.extend(wz_db::incline_line(&props));
     // 아이콘 아래 왼쪽 정렬 설명(`desc_leftalign`).
     if let Some(left) = sr
         .and_then(|sr| sr.values.get("desc_leftalign"))
