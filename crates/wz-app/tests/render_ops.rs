@@ -1,0 +1,474 @@
+//! `item.tooltip_image`(#97)을 합성 데이터 루트로 확인한다.
+//!
+//! 게임 폰트는 게임 자산이라 저장소에 없다(ADR-0004). 폰트가 필요한 시험은 운영체제 기본 폰트를
+//! `Etc/Etc_000.wz` 의 `Font.img/NotoSansMP-Medium` 에 담아 쓰고, 찾지 못하면 건너뛴다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use wz_app::{ArtifactPolicy, Engine, ErrorCode, OpContext, Registry};
+
+fn cx() -> OpContext {
+    OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    )
+}
+
+fn call(engine: &Engine, op: &str, input: Value) -> Result<Value, wz_app::AppError> {
+    Registry::builtin().dispatch(engine, op, input, &cx())
+}
+
+/// `String/String_000.wz`, `Item/Consume/Consume_000.wz`. `font` 가 있으면 `Etc/Etc_000.wz` 도.
+fn data_root(dir: &Path, font: Option<&[u8]>) -> PathBuf {
+    let data = dir.join("Data");
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Consume")).unwrap();
+    std::fs::write(
+        data.join("String").join("String_000.wz"),
+        corpus_builder::item_strings_pkg1(),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("Item").join("Consume").join("Consume_000.wz"),
+        corpus_builder::item_tooltip_pkg1(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Pet")).unwrap();
+    std::fs::write(
+        data.join("Item").join("Pet").join("Pet_000.wz"),
+        corpus_builder::pet_item_pkg1(),
+    )
+    .unwrap();
+    if let Some(font) = font {
+        std::fs::create_dir_all(data.join("Etc")).unwrap();
+        std::fs::write(
+            data.join("Etc").join("Etc_000.wz"),
+            corpus_builder::font_etc_pkg1(font),
+        )
+        .unwrap();
+    }
+    data
+}
+
+/// 운영체제 기본 TrueType 폰트(Linux DejaVu, macOS·Windows Arial).
+fn system_font() -> Option<Vec<u8>> {
+    [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+    .into_iter()
+    .find_map(|path| std::fs::read(path).ok())
+}
+
+#[test]
+fn item_tooltip_image_without_game_font_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), None);
+    let err = call(
+        &Engine::default(),
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000000" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+    assert!(err.message.contains("Font.img"), "{}", err.message);
+}
+
+#[test]
+fn item_tooltip_image_rejects_non_item_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), None);
+    // 이미지, 아이템 안 속성, 아이템 안 숫자 이름 속성(`info/1`).
+    for path in [
+        "Item/Consume/0200.img",
+        "Item/Consume/0200.img/02000000/info",
+        "Item/Consume/0200.img/02000001/info/1",
+    ] {
+        let err = call(
+            &Engine::default(),
+            "item.tooltip_image",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{path}: {err:?}");
+    }
+}
+
+/// `item` 에 `spec/cosmetic` 1002000 과 `info/lv` 3 을 더한 사본.
+fn cosmetic_item(item: &wz_core::image::Node) -> wz_core::image::Node {
+    use wz_core::image::{ImageValue, Node};
+    fn push(node: &mut Node, child: Node) {
+        match &mut node.value {
+            Some(ImageValue::Property(p)) => std::sync::Arc::make_mut(p).children.push(child),
+            _ => node.children.push(child),
+        }
+    }
+    fn children(node: &mut Node) -> &mut Vec<Node> {
+        match &mut node.value {
+            Some(ImageValue::Property(p)) => &mut std::sync::Arc::make_mut(p).children,
+            _ => &mut node.children,
+        }
+    }
+    let leaf = |name: &str, value: i32| Node {
+        name: name.into(),
+        value: Some(ImageValue::Int(value)),
+        ..Node::default()
+    };
+    let mut item = item.clone();
+    let mut spec = Node::new("spec");
+    spec.children.push(leaf("cosmetic", 1_002_000));
+    push(&mut item, spec);
+    let info = children(&mut item)
+        .iter_mut()
+        .find(|c| c.name.as_ref() == "info")
+        .unwrap();
+    push(info, leaf("lv", 3));
+    item
+}
+
+#[test]
+fn item_tooltip_text_follows_item_tooltip_render2() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), None);
+    let item =
+        wz_core::WzArchive::open(root.join("Item").join("Consume").join("Consume_000.wz")).unwrap();
+    let tree = item.read_tree().unwrap();
+    let image = item
+        .parse_image_at(tree.root.entries[0].offset.unwrap())
+        .unwrap();
+    let strings = wz_core::WzArchive::open(root.join("String").join("String_000.wz")).unwrap();
+    let (arena, sroot) = wz_db::Arena::from_archive(&strings);
+    let mut linker = wz_db::StringLinker::new();
+    assert!(linker.load_string_wz(&arena, sroot));
+
+    let red = &image.object_children()[0];
+    let text = wz_app::ops::item_tooltip_text(red, 2_000_000, &linker);
+    assert_eq!(text.title, "Red Potion");
+    assert_eq!(text.desc, "Recovers 50 HP.");
+    assert_eq!(
+        text.top_attributes,
+        wz_db::item_attribute_lines(red, 2_000_000)
+    );
+    assert!(!text.top_attributes.is_empty());
+    assert_eq!(
+        text.bottom_attributes,
+        vec![wz_db::trade_available_line(&wz_db::item_int_props(red)).unwrap()]
+    );
+    assert_eq!(
+        text.expire_lines,
+        vec!["2026년 1월 1일 09시 00분부터 사용가능"]
+    );
+    assert_eq!(
+        text.no_revive_lines,
+        vec!["#c생명의 물을 사용할 수 없습니다.#"]
+    );
+
+    // `ReplaceDescTags`: `#cosmetic_EULO#` 는 `spec/cosmetic` 장비 이름, `#t<ID>#` 는 이름.
+    // `desc_leftalign` 은 아래 줄 맨 끝, `info/lv` 는 설명 앞 `[LV.n] `.
+    let mut linker2 = linker.clone();
+    let mut sr = linker2.string_item.get(&2_000_000).cloned().unwrap();
+    sr.desc = Some("#cosmetic_EULO# 바꾼다. #t2000000#".into());
+    sr.values
+        .insert("desc_leftalign".into(), "- #t2000000# 1개".into());
+    linker2.string_item.insert(2_000_000, sr);
+    linker2.string_eqp.insert(
+        1_002_000,
+        wz_db::StringResult {
+            name: "검은 모자".into(),
+            ..Default::default()
+        },
+    );
+    let with_cosmetic = wz_app::ops::item_tooltip_text(&cosmetic_item(red), 2_000_000, &linker2);
+    assert_eq!(
+        with_cosmetic.desc,
+        format!(
+            "[LV.3] {} 바꾼다. Red Potion",
+            wz_db::cosmetic_eulo_text(Some("검은 모자"), 1_002_000)
+        )
+    );
+    assert_eq!(
+        with_cosmetic.bottom_attributes.last().map(String::as_str),
+        Some("- Red Potion 1개")
+    );
+
+    // String 에 없는 아이템은 `(null)`, 501xxxx 는 ` (OFF)`.
+    let plain = &image.object_children()[1];
+    let none = wz_app::ops::item_tooltip_text(plain, 5_010_000, &linker);
+    assert_eq!(none.title, "(null) (OFF)");
+    assert!(none.no_revive_lines.is_empty());
+    // 아래 줄 순서: 포인트 → 제작 가능 기간·횟수 → 캐시 태그 → 성향 경험치(`ItemTooltipRender2`).
+    let cash = wz_db::cash_tag_lines(5_010_000, &wz_db::item_int_props(plain));
+    assert!(!cash.is_empty());
+    let mut expected = vec![
+        "· 30 포인트".to_owned(),
+        "( 제작 가능 기간 : 7일 )".to_owned(),
+        "( 제작 가능 횟수 : 3회 )".to_owned(),
+    ];
+    expected.extend(cash);
+    expected.push(
+        "#c장착 시 1회에 한해 의지 5, 매력 20의 경험치를 얻을 수 있습니다.(일일제한, 최대치 초과 시 제외)#"
+            .to_owned(),
+    );
+    expected.extend(wz_db::exp_restriction_lines(
+        1,
+        3,
+        Some("같은 계정 안에서만 옮길 수 있습니다."),
+    ));
+    assert_eq!(expected.len(), 8);
+    expected.push("< 사용 제한조건 >".to_owned());
+    expected.push("· (null) 4레벨 이상".to_owned());
+    assert_eq!(none.bottom_attributes, expected);
+
+    // `reqSkill` 이 없으면 첫 레시피를 만 단위로 내린 스킬(2510000) 이름을 쓴다.
+    let mut skilled = linker.clone();
+    skilled.string_skill.insert(
+        2_510_000,
+        wz_db::StringResult {
+            name: "장비제작".into(),
+            ..Default::default()
+        },
+    );
+    // `info/exp/minLev`·`maxLev` 로 중첩된 경험치 범위도 같은 줄이 된다.
+    let nested = image
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "02000006")
+        .unwrap();
+    let nested_text = wz_app::ops::item_tooltip_text(nested, 2_000_006, &linker);
+    assert_eq!(
+        nested_text.bottom_attributes,
+        wz_db::exp_restriction_lines(1, 3, None)
+    );
+    assert!(!nested_text.bottom_attributes.is_empty());
+
+    let named = wz_app::ops::item_tooltip_text(plain, 5_010_000, &skilled);
+    assert_eq!(
+        named.bottom_attributes.last().map(String::as_str),
+        Some("· 장비 제작 4레벨 이상")
+    );
+}
+
+#[test]
+fn item_tooltip_image_draws_the_icon_with_the_game_font() {
+    let Some(font) = system_font() else {
+        // 운영체제 기본 폰트가 없으면 건너뛴다(오류 경로는 위 시험이 본다).
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), Some(&font));
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000000" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Item/Consume/0200.img/02000000");
+    assert_eq!(out["id"], "02000000");
+    assert_eq!(out["width"], 300);
+    assert_eq!(out["text"]["title"], "Red Potion");
+
+    // 같은 문자열·아이콘(텍셀 그대로, origin (0,2))으로 직접 그린 것과 같다.
+    let rendered = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000000",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    let text = &rendered.text;
+    let texels = corpus_builder::outlink_texels(2, 2, 3);
+    // ARGB8888(BGRA 바이트) → RGBA.
+    let icon: Vec<u8> = texels
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let spec = wz_avatar::ItemTooltipSpec {
+        title: &text.title,
+        desc: &text.desc,
+        top_attributes: &text.top_attributes,
+        bottom_attributes: &text.bottom_attributes,
+        expire_lines: &text.expire_lines,
+        no_revive_lines: &text.no_revive_lines,
+        icon: Some((2, 2, icon)),
+        origin: (0, 2),
+        req_level: text.req_level,
+    };
+    let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+    assert_eq!((rendered.image.width, rendered.image.height), (w, h));
+    assert_eq!(
+        rendered.image.bytes,
+        wz_image::encode_png_rgba8(w, h, &rgba)
+    );
+    assert_eq!(out["height"], h);
+
+    // UOL 아이콘(`../../source/icon`)은 이미지 안에서 풀고 그 노드의 origin 을 쓴다.
+    let uol = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000002",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    let texels = corpus_builder::outlink_texels(3, 1, 7);
+    let icon: Vec<u8> = texels
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let text = &uol.text;
+    let spec = wz_avatar::ItemTooltipSpec {
+        title: &text.title,
+        desc: &text.desc,
+        top_attributes: &text.top_attributes,
+        bottom_attributes: &text.bottom_attributes,
+        expire_lines: &text.expire_lines,
+        no_revive_lines: &text.no_revive_lines,
+        icon: Some((3, 1, icon)),
+        origin: (1, 1),
+        req_level: text.req_level,
+    };
+    let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+    assert_eq!(uol.image.bytes, wz_image::encode_png_rgba8(w, h, &rgba));
+
+    // 아이템 노드 자체가 UOL(`02000003`)이거나 `info` 가 UOL(`02000004`)이면 풀어서 같은 줄과
+    // 아이콘을 그린다(제목은 `String` 에 없어 `(null)`).
+    let red = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000000",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    for id in ["02000003", "02000004"] {
+        let alias = wz_app::ops::item_tooltip_image(
+            &engine,
+            &root,
+            &format!("Item/Consume/0200.img/{id}"),
+            "String",
+            &cx(),
+        )
+        .unwrap();
+        let (a, r) = (&alias.text, &red.text);
+        assert_eq!(a.title, "(null)", "{id}");
+        assert_eq!(
+            (
+                &a.top_attributes,
+                &a.bottom_attributes,
+                &a.expire_lines,
+                &a.no_revive_lines
+            ),
+            (
+                &r.top_attributes,
+                &r.bottom_attributes,
+                &r.expire_lines,
+                &r.no_revive_lines
+            ),
+            "{id}"
+        );
+        let texels = corpus_builder::outlink_texels(2, 2, 3);
+        let icon: Vec<u8> = texels
+            .chunks(4)
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect();
+        let spec = wz_avatar::ItemTooltipSpec {
+            title: &a.title,
+            desc: &a.desc,
+            top_attributes: &a.top_attributes,
+            bottom_attributes: &a.bottom_attributes,
+            expire_lines: &a.expire_lines,
+            no_revive_lines: &a.no_revive_lines,
+            icon: Some((2, 2, icon)),
+            origin: (0, 2),
+            req_level: a.req_level,
+        };
+        let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+        assert_eq!(
+            alias.image.bytes,
+            wz_image::encode_png_rgba8(w, h, &rgba),
+            "{id}"
+        );
+    }
+
+    // 아이콘이 없는 아이템도 그린다.
+    let plain = call(
+        &engine,
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000001" }),
+    )
+    .unwrap();
+    assert_eq!(plain["width"], 300);
+    assert_eq!(plain["text"]["req_level"], 30);
+
+    // 요구 레벨(`info/reqLevel`)은 아이콘 오른쪽에 그리고 설명을 내린다.
+    let req = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000001",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    let t = &req.text;
+    let draw = |req_level| {
+        let spec = wz_avatar::ItemTooltipSpec {
+            title: &t.title,
+            desc: &t.desc,
+            top_attributes: &t.top_attributes,
+            bottom_attributes: &t.bottom_attributes,
+            expire_lines: &t.expire_lines,
+            no_revive_lines: &t.no_revive_lines,
+            icon: None,
+            origin: (0, 0),
+            req_level,
+        };
+        let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+        wz_image::encode_png_rgba8(w, h, &rgba)
+    };
+    assert_eq!(req.image.bytes, draw(30));
+    assert_ne!(req.image.bytes, draw(0));
+
+    // 펫처럼 이미지 자체가 아이템이어도 그린다(`Item/Pet/5000000.img`).
+    let pet =
+        wz_app::ops::item_tooltip_image(&engine, &root, "Item/Pet/5000000.img", "String", &cx())
+            .unwrap();
+    assert_eq!(pet.id, "5000000");
+    assert_eq!(pet.text.req_level, 10);
+    let pet_texels = corpus_builder::outlink_texels(2, 2, 5);
+    let pet_icon: Vec<u8> = pet_texels
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let pt = &pet.text;
+    let spec = wz_avatar::ItemTooltipSpec {
+        title: &pt.title,
+        desc: &pt.desc,
+        top_attributes: &pt.top_attributes,
+        bottom_attributes: &pt.bottom_attributes,
+        expire_lines: &pt.expire_lines,
+        no_revive_lines: &pt.no_revive_lines,
+        icon: Some((2, 2, pet_icon)),
+        origin: (0, 2),
+        req_level: 10,
+    };
+    let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+    assert_eq!(pet.image.bytes, wz_image::encode_png_rgba8(w, h, &rgba));
+
+    // 이름 끝에 공백이 있는 아이템: ID 는 공백을 지우고 읽고, 노드는 원래 이름으로 찾는다.
+    let spaced = call(
+        &engine,
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000005 " }),
+    )
+    .unwrap();
+    assert_eq!(spaced["id"], "02000005 ");
+}

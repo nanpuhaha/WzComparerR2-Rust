@@ -5609,6 +5609,8 @@ pub fn cmd_item_tooltip_render(
         expire_lines: Vec<String>,
         #[serde(default)]
         no_revive_lines: Vec<String>,
+        #[serde(default)]
+        req_level: i64,
     }
 
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(fixture_path)?)?;
@@ -5622,6 +5624,7 @@ pub fn cmd_item_tooltip_render(
         no_revive_lines: &fixture.no_revive_lines,
         icon: Some((fixture.icon_width, fixture.icon_height, icon)),
         origin: (fixture.origin[0], fixture.origin[1]),
+        req_level: fixture.req_level,
     };
     let (w, h, rgba) = wz_avatar::render_item_tooltip(data_root, &spec)
         .ok_or("게임 폰트를 Data에서 찾지 못했습니다")?;

@@ -60,6 +60,11 @@ pub struct ItemTooltipSpec<'a> {
     pub icon: Option<(u32, u32, Vec<u8>)>,
     /// 아이콘 `origin`.
     pub origin: (i32, i32),
+    /// `info/reqLevel`. 0보다 크면 아이콘 오른쪽에 요구 레벨 줄을 그리고 설명을 12px 내린다.
+    ///
+    /// 원본은 `ToolTip_Equip_Can_reqLEV` 그림과 숫자 그림으로 그리는데, 그 그림이 게임 데이터에
+    /// 없어 같은 자리에 `REQ LEV : n` 글자로 그린다.
+    pub req_level: i64,
 }
 
 /// run 목록에서 표시 문자열만 뽑는다. 개행은 `\n`으로 보존한다.
@@ -283,6 +288,8 @@ pub fn render_item_tooltip(
         top_attr_heights: top_heights,
         expire: !spec.expire_lines.is_empty(),
         no_revive: !spec.no_revive_lines.is_empty(),
+        // 원본은 요구 레벨이 있으면 아이콘 행에서 3px 대신 15px 내린다(레이아웃의 3+높이+3 = 15).
+        req_level_height: (spec.req_level > 0).then_some(9),
         desc_height: (desc_lines > 0).then(|| line_height(desc_lines)),
         bottom_attr_heights: bottom_heights,
         ..Default::default()
@@ -379,6 +386,21 @@ pub fn render_item_tooltip(
     let has_icon = spec.icon.is_some();
     let text_x = if has_icon { 96 } else { 12 };
     let mut text_y = layout.icon_y + 6;
+    if spec.req_level > 0 {
+        let label = parse(&format!("REQ LEV : {}", spec.req_level));
+        draw_runs(
+            &font,
+            &label,
+            12.0,
+            &mut canvas,
+            width,
+            height,
+            100,
+            layout.icon_y,
+            [255, 255, 255],
+        );
+        text_y += 12;
+    }
     let lines = draw_runs(
         &font,
         &desc_runs,

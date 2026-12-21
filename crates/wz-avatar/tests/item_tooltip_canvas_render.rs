@@ -69,6 +69,7 @@ fn headless_render_hash_is_stable() {
         no_revive_lines: &fixture.no_revive_lines,
         icon: Some((fixture.icon_width, fixture.icon_height, icon)),
         origin: (fixture.origin[0], fixture.origin[1]),
+        req_level: 0,
     };
     let (w, h, rgba) = render_item_tooltip(&root, &spec).expect("font in Data");
     assert_eq!((w, h), (fixture.width, fixture.height));

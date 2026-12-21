@@ -153,6 +153,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                                                     no_revive_lines: &[],
                                                     icon: Some((w, h, rgba)),
                                                     origin,
+                                                    ..Default::default()
                                                 },
                                             )
                                         } else {
