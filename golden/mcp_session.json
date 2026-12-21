@@ -2095,6 +2095,208 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "item.tooltip_image"
+          },
+          "description": "아이템 툴팁 이미지(PNG). 이름·속성·설명·기간·아이콘을 게임 폰트로 그린다(GPU 불필요)",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`item.tooltip_image` 입력.",
+            "properties": {
+              "path": {
+                "description": "아이템 노드의 가상 경로(`Item/Consume/0200.img/02000000`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더. 게임 폰트(`Etc/*.wz` 의 `Font.img/NotoSansMP-Medium`)도 여기서 읽는다.",
+                "type": "string"
+              },
+              "strings": {
+                "default": "String",
+                "description": "`String` 이미지들이 있는 가상 경로(기본 `String`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "ItemTooltipImageInput",
+            "type": "object"
+          },
+          "name": "wz_item_tooltip_image",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "ItemTooltipText": {
+                "description": "툴팁 이미지에 그린 문자열(원본 `ItemTooltipRender2` 의 부분별).",
+                "properties": {
+                  "bottom_attributes": {
+                    "description": "설명 아래 줄(교환 가능·포인트·캐시 안내·정액제·펫 주문서).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "desc": {
+                    "description": "설명(`desc` 의 `#t<ID>#` 를 이름으로 바꾸고 `autodesc` 를 이어 붙인 것, 서식 토큰 포함).",
+                    "type": "string"
+                  },
+                  "expire_lines": {
+                    "description": "사용 기간 줄(`consumableFrom`·`endUseDate`).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "no_revive_lines": {
+                    "description": "생명의 물 줄(`noRevive`).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": {
+                    "description": "제목(이름. 313xxxx·501xxxx 는 ` (OFF)` 가 붙고, `String` 에 없으면 `(null)`).",
+                    "type": "string"
+                  },
+                  "top_attributes": {
+                    "description": "제목 아래 속성 태그(`GetItemAttributeString`).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "title",
+                  "desc",
+                  "top_attributes",
+                  "bottom_attributes",
+                  "expire_lines",
+                  "no_revive_lines"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`item.tooltip_image` 출력.",
+            "properties": {
+              "height": {
+                "description": "높이(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "description": "아이템 ID(노드 이름 그대로).",
+                "type": "string"
+              },
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "png": {
+                "$ref": "#/$defs/Artifact",
+                "description": "PNG. 작으면 응답 안에, 크면 산출물 디렉터리의 파일로."
+              },
+              "text": {
+                "$ref": "#/$defs/ItemTooltipText",
+                "description": "그린 문자열."
+              },
+              "width": {
+                "description": "너비(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "path",
+              "id",
+              "width",
+              "height",
+              "text",
+              "png"
+            ],
+            "title": "ItemTooltipImageOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

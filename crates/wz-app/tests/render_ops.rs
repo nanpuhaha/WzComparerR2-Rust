@@ -1,0 +1,202 @@
+//! `item.tooltip_image`(#97)을 합성 데이터 루트로 확인한다.
+//!
+//! 게임 폰트는 게임 자산이라 저장소에 없다(ADR-0004). 폰트가 필요한 시험은 운영체제 기본 폰트를
+//! `Etc/Etc_000.wz` 의 `Font.img/NotoSansMP-Medium` 에 담아 쓰고, 찾지 못하면 건너뛴다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use wz_app::{ArtifactPolicy, Engine, ErrorCode, OpContext, Registry};
+
+fn cx() -> OpContext {
+    OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    )
+}
+
+fn call(engine: &Engine, op: &str, input: Value) -> Result<Value, wz_app::AppError> {
+    Registry::builtin().dispatch(engine, op, input, &cx())
+}
+
+/// `String/String_000.wz`, `Item/Consume/Consume_000.wz`. `font` 가 있으면 `Etc/Etc_000.wz` 도.
+fn data_root(dir: &Path, font: Option<&[u8]>) -> PathBuf {
+    let data = dir.join("Data");
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Consume")).unwrap();
+    std::fs::write(
+        data.join("String").join("String_000.wz"),
+        corpus_builder::item_strings_pkg1(),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("Item").join("Consume").join("Consume_000.wz"),
+        corpus_builder::item_tooltip_pkg1(),
+    )
+    .unwrap();
+    if let Some(font) = font {
+        std::fs::create_dir_all(data.join("Etc")).unwrap();
+        std::fs::write(
+            data.join("Etc").join("Etc_000.wz"),
+            corpus_builder::font_etc_pkg1(font),
+        )
+        .unwrap();
+    }
+    data
+}
+
+/// 운영체제 기본 TrueType 폰트(Linux DejaVu, macOS·Windows Arial).
+fn system_font() -> Option<Vec<u8>> {
+    [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+    .into_iter()
+    .find_map(|path| std::fs::read(path).ok())
+}
+
+#[test]
+fn item_tooltip_image_without_game_font_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), None);
+    let err = call(
+        &Engine::default(),
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000000" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+    assert!(err.message.contains("Font.img"), "{}", err.message);
+}
+
+#[test]
+fn item_tooltip_image_rejects_non_item_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), None);
+    for path in [
+        "Item/Consume/0200.img",
+        "Item/Consume/0200.img/02000000/info",
+    ] {
+        let err = call(
+            &Engine::default(),
+            "item.tooltip_image",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{path}: {err:?}");
+    }
+}
+
+#[test]
+fn item_tooltip_text_follows_item_tooltip_render2() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), None);
+    let item =
+        wz_core::WzArchive::open(root.join("Item").join("Consume").join("Consume_000.wz")).unwrap();
+    let tree = item.read_tree().unwrap();
+    let image = item
+        .parse_image_at(tree.root.entries[0].offset.unwrap())
+        .unwrap();
+    let strings = wz_core::WzArchive::open(root.join("String").join("String_000.wz")).unwrap();
+    let (arena, sroot) = wz_db::Arena::from_archive(&strings);
+    let mut linker = wz_db::StringLinker::new();
+    assert!(linker.load_string_wz(&arena, sroot));
+
+    let red = &image.object_children()[0];
+    let text = wz_app::ops::item_tooltip_text(red, 2_000_000, &linker);
+    assert_eq!(text.title, "Red Potion");
+    assert_eq!(text.desc, "Recovers 50 HP.");
+    assert_eq!(
+        text.top_attributes,
+        wz_db::item_attribute_lines(red, 2_000_000)
+    );
+    assert!(!text.top_attributes.is_empty());
+    assert_eq!(
+        text.bottom_attributes,
+        vec![wz_db::trade_available_line(&wz_db::item_int_props(red)).unwrap()]
+    );
+    assert_eq!(
+        text.expire_lines,
+        vec!["2026년 1월 1일 09시 00분부터 사용가능"]
+    );
+    assert_eq!(
+        text.no_revive_lines,
+        vec!["#c생명의 물을 사용할 수 없습니다.#"]
+    );
+
+    // String 에 없는 아이템은 `(null)`, 501xxxx 는 ` (OFF)`.
+    let plain = &image.object_children()[1];
+    let none = wz_app::ops::item_tooltip_text(plain, 5_010_000, &linker);
+    assert_eq!(none.title, "(null) (OFF)");
+    assert!(none.bottom_attributes.is_empty() && none.no_revive_lines.is_empty());
+}
+
+#[test]
+fn item_tooltip_image_draws_the_icon_with_the_game_font() {
+    let Some(font) = system_font() else {
+        // 운영체제 기본 폰트가 없으면 건너뛴다(오류 경로는 위 시험이 본다).
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), Some(&font));
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000000" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Item/Consume/0200.img/02000000");
+    assert_eq!(out["id"], "02000000");
+    assert_eq!(out["width"], 300);
+    assert_eq!(out["text"]["title"], "Red Potion");
+
+    // 같은 문자열·아이콘(텍셀 그대로, origin (0,2))으로 직접 그린 것과 같다.
+    let rendered = wz_app::ops::item_tooltip_image(
+        &engine,
+        &root,
+        "Item/Consume/0200.img/02000000",
+        "String",
+        &cx(),
+    )
+    .unwrap();
+    let text = &rendered.text;
+    let texels = corpus_builder::outlink_texels(2, 2, 3);
+    // ARGB8888(BGRA 바이트) → RGBA.
+    let icon: Vec<u8> = texels
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], p[3]])
+        .collect();
+    let spec = wz_avatar::ItemTooltipSpec {
+        title: &text.title,
+        desc: &text.desc,
+        top_attributes: &text.top_attributes,
+        bottom_attributes: &text.bottom_attributes,
+        expire_lines: &text.expire_lines,
+        no_revive_lines: &text.no_revive_lines,
+        icon: Some((2, 2, icon)),
+        origin: (0, 2),
+    };
+    let (w, h, rgba) = wz_avatar::render_item_tooltip(&root, &spec).unwrap();
+    assert_eq!((rendered.image.width, rendered.image.height), (w, h));
+    assert_eq!(
+        rendered.image.bytes,
+        wz_image::encode_png_rgba8(w, h, &rgba)
+    );
+    assert_eq!(out["height"], h);
+
+    // 아이콘이 없는 아이템도 그린다.
+    let plain = call(
+        &engine,
+        "item.tooltip_image",
+        json!({ "root": root, "path": "Item/Consume/0200.img/02000001" }),
+    )
+    .unwrap();
+    assert_eq!(plain["width"], 300);
+}

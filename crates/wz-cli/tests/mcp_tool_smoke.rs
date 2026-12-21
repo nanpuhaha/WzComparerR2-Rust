@@ -278,3 +278,40 @@ fn archive_tree_tool_matches_golden() {
     );
     check_golden("archive", &actual);
 }
+
+/// 렌더 도구(#97). 게임 폰트는 저장소에 없으므로(ADR-0004) 폰트가 없을 때의 `not_found` 와
+/// 아이템이 아닌 경로의 `invalid_input` 을 고정한다. 그리는 경로는 `wz-app` 의 `render_ops` 가
+/// 운영체제 폰트로 확인한다.
+#[test]
+fn render_tools_match_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Data");
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::create_dir_all(data.join("Item").join("Consume")).unwrap();
+    std::fs::write(
+        data.join("String").join("String_000.wz"),
+        corpus_builder::item_strings_pkg1(),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("Item").join("Consume").join("Consume_000.wz"),
+        corpus_builder::item_tooltip_pkg1(),
+    )
+    .unwrap();
+    let actual = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "wz_item_tooltip_image",
+                json!({ "root": "Data", "path": "Item/Consume/0200.img/02000000" }),
+            ),
+            call(
+                3,
+                "wz_item_tooltip_image",
+                json!({ "root": "Data", "path": "Item/Consume/0200.img" }),
+            ),
+        ],
+    );
+    check_golden("render", &actual);
+}

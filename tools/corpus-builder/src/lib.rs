@@ -1493,6 +1493,49 @@ pub fn outlink_mob_pkg1() -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+/// 아이템 툴팁 이미지(#97) 시험용 소비 아이템 팩. `item_strings_pkg1()` 과 짝이다.
+///
+/// `0200.img/02000000`: `info/icon` 2x2 캔버스(origin `(0,2)`, seed 3), `tradeBlock`·`noRevive`,
+/// `consumableFrom` `202601010900`, `tradeAvailable` 1. `0200.img/02000001`: 아이콘이 없다.
+pub fn item_tooltip_pkg1() -> Vec<u8> {
+    let consume = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let one = b.property_begin("02000000");
+        let info = b.property_begin("info");
+        b.canvas_plain_with_props("icon", 2, 2, &outlink_texels(2, 2, 3), |p| {
+            p.vector2d("origin", 0, 2);
+            1
+        });
+        b.value_int("tradeBlock", 1);
+        b.value_int("noRevive", 1);
+        b.value_int("tradeAvailable", 1);
+        b.value_string("consumableFrom", "202601010900");
+        b.property_end(info, 5);
+        b.property_end(one, 1);
+        let two = b.property_begin("02000001");
+        let info = b.property_begin("info");
+        b.value_int("price", 10);
+        b.property_end(info, 1);
+        b.property_end(two, 1);
+        b.root_property_end(root, 2);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("0200.img", &consume)])
+}
+
+/// 게임 폰트를 가진 `Etc` 팩: `Font.img/NotoSansMP-Medium` `RawData` 에 `font` 바이트를 담는다.
+pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
+    let body = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        b.raw_data("NotoSansMP-Medium", font, 0);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Font.img", &body)])
+}
+
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;

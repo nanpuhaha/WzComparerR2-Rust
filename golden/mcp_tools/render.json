@@ -1,0 +1,28 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"not_found\",\"message\":\"게임 폰트(`Etc/*.wz` 의 `Font.img/NotoSansMP-Medium`)를 데이터 루트에서 찾지 못했다\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"아이템 노드(`<이미지>.img/<ID>`) 경로가 아니다: Item/Consume/0200.img\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]
