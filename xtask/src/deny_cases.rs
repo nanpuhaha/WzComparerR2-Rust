@@ -151,6 +151,14 @@ const CASES: &[Case] = &[
         r#"log = "0.4""#,
         Expect::Pass,
     ),
+    // #62: GUI 는 데몬 없이 wz-app 만 쓴다.
+    case(
+        "gui wz-gui->wz-ipc",
+        Graph::Gui,
+        Some("wz-gui"),
+        r#"wz-ipc = { path = "../../crates/wz-ipc" }"#,
+        Expect::Banned("wz-ipc"),
+    ),
     case(
         "gui wz-core->wz-render",
         Graph::Gui,

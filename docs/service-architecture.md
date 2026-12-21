@@ -106,6 +106,8 @@ pub trait Operation: Send + Sync + 'static {
 
 - 사용자가 직접 실행하는 독립 바이너리로 유지한다(ADR-0003). `wz gui`는 같은 폴더의 `wz-gui`를 찾아 띄우기만 한다.
 - 데몬에 의존하지 않는다. 기존 워커 스레드 구조를 유지하고 워커가 부르는 로직을 `wz-app` 연산으로 바꾼다.
+- `wz gui`는 `WZ_GUI`가 있으면 그 경로, 없으면 `wz`와 같은 폴더의 `wz-gui`(Windows `wz-gui.exe`)를 띄운다. `--wait`이면 GUI 종료 코드로 끝나고, `--` 뒤 인자는 GUI에 그대로 넘긴다.
+- 연산은 `crates/wz-gui/src/app_ops.rs`(`AppOps`)를 거친다. 1단계(#62)로 트리 패널의 이미지 자식 목록은 `node.list`, "Canvas PNG 저장"은 `canvas.export_png`와 같은 `wz_app::ops::export_png`를 쓴다. 나머지(검색·노드 보기·맵 로딩)는 다음 단계에서 옮긴다.
 - 화면 표시는 지금처럼 `wz-gui`가 wgpu를 직접 쓴다.
 
 ## 7. 크레이트 경계

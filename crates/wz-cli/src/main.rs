@@ -82,6 +82,19 @@ enum Command {
         command: DaemonCommand,
     },
 
+    /// GUI 를 띄운다: `wz` 와 같은 폴더의 `wz-gui`(또는 환경 변수 `WZ_GUI` 의 경로)
+    ///
+    /// GUI 는 데몬 없이 CLI·MCP 와 같은 연산을 프로세스 안에서 쓴다. `--` 뒤 인자는 GUI 에 그대로 넘긴다.
+    Gui {
+        /// GUI 가 끝날 때까지 기다리고 그 종료 코드로 끝난다
+        #[arg(long)]
+        wait: bool,
+
+        /// GUI 에 넘길 인자
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+
     /// 주어진 수의 포맷 정렬 (정렬이 결정적인지 확인)
     Fmt {
         /// 줄 수
@@ -1664,6 +1677,11 @@ fn run_cli() {
         } => match commands::daemon::DaemonMode::resolve(cli.daemon) {
             Ok(mode) => commands::cmd_call(&op, &input, artifact_dir.as_deref(), mode),
             Err(message) => Err(message.into()),
+        },
+        Command::Gui { wait, args } => match commands::gui::cmd_gui(args, wait) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(err) => Err(err),
         },
         Command::Daemon { command } => match command {
             DaemonCommand::Run {

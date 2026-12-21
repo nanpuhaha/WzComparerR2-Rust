@@ -12,6 +12,7 @@ pub use character::*;
 pub use config::*;
 mod corpus;
 pub mod daemon;
+pub mod gui;
 pub mod service;
 pub use corpus::*;
 mod db2;

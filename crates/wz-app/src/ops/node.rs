@@ -93,9 +93,7 @@ impl Operation for NodeList {
 
     fn run(engine: &Engine, input: ListInput, cx: &OpContext) -> Result<ListOutput, AppError> {
         let limit = check_limit(input.limit)?;
-        let ws = Workspace::open(input.root.as_ref())?;
-        let at = ws.resolve(engine, &input.path, cx)?;
-        let all = workspace::children(&at)?;
+        let (kind, all) = located_children(engine, input.root.as_ref(), &input.path, cx)?;
         let start = match &input.cursor {
             None => 0,
             Some(cursor) => cursor_start(cursor, &all)?,
@@ -111,13 +109,41 @@ impl Operation for NodeList {
         cx.check_cancelled()?;
         Ok(ListOutput {
             path: normalized(&input.path)?,
-            kind: kind_of(&at),
+            kind,
             total,
             children,
             truncated: next_cursor.is_some(),
             next_cursor,
         })
     }
+}
+
+fn located_children(
+    engine: &Engine,
+    root: &std::path::Path,
+    path: &str,
+    cx: &OpContext,
+) -> Result<(NodeKind, Vec<Child>), AppError> {
+    let ws = Workspace::open(root)?;
+    let at = ws.resolve(engine, path, cx)?;
+    Ok((kind_of(&at), workspace::children(&at)?))
+}
+
+/// `node.list` 와 같은 자식 목록을 쪽 나눔 없이 전부 돌려준다. 경로를 JSON 문자열로 바꾸지 않으므로
+/// UTF-8 이 아닌 파일 이름도 그대로 연다(GUI 가 쓴다, #62).
+///
+/// # Errors
+///
+/// 루트나 경로가 없거나, 읽지 못하거나, 취소되면 [`AppError`].
+pub fn list_children(
+    engine: &Engine,
+    root: &std::path::Path,
+    path: &str,
+    cx: &OpContext,
+) -> Result<Vec<Child>, AppError> {
+    let (_, children) = located_children(engine, root, path, cx)?;
+    cx.check_cancelled()?;
+    Ok(children)
 }
 
 /// 커서는 `<다음 시작 위치>:<앞 쪽 마지막 이름>` 이다. 그 위치 바로 앞 이름이 같을 때만 이어

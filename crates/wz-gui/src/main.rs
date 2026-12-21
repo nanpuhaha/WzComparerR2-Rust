@@ -8,6 +8,7 @@
 //   render_bridge.rs: wz-render ↔ egui 브릿지
 
 mod app;
+mod app_ops;
 mod async_io;
 mod background;
 mod camera_input;

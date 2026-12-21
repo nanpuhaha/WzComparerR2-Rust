@@ -393,8 +393,21 @@ const RULES: &[Rule] = &[
             "sha2",
             "bytemuck",
             "crossbeam-channel",
+            // CLI·MCP 와 같은 연산을 프로세스 안에서 쓴다(#62). 데몬 쪽(wz-ipc·wz-daemon·wz-mcp)은
+            // 쓰지 않는다: GUI 는 데몬 없이 동작한다.
+            "wz-app",
+            "tempfile",
+            "corpus-builder",
         ],
-        forbidden_source: &["mlua", "wz_cli", "tokio"],
+        forbidden_source: &[
+            "mlua",
+            "wz_cli",
+            "tokio",
+            "wz_ipc",
+            "wz_daemon",
+            "wz_mcp",
+            "rmcp",
+        ],
     },
     Rule {
         // 검증 CLI: 검증 대상 라이브러리를 쓰지 않는다(서로를 가려 주지 않게).

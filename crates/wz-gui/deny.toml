@@ -32,4 +32,11 @@ deny = [
     { name = "wz-avatar", wrappers = ["wz-gui"] },
     { name = "mlua", wrappers = ["wz-lua"] },
     { name = "wz-lua", wrappers = ["wz-gui"] },
+    # #62: GUI 는 `wz-app` 을 프로세스 안에서 쓰고 데몬·MCP 쪽 크레이트는 쓰지 않는다.
+    { name = "wz-app", wrappers = ["wz-gui"] },
+    { name = "wz-ipc" },
+    { name = "wz-daemon" },
+    { name = "wz-mcp" },
+    { name = "rmcp" },
+    { name = "wz-cli" },
 ]

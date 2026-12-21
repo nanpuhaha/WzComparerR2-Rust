@@ -15,7 +15,7 @@ pub use archive::{detect_file, DetectInput, DetectOutput};
 pub use canvas::{export_png, CanvasExportPng, PngImage};
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use engine::EngineStatsOp;
-pub use node::{NodeGet, NodeList, NodeSearch};
+pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use string::StringLookup;
 
 use crate::OpEntry;

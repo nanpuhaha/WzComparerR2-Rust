@@ -1,0 +1,323 @@
+// wz-gui — `wz-app` 연산 다리 (#62, ADR-0007).
+//
+// GUI 는 CLI·MCP·데몬과 같은 연산을 프로세스 안에서 부른다. 같은 코드가 답하므로 화면에 보이는
+// 자식 목록·PNG 가 `wz call node.list`·`wz export-png` 와 어긋나지 않는다. GUI 는 데몬에 의존하지
+// 않는다(데몬이 없어도, 다른 빌드의 데몬이 떠 있어도 그대로 동작한다).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
+
+use crossbeam_channel::{Receiver, Sender};
+use wz_app::{AppError, ArtifactPolicy, Engine, OpContext};
+
+/// 워커가 끝낸 일. UI 스레드가 [`AppOps::try_recv`] 로 매 프레임 받는다.
+#[derive(Debug)]
+pub enum OpsDone {
+    /// 이미지 자식 목록.
+    Children {
+        /// 요청한 아카이브. 그사이 다른 파일을 열었으면 버린다.
+        root: PathBuf,
+        /// 트리 경로(`/이름.img`).
+        path: String,
+        /// `(이름, 트리 종류)` 또는 오류 메시지.
+        result: Result<Vec<(String, String)>, String>,
+    },
+    /// PNG 저장.
+    Png {
+        /// 쓴 파일.
+        out: PathBuf,
+        /// 오류 메시지.
+        result: Result<(), String>,
+    },
+}
+
+/// GUI 가 들고 있는 연산 엔진. 열린 아카이브 캐시를 호출끼리 나눈다.
+///
+/// 연산은 아카이브 전체 디렉터리를 다시 읽을 수 있으므로 UI 스레드에서 부르지 않는다
+/// (`docs/gui-architecture.md` §5). `request_*` 가 워커 스레드를 띄우고 결과는 채널로 온다.
+#[derive(Debug, Clone)]
+pub struct AppOps {
+    engine: Arc<Engine>,
+    done_tx: Sender<OpsDone>,
+    done_rx: Receiver<OpsDone>,
+    /// 결과를 보낸 뒤 깨울 egui 컨텍스트. 입력이 없어 멈춘 화면도 결과가 오면 다시 그린다.
+    waker: Arc<OnceLock<egui::Context>>,
+}
+
+impl Default for AppOps {
+    fn default() -> Self {
+        let (done_tx, done_rx) = crossbeam_channel::unbounded();
+        Self {
+            engine: Arc::default(),
+            done_tx,
+            done_rx,
+            waker: Arc::default(),
+        }
+    }
+}
+
+impl AppOps {
+    fn context() -> OpContext {
+        // 산출물 파일을 쓰는 연산은 부르지 않지만 OpContext 에는 정책이 있어야 한다.
+        OpContext::new(
+            Arc::new(AtomicBool::new(false)),
+            ArtifactPolicy::new(std::env::temp_dir().join("wzcr-gui-artifacts")),
+        )
+    }
+
+    /// `root`(WZ 파일이나 데이터 루트)의 가상 경로 `path` 아래 자식을 `(이름, 트리 종류)` 로.
+    /// `node.list` 와 같은 코드다. 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
+    pub fn children(&self, root: &Path, path: &str) -> Result<Vec<(String, String)>, AppError> {
+        let children = wz_app::ops::list_children(
+            &self.engine,
+            root,
+            path.trim_start_matches('/'),
+            &Self::context(),
+        )?;
+        Ok(children
+            .into_iter()
+            .map(|c| {
+                let kind = tree_kind(c.value_type.as_deref()).to_owned();
+                (c.name, kind)
+            })
+            .collect())
+    }
+
+    /// `canvas.export_png` 와 `wz export-png` 가 쓰는 변환으로 PNG 파일 바이트를 만든다.
+    /// 캔버스가 아닌 노드(이미지 포함)면 그 아래 첫 캔버스를 쓴다.
+    pub fn export_png(&self, root: &Path, path: &str) -> Result<Vec<u8>, AppError> {
+        wz_app::ops::export_png(
+            &self.engine,
+            root,
+            path.trim_start_matches('/'),
+            &Self::context(),
+        )
+        .map(|image| image.bytes)
+    }
+
+    /// 워커가 결과를 보낸 뒤 다시 그리게 할 컨텍스트. 처음 한 번만 정해진다.
+    pub fn set_waker(&self, ctx: &egui::Context) {
+        let _ = self.waker.get_or_init(|| ctx.clone());
+    }
+
+    /// 결과를 보내고 UI 를 깨운다. 깨우기는 보낸 뒤라야 다음 프레임이 결과를 받는다.
+    fn publish(&self, done: OpsDone) {
+        let _ = self.done_tx.send(done);
+        if let Some(ctx) = self.waker.get() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// 워커에서 [`AppOps::children`] 을 부르고 [`OpsDone::Children`] 을 보낸다.
+    pub fn request_children(&self, root: PathBuf, path: String) {
+        let ops = self.clone();
+        std::thread::spawn(move || {
+            let result = ops.children(&root, &path).map_err(|err| err.message);
+            ops.publish(OpsDone::Children { root, path, result });
+        });
+    }
+
+    /// 워커에서 PNG 를 만들어 `out` 에 쓰고 [`OpsDone::Png`] 을 보낸다.
+    pub fn request_png(&self, root: PathBuf, path: String, out: PathBuf) {
+        let ops = self.clone();
+        std::thread::spawn(move || {
+            let result = ops
+                .export_png(&root, &path)
+                .map_err(|err| err.message)
+                .and_then(|png| std::fs::write(&out, png).map_err(|err| err.to_string()));
+            ops.publish(OpsDone::Png { out, result });
+        });
+    }
+
+    /// 끝난 일 하나. 없으면 `None`.
+    pub fn try_recv(&self) -> Option<OpsDone> {
+        self.done_rx.try_recv().ok()
+    }
+}
+
+/// `node.list` 의 `value_type` 을 트리 패널 표기로.
+fn tree_kind(value_type: Option<&str>) -> &'static str {
+    match value_type {
+        Some("Canvas") => "canvas",
+        Some("Property") => "prop",
+        Some("Short" | "Int" | "Long" | "Uint" | "Float" | "Double" | "Bool") => "val",
+        Some("String") => "str",
+        Some("Vector") => "vec",
+        Some("UOL") => "uol",
+        _ => "node",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_types_map_to_tree_kinds() {
+        assert_eq!(tree_kind(Some("Canvas")), "canvas");
+        assert_eq!(tree_kind(Some("Property")), "prop");
+        assert_eq!(tree_kind(Some("Int")), "val");
+        assert_eq!(tree_kind(Some("String")), "str");
+        assert_eq!(tree_kind(Some("UOL")), "uol");
+        assert_eq!(tree_kind(Some("Sound")), "node");
+        assert_eq!(tree_kind(None), "node");
+    }
+
+    /// 예전 트리 패널이 직접 파싱하던 방식. 바꾼 뒤에도 같은 목록이 나오는지 비교한다.
+    fn legacy_children(node: &wz_core::image::Node) -> Vec<(String, String)> {
+        use wz_core::image::ImageValue;
+        let kind = |n: &wz_core::image::Node| match &n.value {
+            Some(ImageValue::Png(_)) => "canvas",
+            Some(ImageValue::Property(_)) => "prop",
+            Some(
+                ImageValue::Int(_)
+                | ImageValue::Short(_)
+                | ImageValue::Long(_)
+                | ImageValue::Uint(_)
+                | ImageValue::Float(_)
+                | ImageValue::Double(_)
+                | ImageValue::Bool(_),
+            ) => "val",
+            Some(ImageValue::Str(_)) => "str",
+            Some(ImageValue::Vector(_)) => "vec",
+            Some(ImageValue::Uol(_)) => "uol",
+            _ => "node",
+        };
+        let mut out = Vec::new();
+        if let Some(ImageValue::Property(p)) = &node.value {
+            out.extend(
+                p.children
+                    .iter()
+                    .map(|c| (c.name.to_string(), kind(c).to_owned())),
+            );
+        }
+        out.extend(
+            node.children
+                .iter()
+                .map(|c| (c.name.to_string(), kind(c).to_owned())),
+        );
+        out
+    }
+
+    #[test]
+    fn tree_children_and_png_match_the_previous_direct_parse() {
+        use wz_core::dirtree::node_type as nt;
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Props.wz");
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        let archive = wz_core::WzArchive::open(&wz).unwrap();
+        let tree = archive.read_tree().unwrap();
+        let ops = AppOps::default();
+        let mut images = 0;
+        let mut pngs = 0;
+        for entry in &tree.root.entries {
+            if entry.node_type != nt::IMAGE {
+                continue;
+            }
+            let name = entry.name.as_deref().unwrap();
+            let node = archive.parse_image_at(entry.offset.unwrap()).unwrap();
+            let path = format!("/{name}");
+            assert_eq!(
+                ops.children(&wz, &path).unwrap(),
+                legacy_children(&node),
+                "{path}"
+            );
+            if let Some(png) = node.first_canvas() {
+                let (w, h, rgba) =
+                    wz_image::decode_png_ref_to_rgba(&png, archive.source()).unwrap();
+                assert_eq!(
+                    ops.export_png(&wz, &path).unwrap(),
+                    wz_image::encode_png_rgba8(w, h, &rgba),
+                    "{path}"
+                );
+                pngs += 1;
+            }
+            images += 1;
+        }
+        assert!(images > 0 && pngs > 0, "합성 코퍼스에 이미지·캔버스가 없다");
+    }
+
+    #[test]
+    fn workers_send_results_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Props.wz");
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        let ops = AppOps::default();
+        let ctx = egui::Context::default();
+        let woken = Arc::new(AtomicBool::new(false));
+        let flag = woken.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        ops.set_waker(&ctx);
+        let expected = ops.children(&wz, "/canvas.img").unwrap();
+        ops.request_children(wz.clone(), "/canvas.img".into());
+        let out = dir.path().join("canvas.png");
+        ops.request_png(wz.clone(), "/canvas.img".into(), out.clone());
+        let mut got_children = None;
+        let mut got_png = None;
+        while got_children.is_none() || got_png.is_none() {
+            match ops
+                .done_rx
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap()
+            {
+                OpsDone::Children { root, path, result } => {
+                    assert_eq!(
+                        (root.as_path(), path.as_str()),
+                        (wz.as_path(), "/canvas.img")
+                    );
+                    got_children = Some(result.unwrap());
+                }
+                OpsDone::Png {
+                    out: written,
+                    result,
+                } => {
+                    assert_eq!(written, out);
+                    result.unwrap();
+                    got_png = Some(());
+                }
+            }
+        }
+        assert_eq!(got_children.unwrap(), expected);
+        // 입력이 없어도 결과가 오면 다시 그리게 했다(보낸 직후 깨우므로 잠깐 기다린다).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !woken.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "워커가 UI 를 깨우지 않았다"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::fs::read(&out).unwrap(),
+            ops.export_png(&wz, "/canvas.img").unwrap()
+        );
+    }
+
+    /// 파일 이름이 UTF-8 이 아니어도 열린다(경로를 JSON 문자열로 바꾸지 않는다).
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_archive_paths_still_list() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"Props-\xff.wz"));
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        assert!(!AppOps::default()
+            .children(&wz, "/canvas.img")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn missing_root_is_an_error_not_a_panic() {
+        let ops = AppOps::default();
+        let err = ops
+            .children(Path::new("/definitely/not/here.wz"), "/a.img")
+            .unwrap_err();
+        assert_eq!(err.code, wz_app::ErrorCode::NotFound);
+    }
+}
