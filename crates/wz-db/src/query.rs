@@ -359,6 +359,18 @@ pub fn execute_query(
     rules: &[QueryRule],
     max_results: usize,
 ) -> QueryExecutionResult {
+    execute_query_until(arena, root, rules, max_results, &|| false)
+}
+
+/// [`execute_query`] 에 중단 조건을 더한 것. 노드마다 `stop()` 을 보고, 참이면 거기서 멈춘다
+/// (`limit_reached` 가 참이 된다). 오래 걸리는 질의를 취소할 때 쓴다.
+pub fn execute_query_until(
+    arena: &Arena,
+    root: NodeId,
+    rules: &[QueryRule],
+    max_results: usize,
+    stop: &dyn Fn() -> bool,
+) -> QueryExecutionResult {
     let mut results = Vec::new();
     let root_name = arena.name(root).unwrap_or_default();
     let limit_reached = execute_children(
@@ -369,6 +381,7 @@ pub fn execute_query(
         rules,
         &mut results,
         max_results,
+        stop,
     );
     QueryExecutionResult {
         results,
@@ -376,6 +389,7 @@ pub fn execute_query(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_children(
     arena: &Arena,
     parent: NodeId,
@@ -384,6 +398,7 @@ fn execute_children(
     rules: &[QueryRule],
     results: &mut Vec<QueryResult>,
     max_results: usize,
+    stop: &dyn Fn() -> bool,
 ) -> bool {
     let target_rules: Vec<&QueryRule> = rules
         .iter()
@@ -395,6 +410,9 @@ fn execute_children(
         .collect();
 
     for &child in effective_children(arena, parent) {
+        if stop() {
+            return true;
+        }
         let text_matched_excludes: Vec<&&QueryRule> = exclude_rules
             .iter()
             .filter(|r| r.is_text_match(arena, child))
@@ -465,6 +483,7 @@ fn execute_children(
                 &target.children,
                 results,
                 max_results,
+                stop,
             ) {
                 return true;
             }
@@ -495,6 +514,7 @@ fn execute_children(
                     &target.children,
                     results,
                     max_results,
+                    stop,
                 ) {
                     return true;
                 }
@@ -524,6 +544,7 @@ fn execute_descendants(
     rules: &[QueryRule],
     results: &mut Vec<QueryResult>,
     max_results: usize,
+    stop: &dyn Fn() -> bool,
 ) -> bool {
     let exclude_rules: Vec<&QueryRule> = rules
         .iter()
@@ -531,6 +552,9 @@ fn execute_descendants(
         .collect();
 
     for &child in effective_children(arena, parent) {
+        if stop() {
+            return true;
+        }
         let text_matched_excludes: Vec<&&QueryRule> = exclude_rules
             .iter()
             .filter(|r| r.is_text_match(arena, child))
@@ -576,6 +600,7 @@ fn execute_descendants(
             rules,
             results,
             max_results,
+            stop,
         ) {
             return true;
         }

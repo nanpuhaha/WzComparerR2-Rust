@@ -242,8 +242,9 @@ pub use potential::{
     potential_to_string, PotentialOption,
 };
 pub use query::{
-    execute_query, node_value_to_string, NumericComparisonMode, QueryExecutionResult, QueryResult,
-    QueryRule, QueryRuleKind, QueryValueType, StringComparisonMode, ValueRule, DEFAULT_MAX_RESULTS,
+    execute_query, execute_query_until, node_value_to_string, NumericComparisonMode,
+    QueryExecutionResult, QueryResult, QueryRule, QueryRuleKind, QueryValueType,
+    StringComparisonMode, ValueRule, DEFAULT_MAX_RESULTS,
 };
 pub use resolve::{find_path, handle_uol, resolve_uol, resolve_uol_lossy, ResolveError};
 pub use scene_node::{SceneNodeId, SceneTree, SceneTreeError};

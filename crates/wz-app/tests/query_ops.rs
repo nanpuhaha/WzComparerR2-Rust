@@ -95,6 +95,36 @@ fn single_file_matches_the_old_arena_query() {
     assert_eq!(paths(&out), ["0200.img/02000000", "0200.img/02000001"]);
 }
 
+/// 같은 이름의 이미지가 둘인 아카이브: 두 이미지 모두 질의된다(예전 `Arena::from_archive` 와 같다).
+#[test]
+fn duplicate_image_names_keep_each_entry() {
+    let body = |price: i32| {
+        let mut b = corpus_builder::WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("price", price);
+        b.property_end(info, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let (first, second) = (body(5), body(7));
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Dup.wz");
+    std::fs::write(
+        &wz,
+        corpus_builder::pkg1_with_images(&[("dup.img", &first), ("dup.img", &second)]),
+    )
+    .unwrap();
+    let out = call(
+        &Engine::default(),
+        json!({ "root": wz, "props": ["info/price>=1"] }),
+    )
+    .unwrap();
+    assert_eq!(pairs(&out), old_query(&wz, "", &["info/price>=1"]));
+    let values: Vec<_> = pairs(&out).into_iter().map(|(_, v)| v).collect();
+    assert_eq!(values, ["price: 5", "price: 7"]);
+}
+
 /// `Data/Item/Consume/Consume_000.wz` 처럼 폴더로 나뉜 데이터 루트.
 fn data_root(dir: &Path) -> PathBuf {
     let data = dir.join("Data");

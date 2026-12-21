@@ -335,6 +335,44 @@ fn query_engine_matches_numeric_string_and_vector_rules() {
 }
 
 #[test]
+fn execute_query_until_stops_when_asked() {
+    use crate::query::{
+        execute_query, execute_query_until, QueryRule, StringComparisonMode, DEFAULT_MAX_RESULTS,
+    };
+    use std::cell::Cell;
+
+    let mut a = Arena::with_root("");
+    for i in 0..10 {
+        let item = a.add_node(a.root(), format!("{i}.img"), None);
+        let info = a.add_node(item, "info", None);
+        a.add_node(info, "price", Some(NodeValue::Int(i)));
+    }
+    let mut rule = QueryRule::target(StringComparisonMode::Contains, "");
+    rule.search_descendants = true;
+    let rules = [rule];
+
+    let all = execute_query_until(&a, a.root(), &rules, DEFAULT_MAX_RESULTS, &|| false);
+    assert!(!all.limit_reached);
+    let total = all.results.len();
+    assert_eq!(
+        total,
+        execute_query(&a, a.root(), &rules, DEFAULT_MAX_RESULTS)
+            .results
+            .len()
+    );
+
+    // 몇 노드 뒤 멈추라고 하면 거기서 끝나고 limit_reached 로 알린다.
+    let seen = Cell::new(0);
+    let stop = || {
+        seen.set(seen.get() + 1);
+        seen.get() > 5
+    };
+    let cut = execute_query_until(&a, a.root(), &rules, DEFAULT_MAX_RESULTS, &stop);
+    assert!(cut.limit_reached);
+    assert!(cut.results.len() < total, "{} < {total}", cut.results.len());
+}
+
+#[test]
 fn string_linker_indexes_consume_and_eqp_with_uol() {
     use crate::linker::StringLinker;
 

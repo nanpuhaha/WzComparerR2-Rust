@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use wz_db::{
-    execute_query, Arena, NodeId, NumericComparisonMode, QueryRule, QueryValueType,
+    execute_query_until, Arena, NodeId, NumericComparisonMode, QueryRule, QueryValueType,
     StringComparisonMode, ValueRule, DEFAULT_MAX_RESULTS,
 };
 
@@ -107,13 +107,14 @@ impl ArenaBuilder {
                 }
             }
         }
-        for entry in workspace::children(at)? {
+        // 같은 이름의 이미지가 여럿이어도 엔트리마다 자기 이미지를 넣는다(`Arena::from_archive` 와 같다).
+        for (name, located) in workspace::dir_entries(engine, at, cx)? {
             cx.check_cancelled()?;
             if self.truncated {
                 return Ok(());
             }
-            let id = self.arena.add_node(parent, entry.name.as_str(), None);
-            match workspace::child(engine, at, &entry.name, cx)? {
+            let id = self.arena.add_node(parent, name.as_str(), None);
+            match located {
                 Some(sub @ Located::Dir(_)) => self.dir(engine, id, &sub, cx)?,
                 Some(Located::Image(image)) => self.image(id, &image),
                 _ => {}
@@ -171,7 +172,9 @@ pub fn query_nodes(
     let mut rule = QueryRule::target(StringComparisonMode::Contains, name);
     rule.search_descendants = true;
     rule.values = values;
-    let exec = execute_query(&builder.arena, root, &[rule], limit);
+    // 질의 중에도 취소를 본다(노드마다 플래그 하나를 읽는다).
+    let exec = execute_query_until(&builder.arena, root, &[rule], limit, &|| cx.is_cancelled());
+    cx.check_cancelled()?;
     Ok(QueryOutcome {
         results: exec.results,
         truncated: exec.limit_reached || builder.truncated,
