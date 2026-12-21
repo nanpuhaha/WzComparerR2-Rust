@@ -130,7 +130,7 @@ WzComparerR2-rs의 `xtask`(의존성 0개)를 옮긴다.
 - `verify-arch`: 크레이트별 직접 의존성 허용 목록 + 소스 금지 경로, 추적 금지 파일(`.wz`, `.ms`, `upstream/`).
 - `gate`: verify-arch → fmt → clippy `-D warnings` → test → doc → cargo deny bans → wz-gui. CI는 `cargo xtask gate`를 Linux·Windows·macOS에서 실행.
 - 새 크레이트는 `[workspace.lints]`(`unwrap_used`·`expect_used`·`panic`·`print_stdout` 등 deny)를 처음부터 쓴다. 기존 크레이트는 `lint-ratchet`으로 늘지 않게만 한다.
-- `scripts/check-crate-boundaries.py`는 `cargo xtask verify-deny-cases`로 옮긴다.
+- 경계 위반 사례 재현은 `cargo xtask verify-deny-cases`다(예전 `scripts/check-crate-boundaries.py`를 옮겼다). `cargo deny`가 못 잡는 직접 의존성(`wz-app -> tokio`)은 `verify-arch`가 막는지 같이 본다.
 - 골든: `wz ops --json` 스키마, MCP 스모크, 서비스 템플릿, 데몬/단독 실행 출력 동일성.
 
 ## 9. 단계

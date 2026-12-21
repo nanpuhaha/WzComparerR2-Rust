@@ -18,7 +18,7 @@ Done means `cargo xtask gate` passes. It runs `verify-arch` (crate boundaries in
 
 Crate boundaries live in code, not prose: `deny.toml` for the transitive graph and `RULES` in `xtask/src/arch.rs` for direct dependencies and source paths. A change that widens either needs review and a reason in the PR. Never widen a rule to make a change pass. The shared service structure is in [ADR-0007](docs/adr/0007-in-process-first-optional-daemon.md) and [`docs/service-architecture.md`](docs/service-architecture.md).
 
-For crate dependency changes, run `python scripts/check-crate-boundaries.py`. See the [workspace policy](deny.toml) and [GUI policy](crates/wz-gui/deny.toml).
+For crate dependency changes, run `cargo xtask verify-deny-cases`. See the [workspace policy](deny.toml) and [GUI policy](crates/wz-gui/deny.toml).
 
 For CLI and desktop behavior, follow the [verify skill](.agents/skills/verify/SKILL.md) and keep the results for the affected entry points. Use the [release parity procedure](docs/release-parity-testing.md) for Kagamia and seotbeo compatibility. The [C# source comparison workflow](docs/differential.md#ci--githubworkflowsdifferential-ciyml-33) runs on manual dispatch with a pinned oracle revision.
 

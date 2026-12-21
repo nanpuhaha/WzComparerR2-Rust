@@ -421,7 +421,7 @@ pub(crate) fn run() -> ExitCode {
     }
 }
 
-fn check(root: &Path) -> Vec<String> {
+pub(crate) fn check(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
 
     let mut packages = Vec::new();
