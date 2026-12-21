@@ -17,8 +17,14 @@ struct Daemon {
 impl Daemon {
     fn start(dir: &Path) -> Self {
         // 테스트마다 따로 띄우도록 소켓 위치를 정한다.
+        // 테스트가 동시에 돌므로 데몬마다 다른 파이프 이름을 쓴다(Windows 는 파이프가 기계 전체에 하나).
         let socket = if cfg!(windows) {
-            format!("wz-daemon-smoke-{}", std::process::id())
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            format!(
+                "wz-daemon-smoke-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            )
         } else {
             dir.join("sock").join("d.sock").display().to_string()
         };
