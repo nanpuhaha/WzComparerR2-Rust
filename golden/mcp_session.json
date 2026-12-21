@@ -1655,6 +1655,114 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "mob.tooltip"
+          },
+          "description": "몬스터 툴팁 문자열(이름·스탯 블록·속성·등장 위치). String·Etc/MobLocation 과 함께 읽는다",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "몬스터·맵 툴팁 입력.",
+            "properties": {
+              "path": {
+                "description": "이미지 가상 경로(`Mob/8800000.img`, `Map/Map/Map1/100000000.img`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더(`String`·`Etc` 를 함께 읽는다).",
+                "type": "string"
+              },
+              "strings": {
+                "default": "String",
+                "description": "`String` 이미지들이 있는 가상 경로(기본 `String`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "ImageTooltipInput",
+            "type": "object"
+          },
+          "name": "wz_mob_tooltip",
+          "outputSchema": {
+            "description": "몬스터·맵 툴팁 출력.",
+            "properties": {
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "tooltip": {
+                "description": "툴팁 문자열(`wz mob-tooltip`·`wz map-tooltips --json` 의 한 항목과 같다)."
+              }
+            },
+            "required": [
+              "path",
+              "tooltip"
+            ],
+            "title": "ImageTooltipOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "map.tooltip"
+          },
+          "description": "맵 툴팁 문자열(거리·맵 이름·설명·BGM·몬스터·NPC). String 과 함께 읽는다",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "몬스터·맵 툴팁 입력.",
+            "properties": {
+              "path": {
+                "description": "이미지 가상 경로(`Mob/8800000.img`, `Map/Map/Map1/100000000.img`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더(`String`·`Etc` 를 함께 읽는다).",
+                "type": "string"
+              },
+              "strings": {
+                "default": "String",
+                "description": "`String` 이미지들이 있는 가상 경로(기본 `String`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "ImageTooltipInput",
+            "type": "object"
+          },
+          "name": "wz_map_tooltip",
+          "outputSchema": {
+            "description": "몬스터·맵 툴팁 출력.",
+            "properties": {
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "tooltip": {
+                "description": "툴팁 문자열(`wz mob-tooltip`·`wz map-tooltips --json` 의 한 항목과 같다)."
+              }
+            },
+            "required": [
+              "path",
+              "tooltip"
+            ],
+            "title": "ImageTooltipOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

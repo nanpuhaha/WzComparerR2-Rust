@@ -32,5 +32,97 @@
       ],
       "isError": true
     }
+  },
+  {
+    "id": 4,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"path\":\"Mob/8800000.img\",\"tooltip\":{\"blocks\":[\"레벨: 10\",\"HP: 150\",\"MP: 20\",\"물리공격력: 0\",\"마법공격력: 0\",\"명중치: 0\",\"회피치: 0\",\"넉백: 0\",\"경험치: 15\",\"얼번불독성암물\\n○○○○○○○\"],\"id\":8800000,\"id_text\":\"8800000\",\"locations\":[\" - Victoria Road : Henesys(0)\",\" - null(1)\"],\"name\":\"Zakum\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "path": "Mob/8800000.img",
+        "tooltip": {
+          "blocks": [
+            "레벨: 10",
+            "HP: 150",
+            "MP: 20",
+            "물리공격력: 0",
+            "마법공격력: 0",
+            "명중치: 0",
+            "회피치: 0",
+            "넉백: 0",
+            "경험치: 15",
+            "얼번불독성암물\n○○○○○○○"
+          ],
+          "id": 8800000,
+          "id_text": "8800000",
+          "locations": [
+            " - Victoria Road : Henesys(0)",
+            " - null(1)"
+          ],
+          "name": "Zakum"
+        }
+      }
+    }
+  },
+  {
+    "id": 5,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"path\":\"Map/Map/Map1/100000000.img\",\"tooltip\":{\"barrier\":0,\"barrier_arc\":0,\"barrier_aut\":0,\"bgm\":\"Bgm00/GoPicnic\",\"bgm_text\":\"Bgm00/GoPicnic\",\"desc\":\"A peaceful town.\",\"id\":100000000,\"id_text\":\"ID:100000000\",\"link\":null,\"map_mark\":null,\"map_name\":\"Henesys\",\"mobs\":[[8800000,\"Zakum\"]],\"npcs\":[[1002000,\"Phil\"]],\"street\":\"Victoria Road\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "path": "Map/Map/Map1/100000000.img",
+        "tooltip": {
+          "barrier": 0,
+          "barrier_arc": 0,
+          "barrier_aut": 0,
+          "bgm": "Bgm00/GoPicnic",
+          "bgm_text": "Bgm00/GoPicnic",
+          "desc": "A peaceful town.",
+          "id": 100000000,
+          "id_text": "ID:100000000",
+          "link": null,
+          "map_mark": null,
+          "map_name": "Henesys",
+          "mobs": [
+            [
+              8800000,
+              "Zakum"
+            ]
+          ],
+          "npcs": [
+            [
+              1002000,
+              "Phil"
+            ]
+          ],
+          "street": "Victoria Road"
+        }
+      }
+    }
+  },
+  {
+    "id": 6,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"맵 이미지가 아니다(이름이 9자리 맵 ID 가 아니다): Map/Map/Map1/8800000.img\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
   }
 ]

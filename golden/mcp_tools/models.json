@@ -150,7 +150,7 @@
     "result": {
       "content": [
         {
-          "text": "{\"model\":{\"barrier\":0,\"barrier_arc\":0,\"barrier_aut\":0,\"bgm\":\"Bgm00/GoPicnic\",\"has_mini_map\":false,\"id\":100000000,\"link\":null,\"map_mark\":null,\"mini_map_center_x\":0,\"mini_map_center_y\":0,\"mini_map_height\":0,\"mini_map_illuminant_clusters\":[],\"mini_map_mobs\":[],\"mini_map_npcs\":[],\"mini_map_portals\":[],\"mini_map_width\":0,\"mobs\":[],\"npcs\":[]},\"path\":\"100000000.img\"}",
+          "text": "{\"model\":{\"barrier\":0,\"barrier_arc\":0,\"barrier_aut\":0,\"bgm\":\"Bgm00/GoPicnic\",\"has_mini_map\":false,\"id\":100000000,\"link\":null,\"map_mark\":null,\"mini_map_center_x\":0,\"mini_map_center_y\":0,\"mini_map_height\":0,\"mini_map_illuminant_clusters\":[],\"mini_map_mobs\":[{\"type\":0,\"x\":0,\"y\":0}],\"mini_map_npcs\":[{\"type\":0,\"x\":0,\"y\":0}],\"mini_map_portals\":[],\"mini_map_width\":0,\"mobs\":[8800000],\"npcs\":[1002000]},\"path\":\"100000000.img\"}",
           "type": "text"
         }
       ],
@@ -169,12 +169,28 @@
           "mini_map_center_y": 0,
           "mini_map_height": 0,
           "mini_map_illuminant_clusters": [],
-          "mini_map_mobs": [],
-          "mini_map_npcs": [],
+          "mini_map_mobs": [
+            {
+              "type": 0,
+              "x": 0,
+              "y": 0
+            }
+          ],
+          "mini_map_npcs": [
+            {
+              "type": 0,
+              "x": 0,
+              "y": 0
+            }
+          ],
           "mini_map_portals": [],
           "mini_map_width": 0,
-          "mobs": [],
-          "npcs": []
+          "mobs": [
+            8800000
+          ],
+          "npcs": [
+            1002000
+          ]
         },
         "path": "100000000.img"
       }
