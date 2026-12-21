@@ -1,12 +1,17 @@
+# 워크스페이스 밖의 독립 패키지다. wgpu 를 직접 쓰는 일회성 실험이라 루트 deny.toml 의
+# "wgpu 는 wz-render 만" 규칙 밖에 둔다. 경계는 `cargo xtask verify-arch` 가 본다.
+# 실행: cargo run --manifest-path tools/render-spike/Cargo.toml
+[workspace]
+
 [package]
 name = "render-spike"
 description = "headless wgpu 파이프라인 도달성 스파이크 (Phase 6 착수 근거)"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-authors.workspace = true
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT"
+repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
+authors = ["Seo, Jang-won <nanpuhaha@gmail.com>", "WzComparerR2 contributors"]
 
 # 스파이크는 Phase 6 전에 "egui + wgpu 가 되나" 를 한 번만 실측하는 것이다.
 # 확정되면 이 바이너리를 GUI 크레이트로 옮기고, 그때 이 게이트를 끈다.
@@ -17,12 +22,12 @@ name = "render-spike"
 path = "src/main.rs"
 
 [dependencies]
-wz-render.workspace = true
-wgpu.workspace = true
-bytemuck.workspace = true
-pollster.workspace = true
+wz-render = { path = "../../crates/wz-render" }
+wgpu = "30"
+bytemuck = { version = "1.20", features = ["derive"] }
+pollster = "1.0"
 # inter-stage 레이아웃 요약을 사람이 읽으려면 IR 가 필요하다.
-naga.workspace = true
+naga = { version = "30", features = ["wgsl-in", "wgsl-out"] }
 
 [features]
 default = ["spike"]

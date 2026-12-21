@@ -36,15 +36,8 @@ struct Rule {
     forbidden_source: &'static [&'static str],
 }
 
-/// 워크스페이스 밖 패키지(ADR-0003 의 GUI). 자체 `cargo metadata` 로 읽는다.
-const EXTRA_MANIFESTS: &[&str] = &["crates/wz-gui/Cargo.toml"];
-
-/// 빌드되지 않아 경계 검사에서 빼는 매니페스트. 다시 빌드하려면 여기서 빼고
-/// 워크스페이스나 [`EXTRA_MANIFESTS`] 와 [`RULES`] 에 넣는다.
-///
-/// * `tools/render-spike`: 워크스페이스 멤버도 exclude 도 아닌 채 `.workspace = true` 를 써서
-///   Cargo 가 패키지로 읽지 못한다(`docs/render-spike.md` 의 일회성 실험).
-const IGNORED_MANIFESTS: &[&str] = &["tools/render-spike/Cargo.toml"];
+/// 워크스페이스 밖 패키지(ADR-0003 의 GUI, 렌더 스파이크). 자체 `cargo metadata` 로 읽는다.
+const EXTRA_MANIFESTS: &[&str] = &["crates/wz-gui/Cargo.toml", "tools/render-spike/Cargo.toml"];
 
 /// GPU·GUI·스크립트·비동기 런타임을 모르는 계층이 공통으로 금지하는 경로.
 const NOT_IN_DOMAIN: &[&str] = &[
@@ -221,6 +214,20 @@ const RULES: &[Rule] = &[
             "serde_json",
         ],
         forbidden_source: NOT_IN_DOMAIN,
+    },
+    Rule {
+        // 워크스페이스 밖 렌더 스파이크(docs/render-spike.md). 렌더러 실험용이라 wgpu 를 쓴다.
+        krate: "render-spike",
+        allowed_deps: &["wz-render", "wgpu", "bytemuck", "pollster", "naga"],
+        forbidden_source: &[
+            "wz_avatar",
+            "mlua",
+            "wz_lua",
+            "wz_cli",
+            "eframe",
+            "egui",
+            "tokio",
+        ],
     },
     Rule {
         // 오라클 차분 도구는 검사 대상 라이브러리를 쓰지 않는다(출력만 비교).
@@ -463,15 +470,8 @@ fn unknown_manifests(root: &Path, packages: &[Package]) -> Vec<String> {
     for top in ["crates", "tools"] {
         find_manifests(&root.join(top), &mut found);
     }
-    let ignored: BTreeSet<PathBuf> = IGNORED_MANIFESTS
-        .iter()
-        .filter_map(|path| std::fs::canonicalize(root.join(path)).ok())
-        .collect();
     found
         .into_iter()
-        .filter(|path| {
-            std::fs::canonicalize(path).map_or(true, |canonical| !ignored.contains(&canonical))
-        })
         .filter(|path| {
             std::fs::canonicalize(path).map_or(true, |canonical| !known.contains(&canonical))
         })

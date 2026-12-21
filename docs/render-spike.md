@@ -2,7 +2,7 @@
 
 > 담당: @frontend-ui-ux-engineer
 > 날짜: 2026-10-06
-> 도구: `cargo run -p render-spike` (헤드리스, `wz-rs/tools/render-spike/`)
+> 도구: `cargo run --manifest-path tools/render-spike/Cargo.toml` (헤드리스, `wz-rs/tools/render-spike/`)
 
 ## 0. 결론 먼저
 
@@ -136,6 +136,6 @@ Vertex attribute at location 2 stride 40 exceeds the limit 36
 
 ```bash
 cd .claude/worktrees/space-bunny/wz-rs
-cargo run -p render-spike        # GPU 있으면 도달성 검사, 없으면 SKIP
+cargo run --manifest-path tools/render-spike/Cargo.toml        # GPU 있으면 도달성 검사, 없으면 SKIP
 cargo test -p wz-render           # inter-stage / 바인딩 그룹 계약 검증 (22개)
 ```
