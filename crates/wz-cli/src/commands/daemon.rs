@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -160,18 +161,44 @@ pub fn run_op(
     artifact_dir: &Path,
     local: impl Fn(Value) -> Result<Value, AppError>,
 ) -> Outcome {
+    match relay_op(mode, op, &input, artifact_dir, &AtomicBool::new(false)) {
+        Relayed::Done(result) => Outcome::Done(result),
+        Relayed::Required(why) => Outcome::DaemonRequired(why),
+        Relayed::Local => Outcome::Done(local(input)),
+    }
+}
+
+/// [`relay_op`] 결과.
+pub enum Relayed {
+    /// 데몬이 답했다(성공·연산 오류).
+    Done(Result<Value, AppError>),
+    /// `require` 인데 데몬을 쓸 수 없다.
+    Required(String),
+    /// 데몬을 쓰지 않는다. 프로세스 안에서 돌린다.
+    Local,
+}
+
+/// 데몬에 연산을 맡긴다. `cancel` 이 켜지면 데몬에 취소를 보낸다. 데몬을 쓰지 않을 때(꺼짐,
+/// 떠 있지 않음, 읽기 전용 연산의 호출 실패)는 [`Relayed::Local`].
+pub fn relay_op(
+    mode: DaemonMode,
+    op: &str,
+    input: &Value,
+    artifact_dir: &Path,
+    cancel: &AtomicBool,
+) -> Relayed {
     if mode == DaemonMode::Off {
-        return Outcome::Done(local(input));
+        return Relayed::Local;
     }
     let (mut client, _) = match connect() {
         Ok(connected) => connected,
         Err(why) => {
             return match (mode, &why) {
-                (DaemonMode::Require, _) => Outcome::DaemonRequired(why.to_string()),
-                (_, Unavailable::NotRunning) => Outcome::Done(local(input)),
+                (DaemonMode::Require, _) => Relayed::Required(why.to_string()),
+                (_, Unavailable::NotRunning) => Relayed::Local,
                 (_, Unavailable::Unusable(_)) => {
                     warn(&format!("데몬을 쓰지 않고 실행한다: {why}"));
-                    Outcome::Done(local(input))
+                    Relayed::Local
                 }
             };
         }
@@ -181,19 +208,22 @@ pub fn run_op(
         input: with_absolute_paths(op, input.clone()),
         artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
     };
-    match client.call(&params, CallOptions::default(), |_| {}) {
-        Ok(value) => Outcome::Done(Ok(value)),
+    match client.call_cancellable(&params, CallOptions::default(), cancel, |_| {}) {
+        Ok(value) => Relayed::Done(Ok(value)),
         Err(ClientError::Rpc(err)) if err.code == error_code::RESULT_IN_FILE => {
-            Outcome::Done(read_result_file(err.data.as_ref()))
+            Relayed::Done(read_result_file(err.data.as_ref()))
         }
         Err(ClientError::Rpc(err)) if err.code == error_code::OPERATION_FAILED => {
             let app = err
                 .data
                 .and_then(|d| serde_json::from_value::<AppError>(d).ok())
                 .unwrap_or_else(|| AppError::internal(err.message));
-            Outcome::Done(Err(app))
+            Relayed::Done(Err(app))
         }
-        Err(err) if mode == DaemonMode::Require => Outcome::DaemonRequired(err.to_string()),
+        Err(err) if mode == DaemonMode::Require => Relayed::Required(err.to_string()),
+        Err(_) if cancel.load(Ordering::Relaxed) => {
+            Relayed::Done(Err(AppError::new(wz_app::ErrorCode::Cancelled, "취소됐다")))
+        }
         Err(err) => {
             // 읽기만 하는 연산은 다시 돌려도 안전하다. 파일을 쓰는 연산은 결과가 불확실하다.
             let read_only = Registry::builtin()
@@ -203,12 +233,39 @@ pub fn run_op(
                 warn(&format!(
                     "데몬 호출이 실패해 프로세스 안에서 다시 실행한다: {err}"
                 ));
-                Outcome::Done(local(input))
+                Relayed::Local
             } else {
-                Outcome::Done(Err(AppError::internal(format!(
+                Relayed::Done(Err(AppError::internal(format!(
                     "데몬 호출이 실패했다(결과가 불확실해 다시 실행하지 않는다): {err}"
                 ))))
             }
+        }
+    }
+}
+
+/// `wz mcp` 가 도구 호출을 데몬에 맡기는 방법(#60). 호출마다 연결한다: 연결 하나는 한 번에
+/// 요청 하나만 보내고, MCP 는 여러 도구를 함께 부를 수 있기 때문이다.
+#[derive(Debug)]
+pub struct McpRelay {
+    /// `--daemon`/`WZ_DAEMON`.
+    pub mode: DaemonMode,
+}
+
+impl wz_mcp::Relay for McpRelay {
+    fn call(
+        &self,
+        op: &str,
+        input: &Value,
+        artifact_dir: &Path,
+        cancel: &AtomicBool,
+    ) -> Option<Result<Value, AppError>> {
+        match relay_op(self.mode, op, input, artifact_dir, cancel) {
+            Relayed::Done(result) => Some(result),
+            // 연산 오류로 알린다: MCP 클라이언트(에이전트)가 읽고 `wz daemon start` 를 안내할 수 있다.
+            Relayed::Required(why) => Some(Err(AppError::internal(format!(
+                "데몬이 필요하다(--daemon require): {why}"
+            )))),
+            Relayed::Local => None,
         }
     }
 }

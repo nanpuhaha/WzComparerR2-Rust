@@ -74,7 +74,7 @@ cargo run -p wz-cli -- diff old.wz new.wz
 
 ## AI 에이전트에서 쓰기 (MCP)
 
-`wz mcp` 는 stdio MCP 서버입니다. 도구 목록은 `wz ops` 와 같고(이름은 `node.list` → `wz_node_list`), 모두 읽기 전용입니다. `--data-root` 를 주면 도구 입력의 `root` 를 생략할 수 있고 `wz://node/{path}` 리소스를 읽을 수 있습니다.
+`wz mcp` 는 stdio MCP 서버입니다. 도구 목록은 `wz ops` 와 같고(이름은 `node.list` → `wz_node_list`), 모두 읽기 전용입니다. `--data-root` 를 주면 도구 입력의 `root` 를 생략할 수 있고 `wz://node/{path}` 리소스를 읽을 수 있습니다. 데몬이 떠 있으면 도구 호출을 데몬에 맡겨 열린 아카이브·캐시를 함께 씁니다(`--daemon`/`WZ_DAEMON` 으로 고름, 아래 데몬 절).
 
 ```bash
 cargo install --path crates/wz-cli   # `wz` 바이너리

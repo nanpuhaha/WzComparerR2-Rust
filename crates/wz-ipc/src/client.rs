@@ -121,6 +121,9 @@ impl Default for CallOptions {
     }
 }
 
+/// [`Client::call_cancellable`] 이 취소 표시를 보는 간격.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
 type Inbox = Receiver<Result<Incoming, ClientError>>;
 
 /// 데몬과의 연결 하나. 요청은 한 번에 하나씩 보낸다.
@@ -266,28 +269,61 @@ impl Client {
         &mut self,
         params: &CallParams,
         options: CallOptions,
+        on_progress: impl FnMut(&ProgressParams),
+    ) -> Result<Value, ClientError> {
+        self.call_cancellable(params, options, &AtomicBool::new(false), on_progress)
+    }
+
+    /// [`Client::call`] 과 같고, `cancel` 이 켜지면 데몬에 `cancel` 을 한 번 보낸다. 그 뒤에도
+    /// 데몬의 답(보통 `cancelled` 연산 오류)을 기다린다. 데몬이 이미 끝낸 호출이면 결과가 그대로 온다.
+    ///
+    /// # Errors
+    /// [`Client::call`] 과 같다.
+    pub fn call_cancellable(
+        &mut self,
+        params: &CallParams,
+        options: CallOptions,
+        cancel: &AtomicBool,
         mut on_progress: impl FnMut(&ProgressParams),
     ) -> Result<Value, ClientError> {
         let value =
             serde_json::to_value(params).map_err(|e| ClientError::Protocol(e.to_string()))?;
         let id = self.send(method::CALL, value, Instant::now() + options.idle_timeout)?;
+        // 취소를 자주 보도록 짧게 나눠 기다린다. 기한은 마지막으로 무언가 받은 때부터 센다.
+        let tick = options.idle_timeout.min(CANCEL_POLL);
+        let mut last_heard = Instant::now();
+        let mut cancel_sent = false;
         loop {
-            match self.inbox.recv_timeout(options.idle_timeout) {
-                Ok(message) => match message? {
-                    Incoming::Request(note) if note.method == method::PROGRESS => {
-                        if let Ok(progress) = serde_json::from_value::<ProgressParams>(note.params)
-                        {
-                            if progress.id == id {
-                                on_progress(&progress);
+            if !cancel_sent && cancel.load(Ordering::Relaxed) {
+                cancel_sent = true;
+                let _ = self.notify(
+                    method::CANCEL,
+                    serde_json::json!(CancelParams {
+                        id: Value::from(id)
+                    }),
+                );
+            }
+            match self.inbox.recv_timeout(tick) {
+                Ok(message) => {
+                    last_heard = Instant::now();
+                    match message? {
+                        Incoming::Request(note) if note.method == method::PROGRESS => {
+                            if let Ok(progress) =
+                                serde_json::from_value::<ProgressParams>(note.params)
+                            {
+                                if progress.id == id {
+                                    on_progress(&progress);
+                                }
+                            }
+                        }
+                        other => {
+                            if let Some(result) = take_response(other, id) {
+                                return result;
                             }
                         }
                     }
-                    other => {
-                        if let Some(result) = take_response(other, id) {
-                            return result;
-                        }
-                    }
-                },
+                }
+                Err(RecvTimeoutError::Timeout) if last_heard.elapsed() < options.idle_timeout => {}
                 Err(RecvTimeoutError::Timeout) => {
                     // 데몬이 멈췄을 수 있다. 취소를 알리고(실패해도 괜찮다) 끝낸다.
                     let _ = self.notify(
