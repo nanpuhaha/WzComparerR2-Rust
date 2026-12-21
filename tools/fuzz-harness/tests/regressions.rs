@@ -4,8 +4,8 @@
 //! 요청을 재서 잡는다(퍼저의 `-malloc_limit_mb` 와 같은 기준).
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// 한 번의 할당 요청 상한. `fuzz.yml` 의 `-malloc_limit_mb` 와 같다.
@@ -14,7 +14,22 @@ const MAX_SINGLE_ALLOC: usize = 256 << 20;
 /// 가장 큰 할당 요청 크기를 기록하는 할당자. 할당 자체는 `System` 에 맡긴다.
 struct Largest;
 
-static LARGEST: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// 이 스레드가 요청한 가장 큰 할당. 시험 스레드끼리 섞이지 않도록 스레드마다 따로 잰다.
+    static LARGEST: Cell<usize> = const { Cell::new(0) };
+}
+
+fn record(size: usize) {
+    // 스레드 종료 중이라 값을 못 읽으면 건너뛴다(그 할당은 시험 대상이 아니다).
+    let _ = LARGEST.try_with(|l| l.set(l.get().max(size)));
+}
+
+/// `f` 를 돌리는 동안 이 스레드의 가장 큰 할당 요청 크기.
+fn largest_alloc(f: impl FnOnce()) -> usize {
+    LARGEST.with(|l| l.set(0));
+    f();
+    LARGEST.with(Cell::get)
+}
 
 #[expect(
     unsafe_code,
@@ -22,19 +37,19 @@ static LARGEST: AtomicUsize = AtomicUsize::new(0);
 )]
 unsafe impl GlobalAlloc for Largest {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        LARGEST.fetch_max(layout.size(), Ordering::Relaxed);
+        record(layout.size());
         // SAFETY: 호출자가 지킨 `GlobalAlloc::alloc` 계약을 그대로 넘긴다.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        LARGEST.fetch_max(layout.size(), Ordering::Relaxed);
+        record(layout.size());
         // SAFETY: 위와 같다.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        LARGEST.fetch_max(new_size, Ordering::Relaxed);
+        record(new_size);
         // SAFETY: 위와 같다.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -78,10 +93,7 @@ fn regression_inputs_do_not_panic() {
         for entry in entries {
             let path = entry.unwrap().path();
             let data = std::fs::read(&path).unwrap();
-            // 다른 시험 스레드의 할당이 섞일 수 있지만, 이 파일의 시험은 상한보다 크게 잡지 않는다.
-            LARGEST.store(0, Ordering::Relaxed);
-            run(&data);
-            let largest = LARGEST.load(Ordering::Relaxed);
+            let largest = largest_alloc(|| run(&data));
             assert!(
                 largest <= MAX_SINGLE_ALLOC,
                 "{}: 한 번에 {largest} 바이트 할당",
@@ -100,8 +112,12 @@ fn seeds_run_and_cover_every_target() {
     for (target, run) in fuzz_harness::TARGETS {
         let mine: Vec<_> = seeds.iter().filter(|(t, _, _)| t == target).collect();
         assert!(!mine.is_empty(), "{target} 시드가 없다");
-        for (_, _, bytes) in mine {
-            run(bytes);
+        for (_, name, bytes) in mine {
+            let largest = largest_alloc(|| run(bytes));
+            assert!(
+                largest <= MAX_SINGLE_ALLOC,
+                "{target}/{name}: 한 번에 {largest} 바이트 할당"
+            );
         }
     }
 }
