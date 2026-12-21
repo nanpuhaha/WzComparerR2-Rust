@@ -503,6 +503,41 @@ impl WzBuilder {
         (self.out.len(), data_len)
     }
 
+    /// [`Self::canvas_plain`] + mini property(`origin`·`delay`·`_outlink` 등). `props` 는 받은
+    /// 빌더에 값을 쓰고 그 개수를 돌려준다. 포맷은 ARGB8888, `scale` 0, `pages` 1.
+    ///
+    /// mini property 는 `0x01 + skip 2 + compressed count + 값` 이다(`Wz_Image.cs:282-285`).
+    pub fn canvas_plain_with_props(
+        &mut self,
+        name: &str,
+        width: i32,
+        height: i32,
+        raw_texels: &[u8],
+        props: impl FnOnce(&mut WzBuilder) -> usize,
+    ) -> &mut Self {
+        let mut sub = WzBuilder {
+            out: Vec::new(),
+            key: self.key.as_ref().map(AesKeyStream::try_clone),
+        };
+        let count = props(&mut sub);
+        let mut mini = vec![0x01u8, 0x00, 0x00];
+        mini.extend_from_slice(&encode_compressed_i32(count as i32));
+        mini.extend_from_slice(&sub.out);
+        let payload = Self::zlib_payload(raw_texels);
+        let data_len = payload.len() as i32;
+        let type_name = self.encode_string(obj_types::CANVAS);
+        let header = CanvasHeader::new(width, height, tex_format::ARGB8888, 0, 1, data_len);
+        self.emit_extended(name, |inner| {
+            inner.push(0x73);
+            inner.extend_from_slice(&type_name);
+            inner.push(0); // skip 1
+            inner.extend_from_slice(&mini);
+            inner.extend_from_slice(&header.encode());
+            inner.extend_from_slice(&data_len.to_le_bytes()); // 비압축!
+            inner.extend_from_slice(&payload);
+        })
+    }
+
     /// `Canvas` + **청크 암호화** 페이로드.
     ///
     /// 키스트림은 **청크마다 오프셋 0 으로 리셋**된다
@@ -1378,6 +1413,84 @@ pub fn quests_pkg1() -> Vec<u8> {
         b.into_vec()
     };
     pkg1_with_images(&[("1000.img", &quest)])
+}
+
+/// `_outlink` 시험용 ARGB8888 픽셀(`seed` 마다 다르다).
+pub fn outlink_texels(width: u32, height: u32, seed: u8) -> Vec<u8> {
+    (0..width * height * 4)
+        .map(|i| (i as u8).wrapping_mul(29).wrapping_add(seed))
+        .collect()
+}
+
+/// KMST 이후처럼 픽셀을 `_Canvas` 아카이브로 뺀 몬스터(#52). 둘을 돌려준다.
+///
+/// * 본 팩(`Mob/Mob_000.wz`): `0100100.img` — `move/0`·`move/1` 은 1x1 캔버스에 `origin`·`delay`·
+///   `_outlink`(`Mob/_Canvas/0100100.img/move/N`), `stand/0` 은 1x1 캔버스에 `_inlink`(`move/1`),
+///   `hit/0` 은 없는 이미지를 가리키는 `_outlink`.
+/// * 캔버스 팩(`Mob/_Canvas/_Canvas_000.wz`): `0100100.img` — `move/0` 3x2(seed 1), `move/1`
+///   2x2(seed 2). origin·delay 가 없다.
+pub fn outlink_mob_pkg1() -> (Vec<u8>, Vec<u8>) {
+    let placeholder = outlink_texels(1, 1, 0);
+    let main = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let mv = b.property_begin("move");
+        for (n, (ox, oy, delay)) in [(18, 26, 180), (17, 25, 180)].into_iter().enumerate() {
+            let link = format!("Mob/_Canvas/0100100.img/move/{n}");
+            b.canvas_plain_with_props(&n.to_string(), 1, 1, &placeholder, |p| {
+                p.vector2d("origin", ox, oy);
+                p.value_int("delay", delay);
+                p.value_string("_outlink", &link);
+                3
+            });
+        }
+        b.property_end(mv, 2);
+        let stand = b.property_begin("stand");
+        b.canvas_plain_with_props("0", 1, 1, &placeholder, |p| {
+            p.vector2d("origin", 5, 6);
+            p.value_string("_inlink", "move/1");
+            2
+        });
+        b.property_end(stand, 1);
+        let hit = b.property_begin("hit");
+        b.canvas_plain_with_props("0", 1, 1, &placeholder, |p| {
+            p.value_string("_outlink", "Mob/_Canvas/9999999.img/hit/0");
+            1
+        });
+        b.property_end(hit, 1);
+        b.root_property_end(root, 3);
+        b.into_vec()
+    };
+    let canvas = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let mv = b.property_begin("move");
+        b.canvas_plain(
+            "0",
+            3,
+            2,
+            tex_format::ARGB8888,
+            0,
+            1,
+            &outlink_texels(3, 2, 1),
+        );
+        b.canvas_plain(
+            "1",
+            2,
+            2,
+            tex_format::ARGB8888,
+            0,
+            1,
+            &outlink_texels(2, 2, 2),
+        );
+        b.property_end(mv, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    (
+        pkg1_with_images(&[("0100100.img", &main)]),
+        pkg1_with_images(&[("0100100.img", &canvas)]),
+    )
 }
 
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.

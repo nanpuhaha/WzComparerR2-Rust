@@ -18,7 +18,9 @@ pub use archive::{
     detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,
     TreeEntry, TreeInput, TreeOutput,
 };
-pub use canvas::{export_png, CanvasExportPng, PngImage};
+pub use canvas::{
+    anim_frames, anim_frames_in, export_png, export_png_in, CanvasExportPng, CanvasPixels, PngImage,
+};
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};

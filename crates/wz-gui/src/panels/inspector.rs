@@ -201,28 +201,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 if ui.button("Canvas PNG 저장").clicked() {
-                                    if let Some(png) = node.first_canvas() {
-                                        if let Ok((w, h, rgba)) =
-                                            wz_image::decode_png_ref_to_rgba(&png, arch.source())
-                                        {
-                                            if let Some(out) = rfd::FileDialog::new()
-                                                .add_filter("PNG", &["png"])
-                                                .set_file_name("canvas.png")
-                                                .save_file()
-                                            {
-                                                let _ = std::fs::write(
-                                                    out,
-                                                    wz_image::encode_png_rgba8(w, h, &rgba),
-                                                );
-                                            }
-                                        }
-                                    }
+                                    save_selected_canvas(state, &arch, &node);
                                 }
                                 if ui.button("GIF 저장").clicked() {
-                                    save_selected_anim(arch.source(), &node, true);
+                                    save_selected_anim(state, &arch, &node, true);
                                 }
                                 if ui.button("APNG 저장").clicked() {
-                                    save_selected_anim(arch.source(), &node, false);
+                                    save_selected_anim(state, &arch, &node, false);
                                 }
                                 if ui.button("XML 내보내기").clicked() {
                                     if let Some(out) = rfd::FileDialog::new()
@@ -292,28 +277,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 if ui.button("Canvas PNG 저장").clicked() {
-                                    if let Some(png) = node.first_canvas() {
-                                        if let Ok((w, h, rgba)) =
-                                            wz_image::decode_png_ref_to_rgba(&png, arch.source())
-                                        {
-                                            if let Some(out) = rfd::FileDialog::new()
-                                                .add_filter("PNG", &["png"])
-                                                .set_file_name("canvas.png")
-                                                .save_file()
-                                            {
-                                                let _ = std::fs::write(
-                                                    out,
-                                                    wz_image::encode_png_rgba8(w, h, &rgba),
-                                                );
-                                            }
-                                        }
-                                    }
+                                    save_selected_canvas(state, &arch, &node);
                                 }
                                 if ui.button("GIF 저장").clicked() {
-                                    save_selected_anim(arch.source(), &node, true);
+                                    save_selected_anim(state, &arch, &node, true);
                                 }
                                 if ui.button("APNG 저장").clicked() {
-                                    save_selected_anim(arch.source(), &node, false);
+                                    save_selected_anim(state, &arch, &node, false);
                                 }
                                 if ui.button("XML 내보내기").clicked() {
                                     if let Some(out) = rfd::FileDialog::new()
@@ -590,16 +560,39 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     crate::panels::avatar_panel::show(ui, state);
 }
 
+/// 고른 이미지의 첫 캔버스를 PNG 로 저장한다. `_outlink` 등 링크는 워커가 따라간다
+/// (`AppOps::request_canvas_png`).
+fn save_selected_canvas(
+    state: &AppState,
+    arch: &std::sync::Arc<wz_core::WzArchive>,
+    node: &wz_core::image::Node,
+) {
+    if node.first_canvas().is_none() {
+        return;
+    }
+    let Some(out) = rfd::FileDialog::new()
+        .add_filter("PNG", &["png"])
+        .set_file_name("canvas.png")
+        .save_file()
+    else {
+        return;
+    };
+    state.ops.request_canvas_png(
+        std::sync::Arc::clone(arch),
+        state.archive_path.clone(),
+        node.clone(),
+        out,
+    );
+}
+
+/// 고른 이미지의 애니메이션을 저장한다. 파일 대화상자만 UI 스레드에서 열고, 프레임 풀기
+/// (`_outlink` 해석 포함)와 인코딩은 워커가 한다(`AppOps::request_anim`).
 fn save_selected_anim(
-    source: &std::sync::Arc<dyn wz_pool::ByteSource>,
+    state: &AppState,
+    arch: &std::sync::Arc<wz_core::WzArchive>,
     node: &wz_core::image::Node,
     as_gif: bool,
 ) {
-    let raw_frames = wz_image::collect_anim_frames(node, source);
-    if raw_frames.is_empty() {
-        return;
-    }
-
     let ext = if as_gif { "gif" } else { "png" };
     let default_name = if as_gif { "anim.gif" } else { "anim.apng.png" };
     let Some(out) = rfd::FileDialog::new()
@@ -609,26 +602,13 @@ fn save_selected_anim(
     else {
         return;
     };
-
-    let (max_w, max_h, composed) = wz_image::compose_anim_frames(&raw_frames);
-    let anim_frames: Vec<wz_image::AnimFrame<'_>> = composed
-        .iter()
-        .zip(&raw_frames)
-        .map(|(rgba, f)| wz_image::AnimFrame {
-            width: max_w,
-            height: max_h,
-            rgba: rgba.as_slice(),
-            delay_ms: f.delay_ms,
-        })
-        .collect();
-    let encoded = if as_gif {
-        wz_image::encode_gif_rgba8(max_w, max_h, &anim_frames, 0)
-    } else {
-        wz_image::encode_apng_rgba8(max_w, max_h, &anim_frames, 0)
-    };
-    if let Ok(bytes) = encoded {
-        let _ = std::fs::write(out, bytes);
-    }
+    state.ops.request_anim(
+        std::sync::Arc::clone(arch),
+        state.archive_path.clone(),
+        node.clone(),
+        out,
+        as_gif,
+    );
 }
 
 fn render_extra_tooltip_bitmap(
