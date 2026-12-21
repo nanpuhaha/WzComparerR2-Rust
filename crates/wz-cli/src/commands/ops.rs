@@ -66,6 +66,14 @@ fn read_input(input: &str) -> Result<String, AppError> {
     Ok(input.to_owned())
 }
 
+/// 기존 명령이 `wz-app` 연산을 프로세스 안에서 부를 때 쓰는 문맥(취소 없음, 기본 산출물 위치).
+pub(crate) fn local_context() -> OpContext {
+    OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(default_artifact_dir()),
+    )
+}
+
 fn default_artifact_dir() -> PathBuf {
     std::env::temp_dir().join("wzcr-artifacts")
 }
