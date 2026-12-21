@@ -46,6 +46,8 @@ pub mod error_code {
     pub const NOT_INITIALIZED: i64 = -32003;
     /// 연산이 오류로 끝났다. `data` 에 `wz-app` 의 `AppError` JSON 이 있다.
     pub const OPERATION_FAILED: i64 = -32010;
+    /// 결과가 한 줄 상한을 넘어 파일로 넘겼다. `data.path` 의 JSON 이 결과이고, 클라이언트가 읽고 지운다.
+    pub const RESULT_IN_FILE: i64 = -32011;
 }
 
 /// 요청(또는 `id` 가 없으면 알림).

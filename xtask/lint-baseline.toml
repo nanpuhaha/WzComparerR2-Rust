@@ -3,12 +3,6 @@
 
 [corpus-builder]
 expect_used = 2
-print_stderr = 1
-print_stdout = 7
-
-[oracle-diff]
-print_stderr = 8
-print_stdout = 4
 
 [wz-avatar]
 expect_used = 7
@@ -16,8 +10,6 @@ unwrap_used = 3
 
 [wz-cli]
 expect_used = 2
-print_stderr = 7
-print_stdout = 337
 unwrap_used = 3
 
 [wz-config]

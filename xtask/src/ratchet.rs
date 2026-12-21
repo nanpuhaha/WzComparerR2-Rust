@@ -6,6 +6,7 @@
 //!
 //! 세는 대상은 라이브러리·바이너리 코드다(`cargo clippy` 기본 대상). 테스트 코드는
 //! `cfg_attr(test, allow(…))` 로 빠지고, 애초에 이 실행에서 컴파일되지 않는다.
+//! `print_stdout`·`print_stderr` 는 라이브러리에서만 센다. 바이너리(`wz` 등)는 출력이 일이다.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -144,6 +145,9 @@ pub(crate) fn count_messages(stdout: &str, root: &Path) -> Result<Counts, String
         let Some(lint) = code.strip_prefix("clippy::").filter(|l| LINTS.contains(l)) else {
             continue;
         };
+        if lint.starts_with("print_") && !is_library(&message) {
+            continue;
+        }
         let krate = message
             .get("manifest_path")
             .and_then(Json::as_str)
@@ -175,6 +179,20 @@ pub(crate) fn count_messages(stdout: &str, root: &Path) -> Result<Counts, String
         }
     }
     Ok(counts)
+}
+
+/// 메시지가 라이브러리 대상(`lib`·`rlib`·`proc-macro` …)에서 나왔는가.
+fn is_library(message: &Json) -> bool {
+    message
+        .get("target")
+        .and_then(|t| t.get("kind"))
+        .and_then(Json::as_array)
+        .is_some_and(|kinds| {
+            kinds
+                .iter()
+                .filter_map(Json::as_str)
+                .any(|k| k != "bin" && k != "example" && k != "test" && k != "bench")
+        })
 }
 
 fn number(value: Option<&Json>) -> String {
@@ -300,20 +318,30 @@ mod tests {
     #[test]
     fn counts_clippy_json_once_per_span() {
         let root = Path::new("/r");
-        let msg = |file: &str, line: u32, code: &str| {
+        let msg_kind = |file: &str, line: u32, code: &str, kind: &str| {
             format!(
-                r#"{{"reason":"compiler-message","manifest_path":"/r/crates/wz-core/Cargo.toml","message":{{"code":{{"code":"{code}"}},"spans":[{{"file_name":"{file}","line_start":{line},"column_start":5}}]}}}}"#
+                r#"{{"reason":"compiler-message","manifest_path":"/r/crates/wz-core/Cargo.toml","target":{{"kind":["{kind}"]}},"message":{{"code":{{"code":"{code}"}},"spans":[{{"file_name":"{file}","line_start":{line},"column_start":5}}]}}}}"#
             )
         };
+        let msg = |file: &str, line: u32, code: &str| msg_kind(file, line, code, "lib");
         let stdout = [
             msg("a.rs", 1, "clippy::unwrap_used"),
             msg("a.rs", 1, "clippy::unwrap_used"), // 바이너리가 같은 파일을 다시 컴파일
             msg("a.rs", 2, "clippy::unwrap_used"),
             msg("a.rs", 3, "clippy::needless_return"),
+            msg("a.rs", 4, "clippy::print_stdout"),
+            msg_kind("main.rs", 5, "clippy::print_stdout", "bin"), // 바이너리 출력은 세지 않는다
+            msg_kind("main.rs", 6, "clippy::unwrap_used", "bin"),
             r#"{"reason":"build-finished","success":true}"#.to_owned(),
         ]
         .join("\n");
         let c = count_messages(&stdout, root).unwrap();
-        assert_eq!(c, counts(&[("wz-core", "unwrap_used", 2)]));
+        assert_eq!(
+            c,
+            counts(&[
+                ("wz-core", "unwrap_used", 3),
+                ("wz-core", "print_stdout", 1),
+            ])
+        );
     }
 }

@@ -58,7 +58,54 @@ impl Operation for Sleep {
     }
 }
 
-static OPS: &[OpEntry] = &[OpEntry::of::<Sleep>()];
+/// 비용 등급 Heavy(동시에 하나)인 잠자기.
+struct HeavySleep;
+impl Operation for HeavySleep {
+    const NAME: &'static str = "test.heavy_sleep";
+    type Input = SleepInput;
+    type Output = SleepOutput;
+    fn meta() -> OpMeta {
+        OpMeta {
+            cost: Cost::Heavy,
+            ..Sleep::meta()
+        }
+    }
+    fn run(engine: &Engine, input: SleepInput, cx: &OpContext) -> Result<SleepOutput, AppError> {
+        Sleep::run(engine, input, cx)
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct BigInput {
+    bytes: usize,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct BigOutput {
+    text: String,
+}
+
+/// IPC 상한보다 큰 결과.
+struct Big;
+impl Operation for Big {
+    const NAME: &'static str = "test.big";
+    type Input = BigInput;
+    type Output = BigOutput;
+    fn meta() -> OpMeta {
+        Sleep::meta()
+    }
+    fn run(_: &Engine, input: BigInput, _: &OpContext) -> Result<BigOutput, AppError> {
+        Ok(BigOutput {
+            text: "x".repeat(input.bytes),
+        })
+    }
+}
+
+static OPS: &[OpEntry] = &[
+    OpEntry::of::<Sleep>(),
+    OpEntry::of::<HeavySleep>(),
+    OpEntry::of::<Big>(),
+];
 
 fn registry() -> Registry {
     Registry::new(OPS)
@@ -254,4 +301,91 @@ fn idle_exit_stops_an_unused_daemon() {
     daemon.join().unwrap().unwrap();
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(connect(&ep).is_err());
+}
+
+/// Heavy 자리를 기다리는 호출에도 하트비트가 가서 클라이언트가 포기하지 않는다.
+#[test]
+fn heartbeats_continue_while_waiting_for_a_permit() {
+    let ep = endpoint();
+    let mut cfg = config(&ep);
+    cfg.heartbeat = Duration::from_millis(100);
+    let daemon = start(cfg);
+    let call = |ep: Endpoint| {
+        std::thread::spawn(move || {
+            let mut client = connect(&ep).unwrap();
+            client.call(
+                &CallParams {
+                    op: "test.heavy_sleep".into(),
+                    input: json!({ "ms": 700 }),
+                    artifact_dir: None,
+                },
+                CallOptions {
+                    idle_timeout: Duration::from_millis(400),
+                },
+                |_| {},
+            )
+        })
+    };
+    let first = call(ep.clone());
+    std::thread::sleep(Duration::from_millis(50));
+    let second = call(ep.clone());
+    assert!(first.join().unwrap().is_ok());
+    let waited = second.join().unwrap();
+    assert!(waited.is_ok(), "기다린 호출이 포기됐다: {waited:?}");
+    shutdown(&ep, daemon);
+}
+
+/// 다른 빌드(연산 목록이 다른) 클라이언트도 데몬을 멈출 수 있지만 연산은 못 부른다.
+#[test]
+fn mismatched_client_can_stop_but_not_call() {
+    let ep = endpoint();
+    let daemon = start(config(&ep));
+    let mut other = Client::connect(&ep, Duration::from_secs(1)).unwrap();
+    let mut params = hello();
+    params.registry_hash = "0".repeat(64);
+    assert!(matches!(
+        other.hello(&params, Duration::from_secs(2)),
+        Err(ClientError::Rpc(err)) if err.code == error_code::VERSION_MISMATCH
+    ));
+    match other.call(&sleep_call(10), CallOptions::default(), |_| {}) {
+        Err(ClientError::Rpc(err)) => assert_eq!(err.code, error_code::VERSION_MISMATCH),
+        result => panic!("{result:?}"),
+    }
+    other
+        .request(method::STATS, Value::Null, Duration::from_secs(2))
+        .unwrap();
+    other
+        .request(method::SHUTDOWN, Value::Null, Duration::from_secs(2))
+        .unwrap();
+    drop(other);
+    daemon.join().unwrap().unwrap();
+}
+
+/// IPC 한 줄 상한을 넘는 결과는 파일로 넘긴다.
+#[test]
+fn oversized_results_come_back_through_a_file() {
+    let ep = endpoint();
+    let daemon = start(config(&ep));
+    let dir = std::env::temp_dir().join(format!("wz-daemon-big-{}", std::process::id()));
+    let mut client = connect(&ep).unwrap();
+    let bytes = wz_ipc::MAX_FRAME + 10;
+    let result = client.call(
+        &CallParams {
+            op: "test.big".into(),
+            input: json!({ "bytes": bytes }),
+            artifact_dir: Some(dir.display().to_string()),
+        },
+        CallOptions::default(),
+        |_| {},
+    );
+    let Err(ClientError::Rpc(err)) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(err.code, error_code::RESULT_IN_FILE);
+    let path = err.data.unwrap()["path"].as_str().unwrap().to_owned();
+    let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(value["text"].as_str().map(str::len), Some(bytes));
+    let _ = std::fs::remove_dir_all(&dir);
+    drop(client);
+    shutdown(&ep, daemon);
 }
