@@ -91,6 +91,23 @@ fn easy_compare_returns_the_report_files_as_artifacts() {
             }
         );
     }
+    // 같은 입력을 다시 비교하면 같은 산출물이 나온다(보고서 시각 = 입력 수정 시각).
+    let again = call(dir.path(), json!({ "old": old, "new": new })).unwrap();
+    assert_eq!(again["files"], out["files"]);
+    let stamp = wz_diff::FixedClock::at(
+        [&old, &new]
+            .iter()
+            .map(|p| std::fs::metadata(p).unwrap().modified().unwrap())
+            .max()
+            .unwrap(),
+    )
+    .0;
+    let stamped = out["files"].as_array().unwrap().iter().any(|file| {
+        let bytes = base64_decode(file["content"]["location"]["base64"].as_str().unwrap());
+        String::from_utf8_lossy(&bytes).contains(&stamp)
+    });
+    assert!(stamped, "{stamp}");
+
     // 임시 폴더를 남기지 않는다.
     let leftover = std::fs::read_dir(std::env::temp_dir())
         .unwrap()

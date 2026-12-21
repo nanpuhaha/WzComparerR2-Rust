@@ -88,11 +88,19 @@ impl Operation for ArchiveEasyCompare {
         cx: &OpContext,
     ) -> Result<EasyCompareOutput, AppError> {
         let scratch = Scratch::new()?;
+        // 보고서에 찍히는 시각은 두 입력 파일 중 늦은 수정 시각(UTC)이다. 같은 입력을 다시
+        // 비교하면 같은 바이트·같은 산출물 이름이 나와, 큰 페이지가 파일 산출물로 저장될 때
+        // 호출마다 새 파일이 쌓이지 않고 데몬 재실행과도 겹친다. CLI 는 지금 시각을 쓴다.
+        let modified = [&input.old, &input.new]
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+            .max()
+            .unwrap_or(std::time::UNIX_EPOCH);
         let summary = easy_compare(
             Path::new(&input.old),
             Path::new(&input.new),
             &scratch.0,
-            &wz_diff::SystemClock,
+            &wz_diff::FixedClock::at(modified),
             cx,
         )?;
         let mut names = vec!["index.html".to_owned(), "style.css".to_owned()];
