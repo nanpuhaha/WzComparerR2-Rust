@@ -229,3 +229,15 @@ fn skill_tooltips_command_matches_the_op() {
     }
     assert_eq!(rows[0]["name"], "Iron Body");
 }
+
+/// `wz quest-tooltips --json` 의 한 행은 `quest.tooltip` 과 같다.
+#[test]
+fn quest_tooltips_command_matches_the_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("QuestData_000.wz");
+    std::fs::write(&wz, corpus_builder::quests_pkg1()).unwrap();
+    let rows = cli(&["quest-tooltips".as_ref(), wz.as_os_str(), "--json".as_ref()]);
+    let op_out = op("quest.tooltip", json!({ "root": wz, "path": "1000.img" }));
+    assert_eq!(rows, json!([op_out["tooltip"]]));
+    assert_eq!(rows[0]["name"], "Roger's Apple");
+}

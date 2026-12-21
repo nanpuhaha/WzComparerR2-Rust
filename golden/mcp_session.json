@@ -1817,6 +1817,55 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "quest.tooltip"
+          },
+          "description": "퀘스트 툴팁 문자열(이름·설명·레벨 제한·완료 조건·보상과 요약 줄)",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`quest.tooltip` 입력.",
+            "properties": {
+              "path": {
+                "description": "퀘스트 이미지 가상 경로(`Quest/QuestData/1000.img`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더 또는 WZ 파일.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "QuestTooltipInput",
+            "type": "object"
+          },
+          "name": "wz_quest_tooltip",
+          "outputSchema": {
+            "description": "몬스터·맵 툴팁 출력.",
+            "properties": {
+              "path": {
+                "description": "정규화된 경로.",
+                "type": "string"
+              },
+              "tooltip": {
+                "description": "툴팁 문자열(`wz mob-tooltip`·`wz map-tooltips --json` 의 한 항목과 같다)."
+              }
+            },
+            "required": [
+              "path",
+              "tooltip"
+            ],
+            "title": "ImageTooltipOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

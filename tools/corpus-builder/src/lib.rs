@@ -1336,6 +1336,50 @@ pub fn mob_location_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("MobLocation.img", &location)])
 }
 
+/// `quests_pkg1.wz`: 퀘스트 이미지 `1000.img` — `QuestInfo`(이름·설명 둘), `Check/0`(NPC·레벨),
+/// `Check/1`(NPC·아이템 하나), `Act/1`(경험치·메소·아이템 하나). 퀘스트 툴팁(#64) 시험용.
+pub fn quests_pkg1() -> Vec<u8> {
+    let quest = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("QuestInfo");
+        b.value_string("name", "Roger's Apple");
+        b.value_string("0", "Talk to Roger.");
+        b.value_string("1", "Eat the apple.");
+        b.property_end(info, 3);
+        let check = b.property_begin("Check");
+        let start = b.property_begin("0");
+        b.value_int("npc", 2000);
+        b.value_int("lvmin", 1);
+        b.property_end(start, 2);
+        let finish = b.property_begin("1");
+        b.value_int("npc", 2000);
+        let items = b.property_begin("item");
+        let one = b.property_begin("0");
+        b.value_int("id", 2_010_007);
+        b.value_int("count", 1);
+        b.property_end(one, 2);
+        b.property_end(items, 1);
+        b.property_end(finish, 2);
+        b.property_end(check, 2);
+        let act = b.property_begin("Act");
+        let reward = b.property_begin("1");
+        b.value_int("exp", 10);
+        b.value_int("money", 50);
+        let items = b.property_begin("item");
+        let one = b.property_begin("0");
+        b.value_int("id", 2_010_000);
+        b.value_int("count", 3);
+        b.property_end(one, 2);
+        b.property_end(items, 1);
+        b.property_end(reward, 3);
+        b.property_end(act, 1);
+        b.root_property_end(root, 3);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("1000.img", &quest)])
+}
+
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;

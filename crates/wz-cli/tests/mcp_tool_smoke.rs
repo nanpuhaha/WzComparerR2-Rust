@@ -180,6 +180,10 @@ fn tooltip_tools_match_golden() {
         ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
         ("Etc/Etc_000.wz", corpus_builder::mob_location_pkg1()),
         ("Skill/Skill_000.wz", corpus_builder::models_pkg1()),
+        (
+            "Quest/QuestData/QuestData_000.wz",
+            corpus_builder::quests_pkg1(),
+        ),
     ] {
         let path = world.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -217,6 +221,11 @@ fn tooltip_tools_match_golden() {
                 7,
                 "wz_skill_tooltip",
                 json!({ "root": "World", "path": "Skill/100.img/skill/1001003" }),
+            ),
+            call(
+                8,
+                "wz_quest_tooltip",
+                json!({ "root": "World", "path": "Quest/QuestData/1000.img" }),
             ),
         ],
     );

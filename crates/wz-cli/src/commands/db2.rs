@@ -3157,6 +3157,7 @@ pub fn cmd_quest_tooltips(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let archive = WzArchive::open(wz_path)?;
     let tree = archive.read_tree()?;
+    // `quest.tooltip`(#64)과 같은 함수.
     let mut rows = Vec::new();
     for entry in &tree.root.entries {
         if entry.node_type != 4 {
@@ -3172,39 +3173,17 @@ pub fn cmd_quest_tooltips(
             continue;
         };
         node.name = std::sync::Arc::from(name);
-        if let Some(quest) = wz_avatar::Quest::create_from_node(&node, &[], &node, None, None) {
-            rows.push(quest);
+        if let Some(row) = wz_app::ops::quest_tooltip_json(&node) {
+            rows.push(row);
         }
     }
-    rows.sort_by_key(|q| q.id);
+    rows.sort_by_key(|row| row["id"].as_i64());
     rows.truncate(limit);
     if json {
-        let rows: Vec<_> = rows
-            .into_iter()
-            .map(|q| {
-                let lines = q.summary_lines();
-                serde_json::json!({
-                    "id": q.id,
-                    "name": q.name,
-                    "desc": q.desc,
-                    "blocked": q.blocked,
-                    "lvmin": q.lvmin,
-                    "lvmax": q.lvmax,
-                    "lv_limit": q.lv_limit,
-                    "recommend_except": q.recommend_except,
-                    "demand_base": q.demand_base,
-                    "check1_npc": q.check1_npc_id,
-                    "check1_items": q.check1_items,
-                    "check1_infoex": q.check1_infoex,
-                    "act1_reward": q.act1_reward,
-                    "lines": lines,
-                })
-            })
-            .collect();
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else {
-        for q in &rows {
-            println!("{} {}", q.id, q.name.clone().unwrap_or_default());
+        for row in &rows {
+            println!("{} {}", row["id"], row["name"].as_str().unwrap_or_default());
         }
     }
     Ok(())

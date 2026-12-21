@@ -293,3 +293,58 @@ fn skill_tooltip_matches_skill_tooltip_from_node() {
         assert_eq!(err.code, ErrorCode::InvalidInput, "{path}: {err:?}");
     }
 }
+
+#[test]
+fn quest_tooltip_reads_info_checks_and_reward() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    std::fs::create_dir_all(root.join("Quest").join("QuestData")).unwrap();
+    let wz = root
+        .join("Quest")
+        .join("QuestData")
+        .join("QuestData_000.wz");
+    std::fs::write(&wz, corpus_builder::quests_pkg1()).unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "quest.tooltip",
+        json!({ "root": root, "path": "Quest/QuestData/1000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Quest/QuestData/1000.img");
+    let tooltip = &out["tooltip"];
+    assert_eq!(tooltip["id"], 1000);
+    assert_eq!(tooltip["name"], "Roger's Apple");
+    assert_eq!(tooltip["lvmin"], 1);
+    assert_eq!(tooltip["check1_npc"], 2000);
+    assert_eq!(tooltip["act1_reward"]["exp"], 10);
+    assert_eq!(tooltip["act1_reward"]["meso"], 50);
+
+    // 예전 CLI 처럼 직접 만든 결과와 같다.
+    let image = named_image(&wz, "1000.img");
+    let quest = wz_avatar::Quest::create_from_node(&image, &[], &image, None, None).unwrap();
+    assert_eq!(tooltip["lines"], json!(quest.summary_lines()));
+    assert_eq!(tooltip["check1_items"], json!(quest.check1_items));
+    assert!(
+        quest.summary_lines().iter().any(|l| l == "경험치 10"),
+        "{:?}",
+        quest.summary_lines()
+    );
+
+    // WZ 파일 하나를 루트로 줘도 된다. 숫자 ID 가 아닌 이미지는 invalid_input.
+    let out = call(
+        &engine,
+        "quest.tooltip",
+        json!({ "root": wz, "path": "1000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["tooltip"]["name"], "Roger's Apple");
+    std::fs::write(dir.path().join("Props.wz"), corpus_builder::props_pkg1()).unwrap();
+    let err = call(
+        &engine,
+        "quest.tooltip",
+        json!({ "root": dir.path().join("Props.wz"), "path": "canvas.img" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+}
