@@ -16,6 +16,7 @@ members = [
     "crates/wz-cli",
     "tools/corpus-builder",
     "tools/oracle-diff",
+    "xtask",
 ]
 
 # wz-gui 는 eframe/wgpu/rfd 의 무거운 의존성과 자체 Cargo.lock 을 가진
@@ -102,6 +103,32 @@ bytemuck = { version = "1.20", features = ["derive"] }
 pollster = "1.0"
 # WGSL 검증 — 셰이더 문법 오류를 빌드 타임에 잡는다
 naga = { version = "30", features = ["wgsl-in", "wgsl-out"] }
+
+# ---------------------------------------------------------------------------
+# 린트: WzComparerR2-rs 와 같은 금지 목록(ADR-0007, 이슈 #56).
+# `lints.workspace = true` 를 선언한 크레이트(xtask 와 앞으로 생길 wz-app·wz-ipc·wz-mcp·
+# wz-daemon)에만 적용된다. 기존 크레이트는 자기 `[lints]` 를 유지하고 래칫(이슈 #63)으로
+# 옮겨 온다. `cargo xtask gate` 가 `-D warnings` 로 돌린다.
+# ---------------------------------------------------------------------------
+[workspace.lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# 실패를 조용히 삼키거나 프로세스를 죽이는 코드는 금지한다. 데몬에서 패닉 하나가
+# 모든 클라이언트를 끊는다. 테스트는 각 크레이트에서 `cfg_attr(test, allow(...))` 로 뺀다.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+# MCP stdio 에서는 stdout 이 프로토콜 전용이다. 출력이 필요한 크레이트는 자기 크레이트에서 예외를 선언한다.
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
 
 [profile.release]
 opt-level = 3

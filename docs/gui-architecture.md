@@ -127,10 +127,11 @@ crossbeam-channel = "0.5"
 
 ### 3.4 워크스페이스 등록
 
-`Cargo.toml` 의 `members` 에 `"crates/wz-gui"` 추가. `default-members` 에는 넣지
-않는다 — GUI 는 `cargo build -p wz-gui` 로만 빌드하고, CI `rust-gates` 는
-헤드리스(`--no-default-features` 또는 `wz-gui` 제외) 로 돌린다. wgpu GUI 빌드는
-CI 매트릭스를 비싸게 만들지 않기 위함이다.
+현재: `wz-gui` 는 워크스페이스 `exclude` 에 있다(ADR-0003). 상시 CI(`ci.yml`)는
+`cargo xtask gate` 로 GUI 를 OS별로 검사한다 — 모든 OS 에서 fmt, Linux 는 GPU 어댑터가
+없어 `--no-default-features` clippy 만, Windows·macOS 는 `--all-targets` clippy, 오프스크린
+렌더 테스트는 WARP 소프트웨어 어댑터가 있는 Windows 에서만 돈다.
+(아래는 PoC 당시 계획이다: `members` 에 넣고 CI `rust-gates` 는 헤드리스로만 돌린다.)
 
 ---
 
@@ -397,8 +398,8 @@ UI 스레드는 **절대** 블로킹 I/O 를 하지 않는다. 모든 파싱/디
 
 - PoC 0~3 모두 통과
 - `cargo test --workspace` + `cargo clippy` 가 GUI 크레이트 포함해도 통과
-- CI `rust-gates` 에 GUI 빌드를 **추가하지 않는다** (wgpu GUI 빌드 비용). 대신
-  `wz-gui` 는 `--no-default-features` (헤드리스) 로 CI 에서 컴파일만 확인한다.
+- (PoC 당시 계획) CI `rust-gates` 에 GUI 빌드를 추가하지 않고 `--no-default-features` 로
+  컴파일만 확인한다. 현재는 §3.4 처럼 `cargo xtask gate` 가 OS별 GUI 검사를 돈다.
 
 ---
 

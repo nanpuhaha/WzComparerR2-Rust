@@ -1,0 +1,6 @@
+# `cargo xtask <command>` 를 저장소 어디서나 쓸 수 있게 등록한다.
+# 검증 로직을 셸 스크립트가 아니라 Rust 코드로 둔다(xtask 패턴, ADR-0007 · 이슈 #56).
+[alias]
+xtask = "run --package xtask --quiet --"
+gate = "xtask gate"
+verify-arch = "xtask verify-arch"

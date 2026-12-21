@@ -17,3 +17,5 @@ Data
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/verify/
+# 로컬 전용 C# 원본. 커밋하지 않는다 (cargo xtask verify-arch 가 이 줄을 확인한다).
+/upstream/

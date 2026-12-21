@@ -7,3 +7,6 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+# 워크스페이스 린트는 아직 상속하지 않는다(래칫, 이슈 #63).
+[lints]
