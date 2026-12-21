@@ -2455,7 +2455,7 @@
   {
     "name": "avatar.render",
     "meta": {
-      "summary": "아바타 한 프레임(PNG). 몸·머리·장비 파트를 GUI 와 같은 위치·순서로 CPU 합성한다",
+      "summary": "아바타 한 프레임(PNG). 몸·머리·장비 파트를 GUI 와 같은 위치로, 원본 zmap 순서로 CPU 합성한다",
       "effect": "read_only",
       "cost": "heavy",
       "surfaces": {

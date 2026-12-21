@@ -1605,7 +1605,7 @@ pub fn pet_item_pkg1() -> Vec<u8> {
 ///   map `navel (0,-2)`, seed 4), `stand1/1/body`(5x6, origin `(3,6)`, seed 9), `00012000.img/front/head`(4x4, origin `(2,4)`, z `head`, map
 ///   `neck (0,0)`, seed 5).
 /// * `Character/Cap/_Canvas/_Canvas_000.wz`: `01002000.img/default/default`(3x2, origin `(1,2)`,
-///   z `cap`, map `brow (0,0)`, seed 6).
+///   z `cap`, map `brow (0,0)`, seed 6), `stand1/0`(같은 3x2)·`stand1/1`(4x3, seed 10).
 pub fn avatar_canvas_pkg1() -> (Vec<u8>, Vec<u8>) {
     fn part(
         b: &mut WzBuilder,
@@ -1654,7 +1654,15 @@ pub fn avatar_canvas_pkg1() -> (Vec<u8>, Vec<u8>) {
         let action = b.property_begin("default");
         part(&mut b, "default", (3, 2, 6), (1, 2), "cap", ("brow", 0, 0));
         b.property_end(action, 1);
-        b.root_property_end(root, 1);
+        // 몸과 같은 프레임을 고르는지 보는 `stand1/0`·`stand1/1`(크기가 다르다).
+        let action = b.property_begin("stand1");
+        for (frame, size) in [("0", (3, 2, 6)), ("1", (4, 3, 10))] {
+            let f = b.property_begin(frame);
+            part(&mut b, "default", size, (1, 2), "cap", ("brow", 0, 0));
+            b.property_end(f, 1);
+        }
+        b.property_end(action, 2);
+        b.root_property_end(root, 2);
         b.into_vec()
     };
     (

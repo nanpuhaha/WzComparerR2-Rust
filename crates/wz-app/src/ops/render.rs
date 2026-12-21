@@ -548,7 +548,7 @@ impl Operation for AvatarRender {
     fn meta() -> OpMeta {
         OpMeta {
             summary:
-                "아바타 한 프레임(PNG). 몸·머리·장비 파트를 GUI 와 같은 위치·순서로 CPU 합성한다",
+                "아바타 한 프레임(PNG). 몸·머리·장비 파트를 GUI 와 같은 위치로, 원본 zmap 순서로 CPU 합성한다",
             effect: Effect::ReadOnly,
             cost: Cost::Heavy,
             surfaces: Surfaces::ALL,
@@ -612,7 +612,7 @@ fn avatar_slot(item: &AvatarItem) -> Result<String, AppError> {
 
 /// 알파가 곱해진 RGBA8 을 straight alpha 로 되돌린다. 알파 0·255 픽셀은 그대로다.
 pub fn unpremultiply(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         if a == 0 || a == 255 {
             continue;
@@ -626,8 +626,8 @@ pub fn unpremultiply(rgba: &mut [u8]) {
 /// 아바타 한 프레임을 CPU 로 합성한다. `wz avatar-render` 와 `avatar.render` 가 쓴다.
 ///
 /// 파트는 `wz_avatar::load_avatar_with_equipment_and_mix`(GUI 아바타 패널과 같은 로더)가 정한
-/// 위치·순서 그대로 겹치고(`wz_avatar::compose`), PNG 용으로 straight alpha 로 되돌린다
-/// ([`unpremultiply`]).
+/// 위치에, 원본 `AvatarCanvas` 의 zmap 순서(`wz_avatar::draw_order`)로 겹치고
+/// (`wz_avatar::compose`), PNG 용으로 straight alpha 로 되돌린다([`unpremultiply`]).
 ///
 /// # Errors
 ///
@@ -670,8 +670,12 @@ pub fn render_avatar(
             ))
         })?;
     cx.check_cancelled()?;
-    let sources: Vec<wz_avatar::LayerSource<'_>> = loaded
-        .parts
+    // 원본처럼 zmap 순서(뒤에서 앞으로)로 겹친다. 장비를 준 순서와 무관하다.
+    let ordered: Vec<&wz_avatar::AvatarPart> = wz_avatar::draw_order(&loaded.zmap, &loaded.parts)
+        .into_iter()
+        .map(|i| &loaded.parts[i])
+        .collect();
+    let sources: Vec<wz_avatar::LayerSource<'_>> = ordered
         .iter()
         .map(|p| wz_avatar::LayerSource {
             rgba: &p.rgba,
@@ -696,8 +700,7 @@ pub fn render_avatar(
             bytes: wz_image::encode_png_rgba8(composed.width, composed.height, &composed.rgba),
         },
         origin: (min.x, min.y),
-        parts: loaded
-            .parts
+        parts: ordered
             .iter()
             .map(|p| AvatarRenderPart {
                 slot: p.slot.clone(),

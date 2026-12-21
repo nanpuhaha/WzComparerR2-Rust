@@ -509,8 +509,11 @@ fn avatar_render_composes_the_loader_parts_in_order() {
         "{slots:?}"
     );
     assert!(slots.iter().any(|s| s.starts_with("cap")), "{slots:?}");
-    let parts: Vec<Value> = loaded
-        .parts
+    let ordered: Vec<&wz_avatar::AvatarPart> = wz_avatar::draw_order(&loaded.zmap, &loaded.parts)
+        .into_iter()
+        .map(|i| &loaded.parts[i])
+        .collect();
+    let parts: Vec<Value> = ordered
         .iter()
         .map(|p| {
             json!({ "slot": p.slot, "x": p.position.x, "y": p.position.y,
@@ -519,8 +522,7 @@ fn avatar_render_composes_the_loader_parts_in_order() {
         .collect();
     assert_eq!(out["parts"], Value::Array(parts));
 
-    let sources: Vec<wz_avatar::LayerSource<'_>> = loaded
-        .parts
+    let sources: Vec<wz_avatar::LayerSource<'_>> = ordered
         .iter()
         .map(|p| wz_avatar::LayerSource {
             rgba: &p.rgba,
@@ -572,6 +574,60 @@ fn avatar_render_frame_without_action_uses_stand1() {
     assert_eq!(frame1["parts"], explicit["parts"]);
     assert_eq!(frame1["png"], explicit["png"]);
     assert_ne!(frame1["parts"], default["parts"]);
+
+    // 장비도 몸과 같은 프레임을 쓴다: 모자 `stand1/1` 은 4x3.
+    let capped = render(json!({ "root": root, "action": "stand1", "frame": 1,
+        "items": [{ "id": 1002000 }] }));
+    let cap = capped["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["slot"].as_str().unwrap().starts_with("cap"))
+        .unwrap();
+    assert_eq!(
+        (cap["width"].clone(), cap["height"].clone()),
+        (json!(4), json!(3))
+    );
+}
+
+#[test]
+fn avatar_render_draws_in_zmap_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let out = call(
+        &Engine::default(),
+        "avatar.render",
+        json!({ "root": root, "items": [{ "id": 1002000 }] }),
+    )
+    .unwrap();
+    // `Base/zmap.img` 가 없으면 원본 `DefaultZMap`: 앞쪽이 앞(모자 > 머리 > 몸)이라 몸부터 그린다.
+    let slots: Vec<&str> = out["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["slot"].as_str().unwrap())
+        .collect();
+    let at = |prefix: &str| slots.iter().position(|s| s.starts_with(prefix)).unwrap();
+    assert!(
+        at("body") < at("head") && at("head") < at("cap"),
+        "{slots:?}"
+    );
+
+    let zmap = wz_avatar::ZMap::new(vec!["front".into(), "back".into()]);
+    let part = |z: Option<&str>, z_index: i32| wz_avatar::AvatarPart {
+        z: z.map(str::to_owned),
+        z_index,
+        ..Default::default()
+    };
+    let parts = [
+        part(Some("front"), 0),
+        part(Some("back"), 0),
+        part(None, 0),
+        part(Some("unknown"), 0),
+        part(None, -3),
+    ];
+    // 우선순위: front 0, back 1, 숫자 0 → -1, 모르는 문자열 → 2, 숫자 -3 → 2+3=5. 큰 것부터.
+    assert_eq!(wz_avatar::draw_order(&zmap, &parts), vec![4, 3, 1, 0, 2]);
 }
 
 #[test]
