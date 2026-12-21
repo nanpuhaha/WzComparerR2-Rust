@@ -15,10 +15,15 @@ and outputs are identical with or without the daemon.
 
 - The async runtime (tokio), the MCP SDK (rmcp) and the IPC library (interprocess) stay in
   the outer crates `wz-ipc`, `wz-mcp`, `wz-daemon`; `wz-app` and the domain crates stay
-  synchronous. `cargo deny` bans and `cargo xtask verify-arch` enforce this.
+  synchronous. `cargo deny` bans and `cargo xtask verify-arch` (#56) enforce this; each
+  PR that adds one of these crates adds its `deny.toml` rule in the same change.
 - MCP uses stdio only. rmcp's HTTP server feature pulls in `rand`, which ADR-0005 bans.
-- The release profile uses `panic = "unwind"` and `wz-app` wraps each operation in
-  `catch_unwind`, so one failing operation cannot take the daemon down.
+- The release profile is `panic = "abort"` today, which `catch_unwind` cannot recover
+  from. The PR that introduces `wz-app` (#57) switches it to `panic = "unwind"` and wraps
+  each operation in `catch_unwind`; no daemon ships before that, so one failing operation
+  cannot take the daemon down.
+- Cancellation is cooperative: operations check their cancellation token at bounded
+  intervals and before writing any output.
 - Two binaries: `wz` (CLI, MCP, daemon) and `wz-gui` (ADR-0003 unchanged).
 - The daemon is never started implicitly; service registration is per-user only.
 - The plan and crate boundaries are in [`docs/service-architecture.md`](../service-architecture.md).

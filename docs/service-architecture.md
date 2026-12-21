@@ -35,11 +35,15 @@ pub trait Operation: Send + Sync + 'static {
 - 레지스트리는 명시적 목록 `ops::ALL`. `dispatch(engine, name, Value, cx)`가 데몬과 MCP의 유일한 입구다.
 - `OpMeta.effect`: `ReadOnly | WritesFiles | Network | ExecutesCode`. MCP에는 `ReadOnly`와 산출물 디렉터리 쓰기만 나간다.
 - `OpContext`: 취소 토큰, 진행률 콜백, 산출물 정책. CLI의 Ctrl-C, MCP 취소 알림, IPC 연결 끊김이 같은 토큰을 켠다.
-- `Engine`: 경로+크기+수정 시각을 키로 한 `ArchiveCache`, `wz-pool::ByteBudgetLru` 캐시(기본 512 MiB), 데이터 루트별 문자열 색인, `stats()`.
+  tokio는 이미 시작한 `spawn_blocking` 작업을 멈출 수 없으므로 취소는 협조적이다. 연산은 반복 단위마다(최소 100 ms 간격)와 산출물·파일을 쓰기 직전에 `cx.check_cancelled()`를 부른다. 취소된 연산은 산출물을 남기지 않는다. 연산마다 "실행 중 취소" 테스트를 둔다.
+- `Engine`: `ArchiveCache`, `wz-pool::ByteBudgetLru` 캐시(기본 512 MiB), 데이터 루트별 문자열 색인, `stats()`.
+  - 아카이브 키는 정규화 경로 + 크기 + 수정 시각 + 파일 정체성(Unix는 장치·inode·ctime, Windows는 볼륨 일련번호·파일 인덱스)이다. 패처가 새 파일로 교체(rename)하면 정체성이 바뀌어 새로 연다.
+  - 같은 파일을 제자리에서 덮어쓰면서 크기·시각이 같게 남는 경우는 메타데이터로 구별할 수 없다. 이 경우를 위해 데몬은 열 때 헤더 앞부분(최대 64 KiB)의 해시를 함께 저장하고 `reload`로 모두 닫을 수 있다. 데몬 결과가 단독 실행 결과와 다르면 그것은 버그로 다룬다(CI `daemon-smoke`가 비교).
+  - `ByteBudgetLru`의 동시 교체 시 바이트 카운터가 틀어지는 문제(#67)를 데몬(#60) 전에 고친다.
 - `Workspace`: 데이터 루트를 `Character/Weapon/01302000.img/info/icon` 같은 가상 경로로 연다. 기존 `--offset` 인자는 유지한다.
 - `AppError { code, message, details }`: 안정 코드 하나가 CLI 종료 코드, JSON-RPC 오류, MCP `isError`에 대응한다.
 - `Artifact { mime, bytes_len, sha256, location: Inline | File }`: 큰 바이너리는 경로로 넘긴다.
-- 패닉 격리: `dispatch`가 연산마다 `catch_unwind`. 릴리스 프로필은 `panic = "unwind"`.
+- 패닉 격리: `dispatch`가 연산마다 `catch_unwind`. 지금 릴리스 프로필은 `panic = "abort"`라서 `catch_unwind`가 듣지 않는다. `wz-app`을 들이는 #57에서 `panic = "unwind"`로 바꾸고, 그 전에는 데몬을 내보내지 않는다.
 - 입력 구조체는 `#[cfg_attr(feature = "clap", derive(clap::Args))]`로 CLI 인자도 만든다. `clap` 기능은 `wz-cli`만 켠다.
 
 기존 CLI 명령 95개를 전부 옮기지 않는다. MCP P0 연산과 사람이 자주 쓰는 명령부터 옮기고,
@@ -69,7 +73,7 @@ pub trait Operation: Send + Sync + 'static {
 - 목록 응답은 `limit`(기본 200, 최대 2000)·`cursor`·`truncated`.
 - PNG는 1 MiB 이하면 이미지 콘텐츠, 넘으면 `wz://artifact/{sha256}` 리소스 링크와 파일 경로. 산출물은 사용자 캐시 디렉터리 아래 내용 해시 이름으로 저장한다.
 - 리소스: `wz://node/{path}`, `wz://artifact/{sha256}`, `wz://engine/stats`.
-- 연산은 `spawn_blocking` + 비용 등급별 세마포어.
+- 연산은 `spawn_blocking` + 비용 등급별 세마포어. 취소는 위 `OpContext`의 협조적 규칙을 따른다.
 
 ## 5. 데몬 (`wz-ipc`, `wz-daemon`)
 
@@ -79,6 +83,9 @@ pub trait Operation: Send + Sync + 'static {
   - macOS `$TMPDIR/wzcr/wzd.sock`
   - Windows `\\.\pipe\wzcr-<user>` + 현재 사용자 전용 보안 기술자
 - 메서드: `hello`(프로토콜 버전·레지스트리 해시 확인, 다르면 클라이언트가 프로세스 안 실행으로 전환), `call`, `cancel`, `$/progress`, `stats`, `reload`, `shutdown`.
+- 프레임 상한: 한 줄(요청·응답)은 최대 8 MiB다. 수신기는 줄을 끝까지 버퍼링하기 전에 길이를 세고, 넘으면 JSON을 파싱하지 않고 `frame_too_large` 오류를 보낸 뒤 연결을 닫는다. 큰 결과는 IPC로 보내지 않고 산출물 파일 경로로 넘긴다.
+- 기한: 연결 1초, `hello` 응답 2초. `call` 진행 중에는 데몬이 5초마다 `$/progress`(하트비트)를 보내고, 클라이언트는 30초 동안 아무 메시지도 받지 못하면 `cancel`을 보내고 `daemon_unresponsive` 오류로 끝낸다.
+- 기한을 넘겼을 때: `--daemon auto`에서 연결·`hello` 단계 실패는 프로세스 안 실행으로 넘어간다. `call` 도중 실패는 `ReadOnly` 연산만 프로세스 안에서 다시 실행하고, 파일을 쓰는 연산은 결과가 불확실하므로 다시 실행하지 않고 오류로 알린다.
 - 설정 `daemon.toml`(사용자 설정 디렉터리): `data_roots`, `cache_budget_mb`, `artifact_dir`, `idle_exit`, `log_level`.
 - Windows에서 열린 아카이브가 게임 패처를 막지 않도록 유휴 핸들을 해제하고 `reload`를 둔다.
 
@@ -110,7 +117,7 @@ pub trait Operation: Send + Sync + 'static {
 | `wz-cli` | 위 전부 | — |
 | `wz-gui` | `wz-app` 및 기존 의존성 | `wz-ipc`, `wz-mcp`, `wz-daemon` |
 
-`cargo deny`(전이 의존성 그래프)와 `cargo xtask verify-arch`(직접 의존성·소스 `use` 경로)가 함께 강제한다.
+`cargo deny`(전이 의존성 그래프)와 `cargo xtask verify-arch`(직접 의존성·소스 `use` 경로)가 함께 강제한다. 지금 `deny.toml`이 강제하는 것은 기존 경계(wgpu·렌더러·Lua)뿐이다. `verify-arch`는 #56에서 들어오고, 새 크레이트의 `deny.toml` 규칙은 각 크레이트를 추가하는 PR(#57·#59·#60)에서 같이 넣는다. 규칙 없이 크레이트를 추가하면 `verify-arch`가 실패한다.
 rmcp `server` 기능의 `uuid` v4는 `getrandom` wrappers에 추가한다(세션 ID 전용, 결정성 무관).
 
 ## 8. 검사
