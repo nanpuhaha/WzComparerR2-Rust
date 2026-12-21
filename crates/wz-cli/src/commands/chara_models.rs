@@ -539,7 +539,7 @@ pub fn cmd_mob_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let data_root = wz_app::ops::chara_data_root(wz);
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -547,19 +547,15 @@ pub fn cmd_mob_model(
             break;
         }
         let node = load_image(&loaded, &name)?;
-        let Some(mob) = wz_avatar::Mob::create_from_node(
-            &node,
-            &[],
-            &node,
-            lookup
-                .as_ref()
-                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
-        ) else {
+        // `mob.model` 과 같은 함수.
+        let Some(model) =
+            wz_app::ops::image_model(wz_app::ops::ImageModel::Mob, &node, data_root.as_deref())
+        else {
             continue;
         };
         rows.push(json!({
             "image": name,
-            "mob": wz_avatar::mob_model_json(&mob),
+            "mob": model,
         }));
         remaining -= 1;
     }
@@ -574,7 +570,7 @@ pub fn cmd_npc_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let data_root = wz_app::ops::chara_data_root(wz);
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -582,19 +578,15 @@ pub fn cmd_npc_model(
             break;
         }
         let node = load_image(&loaded, &name)?;
-        let Some(npc) = wz_avatar::Npc::create_from_node(
-            &node,
-            &[],
-            &node,
-            lookup
-                .as_ref()
-                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
-        ) else {
+        // `npc.model` 과 같은 함수.
+        let Some(model) =
+            wz_app::ops::image_model(wz_app::ops::ImageModel::Npc, &node, data_root.as_deref())
+        else {
             continue;
         };
         rows.push(json!({
             "image": name,
-            "npc": wz_avatar::npc_model_json(&npc),
+            "npc": model,
         }));
         remaining -= 1;
     }
@@ -645,7 +637,7 @@ pub fn cmd_map_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let lookup = find_chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
+    let data_root = wz_app::ops::chara_data_root(wz);
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -653,19 +645,15 @@ pub fn cmd_map_model(
             break;
         }
         let node = load_image(&loaded, &name)?;
-        let Some(map) = wz_avatar::MapModel::create_from_node(
-            &node,
-            &[],
-            &node,
-            lookup
-                .as_ref()
-                .map(|lookup| lookup as &dyn wz_avatar::WzLookup),
-        ) else {
+        // `map.model` 과 같은 함수.
+        let Some(model) =
+            wz_app::ops::image_model(wz_app::ops::ImageModel::Map, &node, data_root.as_deref())
+        else {
             continue;
         };
         rows.push(json!({
             "image": name,
-            "map": wz_avatar::map_model_json(&map),
+            "map": model,
         }));
         remaining -= 1;
     }
@@ -689,21 +677,9 @@ pub fn cmd_skill_model(
             break;
         }
         let node = load_image(&loaded, &name)?;
-        let Some(skill_root) = child(&node, "skill") else {
-            continue;
-        };
-        let mut skills = Vec::new();
-        for skill_node in skill_root.object_children() {
-            if remaining == 0 {
-                break;
-            }
-            let base = vec!["skill".to_string(), skill_node.name.to_string()];
-            let Some(skill) = wz_avatar::Skill::create_from_node(&node, &base, skill_node) else {
-                continue;
-            };
-            skills.push(wz_avatar::skill_model_json(&skill));
-            remaining -= 1;
-        }
+        // `skill.model` 과 같은 함수.
+        let (skills, _) = wz_app::ops::skill_models(&node, None, remaining);
+        remaining -= skills.len();
         if !skills.is_empty() {
             rows.push(json!({ "image": name, "skills": skills }));
         }

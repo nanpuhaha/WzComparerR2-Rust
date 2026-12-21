@@ -1,0 +1,284 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"model\":{\"acc\":0,\"body_attack\":true,\"boss\":false,\"category\":0,\"damaged_by_mob\":false,\"default\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"default_hp\":null,\"default_mp\":null,\"elem_attr\":{\"d\":0,\"f\":0,\"h\":0,\"i\":0,\"l\":0,\"names\":[{\"name\":\"얼음\",\"resist_name\":\"Normal\",\"value\":0},{\"name\":\"번개\",\"resist_name\":\"Normal\",\"value\":0},{\"name\":\"불\",\"resist_name\":\"Normal\",\"value\":0},{\"name\":\"독\",\"resist_name\":\"Normal\",\"value\":0},{\"name\":\"성\",\"resist_name\":\"Normal\",\"value\":0},{\"name\":\"암흑\",\"resist_name\":\"Normal\",\"value\":0},{\"name\":\"물리\",\"resist_name\":\"Normal\",\"value\":0}],\"p\":0,\"s\":0,\"string\":null},\"eva\":0,\"exp\":15,\"final_max_hp\":null,\"final_max_mp\":null,\"first_attack\":false,\"fixed_damage\":0,\"fly_speed\":null,\"hp_recovery\":0,\"id\":8800000,\"invincible\":false,\"is_avatar_look\":false,\"json_load\":false,\"level\":10,\"link\":null,\"ma_damage\":0,\"max_hp\":150,\"max_mp\":20,\"md_damage\":-1,\"md_rate\":-1,\"mp_recovery\":0,\"not_attack\":false,\"pa_damage\":0,\"pd_damage\":-1,\"pd_rate\":-1,\"pushed\":0,\"remove_after\":0,\"revive\":[],\"skeleton\":false,\"speed\":null,\"undead\":false},\"path\":\"8800000.img\"}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "model": {
+          "acc": 0,
+          "body_attack": true,
+          "boss": false,
+          "category": 0,
+          "damaged_by_mob": false,
+          "default": {
+            "has_png": false,
+            "height": 0,
+            "origin_x": 0,
+            "origin_y": 0,
+            "width": 0
+          },
+          "default_hp": null,
+          "default_mp": null,
+          "elem_attr": {
+            "d": 0,
+            "f": 0,
+            "h": 0,
+            "i": 0,
+            "l": 0,
+            "names": [
+              {
+                "name": "얼음",
+                "resist_name": "Normal",
+                "value": 0
+              },
+              {
+                "name": "번개",
+                "resist_name": "Normal",
+                "value": 0
+              },
+              {
+                "name": "불",
+                "resist_name": "Normal",
+                "value": 0
+              },
+              {
+                "name": "독",
+                "resist_name": "Normal",
+                "value": 0
+              },
+              {
+                "name": "성",
+                "resist_name": "Normal",
+                "value": 0
+              },
+              {
+                "name": "암흑",
+                "resist_name": "Normal",
+                "value": 0
+              },
+              {
+                "name": "물리",
+                "resist_name": "Normal",
+                "value": 0
+              }
+            ],
+            "p": 0,
+            "s": 0,
+            "string": null
+          },
+          "eva": 0,
+          "exp": 15,
+          "final_max_hp": null,
+          "final_max_mp": null,
+          "first_attack": false,
+          "fixed_damage": 0,
+          "fly_speed": null,
+          "hp_recovery": 0,
+          "id": 8800000,
+          "invincible": false,
+          "is_avatar_look": false,
+          "json_load": false,
+          "level": 10,
+          "link": null,
+          "ma_damage": 0,
+          "max_hp": 150,
+          "max_mp": 20,
+          "md_damage": -1,
+          "md_rate": -1,
+          "mp_recovery": 0,
+          "not_attack": false,
+          "pa_damage": 0,
+          "pd_damage": -1,
+          "pd_rate": -1,
+          "pushed": 0,
+          "remove_after": 0,
+          "revive": [],
+          "skeleton": false,
+          "speed": null,
+          "undead": false
+        },
+        "path": "8800000.img"
+      }
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"model\":{\"default\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"id\":1002000,\"illustration2_base\":null,\"illustration2_base_origin\":[0,0],\"illustration2_bitmaps\":[],\"illustration_index\":0,\"is_component_npc\":false,\"link\":null,\"shop\":true},\"path\":\"1002000.img\"}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "model": {
+          "default": {
+            "has_png": false,
+            "height": 0,
+            "origin_x": 0,
+            "origin_y": 0,
+            "width": 0
+          },
+          "id": 1002000,
+          "illustration2_base": null,
+          "illustration2_base_origin": [
+            0,
+            0
+          ],
+          "illustration2_bitmaps": [],
+          "illustration_index": 0,
+          "is_component_npc": false,
+          "link": null,
+          "shop": true
+        },
+        "path": "1002000.img"
+      }
+    }
+  },
+  {
+    "id": 4,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"model\":{\"barrier\":0,\"barrier_arc\":0,\"barrier_aut\":0,\"bgm\":\"Bgm00/GoPicnic\",\"has_mini_map\":false,\"id\":100000000,\"link\":null,\"map_mark\":null,\"mini_map_center_x\":0,\"mini_map_center_y\":0,\"mini_map_height\":0,\"mini_map_illuminant_clusters\":[],\"mini_map_mobs\":[],\"mini_map_npcs\":[],\"mini_map_portals\":[],\"mini_map_width\":0,\"mobs\":[],\"npcs\":[]},\"path\":\"100000000.img\"}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "model": {
+          "barrier": 0,
+          "barrier_arc": 0,
+          "barrier_aut": 0,
+          "bgm": "Bgm00/GoPicnic",
+          "has_mini_map": false,
+          "id": 100000000,
+          "link": null,
+          "map_mark": null,
+          "mini_map_center_x": 0,
+          "mini_map_center_y": 0,
+          "mini_map_height": 0,
+          "mini_map_illuminant_clusters": [],
+          "mini_map_mobs": [],
+          "mini_map_npcs": [],
+          "mini_map_portals": [],
+          "mini_map_width": 0,
+          "mobs": [],
+          "npcs": []
+        },
+        "path": "100000000.img"
+      }
+    }
+  },
+  {
+    "id": 5,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"path\":\"100.img\",\"skills\":[{\"action\":[],\"add_attack_tooltip_desc_skill\":0,\"ascent\":false,\"assist_skill_link\":0,\"block_in_boss_fieldset\":false,\"combat_orders\":false,\"common\":[[\"maxLevel\",\"20\"],[\"mpCon\",\"3+x\"]],\"comparison_level\":0,\"disable_next_level_info\":false,\"extra_prop_names\":[],\"hyper\":0,\"hyper_name\":\"None\",\"hyper_stat\":false,\"icon\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"icon_disabled\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"icon_mouse_over\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"id\":1001003,\"invisible\":false,\"is_pet_auto_buff\":false,\"is_sequence_on\":false,\"level\":0,\"level_common\":[],\"lt\":[],\"master_level\":0,\"max_level\":20,\"not_removed\":false,\"origin\":false,\"per_job_attack_info\":[],\"per_job_index\":0,\"pre_bb_skill\":false,\"pvp_common\":[],\"rb\":[],\"relation_skill\":null,\"req_amount\":0,\"req_level\":0,\"req_skill\":[],\"time_limited\":false,\"v_skill\":false,\"v_skill_value\":0,\"vehicle_id\":0}],\"truncated\":false}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "path": "100.img",
+        "skills": [
+          {
+            "action": [],
+            "add_attack_tooltip_desc_skill": 0,
+            "ascent": false,
+            "assist_skill_link": 0,
+            "block_in_boss_fieldset": false,
+            "combat_orders": false,
+            "common": [
+              [
+                "maxLevel",
+                "20"
+              ],
+              [
+                "mpCon",
+                "3+x"
+              ]
+            ],
+            "comparison_level": 0,
+            "disable_next_level_info": false,
+            "extra_prop_names": [],
+            "hyper": 0,
+            "hyper_name": "None",
+            "hyper_stat": false,
+            "icon": {
+              "has_png": false,
+              "height": 0,
+              "origin_x": 0,
+              "origin_y": 0,
+              "width": 0
+            },
+            "icon_disabled": {
+              "has_png": false,
+              "height": 0,
+              "origin_x": 0,
+              "origin_y": 0,
+              "width": 0
+            },
+            "icon_mouse_over": {
+              "has_png": false,
+              "height": 0,
+              "origin_x": 0,
+              "origin_y": 0,
+              "width": 0
+            },
+            "id": 1001003,
+            "invisible": false,
+            "is_pet_auto_buff": false,
+            "is_sequence_on": false,
+            "level": 0,
+            "level_common": [],
+            "lt": [],
+            "master_level": 0,
+            "max_level": 20,
+            "not_removed": false,
+            "origin": false,
+            "per_job_attack_info": [],
+            "per_job_index": 0,
+            "pre_bb_skill": false,
+            "pvp_common": [],
+            "rb": [],
+            "relation_skill": null,
+            "req_amount": 0,
+            "req_level": 0,
+            "req_skill": [],
+            "time_limited": false,
+            "v_skill": false,
+            "v_skill_value": 0,
+            "vehicle_id": 0
+          }
+        ],
+        "truncated": false
+      }
+    }
+  },
+  {
+    "id": 6,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"맵 이미지가 아니다(이름이 ID 가 아니거나 필요한 노드가 없다): 8800000.img\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]

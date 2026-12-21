@@ -2519,6 +2519,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "wz-avatar",
  "wz-core",
  "wz-db",
  "wz-diff",

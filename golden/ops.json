@@ -1275,6 +1275,257 @@
     }
   },
   {
+    "name": "mob.model",
+    "meta": {
+      "summary": "몬스터 이미지의 모델(Mob.CreateFromNode: 레벨·HP·속성·액션 …)",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "모델 연산 입력(몬스터·NPC·맵).",
+      "properties": {
+        "path": {
+          "description": "이미지 가상 경로(`Mob/8645262.img`, `Npc/0002000.img`, `Map/Map/Map1/100000000.img`).",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일. 데이터 루트면 `info/link` 를 다른 이미지에서 따라간다.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "ImageModelInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "모델 연산 출력.",
+      "properties": {
+        "model": {
+          "description": "모델 필드 전부(`wz mob-model` 등의 한 항목과 같다)."
+        },
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "model"
+      ],
+      "title": "ImageModelOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "npc.model",
+    "meta": {
+      "summary": "NPC 이미지의 모델(Npc.CreateFromNode: 링크·액션·대사 …)",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "모델 연산 입력(몬스터·NPC·맵).",
+      "properties": {
+        "path": {
+          "description": "이미지 가상 경로(`Mob/8645262.img`, `Npc/0002000.img`, `Map/Map/Map1/100000000.img`).",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일. 데이터 루트면 `info/link` 를 다른 이미지에서 따라간다.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "ImageModelInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "모델 연산 출력.",
+      "properties": {
+        "model": {
+          "description": "모델 필드 전부(`wz mob-model` 등의 한 항목과 같다)."
+        },
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "model"
+      ],
+      "title": "ImageModelOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "map.model",
+    "meta": {
+      "summary": "맵 이미지의 모델(Map.CreateFromNode: 이름표·포탈·생명체·제한 …)",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "모델 연산 입력(몬스터·NPC·맵).",
+      "properties": {
+        "path": {
+          "description": "이미지 가상 경로(`Mob/8645262.img`, `Npc/0002000.img`, `Map/Map/Map1/100000000.img`).",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일. 데이터 루트면 `info/link` 를 다른 이미지에서 따라간다.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "ImageModelInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "모델 연산 출력.",
+      "properties": {
+        "model": {
+          "description": "모델 필드 전부(`wz mob-model` 등의 한 항목과 같다)."
+        },
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "model"
+      ],
+      "title": "ImageModelOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "skill.model",
+    "meta": {
+      "summary": "스킬북 이미지의 스킬 모델(Skill.CreateFromNode). id 로 하나만, limit 개까지",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`skill.model` 입력.",
+      "properties": {
+        "id": {
+          "default": null,
+          "description": "이 스킬 ID(`1001003`) 하나만.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": 200,
+          "description": "최대 개수(1~5000, 기본 200).",
+          "format": "uint",
+          "maximum": 5000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "스킬북 이미지 가상 경로(`Skill/100.img`).",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "SkillModelInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`skill.model` 출력.",
+      "properties": {
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        },
+        "skills": {
+          "description": "스킬 모델들(`wz skill-model` 의 `skills` 와 같다).",
+          "items": true,
+          "type": "array"
+        },
+        "truncated": {
+          "description": "`limit` 에 걸려 더 있으면 true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "skills",
+        "truncated"
+      ],
+      "title": "SkillModelOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "archive.diff",
     "meta": {
       "summary": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

@@ -120,6 +120,14 @@ const CASES: &[Case] = &[
         r#"rmcp = { version = "3.16.0", default-features = false, features = ["server"] }"#,
         Expect::Banned("rmcp"),
     ),
+    // #64: wz-app 은 wz-avatar 를 렌더러 없이 쓴다. 렌더러를 직접 들이면 막힌다.
+    case(
+        "wz-app->wz-render",
+        Graph::Root,
+        Some("wz-app"),
+        "wz-render.workspace = true",
+        Expect::Banned("wz-render"),
+    ),
     case(
         "wz-app->tokio",
         Graph::Root,

@@ -23,6 +23,7 @@ pub struct AvatarBatch {
     pub layer_count: usize,
 }
 
+#[cfg(feature = "render")]
 impl From<AvatarVertex> for wz_render::SpriteVertex {
     fn from(v: AvatarVertex) -> Self {
         wz_render::SpriteVertex {
@@ -47,6 +48,7 @@ impl AvatarBatch {
     }
 
     /// `wz-render::SpriteBatch` 로 직접 변환.
+    #[cfg(feature = "render")]
     pub fn into_sprite_batch(self, texture_key: wz_render::GpuKey) -> wz_render::SpriteBatch {
         let mut sprite_batch = wz_render::SpriteBatch::new();
         let index_count = self.indices.len() as u32;
@@ -190,6 +192,12 @@ mod tests {
         assert_eq!(batch_custom.vertices[2].uv, [0.3, 0.4]);
 
         // Test conversion to wz_render::SpriteBatch
+        #[cfg(feature = "render")]
+        check_sprite_batch(batch);
+    }
+
+    #[cfg(feature = "render")]
+    fn check_sprite_batch(batch: AvatarBatch) {
         let sprite_batch = batch.into_sprite_batch(wz_render::GpuKey(7));
         assert_eq!(sprite_batch.vertices.len(), 4);
         assert_eq!(sprite_batch.indices.len(), 6);
