@@ -1,0 +1,2 @@
+# 명령
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v WzComparerR2Daemon /f

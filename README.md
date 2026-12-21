@@ -106,6 +106,8 @@ wz daemon start            # 백그라운드로 시작 (로그: 임시 디렉터
 wz daemon status           # pid·가동 시간·열린 아카이브 수
 wz call node.get --input '{"root":"Data","path":"Character/Weapon/01302000.img"}'
 wz daemon stop
+wz daemon install          # 로그온할 때 자동으로 뜨게 등록 (systemd·launchd·HKCU Run 키, 관리자 권한 불필요)
+wz daemon install --print  # 쓸 파일과 명령만 보기
 ```
 
 `--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
