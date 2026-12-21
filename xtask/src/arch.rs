@@ -217,10 +217,32 @@ const RULES: &[Rule] = &[
         forbidden_source: NOT_IN_APP,
     },
     Rule {
+        // MCP 표면(ADR-0007): wz-app 연산을 rmcp 도구로 내보낸다. 도메인·렌더러를 직접 쓰지 않는다.
+        krate: "wz-mcp",
+        allowed_deps: &["wz-app", "rmcp", "tokio", "serde_json"],
+        forbidden_source: &[
+            "wz_core",
+            "wz_db",
+            "wz_image",
+            "wz_diff",
+            "wz_render",
+            "wz_avatar",
+            "wz_lua",
+            "mlua",
+            "wgpu",
+            "wz_cli",
+            "clap",
+            "interprocess",
+            "eframe",
+            "egui",
+        ],
+    },
+    Rule {
         // 헤드리스 CLI: 렌더러·Lua 는 각 크레이트의 API 로만 쓰고 wgpu·mlua 를 직접 만지지 않는다.
         krate: "wz-cli",
         allowed_deps: &[
             "wz-app",
+            "wz-mcp",
             "wz-error",
             "wz-pool",
             "wz-core",

@@ -57,6 +57,19 @@ enum Command {
         artifact_dir: Option<PathBuf>,
     },
 
+    /// MCP 서버(stdio). AI 에이전트가 `wz` 연산을 도구로 쓴다
+    ///
+    /// stdout 은 MCP 프로토콜 전용이고 진단은 stderr 로만 나간다. 클라이언트 설정 예시는 README 참고.
+    Mcp {
+        /// 기본 데이터 루트. 주면 도구 입력의 `root` 를 생략할 수 있고 `wz://node/{path}` 리소스를 읽을 수 있다
+        #[arg(long)]
+        data_root: Option<PathBuf>,
+
+        /// 큰 산출물(이미지 등)을 쓸 디렉터리 (기본: 임시 디렉터리/wzcr-artifacts)
+        #[arg(long)]
+        artifact_dir: Option<PathBuf>,
+    },
+
     /// 주어진 수의 포맷 정렬 (정렬이 결정적인지 확인)
     Fmt {
         /// 줄 수
@@ -1597,6 +1610,15 @@ fn run_cli() {
             input,
             artifact_dir,
         } => commands::cmd_call(&op, &input, artifact_dir.as_deref()),
+        Command::Mcp {
+            data_root,
+            artifact_dir,
+        } => wz_mcp::run_stdio(wz_mcp::Config {
+            data_root,
+            artifact_dir: artifact_dir
+                .unwrap_or_else(|| std::env::temp_dir().join("wzcr-artifacts")),
+        })
+        .map_err(Into::into),
         Command::Config { command } => match command {
             ConfigCommand::Show {
                 file,
