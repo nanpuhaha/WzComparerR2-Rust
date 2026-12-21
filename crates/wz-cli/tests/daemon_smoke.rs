@@ -546,7 +546,7 @@ fn start_passes_log_settings() {
         "--idle-exit",
         "60",
         "--log-level",
-        "warn",
+        "debug",
         "--log-file",
         &log.display().to_string(),
     ]);
