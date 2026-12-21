@@ -65,6 +65,13 @@ pub(crate) struct VDir {
     parts: Vec<(Arc<WzArchive>, Arc<ADir>)>,
 }
 
+impl VDir {
+    /// 대응하는 실제 폴더.
+    pub(crate) fn fs_dir(&self) -> Option<&Path> {
+        self.fs_dir.as_deref()
+    }
+}
+
 /// WZ 디렉터리 블록을 이름 트리로 펼친 것.
 #[derive(Debug, Default)]
 pub(crate) struct ADir {
@@ -133,10 +140,10 @@ impl Workspace {
         cx: &OpContext,
     ) -> Result<Located, AppError> {
         let segments = split_path(path)?;
-        let mut cur = Located::Dir(self.root_dir(engine)?);
+        let mut cur = Located::Dir(self.root_dir(engine, cx)?);
         for (index, segment) in segments.iter().enumerate() {
             cx.check_cancelled()?;
-            cur = child(engine, &cur, segment)?.ok_or_else(|| {
+            cur = child(engine, &cur, segment, cx)?.ok_or_else(|| {
                 AppError::not_found(format!(
                     "경로가 없다: {} (`{}` 에서 멈춤)",
                     segments.join("/"),
@@ -144,20 +151,20 @@ impl Workspace {
                 ))
             })?;
         }
+        cx.check_cancelled()?;
         Ok(cur)
     }
 
-    fn root_dir(&self, engine: &Engine) -> Result<VDir, AppError> {
+    fn root_dir(&self, engine: &Engine, cx: &OpContext) -> Result<VDir, AppError> {
         if self.root.is_file() {
-            let archive = engine.archive(&self.root, 0)?;
-            let tree = archive.read_tree().map_err(AppError::from)?;
+            let (archive, adir) = open_part(engine, &self.root, cx)?;
             Ok(VDir {
                 fs_dir: None,
                 own_name: None,
-                parts: vec![(archive, Arc::new(build_adir(&tree)))],
+                parts: vec![(archive, adir)],
             })
         } else {
-            vdir_from_fs(engine, &self.root, None)
+            vdir_from_fs(engine, &self.root, None, cx)
         }
     }
 }
@@ -205,13 +212,21 @@ pub(crate) fn value_type(node: &Node) -> &'static str {
         .map_or("Property", ImageValue::type_name)
 }
 
-/// 이미지 노드의 자식. 중첩 `Property` 는 `value` 안에 자식을 갖는다.
+/// 이미지 노드의 자식. 중첩 `Property` 는 `value` 안에, 캔버스·원시 데이터·비디오는 앞에 붙은
+/// 메타데이터 속성(`sub_property`) 안에 자식을 갖는다.
 pub(crate) fn node_children(node: &Node) -> impl Iterator<Item = &Node> {
     let inner = match &node.value {
         Some(ImageValue::Property(inner)) => inner.children.as_slice(),
+        Some(ImageValue::Png(png)) => sub_children(png.sub_property.as_deref()),
+        Some(ImageValue::RawData(raw)) => sub_children(raw.sub_property.as_deref()),
+        Some(ImageValue::Video(video)) => sub_children(video.sub_property.as_deref()),
         _ => &[],
     };
     inner.iter().chain(node.children.iter())
+}
+
+fn sub_children(sub: Option<&Node>) -> &[Node] {
+    sub.map_or(&[], |sub| sub.children.as_slice())
 }
 
 pub(crate) fn parse(image: &ImageRef) -> Result<Node, AppError> {
@@ -225,9 +240,10 @@ pub(crate) fn child(
     engine: &Engine,
     at: &Located,
     name: &str,
+    cx: &OpContext,
 ) -> Result<Option<Located>, AppError> {
     match at {
-        Located::Dir(dir) => dir_child(engine, dir, name),
+        Located::Dir(dir) => dir_child(engine, dir, name, cx),
         Located::Image(image) => {
             let root = parse(image)?;
             let found = node_children(&root)
@@ -284,7 +300,12 @@ fn dir_children(dir: &VDir) -> Result<Vec<(String, NodeKind)>, AppError> {
     Ok(out)
 }
 
-fn dir_child(engine: &Engine, dir: &VDir, name: &str) -> Result<Option<Located>, AppError> {
+fn dir_child(
+    engine: &Engine,
+    dir: &VDir,
+    name: &str,
+    cx: &OpContext,
+) -> Result<Option<Located>, AppError> {
     // 이미지가 먼저다: 같은 이름의 디렉터리와 이미지는 실제로 함께 나오지 않는다.
     for (archive, adir) in &dir.parts {
         for entry in &adir.entries {
@@ -308,18 +329,17 @@ fn dir_child(engine: &Engine, dir: &VDir, name: &str) -> Result<Option<Located>,
 
     let mut merged = VDir::default();
     let mut found = false;
-    if let Some(fs_dir) = &dir.fs_dir {
-        let sub = fs_dir.join(name);
-        if sub.is_dir() {
-            merged = vdir_from_fs(engine, &sub, Some(name))?;
+    // 이름은 사용자 경로나 WZ 엔트리(남이 만든 파일)에서 온다. 실제 폴더 하나를 가리키는
+    // 평범한 이름일 때만 파일 시스템에 붙인다 — `..`·절대 경로·구분자로 루트를 벗어나지 않게.
+    if let (Some(fs_dir), true) = (&dir.fs_dir, is_plain_component(name)) {
+        let listing = fs_listing(fs_dir, dir.own_name.as_deref())?;
+        if listing.dirs.iter().any(|d| d == name) {
+            merged = vdir_from_fs(engine, &fs_dir.join(name), Some(name), cx)?;
             found = true;
         }
-        if let Some(files) = fs_listing(fs_dir, dir.own_name.as_deref())?
-            .legacy_wz
-            .remove(name)
-        {
+        if let Some(files) = listing.legacy_wz.get(name) {
             for file in files {
-                merged.parts.push(open_part(engine, &file)?);
+                merged.parts.push(open_part(engine, file, cx)?);
             }
             found = true;
         }
@@ -338,6 +358,18 @@ fn dir_child(engine: &Engine, dir: &VDir, name: &str) -> Result<Option<Located>,
     Ok(found.then_some(Located::Dir(merged)))
 }
 
+/// 경로 구성 요소 하나로만 해석되는 이름인가(`..`·`.`·구분자·드라이브·루트 없음).
+fn is_plain_component(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':', '\0'])
+        && matches!(
+            Path::new(name).components().collect::<Vec<_>>().as_slice(),
+            [std::path::Component::Normal(_)]
+        )
+}
+
 struct FsListing {
     /// 하위 폴더 이름(정렬).
     dirs: Vec<String>,
@@ -348,13 +380,16 @@ struct FsListing {
 }
 
 fn fs_listing(dir: &Path, own_name: Option<&str>) -> Result<FsListing, AppError> {
-    let read = std::fs::read_dir(dir)
-        .map_err(|err| AppError::internal(format!("{}: {err}", dir.display())))?;
+    let io_err =
+        |path: &Path, err: std::io::Error| AppError::internal(format!("{}: {err}", path.display()));
+    let read = std::fs::read_dir(dir).map_err(|err| io_err(dir, err))?;
     let mut dirs = Vec::new();
     let mut own_packs = Vec::new();
     let mut legacy_wz: std::collections::BTreeMap<String, Vec<PathBuf>> =
         std::collections::BTreeMap::new();
-    for entry in read.flatten() {
+    for entry in read {
+        // 읽지 못한 항목을 건너뛰면 목록이 조용히 빠진다. 오류로 알린다.
+        let entry = entry.map_err(|err| io_err(dir, err))?;
         let path = entry.path();
         let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -362,7 +397,18 @@ fn fs_listing(dir: &Path, own_name: Option<&str>) -> Result<FsListing, AppError>
         if file_name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        let file_type = entry.file_type().map_err(|err| io_err(&path, err))?;
+        let is_dir = if file_type.is_symlink() {
+            match std::fs::metadata(&path) {
+                Ok(meta) => meta.is_dir(),
+                // 가리키는 곳이 없는 링크는 없는 것과 같다.
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(io_err(&path, err)),
+            }
+        } else {
+            file_type.is_dir()
+        };
+        if is_dir {
             dirs.push(file_name.to_owned());
             continue;
         }
@@ -393,11 +439,16 @@ fn is_own_pack(stem: &str, own: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn vdir_from_fs(engine: &Engine, dir: &Path, own_name: Option<&str>) -> Result<VDir, AppError> {
+fn vdir_from_fs(
+    engine: &Engine,
+    dir: &Path,
+    own_name: Option<&str>,
+    cx: &OpContext,
+) -> Result<VDir, AppError> {
     let listing = fs_listing(dir, own_name)?;
     let mut parts = Vec::new();
     for pack in &listing.own_packs {
-        parts.push(open_part(engine, pack)?);
+        parts.push(open_part(engine, pack, cx)?);
     }
     Ok(VDir {
         fs_dir: Some(dir.to_path_buf()),
@@ -406,9 +457,18 @@ fn vdir_from_fs(engine: &Engine, dir: &Path, own_name: Option<&str>) -> Result<V
     })
 }
 
-fn open_part(engine: &Engine, file: &Path) -> Result<(Arc<WzArchive>, Arc<ADir>), AppError> {
+/// WZ 파일 하나를 열어 디렉터리 트리를 읽는다. 파일 하나의 트리 읽기는 중간에 멈출 수 없으니
+/// 파일마다 앞뒤로 취소를 본다.
+fn open_part(
+    engine: &Engine,
+    file: &Path,
+    cx: &OpContext,
+) -> Result<(Arc<WzArchive>, Arc<ADir>), AppError> {
+    cx.check_cancelled()?;
     let archive = engine.archive(file, 0)?;
+    cx.check_cancelled()?;
     let tree = archive.read_tree().map_err(AppError::from)?;
+    cx.check_cancelled()?;
     Ok((archive, Arc::new(build_adir(&tree))))
 }
 
@@ -456,6 +516,61 @@ mod tests {
         assert!(split_path("a/../b").is_err());
         assert!(split_path("./a").is_err());
         assert!(split_path("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_plain_names_reach_the_file_system() {
+        assert!(is_plain_component("Weapon"));
+        assert!(is_plain_component("01302000.img"));
+        for bad in ["", ".", "..", "a/b", "a\\b", "/etc", "C:", "C:\\x", "a\0b"] {
+            assert!(!is_plain_component(bad), "{bad:?}");
+        }
+    }
+
+    fn leaf(name: &str) -> Node {
+        Node {
+            name: Arc::from(name),
+            value: Some(ImageValue::Int(1)),
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn canvas_metadata_is_reachable_as_children() {
+        let meta = Node {
+            name: Arc::from(""),
+            value: None,
+            children: vec![leaf("origin"), leaf("z")],
+        };
+        let canvas = Node {
+            name: Arc::from("icon"),
+            value: Some(ImageValue::Png(wz_core::image::PngRef {
+                width: 1,
+                height: 1,
+                format: 1,
+                scale: 0,
+                pages: 0,
+                unknown1: 0,
+                data_len: 0,
+                offset: 0,
+                sub_property: Some(Arc::new(meta)),
+            })),
+            children: vec![leaf("after")],
+        };
+        let names: Vec<_> = node_children(&canvas).map(|n| &*n.name).collect();
+        assert_eq!(names, ["origin", "z", "after"]);
+    }
+
+    #[test]
+    fn cancelled_root_load_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::open(dir.path()).unwrap();
+        let cx = OpContext::new(
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            crate::ArtifactPolicy::new(dir.path().to_path_buf()),
+        );
+        let err = ws.resolve(&Engine::default(), "", &cx).unwrap_err();
+        assert_eq!(err.code, crate::ErrorCode::Cancelled);
     }
 
     #[test]

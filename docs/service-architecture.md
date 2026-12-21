@@ -71,7 +71,7 @@ pub trait Operation: Send + Sync + 'static {
 
 내보내지 않는 것: `lua-run`, `open-api-fetch`, `patch`, `updater-plan`, 개발용 명령.
 
-- 목록 응답은 `limit`(기본 200, 최대 2000)·`cursor`·`truncated`.
+- 목록 응답은 `limit`(기본 200, 최대 5000)·`cursor`·`truncated`.
 - PNG는 1 MiB 이하면 이미지 콘텐츠, 넘으면 `wz://artifact/{sha256}` 리소스 링크와 파일 경로. 산출물은 사용자 캐시 디렉터리 아래 내용 해시 이름으로 저장한다.
 - 리소스: `wz://node/{path}`, `wz://artifact/{sha256}`, `wz://engine/stats`.
 - 연산은 `spawn_blocking` + 비용 등급별 세마포어. 취소는 위 `OpContext`의 협조적 규칙을 따른다.

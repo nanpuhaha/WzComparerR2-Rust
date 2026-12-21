@@ -109,6 +109,8 @@ impl Operation for ArchiveDetect {
             }
             Err(err) => (None, Some(err.message)),
         };
+        // 아카이브 열기(버전 판별)는 중간에 멈출 수 없다. 끝난 뒤 취소됐으면 결과를 버린다.
+        cx.check_cancelled()?;
         Ok(DetectOutput {
             file_size,
             header,

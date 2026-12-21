@@ -18,6 +18,20 @@ fn call(engine: &Engine, op: &str, input: Value) -> Result<Value, wz_app::AppErr
 }
 
 /// `Data/Item/Item_000.wz`(분할 팩)와 `Data/Etc.wz`(예전 배치)를 만든다.
+fn names(list: &Value, key: &str) -> Vec<String> {
+    list[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            c[if key == "hits" { "path" } else { "name" }]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
 fn data_root(dir: &Path) -> std::path::PathBuf {
     let bytes = corpus_builder::props_pkg1();
     let data = dir.join("Data");
@@ -66,16 +80,61 @@ fn pages_with_limit_and_cursor() {
     .unwrap();
     assert_eq!(first["total"], 10);
     assert_eq!(first["truncated"], true);
-    assert_eq!(first["next_cursor"], "4");
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
     let rest = call(
         &engine,
         "node.list",
-        json!({ "root": root, "path": path, "limit": 100, "cursor": "4" }),
+        json!({ "root": root, "path": path, "limit": 100, "cursor": cursor }),
     )
     .unwrap();
-    assert_eq!(rest["children"].as_array().unwrap().len(), 6);
     assert_eq!(rest["truncated"], false);
     assert!(rest.get("next_cursor").is_none());
+
+    // 두 쪽을 이으면 한 번에 받은 목록과 같다(겹치거나 빠지지 않는다).
+    let whole = call(
+        &engine,
+        "node.list",
+        json!({ "root": root, "path": path, "limit": 100 }),
+    )
+    .unwrap();
+    let mut paged = names(&first, "children");
+    assert_eq!(paged.len(), 4);
+    paged.extend(names(&rest, "children"));
+    assert_eq!(paged, names(&whole, "children"));
+
+    // 커서가 가리키는 앞 항목이 달라졌으면(목록이 바뀌었으면) 이어 받지 않는다.
+    for bad in ["4:someone-else", "4", "0:x", "99:x"] {
+        let err = call(
+            &engine,
+            "node.list",
+            json!({ "root": root, "path": path, "cursor": bad }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{bad}");
+    }
+}
+
+#[test]
+fn get_expands_directories_to_the_requested_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "", "depth": 3 }),
+    )
+    .unwrap();
+    assert_eq!(out["truncated"], false);
+    let item = &out["node"]["children"][0];
+    assert_eq!(item["name"], "Item");
+    assert_eq!(item["child_count"], 2);
+    let image = &item["children"][1];
+    assert_eq!(image["name"], "01000000.img");
+    assert_eq!(image["kind"], "image");
+    assert_eq!(image["children"][0]["name"], "info");
+    // depth 3 의 마지막 단계는 값만 있고 더 펼치지 않는다.
+    assert!(image["children"][0].get("children").is_none());
 }
 
 #[test]
@@ -188,8 +247,21 @@ fn search_finds_names_and_values() {
         json!({ "root": root, "name": "img", "limit": 3 }),
     )
     .unwrap();
-    assert_eq!(out["hits"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        names(&out, "hits"),
+        ["Item/canvas.img", "Item/01000000.img", "Etc/canvas.img"]
+    );
     assert_eq!(out["truncated"], true);
+
+    // 결과가 차면 그 항목 안으로 들어가지 않는다(이미지를 파싱하지 않는다).
+    let out = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "Item", "name": "canvas.img", "limit": 1 }),
+    )
+    .unwrap();
+    assert_eq!(names(&out, "hits"), ["Item/canvas.img"]);
+    assert_eq!(out["images_scanned"], 0);
 
     let out = call(
         &engine,
@@ -199,6 +271,48 @@ fn search_finds_names_and_values() {
     .unwrap();
     assert_eq!(out["images_scanned"], 1);
     assert_eq!(out["truncated"], true);
+}
+
+#[test]
+fn search_bounds_are_validated() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let engine = Engine::default();
+    for max_images in [0, 5001] {
+        let err = call(
+            &engine,
+            "node.search",
+            json!({ "root": root, "name": "x", "max_images": max_images }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn search_does_not_loop_through_folder_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    std::os::unix::fs::symlink(&root, root.join("Item").join("again")).unwrap();
+    // 가리키는 곳이 없는 링크는 목록에서 빠진다.
+    std::os::unix::fs::symlink(dir.path().join("gone"), root.join("dangling")).unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "name": "incSTR" }),
+    )
+    .unwrap();
+    assert_eq!(
+        names(&out, "hits"),
+        [
+            "Item/01000000.img/info/incSTR",
+            "Etc/01000000.img/info/incSTR"
+        ]
+    );
+    let out = call(&engine, "node.list", json!({ "root": root })).unwrap();
+    assert!(!names(&out, "children").contains(&"dangling".to_owned()));
 }
 
 #[test]

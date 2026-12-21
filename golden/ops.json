@@ -169,7 +169,7 @@
       "properties": {
         "cursor": {
           "default": null,
-          "description": "이전 응답의 `next_cursor`.",
+          "description": "이전 응답의 `next_cursor`. 그사이 목록이 바뀌었으면 오류이고 처음부터 다시 받는다.",
           "type": [
             "string",
             "null"
@@ -179,7 +179,8 @@
           "default": 200,
           "description": "최대 개수(1~5000, 기본 200).",
           "format": "uint",
-          "minimum": 0,
+          "maximum": 5000,
+          "minimum": 1,
           "type": "integer"
         },
         "path": {
@@ -325,16 +326,18 @@
       "properties": {
         "depth": {
           "default": 1,
-          "description": "하위 노드를 몇 단계까지 값과 함께 펼칠지(0~8, 기본 1).",
+          "description": "하위 노드를 몇 단계까지 값과 함께 펼칠지(0~8, 기본 1). 디렉터리도 이 깊이까지 펼친다.",
           "format": "uint",
+          "maximum": 8,
           "minimum": 0,
           "type": "integer"
         },
         "max_nodes": {
           "default": 500,
-          "description": "펼칠 노드 수 상한(기본 500, 최대 5000).",
+          "description": "펼칠 노드 수 상한(1~5000, 기본 500).",
           "format": "uint",
-          "minimum": 0,
+          "maximum": 5000,
+          "minimum": 1,
           "type": "integer"
         },
         "path": {
@@ -379,7 +382,7 @@
           "description": "노드 하나와 (펼친 경우) 자식.",
           "properties": {
             "child_count": {
-              "description": "자식 수.",
+              "description": "자식 수. 펼치지 않은 디렉터리·이미지는 열어 보기 전이라 없다.",
               "format": "uint",
               "minimum": 0,
               "type": [
@@ -471,16 +474,18 @@
       "properties": {
         "limit": {
           "default": 200,
-          "description": "최대 결과 수(기본 200, 최대 5000).",
+          "description": "최대 결과 수(1~5000, 기본 200).",
           "format": "uint",
-          "minimum": 0,
+          "maximum": 5000,
+          "minimum": 1,
           "type": "integer"
         },
         "max_images": {
           "default": 200,
-          "description": "안으로 들어가 볼 이미지 수 상한(기본 200). 넘으면 `truncated`.",
+          "description": "안으로 들어가 볼 이미지 수 상한(1~5000, 기본 200). 넘으면 `truncated`.",
           "format": "uint",
-          "minimum": 0,
+          "maximum": 5000,
+          "minimum": 1,
           "type": "integer"
         },
         "name": {
@@ -580,7 +585,7 @@
           "type": "integer"
         },
         "truncated": {
-          "description": "limit 이나 max_images 에 닿아 덜 찾았으면 true.",
+          "description": "limit·max_images·방문 상한에 닿아 덜 찾았을 수 있으면 true.",
           "type": "boolean"
         }
       },
