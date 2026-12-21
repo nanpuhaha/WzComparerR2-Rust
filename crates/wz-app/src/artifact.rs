@@ -89,12 +89,54 @@ fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     }
     std::fs::create_dir_all(dir)
         .map_err(|err| AppError::internal(format!("산출물 디렉터리 생성 실패: {err}")))?;
-    // 같은 내용을 동시에 쓰는 두 호출이 반쯤 쓴 파일을 보지 않게 임시 이름에 쓰고 옮긴다.
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&temp, bytes)
-        .map_err(|err| AppError::internal(format!("산출물 쓰기 실패: {err}")))?;
-    std::fs::rename(&temp, path)
-        .map_err(|err| AppError::internal(format!("산출물 이동 실패: {err}")))
+    // 반쯤 쓴 파일이 보이지 않게 호출마다 따로 만든 임시 파일에 쓰고 옮긴다.
+    // 이름은 프로세스 ID + 프로세스 안 일련번호이고 `create_new` 로 열어 겹치면 실패한다.
+    let temp = unique_temp(path)?;
+    let written = std::fs::write(&temp.path, bytes);
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&temp.path);
+        return Err(AppError::internal(format!("산출물 쓰기 실패: {err}")));
+    }
+    match std::fs::rename(&temp.path, path) {
+        Ok(()) => Ok(()),
+        // 같은 내용을 다른 호출이 먼저 옮겼다(Windows 는 대상이 있으면 rename 이 실패한다).
+        // 이름이 내용 해시이므로 그 파일을 그대로 쓴다.
+        Err(_) if path.is_file() => {
+            let _ = std::fs::remove_file(&temp.path);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::remove_file(&temp.path);
+            Err(AppError::internal(format!("산출물 이동 실패: {err}")))
+        }
+    }
+}
+
+struct TempFile {
+    path: PathBuf,
+}
+
+fn unique_temp(path: &Path) -> Result<TempFile, AppError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..16 {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let candidate = path.with_extension(format!("tmp-{}-{n}", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(TempFile { path: candidate }),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(AppError::internal(format!(
+                    "산출물 임시 파일 생성 실패: {err}"
+                )));
+            }
+        }
+    }
+    Err(AppError::internal("산출물 임시 파일 이름을 고르지 못했다"))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -145,5 +187,31 @@ mod tests {
             std::fs::read_dir(dir.path().join("out")).unwrap().count(),
             1
         );
+    }
+
+    #[test]
+    fn concurrent_stores_of_the_same_bytes_all_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = ArtifactPolicy::new(dir.path().join("out"));
+        policy.inline_limit = 0;
+        let bytes = vec![7_u8; 1 << 20];
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|_| scope.spawn(|| policy.store(&bytes, "application/octet-stream", "bin")))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for result in &results {
+            assert_eq!(result.as_ref().unwrap(), results[0].as_ref().unwrap());
+        }
+        let entries: Vec<_> = std::fs::read_dir(dir.path().join("out"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), 1, "임시 파일이 남으면 안 된다: {entries:?}");
+        let ArtifactLocation::File { path } = &results[0].as_ref().unwrap().location else {
+            panic!("파일이어야 한다");
+        };
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 }
