@@ -127,6 +127,22 @@ const CASES: &[Case] = &[
         r#"tokio = { version = "1", default-features = false }"#,
         Expect::Arch("tokio"),
     ),
+    // IPC 는 프로토콜만 안다. 도메인 크레이트를 쓰면 verify-arch 가 막는다.
+    case(
+        "wz-ipc->wz-core",
+        Graph::Root,
+        Some("wz-ipc"),
+        "wz-core.workspace = true",
+        Expect::Arch("wz-core"),
+    ),
+    // 로컬 소켓 구현은 wz-ipc 밖으로 나가지 않는다.
+    case(
+        "wz-core->interprocess",
+        Graph::Root,
+        Some("wz-core"),
+        r#"interprocess = { version = "2.4.11", default-features = false }"#,
+        Expect::Banned("interprocess"),
+    ),
     case("gui baseline", Graph::Gui, None, "", Expect::Pass),
     case(
         "gui legit wz-gui+log",
