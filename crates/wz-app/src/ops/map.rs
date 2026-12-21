@@ -26,6 +26,8 @@ use crate::{
 const MAX_SIDE: i32 = 16_384;
 /// 최대 픽셀 수(RGBA 256 MiB).
 const MAX_PIXELS: i64 = 64 << 20;
+/// UOL 이 UOL 을 가리킬 때 따라가는 최대 단계(순환 방지).
+const MAX_UOL_HOPS: usize = 16;
 
 /// 월드 좌표 사각형(오른쪽·아래는 포함하지 않는다).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -119,12 +121,17 @@ struct LoadedImage {
     root: Node,
 }
 
+/// 리소스 이미지·안쪽 경로별로 한 번 디코딩한 스프라이트.
+type SpriteCache = HashMap<(String, Vec<String>), Option<Arc<Sprite>>>;
+
 /// 데이터 루트의 `Map/<kind>/<set>.img` 를 열어 둔다.
 struct Resources<'a> {
     engine: &'a Engine,
     cx: &'a OpContext,
     ws: &'a Workspace,
     images: RefCell<HashMap<String, Option<Arc<LoadedImage>>>>,
+    /// (이미지, 안 경로) → 풀어 둔 스프라이트. 같은 캔버스를 여러 번 놓아도 한 번만 푼다.
+    sprites: RefCell<SpriteCache>,
 }
 
 impl<'a> Resources<'a> {
@@ -147,8 +154,20 @@ impl<'a> Resources<'a> {
         Ok(loaded)
     }
 
+    /// [`Self::decode_sprite`] 를 (이미지, 안 경로)별로 한 번만 한다.
+    fn sprite(&self, image: &str, inner: &[String]) -> Result<Option<Arc<Sprite>>, AppError> {
+        let key = (image.to_owned(), inner.to_vec());
+        if let Some(found) = self.sprites.borrow().get(&key) {
+            return Ok(found.clone());
+        }
+        let parts: Vec<&str> = inner.iter().map(String::as_str).collect();
+        let found = self.decode_sprite(image, &parts)?.map(Arc::new);
+        self.sprites.borrow_mut().insert(key, found.clone());
+        Ok(found)
+    }
+
     /// `image` 안 `inner` 경로의 캔버스(UOL 은 따라간다). 캔버스가 아니면 그 아래 `0`.
-    fn sprite(&self, image: &str, inner: &[&str]) -> Result<Option<Sprite>, AppError> {
+    fn decode_sprite(&self, image: &str, inner: &[&str]) -> Result<Option<Sprite>, AppError> {
         let Some(loaded) = self.image(image)? else {
             return Ok(None);
         };
@@ -203,13 +222,19 @@ fn find_canvas<'n>(root: &'n Node, inner: &[&str]) -> Option<(&'n Node, &'n PngR
     let mut node = root;
     for segment in inner.iter().filter(|s| !s.is_empty()) {
         node = workspace::named_child(node, segment)?;
-        if let Some(ImageValue::Uol(target)) = &node.value {
+        path.push((*segment).to_owned());
+        // UOL 이 다시 UOL 을 가리키면 끝까지 따라간다. 각 UOL 은 자기 부모 기준이다.
+        let mut hops = 0;
+        while let Some(ImageValue::Uol(target)) = &node.value {
+            hops += 1;
+            if hops > MAX_UOL_HOPS {
+                return None;
+            }
+            path.pop();
             let (resolved, resolved_path) =
                 wz_avatar::chara_node::resolve_uol_path(root, &path, target)?;
             node = resolved;
             path = resolved_path;
-        } else {
-            path.push((*segment).to_owned());
         }
     }
     match &node.value {
@@ -341,9 +366,10 @@ pub fn render_map(
         cx,
         ws: &ws,
         images: RefCell::default(),
+        sprites: RefCell::default(),
     };
 
-    let sprites: RefCell<HashMap<SceneRef, Option<Sprite>>> = RefCell::default();
+    let sprites: RefCell<HashMap<SceneRef, Option<Arc<Sprite>>>> = RefCell::default();
     let failure: RefCell<Option<AppError>> = RefCell::default();
     let lookup = |item: SceneRef| -> Option<SceneSprite> {
         if failure.borrow().is_some() {
@@ -352,16 +378,14 @@ pub fn render_map(
         if let Some(found) = sprites.borrow().get(&item) {
             return found.as_ref().map(|s| s.info);
         }
-        let found = resource_of(&map, item).and_then(|(image, inner)| {
-            let inner: Vec<&str> = inner.iter().map(String::as_str).collect();
-            match res.sprite(&image, &inner) {
+        let found =
+            resource_of(&map, item).and_then(|(image, inner)| match res.sprite(&image, &inner) {
                 Ok(found) => found,
                 Err(err) => {
                     *failure.borrow_mut() = Some(err);
                     None
                 }
-            }
-        });
+            });
         let info = found.as_ref().map(|s| s.info);
         sprites.borrow_mut().insert(item, found);
         info
@@ -521,5 +545,62 @@ mod tests {
         let mut dst = vec![255, 255, 255, 255];
         blit(&mut dst, 1, 1, &[0, 0, 0, 255], 1, 1, 0, 0, false, 128);
         assert_eq!(dst, vec![127, 127, 127, 255]);
+    }
+
+    fn leaf(name: &str, value: ImageValue) -> Node {
+        let mut node = Node::new(name);
+        node.value = Some(value);
+        node
+    }
+
+    fn parent(name: &str, children: Vec<Node>) -> Node {
+        let mut node = Node::new(name);
+        node.children = children;
+        node
+    }
+
+    fn png(width: i32) -> ImageValue {
+        ImageValue::Png(PngRef {
+            width,
+            height: 1,
+            format: 2,
+            scale: 0,
+            pages: 0,
+            unknown1: 0,
+            data_len: 0,
+            offset: 0,
+            sub_property: None,
+        })
+    }
+
+    #[test]
+    fn find_canvas_follows_uol_chains_and_stops_on_loops() {
+        // a/b/link1 -> link2 -> ../../c/0 (캔버스). 각 UOL 은 자기 부모 기준.
+        let root = parent(
+            "",
+            vec![
+                parent(
+                    "a",
+                    vec![parent(
+                        "b",
+                        vec![
+                            leaf("link1", ImageValue::Uol("link2".into())),
+                            leaf("link2", ImageValue::Uol("../../c/0".into())),
+                        ],
+                    )],
+                ),
+                parent("c", vec![leaf("0", png(7))]),
+                parent(
+                    "loop",
+                    vec![
+                        leaf("x", ImageValue::Uol("y".into())),
+                        leaf("y", ImageValue::Uol("x".into())),
+                    ],
+                ),
+            ],
+        );
+        let (_, found) = find_canvas(&root, &["a", "b", "link1"]).expect("chain resolves");
+        assert_eq!(found.width, 7);
+        assert!(find_canvas(&root, &["loop", "x"]).is_none());
     }
 }

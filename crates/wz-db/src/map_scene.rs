@@ -134,7 +134,15 @@ fn push_back(
     let pos = bg::background_position(&params, size, center, 0);
     let (cx, cy) = bg::effective_tile_size(&params, size);
     let (l, t, r, b) = if bg::is_tiled(params.tile_mode) {
-        bg::tile_range(&params, pos, camera, size)
+        // 원본은 `View.Bounds`(origin 을 뺀 경계, 반전이면 `X = -Right`)로 범위를 잡는다.
+        // `tile_range` 는 origin 없는 경계를 쓰므로, 그 차이만큼 위치를 옮겨 넘긴다.
+        let shift_x = if back.flip {
+            sprite.origin.0
+        } else {
+            -sprite.origin.0
+        };
+        let shifted = [pos[0] + shift_x as f32, pos[1] - sprite.origin.1 as f32];
+        bg::tile_range(&params, shifted, camera, size)
     } else {
         (0, 0, 1, 1)
     };
@@ -351,6 +359,37 @@ mod tests {
         let max = draws.iter().map(|d| d.left + d.width).max().unwrap();
         assert!(min <= 0 && max >= 50, "{min}..{max}");
         assert!(draws.iter().all(|d| d.top == 0));
+    }
+
+    #[test]
+    fn tiled_back_range_accounts_for_origin_and_flip() {
+        for flip in [false, true] {
+            let map = MapData {
+                backgrounds: vec![BackItem {
+                    tile_mode: 1,
+                    rx: -100,
+                    ry: -100,
+                    alpha: 255,
+                    flip,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let sprite = SceneSprite {
+                width: 10,
+                height: 10,
+                origin: (100, 0),
+                z: 0,
+            };
+            let camera = RectI::new(0, 0, 50, 10);
+            let draws = map_scene(&map, camera, |_| Some(sprite));
+            for x in 0..50 {
+                assert!(
+                    draws.iter().any(|d| d.left <= x && x < d.left + d.width),
+                    "flip={flip}: x={x} 가 덮이지 않는다"
+                );
+            }
+        }
     }
 
     #[test]
