@@ -3,11 +3,21 @@
 //! 새 연산은 여기 [`ALL`] 에 넣는다. 링크 타임 수집 대신 명시적 목록이라 리뷰에서 보이고
 //! 결정적이다(ADR-0007).
 
+mod archive;
 mod engine;
+mod node;
 
+pub use archive::ArchiveDetect;
 pub use engine::EngineStatsOp;
+pub use node::{NodeGet, NodeList, NodeSearch};
 
 use crate::OpEntry;
 
 /// 내장 연산 전부. 순서는 `wz ops` 출력 순서다.
-pub static ALL: &[OpEntry] = &[OpEntry::of::<EngineStatsOp>()];
+pub static ALL: &[OpEntry] = &[
+    OpEntry::of::<ArchiveDetect>(),
+    OpEntry::of::<NodeList>(),
+    OpEntry::of::<NodeGet>(),
+    OpEntry::of::<NodeSearch>(),
+    OpEntry::of::<EngineStatsOp>(),
+];

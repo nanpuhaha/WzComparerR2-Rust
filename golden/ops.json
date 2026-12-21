@@ -1,0 +1,651 @@
+[
+  {
+    "name": "archive.detect",
+    "meta": {
+      "summary": "WZ 파일의 컨테이너 프로파일·헤더·클라이언트 버전(hashVersion) 감지",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`archive.detect` 입력.",
+      "properties": {
+        "path": {
+          "description": "WZ 파일 경로.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "DetectInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "Header": {
+          "description": "헤더에서 읽은 컨테이너 정보.",
+          "properties": {
+            "capabilities": {
+              "description": "능력치 비트(원본 `Wz_Capabilities`).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hash1": {
+              "description": "PKG2 `hash1`(16진수).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hash2": {
+              "description": "PKG2 `hash2`(16진수).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "header_size": {
+              "description": "헤더 길이.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "profile": {
+              "description": "컨테이너 프로파일(`PKG1`, `PKG2_32B_HEADER` …).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "profile",
+            "header_size",
+            "capabilities"
+          ],
+          "type": "object"
+        },
+        "Version": {
+          "description": "확정된 클라이언트 버전 정보.",
+          "properties": {
+            "hash_version": {
+              "description": "`hashVersion`(16진수).",
+              "type": "string"
+            },
+            "reason": {
+              "description": "이 프로파일을 고른 이유.",
+              "type": "string"
+            },
+            "root_entry_count": {
+              "description": "루트 블록 엔트리 수.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "wz_version": {
+              "description": "클라이언트 버전(KMST).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "wz_version",
+            "hash_version",
+            "root_entry_count",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`archive.detect` 출력.",
+      "properties": {
+        "file_size": {
+          "description": "파일 크기(바이트).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "header": {
+          "$ref": "#/$defs/Header",
+          "description": "헤더 정보."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Version"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "버전 감지 결과. 헤더는 읽었지만 버전을 못 정하면 없고 `version_error` 가 있다."
+        },
+        "version_error": {
+          "description": "버전 감지 실패 이유.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "file_size",
+        "header"
+      ],
+      "title": "DetectOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "node.list",
+    "meta": {
+      "summary": "가상 경로의 자식 목록(디렉터리·이미지·속성). limit/cursor 로 나눠 받는다",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`node.list` 입력.",
+      "properties": {
+        "cursor": {
+          "default": null,
+          "description": "이전 응답의 `next_cursor`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": 200,
+          "description": "최대 개수(1~5000, 기본 200).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "default": "",
+          "description": "가상 경로(`Character/Weapon`). 비우면 루트.",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "title": "ListInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "Child": {
+          "description": "목록의 한 줄.",
+          "properties": {
+            "children": {
+              "description": "속성 노드의 자식 수. 디렉터리·이미지는 펼치기 전이라 없다.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/NodeKind",
+              "description": "종류."
+            },
+            "name": {
+              "description": "이름.",
+              "type": "string"
+            },
+            "value_type": {
+              "description": "속성 노드의 값 타입(`Int`, `Canvas` …). 디렉터리·이미지는 없다.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "NodeKind": {
+          "description": "노드 종류.",
+          "oneOf": [
+            {
+              "const": "directory",
+              "description": "디렉터리(폴더·WZ 디렉터리 블록).",
+              "type": "string"
+            },
+            {
+              "const": "image",
+              "description": "`.img` 이미지. 들어가면 속성 노드가 나온다.",
+              "type": "string"
+            },
+            {
+              "const": "property",
+              "description": "이미지 안의 속성 노드.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`node.list` 출력.",
+      "properties": {
+        "children": {
+          "description": "이번에 돌려준 자식.",
+          "items": {
+            "$ref": "#/$defs/Child"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/NodeKind",
+          "description": "이 경로의 종류."
+        },
+        "next_cursor": {
+          "description": "다음 쪽을 받을 커서.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        },
+        "total": {
+          "description": "자식 전체 수.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "뒤에 더 있으면 true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "total",
+        "children",
+        "truncated"
+      ],
+      "title": "ListOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "node.get",
+    "meta": {
+      "summary": "가상 경로 노드의 값과 depth 단계까지의 하위 노드",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`node.get` 입력.",
+      "properties": {
+        "depth": {
+          "default": 1,
+          "description": "하위 노드를 몇 단계까지 값과 함께 펼칠지(0~8, 기본 1).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_nodes": {
+          "default": 500,
+          "description": "펼칠 노드 수 상한(기본 500, 최대 5000).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "가상 경로(`Character/Weapon/01302000.img/info/icon`).",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "GetInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "NodeKind": {
+          "description": "노드 종류.",
+          "oneOf": [
+            {
+              "const": "directory",
+              "description": "디렉터리(폴더·WZ 디렉터리 블록).",
+              "type": "string"
+            },
+            {
+              "const": "image",
+              "description": "`.img` 이미지. 들어가면 속성 노드가 나온다.",
+              "type": "string"
+            },
+            {
+              "const": "property",
+              "description": "이미지 안의 속성 노드.",
+              "type": "string"
+            }
+          ]
+        },
+        "NodeView": {
+          "description": "노드 하나와 (펼친 경우) 자식.",
+          "properties": {
+            "child_count": {
+              "description": "자식 수.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "children": {
+              "description": "펼친 자식. `depth` 에 닿았거나 노드 상한을 넘으면 없다.",
+              "items": {
+                "$ref": "#/$defs/NodeView"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/NodeKind",
+              "description": "종류."
+            },
+            "name": {
+              "description": "이름.",
+              "type": "string"
+            },
+            "value": {
+              "description": "값(속성 노드만). 캔버스·소리는 크기 같은 정보만 담는다."
+            },
+            "value_type": {
+              "description": "값 타입(속성 노드만).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`node.get` 출력.",
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/NodeView",
+          "description": "노드."
+        },
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "노드 상한 때문에 덜 펼쳤으면 true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "node",
+        "truncated"
+      ],
+      "title": "GetOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "node.search",
+    "meta": {
+      "summary": "가상 경로 아래에서 이름(과 값)에 문자열이 들어 있는 노드 찾기",
+      "effect": "read_only",
+      "cost": "heavy",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`node.search` 입력.",
+      "properties": {
+        "limit": {
+          "default": 200,
+          "description": "최대 결과 수(기본 200, 최대 5000).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_images": {
+          "default": 200,
+          "description": "안으로 들어가 볼 이미지 수 상한(기본 200). 넘으면 `truncated`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "이름에 들어 있어야 하는 문자열(대소문자 무시).",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "description": "검색을 시작할 가상 경로. 비우면 루트.",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더 또는 WZ 파일.",
+          "type": "string"
+        },
+        "value_contains": {
+          "default": null,
+          "description": "이 문자열이 값(문자열·숫자)에 들어 있어야 한다(대소문자 무시). 없으면 이름만 본다.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "root",
+        "name"
+      ],
+      "title": "SearchInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "NodeKind": {
+          "description": "노드 종류.",
+          "oneOf": [
+            {
+              "const": "directory",
+              "description": "디렉터리(폴더·WZ 디렉터리 블록).",
+              "type": "string"
+            },
+            {
+              "const": "image",
+              "description": "`.img` 이미지. 들어가면 속성 노드가 나온다.",
+              "type": "string"
+            },
+            {
+              "const": "property",
+              "description": "이미지 안의 속성 노드.",
+              "type": "string"
+            }
+          ]
+        },
+        "SearchHit": {
+          "description": "검색 결과 한 줄.",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/NodeKind",
+              "description": "종류."
+            },
+            "path": {
+              "description": "가상 경로.",
+              "type": "string"
+            },
+            "value": {
+              "description": "값(속성 노드만)."
+            },
+            "value_type": {
+              "description": "값 타입(속성 노드만).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "kind"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`node.search` 출력.",
+      "properties": {
+        "hits": {
+          "description": "찾은 노드(깊이 우선 순서).",
+          "items": {
+            "$ref": "#/$defs/SearchHit"
+          },
+          "type": "array"
+        },
+        "images_scanned": {
+          "description": "안을 본 이미지 수.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "limit 이나 max_images 에 닿아 덜 찾았으면 true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hits",
+        "images_scanned",
+        "truncated"
+      ],
+      "title": "SearchOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "engine.stats",
+    "meta": {
+      "summary": "열린 아카이브 수와 캐시 적중·실패 횟수",
+      "effect": "read_only",
+      "cost": "instant",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "입력 없음.",
+      "title": "NoInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "[`Engine::stats`] 결과.",
+      "properties": {
+        "archive_hits": {
+          "description": "캐시 적중.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "archive_misses": {
+          "description": "캐시 실패(새로 연 횟수).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "open_archives": {
+          "description": "열려 있는 아카이브 수.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "open_archives",
+        "archive_hits",
+        "archive_misses"
+      ],
+      "title": "EngineStats",
+      "type": "object"
+    }
+  }
+]

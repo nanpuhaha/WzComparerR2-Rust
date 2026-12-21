@@ -1,0 +1,100 @@
+//! `wz ops`, `wz call` — `wz-app` 연산 레지스트리를 그대로 노출한다(ADR-0007).
+//!
+//! MCP 도구와 데몬 IPC 가 같은 이름·스키마를 쓰므로, 에이전트는 `wz ops --json` 하나로 무엇을
+//! 부를 수 있는지 알 수 있다.
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use wz_app::{AppError, ArtifactPolicy, Engine, OpContext, Registry};
+
+/// `wz ops`: 연산 목록. `--json` 이면 이름·메타·입력/출력 JSON Schema.
+pub fn cmd_ops(json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let described = Registry::builtin().describe()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&described)?);
+    } else {
+        let width = described.iter().map(|d| d.name.len()).max().unwrap_or(0);
+        for d in &described {
+            println!("{:width$}  {}", d.name, d.meta.summary);
+        }
+    }
+    Ok(())
+}
+
+/// `wz call <op> --input <json>`: 연산 하나를 실행하고 결과 JSON 을 출력한다.
+///
+/// `--input` 은 JSON 문자열, `@파일`, 또는 `-`(표준 입력). 실패하면 `{"error": {...}}` 를
+/// 표준 출력에 쓰고 오류 코드에 맞는 종료 코드(2 입력, 3 없음, 1 기타)로 끝낸다.
+pub fn cmd_call(op: &str, input: &str, artifact_dir: Option<&Path>) -> ! {
+    let code = match call(op, input, artifact_dir) {
+        Ok(value) => {
+            println!("{}", pretty(&value));
+            0
+        }
+        Err(err) => {
+            println!("{}", pretty(&serde_json::json!({ "error": err })));
+            err.code.exit_code()
+        }
+    };
+    std::process::exit(code)
+}
+
+fn call(op: &str, input: &str, artifact_dir: Option<&Path>) -> Result<serde_json::Value, AppError> {
+    let text = read_input(input)?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|err| AppError::invalid_input(format!("--input 이 JSON 이 아니다: {err}")))?;
+    let dir = artifact_dir.map_or_else(default_artifact_dir, Path::to_path_buf);
+    let cx = OpContext::new(Arc::new(AtomicBool::new(false)), ArtifactPolicy::new(dir));
+    Registry::builtin().dispatch(&Engine::default(), op, value, &cx)
+}
+
+fn read_input(input: &str) -> Result<String, AppError> {
+    if input == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|err| AppError::invalid_input(format!("표준 입력을 읽지 못했다: {err}")))?;
+        return Ok(text);
+    }
+    if let Some(path) = input.strip_prefix('@') {
+        return std::fs::read_to_string(path)
+            .map_err(|err| AppError::invalid_input(format!("{path}: {err}")));
+    }
+    Ok(input.to_owned())
+}
+
+fn default_artifact_dir() -> PathBuf {
+    std::env::temp_dir().join("wzcr-artifacts")
+}
+
+fn pretty(value: &serde_json::Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wz_app::ErrorCode;
+
+    #[test]
+    fn unknown_operation_is_a_usage_error() {
+        let err = call("nope", "{}", None).unwrap_err();
+        assert_eq!(err.code, ErrorCode::UnknownOperation);
+        assert_eq!(err.code.exit_code(), 2);
+    }
+
+    #[test]
+    fn bad_json_is_invalid_input() {
+        let err = call("engine.stats", "{", None).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+    }
+
+    #[test]
+    fn engine_stats_runs() {
+        let value = call("engine.stats", "{}", None).unwrap();
+        assert_eq!(value["open_archives"], 0);
+    }
+}

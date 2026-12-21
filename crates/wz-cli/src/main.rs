@@ -31,6 +31,32 @@ enum Command {
     /// 버전과 빌드 정보
     Version,
 
+    /// 연산 목록 (CLI·MCP·데몬이 같은 이름과 스키마를 쓴다)
+    ///
+    /// `--json` 이면 연산마다 이름·설명·효과·입력/출력 JSON Schema 를 출력한다.
+    Ops {
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// 연산을 이름과 JSON 입력으로 실행 (에이전트·스크립트용)
+    ///
+    /// 예: `wz call node.get --input '{"root":"Data","path":"Character/Weapon/01302000.img/info/icon"}'`.
+    /// 결과는 JSON 이고, 실패하면 `{"error":{...}}` 와 함께 종료 코드 2(입력)·3(없음)·1(기타).
+    Call {
+        /// 연산 이름 (`wz ops` 참고)
+        op: String,
+
+        /// 입력 JSON. `@파일` 이면 파일에서, `-` 면 표준 입력에서 읽는다
+        #[arg(long, default_value = "{}")]
+        input: String,
+
+        /// 큰 산출물(이미지 등)을 쓸 디렉터리 (기본: 임시 디렉터리/wzcr-artifacts)
+        #[arg(long)]
+        artifact_dir: Option<PathBuf>,
+    },
+
     /// 주어진 수의 포맷 정렬 (정렬이 결정적인지 확인)
     Fmt {
         /// 줄 수
@@ -1565,6 +1591,12 @@ fn run_cli() {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Version => cmd_version(),
+        Command::Ops { json } => commands::cmd_ops(json),
+        Command::Call {
+            op,
+            input,
+            artifact_dir,
+        } => commands::cmd_call(&op, &input, artifact_dir.as_deref()),
         Command::Config { command } => match command {
             ConfigCommand::Show {
                 file,

@@ -58,6 +58,8 @@ wz-config = { path = "crates/wz-config", version = "0.2.0" }
 # LuaConsole 샌드박스용 Lua 5.4 VM. vendored 로 C 소스를 함께 빌드한다.
 # 프로젝트의 "순수 Rust" 원칙에 대한 **명시적 예외**다 (docs/csharp-coverage.md).
 wz-lua = { path = "crates/wz-lua", version = "0.2.0" }
+# CLI·MCP·데몬·GUI 가 공유하는 연산 레지스트리(ADR-0007).
+wz-app = { path = "crates/wz-app", version = "0.2.0" }
 mlua = { version = "0.9", features = ["lua54", "vendored"] }
 
 

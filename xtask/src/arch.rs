@@ -208,6 +208,7 @@ const RULES: &[Rule] = &[
             "schemars",
             "sha2",
             "tempfile",
+            "corpus-builder",
         ],
         forbidden_source: NOT_IN_APP,
     },

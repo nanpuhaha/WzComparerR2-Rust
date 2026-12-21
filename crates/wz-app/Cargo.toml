@@ -21,6 +21,8 @@ sha2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# 합성 WZ 파일. 실제 게임 자산 없이 가상 경로 연산을 시험한다.
+corpus-builder = { path = "../../tools/corpus-builder" }
 
 [lints]
 workspace = true

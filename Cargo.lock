@@ -2230,6 +2230,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "wz-app"
 version = "0.2.0"
 dependencies = [
+ "corpus-builder",
  "schemars",
  "serde",
  "serde_json",
@@ -2265,6 +2266,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "wz-app",
  "wz-avatar",
  "wz-config",
  "wz-core",
