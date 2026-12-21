@@ -56,6 +56,11 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "dir_start_position": {
+                    "description": "디렉터리 블록 시작 위치(원본 `Wz_Header.DirStartPosition`).",
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "hash1": {
                     "description": "PKG2 `hash1`(16진수).",
                     "type": [
@@ -84,6 +89,7 @@
                 "required": [
                   "profile",
                   "header_size",
+                  "dir_start_position",
                   "capabilities"
                 ],
                 "type": "object"
@@ -129,8 +135,22 @@
                 "type": "integer"
               },
               "header": {
-                "$ref": "#/$defs/Header",
-                "description": "헤더 정보."
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Header"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "헤더 정보. 알아보지 못하면 없고 `header_error` 가 있다."
+              },
+              "header_error": {
+                "description": "헤더를 알아보지 못한 이유(감지기 메시지 그대로).",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "version": {
                 "anyOf": [
@@ -152,8 +172,7 @@
               }
             },
             "required": [
-              "file_size",
-              "header"
+              "file_size"
             ],
             "title": "DetectOutput",
             "type": "object"
