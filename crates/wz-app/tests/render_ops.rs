@@ -235,6 +235,19 @@ fn item_tooltip_text_follows_item_tooltip_render2() {
             ..Default::default()
         },
     );
+    // `info/exp/minLev`·`maxLev` 로 중첩된 경험치 범위도 같은 줄이 된다.
+    let nested = image
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "02000006")
+        .unwrap();
+    let nested_text = wz_app::ops::item_tooltip_text(nested, 2_000_006, &linker);
+    assert_eq!(
+        nested_text.bottom_attributes,
+        wz_db::exp_restriction_lines(1, 3, None)
+    );
+    assert!(!nested_text.bottom_attributes.is_empty());
+
     let named = wz_app::ops::item_tooltip_text(plain, 5_010_000, &skilled);
     assert_eq!(
         named.bottom_attributes.last().map(String::as_str),

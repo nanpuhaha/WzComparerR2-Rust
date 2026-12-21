@@ -262,7 +262,26 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
             .or_else(|| linker.string_eqp.get(&link))
             .map(|sr| sr.name.clone())
     };
-    let props = wz_db::item_int_props(item);
+    let mut props = wz_db::item_int_props(item);
+    // 원본 `Item.CreateFromNode` 처럼 `info/exp/minLev`·`maxLev` 를 `exp_minLev`·`exp_maxLev`
+    // 로 편다(`wz_avatar::Item::parse_info` 와 같은 규칙).
+    if let Some(exp) = item
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "info")
+        .and_then(|info| {
+            info.object_children()
+                .iter()
+                .find(|c| c.name.as_ref() == "exp")
+        })
+    {
+        let nested = wz_db::item_int_props(exp);
+        for key in ["minLev", "maxLev"] {
+            if let Some(v) = nested.get(key) {
+                props.insert(format!("exp_{key}"), *v);
+            }
+        }
+    }
     // `ReplaceDescTags`: `#cosmetic_EULO#` 를 `spec/cosmetic` 장비 이름으로, `#t<ID>#` 를 이름으로.
     let cosmetic_id = item
         .object_children()

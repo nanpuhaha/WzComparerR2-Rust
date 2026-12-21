@@ -1565,7 +1565,16 @@ pub fn item_tooltip_pkg1() -> Vec<u8> {
         b.value_int("price", 1);
         b.property_end(info, 1);
         b.property_end(six, 1);
-        b.root_property_end(root, 7);
+        // 경험치 범위가 `info/exp/minLev`·`maxLev` 로 중첩된 아이템.
+        let seven = b.property_begin("02000006");
+        let info = b.property_begin("info");
+        let exp = b.property_begin("exp");
+        b.value_int("minLev", 1);
+        b.value_int("maxLev", 3);
+        b.property_end(exp, 2);
+        b.property_end(info, 1);
+        b.property_end(seven, 1);
+        b.root_property_end(root, 8);
         b.into_vec()
     };
     pkg1_with_images(&[("0200.img", &consume)])
