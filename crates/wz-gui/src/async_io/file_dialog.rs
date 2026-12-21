@@ -20,7 +20,8 @@ pub fn open_file_dialog(state: &mut AppState) {
         return;
     }
     let picked = FileDialog::new()
-        .add_filter("WZ / MS files", &["wz", "ms"])
+        // `.img` 는 단독 이미지 파일(원본 `MainForm.openImg`, `WzArchive::open` 이 알아본다).
+        .add_filter("WZ / MS / IMG files", &["wz", "ms", "img"])
         .add_filter("All files", &["*"])
         .pick_file();
     let Some(path) = picked else {

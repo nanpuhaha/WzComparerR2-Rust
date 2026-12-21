@@ -176,3 +176,30 @@ fn export_png_follows_outlink() {
         .arg(&out));
     assert!(stdout.contains("(3x2,"), "{stdout}");
 }
+
+/// 단독 `.img` 파일(#104): `wz tree`·`wz export-png` 가 WZ 팩 안의 같은 이미지와 같게 연다.
+#[test]
+fn standalone_img_opens_like_the_packed_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("canvas.img");
+    std::fs::write(&img, corpus_builder::canvas_img_body()).unwrap();
+    let pack = dir.path().join("Props.wz");
+    std::fs::write(&pack, corpus_builder::props_pkg1()).unwrap();
+
+    let tree = run(wz().arg("tree").arg(&img).arg("--json"));
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let text = tree.to_string();
+    assert!(text.contains("canvas.img"), "{text}");
+
+    let png = |file: &std::path::Path, out: &str| {
+        let out = dir.path().join(out);
+        run(wz()
+            .arg("export-png")
+            .arg(file)
+            .arg("canvas.img")
+            .args(["--node", "canvas", "--out"])
+            .arg(&out));
+        std::fs::read(out).unwrap()
+    };
+    assert_eq!(png(&img, "a.png"), png(&pack, "b.png"));
+}

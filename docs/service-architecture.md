@@ -41,7 +41,7 @@ pub trait Operation: Send + Sync + 'static {
   - 데몬은 연산마다 키를 다시 확인한다(파일 메타데이터만 읽으므로 싸다). 열 때 헤더 앞부분(최대 64 KiB) 해시도 저장해 앞부분이 바뀐 덮어쓰기를 잡는다.
   - 같은 파일을 제자리에서 덮어쓰면서 크기·정체성을 유지하고 수정 시각까지 되돌리면, 64 KiB 뒤의 변경은 메타데이터로도 헤더 해시로도 구별할 수 없다. 전체 해시는 매 호출 비용이 너무 커서 하지 않는다. 이 경우는 `wz daemon reload`(또는 데몬 재시작)가 **필수**라고 사용자 문서에 적는다. 패처처럼 새 파일로 교체하는 일반 경로는 정체성이 바뀌어 자동으로 잡힌다. 그 밖에 데몬 결과가 단독 실행 결과와 다르면 버그로 다룬다(CI `daemon-smoke`가 비교).
   - `ByteBudgetLru`의 동시 교체 시 바이트 카운터가 틀어지는 문제(#67)를 데몬(#60) 전에 고친다.
-- `Workspace`: 데이터 루트를 `Character/Weapon/01302000.img/info/icon` 같은 가상 경로로 연다. 기존 `--offset` 인자는 유지한다.
+- `Workspace`: 데이터 루트를 `Character/Weapon/01302000.img/info/icon` 같은 가상 경로로 연다. 기존 `--offset` 인자는 유지한다. 폴더 안의 단독 `.img` 파일(이미지 본문만 있는 파일, 원본 `Wz_Structure.LoadImg`)은 그 폴더의 이미지이고, `.img` 파일 하나를 루트로 열어도 된다(#104). `.img` 라는 이름만 같은 다른 파일은 폴더 목록을 막지 않게 건너뛴다.
 - `AppError { code, message, details }`: 안정 코드 하나가 CLI 종료 코드, JSON-RPC 오류, MCP `isError`에 대응한다.
 - `Artifact { mime, bytes_len, sha256, location: Inline | File }`: 큰 바이너리는 경로로 넘긴다.
 - 패닉 격리: `dispatch`가 연산마다 `catch_unwind`. 지금 릴리스 프로필은 `panic = "abort"`라서 `catch_unwind`가 듣지 않는다. `wz-app`을 들이는 #57에서 `panic = "unwind"`로 바꾸고, 그 전에는 데몬을 내보내지 않는다.

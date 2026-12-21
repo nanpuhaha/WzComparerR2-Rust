@@ -8,6 +8,9 @@
 //!   `Character` 디렉터리의 내용을 나눠 갖고, 하위 폴더(`Data/Character/Weapon/Weapon_000.wz`)가
 //!   하위 디렉터리다.
 //!
+//! * 단독 이미지: 폴더 안 `<이름>.img` 파일(이미지 본문만 있는 파일, 원본 `Wz_Structure.LoadImg`)은
+//!   그 폴더의 이미지 `<이름>.img` 다. 데이터 루트가 `.img` 파일 하나여도 된다.
+//!
 //! 두 배치가 섞여 있어도 같은 이름은 하나의 디렉터리로 합친다. 경로 대소문자는 구분한다
 //! (원본 `Wz_Node.FindNodeByPath` 와 같다).
 //!
@@ -447,6 +450,8 @@ struct FsListing {
     own_packs: Vec<PathBuf>,
     /// 예전 배치: `<줄기>.wz` → `줄기` 디렉터리.
     legacy_wz: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    /// 단독 이미지 파일(`<이름>.img`, 정렬). 이 폴더의 이미지가 된다.
+    images: Vec<PathBuf>,
 }
 
 fn fs_listing(dir: &Path, own_name: Option<&str>) -> Result<FsListing, AppError> {
@@ -457,6 +462,7 @@ fn fs_listing(dir: &Path, own_name: Option<&str>) -> Result<FsListing, AppError>
     let mut own_packs = Vec::new();
     let mut legacy_wz: std::collections::BTreeMap<String, Vec<PathBuf>> =
         std::collections::BTreeMap::new();
+    let mut images = Vec::new();
     for entry in read {
         // 읽지 못한 항목을 건너뛰면 목록이 조용히 빠진다. 오류로 알린다.
         let entry = entry.map_err(|err| io_err(dir, err))?;
@@ -482,6 +488,13 @@ fn fs_listing(dir: &Path, own_name: Option<&str>) -> Result<FsListing, AppError>
             dirs.push(file_name.to_owned());
             continue;
         }
+        if Path::new(file_name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("img"))
+        {
+            images.push(path);
+            continue;
+        }
         let Some(stem) = file_name.strip_suffix(".wz") else {
             continue;
         };
@@ -493,10 +506,12 @@ fn fs_listing(dir: &Path, own_name: Option<&str>) -> Result<FsListing, AppError>
     }
     dirs.sort();
     own_packs.sort();
+    images.sort();
     Ok(FsListing {
         dirs,
         own_packs,
         legacy_wz,
+        images,
     })
 }
 
@@ -519,6 +534,19 @@ fn vdir_from_fs(
     let mut parts = Vec::new();
     for pack in &listing.own_packs {
         parts.push(open_part(engine, pack, cx)?);
+    }
+    // 단독 이미지는 분할 팩 다음이다. 같은 이름이면 뒤에 붙은 것(단독 파일)이 이긴다.
+    // `.img` 라는 이름만 같은 다른 파일은 폴더 전체를 막지 않게 건너뛴다(취소·입출력 오류는 알린다).
+    for image in &listing.images {
+        match open_part(engine, image, cx) {
+            Ok(part) => parts.push(part),
+            Err(err)
+                if matches!(
+                    err.code,
+                    crate::ErrorCode::UnsupportedFormat | crate::ErrorCode::CorruptData
+                ) => {}
+            Err(err) => return Err(err),
+        }
     }
     Ok(VDir {
         fs_dir: Some(dir.to_path_buf()),

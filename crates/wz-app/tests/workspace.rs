@@ -384,3 +384,68 @@ fn engine_reuses_opened_archives() {
     assert_eq!(stats["archive_misses"], 1);
     assert_eq!(stats["archive_hits"], 2);
 }
+
+/// 원본 `Wz_Structure.LoadImg`(#104): 이미지 본문만 있는 `.img` 파일도 이미지로 연다.
+#[test]
+fn standalone_img_files_open_as_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Dump");
+    std::fs::create_dir_all(data.join("Sub")).unwrap();
+    std::fs::write(data.join("canvas.img"), corpus_builder::canvas_img_body()).unwrap();
+    std::fs::write(
+        data.join("Sub").join("canvas.img"),
+        corpus_builder::canvas_img_body(),
+    )
+    .unwrap();
+    // 이름만 `.img` 인 다른 파일은 폴더 목록을 막지 않고 빠진다.
+    std::fs::write(data.join("junk.img"), b"not an image at all").unwrap();
+    // 같은 이미지가 WZ 팩 안에 있을 때와 비교한다.
+    let pack = dir.path().join("props.wz");
+    std::fs::write(&pack, corpus_builder::props_pkg1()).unwrap();
+    let engine = Engine::default();
+
+    let out = call(&engine, "node.list", json!({ "root": data })).unwrap();
+    assert_eq!(names(&out, "children"), ["Sub", "canvas.img"]);
+    assert_eq!(out["children"][1]["kind"], "image");
+
+    let get = |root: &Path, path: &str| {
+        call(
+            &engine,
+            "node.get",
+            json!({ "root": root, "path": path, "depth": 3 }),
+        )
+        .unwrap()["node"]
+            .clone()
+    };
+    let expected = get(&pack, "canvas.img");
+    assert_eq!(get(&data, "canvas.img"), expected);
+    assert_eq!(get(&data, "Sub/canvas.img"), expected);
+    assert_eq!(get(&data, "canvas.img")["children"][0]["value"], 1);
+
+    // 픽셀도 같다(캔버스 오프셋은 파일 처음부터다).
+    let png = |root: &Path| {
+        call(
+            &engine,
+            "canvas.export_png",
+            json!({ "root": root, "path": "canvas.img/canvas" }),
+        )
+        .unwrap()["png"]
+            .clone()
+    };
+    assert_eq!(png(&data), png(&pack));
+
+    // `.img` 파일 하나를 루트로 열면 그 이미지 하나가 있다(원본은 파일 노드 아래 이미지 노드).
+    let file = data.join("canvas.img");
+    let out = call(&engine, "node.list", json!({ "root": file })).unwrap();
+    assert_eq!(names(&out, "children"), ["canvas.img"]);
+    assert_eq!(get(&file, "canvas.img"), expected);
+
+    // 이미지가 아닌 `.img` 를 직접 열면 오류다.
+    let err = call(
+        &engine,
+        "node.list",
+        json!({ "root": data.join("junk.img") }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::CorruptData, "{err:?}");
+}
