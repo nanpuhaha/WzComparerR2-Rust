@@ -196,7 +196,17 @@ fn item_tooltip_text_follows_item_tooltip_render2() {
     let plain = &image.object_children()[1];
     let none = wz_app::ops::item_tooltip_text(plain, 5_010_000, &linker);
     assert_eq!(none.title, "(null) (OFF)");
-    assert!(none.bottom_attributes.is_empty() && none.no_revive_lines.is_empty());
+    assert!(none.no_revive_lines.is_empty());
+    // 아래 줄 순서: 포인트 → 제작 가능 기간·횟수 → 캐시 태그(`ItemTooltipRender2`).
+    let cash = wz_db::cash_tag_lines(5_010_000, &wz_db::item_int_props(plain));
+    assert!(!cash.is_empty());
+    let mut expected = vec![
+        "· 30 포인트".to_owned(),
+        "( 제작 가능 기간 : 7일 )".to_owned(),
+        "( 제작 가능 횟수 : 3회 )".to_owned(),
+    ];
+    expected.extend(cash);
+    assert_eq!(none.bottom_attributes, expected);
 }
 
 #[test]

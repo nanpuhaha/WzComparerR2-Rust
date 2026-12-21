@@ -294,6 +294,10 @@ pub fn item_tooltip_text(item: &Node, id: i32, linker: &StringLinker) -> ItemToo
     bottom.extend(wz_db::point_cost_line(
         props.get("pointCost").copied().unwrap_or(0),
     ));
+    // 제작서(`spec/recipeValidDay`·`spec/recipeUseCount`): 포인트 다음, 상자·캐시 줄 앞.
+    if let Some(recipe) = wz_db::RecipeSpec::from_item(item) {
+        bottom.extend(recipe.lines());
+    }
     let no_revive_line = "#c생명의 물을 사용할 수 없습니다.#";
     bottom.extend(
         wz_db::cash_tag_lines(id, &props)
