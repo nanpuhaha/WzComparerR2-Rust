@@ -488,7 +488,14 @@ pub struct ImageParser {
     pool: std::collections::HashMap<u64, Arc<str>>,
     /// 파싱된 총 바이트 (검증/진단용).
     bytes_consumed: u64,
+    /// 지금 파싱 중인 `Property` 중첩 깊이. [`MAX_PROPERTY_DEPTH`] 를 넘으면 오류다.
+    depth: usize,
 }
+
+/// `Property` 중첩 한도. 실제 데이터는 열 단계 남짓이다. 디버그 빌드에서 2 MiB 스레드 스택으로도
+/// 안전한 값으로 잡았다. 한도가 없으면 깊게 중첩된
+/// 이미지가 재귀 파서의 스택을 넘겨 프로세스(데몬 포함)가 죽는다.
+pub const MAX_PROPERTY_DEPTH: usize = 64;
 
 impl ImageParser {
     pub fn new(decrypter: Option<Box<dyn Decryptor>>) -> Self {
@@ -497,6 +504,7 @@ impl ImageParser {
             string_ref_offset: 0,
             pool: std::collections::HashMap::new(),
             bytes_consumed: 0,
+            depth: 0,
         }
     }
 
@@ -853,6 +861,20 @@ impl ImageParser {
     ///
     /// `i32 entries` 는 **값 개수**다. 바이트 수가 아니다.
     fn parse_mini_property(&mut self, c: &mut ReadCtx) -> Result<Node> {
+        if self.depth >= MAX_PROPERTY_DEPTH {
+            return Err(WzFormatError::Malformed {
+                what: "property nesting too deep",
+                offset: c.pos(),
+            }
+            .into());
+        }
+        self.depth += 1;
+        let node = self.parse_mini_property_body(c);
+        self.depth -= 1;
+        node
+    }
+
+    fn parse_mini_property_body(&mut self, c: &mut ReadCtx) -> Result<Node> {
         c.skip_bytes(2)?; // 원본 `Wz_Image.cs:269`
         let entries = read_compressed_i32(c)?;
         let entries = usize::try_from(entries).map_err(|_| WzFormatError::Malformed {
@@ -1303,6 +1325,37 @@ mod tests {
             }
             ref o => panic!("Property 여야 한다: {o:?}"),
         }
+    }
+
+    /// `Property` 를 `levels` 단계 중첩한 이미지 본문.
+    fn nested_properties(levels: usize) -> Vec<u8> {
+        let header = |count: i32| {
+            let mut v = vec![0x73u8];
+            v.extend_from_slice(&enc_str("Property"));
+            v.extend_from_slice(&2u16.to_le_bytes());
+            v.extend_from_slice(&crate::read::encode_compressed_i32(count));
+            v
+        };
+        let mut body = header(0);
+        for _ in 1..levels {
+            let mut payload = (body.len() as i32).to_le_bytes().to_vec();
+            payload.extend_from_slice(&body);
+            body = header(1);
+            body.extend(prop("p", flags::EXTENDED, &payload));
+        }
+        body
+    }
+
+    #[test]
+    fn deep_property_nesting_is_an_error_not_a_stack_overflow() {
+        let ok = nested_properties(32);
+        let mut c = ctx(ok);
+        ImageParser::new(None).parse_image_root(&mut c).unwrap();
+
+        let deep = nested_properties(MAX_PROPERTY_DEPTH + 1);
+        let mut c = ctx(deep);
+        let err = ImageParser::new(None).parse_image_root(&mut c).unwrap_err();
+        assert!(err.to_string().contains("too deep"), "{err}");
     }
 
     #[test]

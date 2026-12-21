@@ -9,6 +9,7 @@
 //! * [`OpContext`] — 호출 하나의 취소 토큰·진행률·산출물 정책
 //! * [`AppError`] — 표면과 무관한 안정 오류 코드
 //! * [`Artifact`] — 이미지 같은 큰 결과물
+//! * [`Workspace`] — 데이터 루트를 `Character/Weapon/01302000.img/info/icon` 같은 가상 경로로
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -20,10 +21,12 @@ mod error;
 mod op;
 pub mod ops;
 mod registry;
+mod workspace;
 
 pub use artifact::{Artifact, ArtifactLocation, ArtifactPolicy};
 pub use context::{OpContext, Progress};
 pub use engine::{Engine, EngineConfig, EngineStats};
 pub use error::{AppError, ErrorCode};
 pub use op::{Cost, Effect, Needs, OpMeta, Operation, Surfaces};
-pub use registry::{OpEntry, Registry};
+pub use registry::{OpDescription, OpEntry, Registry};
+pub use workspace::{Child, NodeKind, Workspace};
