@@ -1,0 +1,4 @@
+# 지울 파일: /home/kim/.config/systemd/user/wzcr.service
+# 명령
+systemctl --user disable --now wzcr.service
+systemctl --user daemon-reload

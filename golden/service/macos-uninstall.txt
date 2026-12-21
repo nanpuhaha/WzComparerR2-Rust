@@ -1,0 +1,3 @@
+# 지울 파일: /home/kim/Library/LaunchAgents/io.github.nanpuhaha.wzcr.plist
+# 명령
+launchctl bootout gui/501/io.github.nanpuhaha.wzcr

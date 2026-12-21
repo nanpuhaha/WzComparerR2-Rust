@@ -1,0 +1,29 @@
+# 파일: /home/kim/Library/LaunchAgents/io.github.nanpuhaha.wzcr.plist
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.nanpuhaha.wzcr</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/wz tools/bin/wz</string>
+    <string>daemon</string>
+    <string>run</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardErrorPath</key>
+  <string>/home/kim/Library/Logs/wzcr/wzd.log</string>
+</dict>
+</plist>
+
+# 명령
+launchctl bootstrap gui/501 /home/kim/Library/LaunchAgents/io.github.nanpuhaha.wzcr.plist

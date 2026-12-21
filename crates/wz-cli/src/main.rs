@@ -1410,6 +1410,18 @@ enum DaemonCommand {
         #[arg(long)]
         json: bool,
     },
+    /// 로그온할 때 데몬이 뜨도록 현재 사용자 서비스로 등록 (systemd·launchd·작업 스케줄러)
+    Install {
+        /// 쓸 파일과 실행할 명령만 보여 주고 아무것도 바꾸지 않는다
+        #[arg(long)]
+        print: bool,
+    },
+    /// 서비스 등록을 푼다
+    Uninstall {
+        /// 지울 파일과 실행할 명령만 보여 주고 아무것도 바꾸지 않는다
+        #[arg(long)]
+        print: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1661,6 +1673,8 @@ fn run_cli() {
             DaemonCommand::Start { idle_exit } => commands::daemon::cmd_daemon_start(idle_exit),
             DaemonCommand::Stop => commands::daemon::cmd_daemon_stop(),
             DaemonCommand::Status { json } => commands::daemon::cmd_daemon_status(json),
+            DaemonCommand::Install { print } => commands::service::cmd_install(print),
+            DaemonCommand::Uninstall { print } => commands::service::cmd_uninstall(print),
         },
         Command::Mcp {
             data_root,

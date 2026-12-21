@@ -1,0 +1,17 @@
+# 파일: /home/kim/.config/systemd/user/wzcr.service
+[Unit]
+Description=WzComparerR2 daemon (wz daemon run)
+Documentation=https://github.com/nanpuhaha/WzComparerR2-Rust
+
+[Service]
+Type=simple
+ExecStart="/opt/wz tools/bin/wz" daemon run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+
+# 명령
+systemctl --user daemon-reload
+systemctl --user enable --now wzcr.service

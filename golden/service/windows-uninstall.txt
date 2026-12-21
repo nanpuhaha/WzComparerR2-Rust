@@ -1,0 +1,2 @@
+# 명령
+schtasks /Delete /TN "WzComparerR2 daemon" /F

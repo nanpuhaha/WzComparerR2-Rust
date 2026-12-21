@@ -1,0 +1,2 @@
+# 명령
+schtasks /Create /TN "WzComparerR2 daemon" /TR "\"/opt/wz tools/bin/wz\" daemon start" /SC ONLOGON /RL LIMITED /F
