@@ -320,6 +320,7 @@ fn warn(message: &str) {
 /// `wz daemon run`: 포그라운드로 데몬을 띄운다.
 pub fn cmd_daemon_run(
     idle_exit: Option<u64>,
+    idle_release: Option<u64>,
     artifact_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = Endpoint::for_current_user()?;
@@ -328,12 +329,18 @@ pub fn cmd_daemon_run(
         artifact_dir.unwrap_or_else(|| std::env::temp_dir().join("wzcr-artifacts")),
     );
     config.idle_exit = idle_exit.map(Duration::from_secs);
+    if let Some(secs) = idle_release {
+        config.idle_release = (secs > 0).then(|| Duration::from_secs(secs));
+    }
     wz_daemon::run(config)?;
     Ok(())
 }
 
 /// `wz daemon start`: 백그라운드로 띄우고 응답할 때까지 기다린다.
-pub fn cmd_daemon_start(idle_exit: Option<u64>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn cmd_daemon_start(
+    idle_exit: Option<u64>,
+    idle_release: Option<u64>,
+) -> Result<(), Box<dyn std::error::Error>> {
     match connect() {
         Ok((_, info)) => {
             println!("데몬이 이미 실행 중이다 (pid {})", info.pid);
@@ -359,6 +366,9 @@ pub fn cmd_daemon_start(idle_exit: Option<u64>) -> Result<(), Box<dyn std::error
     command.args(["daemon", "run"]);
     if let Some(secs) = idle_exit {
         command.arg("--idle-exit").arg(secs.to_string());
+    }
+    if let Some(secs) = idle_release {
+        command.arg("--idle-release").arg(secs.to_string());
     }
     command
         .stdin(std::process::Stdio::null())
@@ -501,7 +511,10 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             info.pid, info.daemon_version
         );
         println!("  가동 시간: {}초", stats["uptime_secs"]);
-        println!("  열린 아카이브: {}", stats["engine"]["open_archives"]);
+        println!(
+            "  열린 아카이브: {} (유휴 해제 {}회)",
+            stats["engine"]["open_archives"], stats["idle_releases"]
+        );
         println!(
             "  연결: {}, 진행 중 호출: {}",
             stats["connections"], stats["calls_in_flight"]

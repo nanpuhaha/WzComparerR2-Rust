@@ -1404,6 +1404,9 @@ enum DaemonCommand {
         /// 이 초 동안 연결·호출이 없으면 끝낸다
         #[arg(long)]
         idle_exit: Option<u64>,
+        /// 이 초 동안 연결·호출이 없으면 열린 WZ 파일을 닫는다(게임 패치가 파일을 바꿀 수 있게). 0 이면 닫지 않는다 [기본: 300]
+        #[arg(long)]
+        idle_release: Option<u64>,
 
         /// 호출이 산출물 위치를 주지 않을 때 쓸 디렉터리 (기본: 임시 디렉터리/wzcr-artifacts)
         #[arg(long)]
@@ -1414,6 +1417,9 @@ enum DaemonCommand {
         /// 이 초 동안 연결·호출이 없으면 끝낸다
         #[arg(long)]
         idle_exit: Option<u64>,
+        /// 이 초 동안 연결·호출이 없으면 열린 WZ 파일을 닫는다(게임 패치가 파일을 바꿀 수 있게). 0 이면 닫지 않는다 [기본: 300]
+        #[arg(long)]
+        idle_release: Option<u64>,
     },
     /// 실행 중인 데몬을 멈춘다
     Stop,
@@ -1686,9 +1692,13 @@ fn run_cli() {
         Command::Daemon { command } => match command {
             DaemonCommand::Run {
                 idle_exit,
+                idle_release,
                 artifact_dir,
-            } => commands::daemon::cmd_daemon_run(idle_exit, artifact_dir),
-            DaemonCommand::Start { idle_exit } => commands::daemon::cmd_daemon_start(idle_exit),
+            } => commands::daemon::cmd_daemon_run(idle_exit, idle_release, artifact_dir),
+            DaemonCommand::Start {
+                idle_exit,
+                idle_release,
+            } => commands::daemon::cmd_daemon_start(idle_exit, idle_release),
             DaemonCommand::Stop => commands::daemon::cmd_daemon_stop(),
             DaemonCommand::Status { json } => commands::daemon::cmd_daemon_status(json),
             DaemonCommand::Install { print } => commands::service::cmd_install(print),
