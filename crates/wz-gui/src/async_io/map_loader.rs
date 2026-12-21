@@ -1923,8 +1923,7 @@ pub fn load_map_by_path(state: &mut AppState) {
 
     // 타일/오브젝트 이미지는 워커 스레드에서 로드한다 (UI 블로킹 방지).
     if let Some(root) = data_root.clone() {
-        let tiles_clone = map.tiles.clone();
-        let objs_clone = map.objects.clone();
+        let layer_map = map.clone();
         let reactors_clone = map.reactors.clone();
         let backgrounds_clone = map.backgrounds.clone();
         let particles_clone = map.particles.clone();
@@ -1934,19 +1933,33 @@ pub fn load_map_by_path(state: &mut AppState) {
         let (tx, rx) = crossbeam_channel::unbounded();
         state.map_images_rx = Some(rx);
         std::thread::spawn(move || {
-            let mut tiles = Vec::new();
-            for tile in tiles_clone.iter() {
-                if let Some((w, h, rgba)) =
-                    load_canvas_image(&root, "Tile", &tile.t_s, &format!("{}/{}", tile.u, tile.no))
-                {
-                    tiles.push((tile.x, tile.y, w, h, rgba));
-                }
-            }
-            let mut objs = Vec::new();
-            for obj in &objs_clone {
-                let inner = format!("{}/{}/{}/0", obj.l0, obj.l1, obj.l2);
-                if let Some((w, h, rgba)) = load_canvas_image(&root, "Obj", &obj.o_s, &inner) {
-                    objs.push((obj.x, obj.y, w, h, rgba));
+            // `map.render`(wz-app)과 같은 장면 순서. 이 로더는 캔버스 z 를 읽지 않아 타일 z 는 0 이다.
+            let mut layers = Vec::new();
+            for item in wz_db::map_scene::layer_order(&layer_map, |_| 0) {
+                let loaded = match item {
+                    wz_db::map_scene::SceneRef::Tile(i) => {
+                        let tile = &layer_map.tiles[i];
+                        let inner = format!("{}/{}", tile.u, tile.no);
+                        load_canvas_image(&root, "Tile", &tile.t_s, &inner)
+                            .map(|img| (true, tile.x, tile.y, img))
+                    }
+                    wz_db::map_scene::SceneRef::Obj(i) => {
+                        let obj = &layer_map.objects[i];
+                        let inner = format!("{}/{}/{}/0", obj.l0, obj.l1, obj.l2);
+                        load_canvas_image(&root, "Obj", &obj.o_s, &inner)
+                            .map(|img| (false, obj.x, obj.y, img))
+                    }
+                    wz_db::map_scene::SceneRef::Back(_) => None,
+                };
+                if let Some((tile, x, y, (width, height, rgba))) = loaded {
+                    layers.push(crate::state::MapLayerImage {
+                        tile,
+                        x,
+                        y,
+                        width,
+                        height,
+                        rgba,
+                    });
                 }
             }
             let mut reactors = Vec::new();
@@ -2011,8 +2024,7 @@ pub fn load_map_by_path(state: &mut AppState) {
                 }
             }
             let _ = tx.send(crate::state::MapImages {
-                tiles,
-                objs,
+                layers,
                 reactors,
                 backgrounds,
                 waters,

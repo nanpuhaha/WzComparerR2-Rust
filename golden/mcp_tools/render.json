@@ -100,6 +100,62 @@
     "result": {
       "content": [
         {
+          "text": "{\"counts\":{\"backs\":57,\"missing\":1,\"objects\":2,\"tiles\":2},\"height\":30,\"png\":{\"bytes_len\":127,\"location\":{\"base64\":\"iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAYAAABe3VzdAAAARklEQVR4nO3OMQoAIAxD0dz/0nFyEcShxZbyCR8yPkl27wACBAgQ4BDgYz4CCDAdWBZAgADrgb4EEOAvYKxGmH0A5gYw1gJO7H8AtkguEQAAAABJRU5ErkJggg==\",\"kind\":\"inline\"},\"mime\":\"image/png\",\"sha256\":\"40c427f5cdaaf2e8cf6559a78f06adb0f0383e8cb60ff56a8478d1929e945123\"},\"rect\":{\"bottom\":20,\"left\":-10,\"right\":30,\"top\":-10},\"width\":40}",
+          "type": "text"
+        },
+        {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAYAAABe3VzdAAAARklEQVR4nO3OMQoAIAxD0dz/0nFyEcShxZbyCR8yPkl27wACBAgQ4BDgYz4CCDAdWBZAgADrgb4EEOAvYKxGmH0A5gYw1gJO7H8AtkguEQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "type": "image"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "counts": {
+          "backs": 57,
+          "missing": 1,
+          "objects": 2,
+          "tiles": 2
+        },
+        "height": 30,
+        "png": {
+          "bytes_len": 127,
+          "location": {
+            "base64": "iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAYAAABe3VzdAAAARklEQVR4nO3OMQoAIAxD0dz/0nFyEcShxZbyCR8yPkl27wACBAgQ4BDgYz4CCDAdWBZAgADrgb4EEOAvYKxGmH0A5gYw1gJO7H8AtkguEQAAAABJRU5ErkJggg==",
+            "kind": "inline"
+          },
+          "mime": "image/png",
+          "sha256": "40c427f5cdaaf2e8cf6559a78f06adb0f0383e8cb60ff56a8478d1929e945123"
+        },
+        "rect": {
+          "bottom": 20,
+          "left": -10,
+          "right": 30,
+          "top": -10
+        },
+        "width": 40
+      }
+    }
+  },
+  {
+    "id": 7,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"rect 가 비었다: left 0, top 0, right 0, bottom 1\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  },
+  {
+    "id": 8,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
           "text": "{\"items\":[{\"error\":{\"code\":\"not_found\",\"message\":\"경로가 없다: Mob/8800000.img (`Mob` 에서 멈춤)\"},\"path\":\"Mob/8800000.img\"}]}",
           "type": "text"
         }
@@ -119,7 +175,7 @@
     }
   },
   {
-    "id": 7,
+    "id": 9,
     "jsonrpc": "2.0",
     "result": {
       "content": [

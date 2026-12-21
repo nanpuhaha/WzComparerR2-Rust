@@ -2840,6 +2840,255 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "map.render"
+          },
+          "description": "맵 장면 한 장(PNG). 배경·오브젝트·타일을 원본 MapRender 순서로 CPU 합성한다(생명체·포털 제외)",
+          "inputSchema": {
+            "$defs": {
+              "MapRect": {
+                "additionalProperties": false,
+                "description": "월드 좌표 사각형(오른쪽·아래는 포함하지 않는다).",
+                "properties": {
+                  "bottom": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "left": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "right": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "top": {
+                    "format": "int32",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "left",
+                  "top",
+                  "right",
+                  "bottom"
+                ],
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "description": "`map.render` 입력.",
+            "properties": {
+              "path": {
+                "description": "맵 이미지 가상 경로(`Map/Map/Map1/100000000.img`).",
+                "type": "string"
+              },
+              "rect": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MapRect"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "그릴 월드 사각형. 생략하면 맵의 `VRLeft`…`VRBottom`, 없으면 오브젝트·타일이 차지하는 범위."
+              },
+              "root": {
+                "description": "데이터 루트 폴더(`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "MapRenderInput",
+            "type": "object"
+          },
+          "name": "wz_map_render",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "MapRect": {
+                "additionalProperties": false,
+                "description": "월드 좌표 사각형(오른쪽·아래는 포함하지 않는다).",
+                "properties": {
+                  "bottom": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "left": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "right": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "top": {
+                    "format": "int32",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "left",
+                  "top",
+                  "right",
+                  "bottom"
+                ],
+                "type": "object"
+              },
+              "MapRenderCounts": {
+                "description": "합성 결과 요약.",
+                "properties": {
+                  "backs": {
+                    "description": "그린 배경 조각 수(타일 반복 포함).",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "missing": {
+                    "description": "리소스를 찾지 못해 건너뛴 항목(배경·오브젝트·타일).",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "objects": {
+                    "description": "그린 오브젝트 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "tiles": {
+                    "description": "그린 타일 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "backs",
+                  "objects",
+                  "tiles",
+                  "missing"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`map.render` 출력.",
+            "properties": {
+              "counts": {
+                "$ref": "#/$defs/MapRenderCounts"
+              },
+              "height": {
+                "description": "높이(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "png": {
+                "$ref": "#/$defs/Artifact",
+                "description": "PNG."
+              },
+              "rect": {
+                "$ref": "#/$defs/MapRect",
+                "description": "이미지가 덮는 월드 사각형(이미지 (0, 0) = `rect.left`, `rect.top`)."
+              },
+              "width": {
+                "description": "너비(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "width",
+              "height",
+              "rect",
+              "counts",
+              "png"
+            ],
+            "title": "MapRenderOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

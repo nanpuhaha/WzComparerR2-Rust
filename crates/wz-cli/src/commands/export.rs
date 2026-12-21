@@ -234,6 +234,74 @@ pub fn cmd_avatar_render(
     Ok(())
 }
 
+/// `wz map-render`: `map.render` 과 같은 함수로 맵 장면을 그려 PNG 로 저장한다.
+pub fn cmd_map_render(
+    data_root: &Path,
+    path: &str,
+    rect: Option<&str>,
+    out_path: &Path,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rect = match rect {
+        Some(text) => {
+            let parts: Vec<i32> = text
+                .split(',')
+                .map(|p| p.trim().parse::<i32>())
+                .collect::<Result<_, _>>()
+                .map_err(|_| format!("--rect 는 `left,top,right,bottom` 정수다: {text}"))?;
+            let [left, top, right, bottom] = parts[..] else {
+                return Err(format!("--rect 는 `left,top,right,bottom` 네 값이다: {text}").into());
+            };
+            Some(wz_app::ops::MapRect {
+                left,
+                top,
+                right,
+                bottom,
+            })
+        }
+        None => None,
+    };
+    let input = wz_app::ops::MapRenderInput {
+        root: data_root.display().to_string(),
+        path: path.to_owned(),
+        rect,
+    };
+    let rendered = wz_app::ops::render_map(
+        &wz_app::Engine::default(),
+        &input,
+        &super::ops::local_context(),
+    )?;
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(out_path, &rendered.image.bytes)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "width": rendered.image.width,
+                "height": rendered.image.height,
+                "rect": rendered.rect,
+                "counts": rendered.counts,
+                "out": out_path.display().to_string(),
+            }))?
+        );
+    } else {
+        let c = &rendered.counts;
+        println!(
+            "PNG 저장 완료: {} ({}x{}, 배경 {} · 오브젝트 {} · 타일 {}, 못 찾음 {})",
+            out_path.display(),
+            rendered.image.width,
+            rendered.image.height,
+            c.backs,
+            c.objects,
+            c.tiles,
+            c.missing
+        );
+    }
+    Ok(())
+}
+
 pub fn cmd_export_anim(
     wz: &Path,
     target_path: &str,

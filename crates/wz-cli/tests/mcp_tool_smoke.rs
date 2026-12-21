@@ -300,7 +300,7 @@ fn easy_compare_tool_matches_golden() {
     check_golden("easy_compare", &actual);
 }
 
-/// 렌더 도구(#97). 아바타는 합성 캔버스로 성공 경로까지 고정한다. 게임 폰트는 저장소에 없으므로(ADR-0004) 폰트가 없을 때의 `not_found` 와
+/// 렌더 도구(#97·#101). 아바타와 맵은 합성 캔버스로 성공 경로까지 고정한다. 게임 폰트는 저장소에 없으므로(ADR-0004) 폰트가 없을 때의 `not_found` 와
 /// 아이템이 아닌 경로의 `invalid_input` 을 고정한다. 그리는 경로는 `wz-app` 의 `render_ops` 가
 /// 운영체제 폰트로 확인한다.
 #[test]
@@ -323,6 +323,17 @@ fn render_tools_match_golden() {
     for (rel, bytes) in [
         ("Character/_Canvas/_Canvas_000.wz", body),
         ("Character/Cap/_Canvas/_Canvas_000.wz", cap),
+    ] {
+        let path = data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let (map, tile, obj, back) = corpus_builder::map_scene_pkg1();
+    for (rel, bytes) in [
+        ("Map/Map/Map1/Map1_000.wz", map),
+        ("Map/Tile/Tile_000.wz", tile),
+        ("Map/Obj/Obj_000.wz", obj),
+        ("Map/Back/Back_000.wz", back),
     ] {
         let path = data.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -351,14 +362,25 @@ fn render_tools_match_golden() {
                 "wz_avatar_render",
                 json!({ "root": "Data", "items": [{ "id": 9999999 }] }),
             ),
-            // 게임 폰트가 없는 데이터 루트: 연산 단위 not_found.
             call(
                 6,
+                "wz_map_render",
+                json!({ "root": "Data", "path": "Map/Map/Map1/100000000.img" }),
+            ),
+            call(
+                7,
+                "wz_map_render",
+                json!({ "root": "Data", "path": "Map/Map/Map1/100000000.img",
+                        "rect": { "left": 0, "top": 0, "right": 0, "bottom": 1 } }),
+            ),
+            // 몬스터 이미지가 없으면 그 경로만 not_found, 빈 목록은 invalid_input.
+            call(
+                8,
                 "wz_tooltip_image",
                 json!({ "root": "Data", "kind": "mob", "paths": ["Mob/8800000.img"] }),
             ),
             call(
-                7,
+                9,
                 "wz_tooltip_image",
                 json!({ "root": "Data", "kind": "mob", "paths": [] }),
             ),
