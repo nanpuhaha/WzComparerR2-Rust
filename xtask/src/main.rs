@@ -17,6 +17,8 @@
 
 mod arch;
 mod gate;
+mod json;
+mod lexer;
 
 use std::process::ExitCode;
 

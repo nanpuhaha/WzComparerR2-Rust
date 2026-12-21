@@ -1,8 +1,9 @@
 name: ci
 
 # Regression gate on every pull request and push to main: `cargo xtask gate` on
-# Windows, Linux and macOS. differential-ci.yml's `rust-gates` job runs the same Rust
-# gates on manual dispatch.
+# Windows, Linux and macOS. differential-ci.yml's `rust-gates` job (manual dispatch)
+# overlaps only in part: it runs fmt, test and clippy plus its own audit steps, but not
+# verify-arch, doc or the wz-gui checks.
 # The C# oracle comparison stays manual (see differential-ci.yml).
 
 on:

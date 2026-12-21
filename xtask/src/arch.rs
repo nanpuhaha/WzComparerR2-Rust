@@ -1,35 +1,50 @@
 //! 크레이트 경계 검사 (`cargo xtask verify-arch`).
 //!
-//! WzComparerR2-rs 의 `xtask/src/arch.rs` 를 옮겨 왔다(ADR-0007, 이슈 #56).
+//! WzComparerR2-rs 의 `xtask/src/arch.rs` 를 옮겨 와 이 저장소에 맞게 고쳤다(ADR-0007, 이슈 #56).
 //!
 //! # `cargo deny` 와 나누는 일
 //!
 //! * `deny.toml` 의 `[bans]` wrappers 는 **전이 의존성 그래프**를 본다.
-//! * 이 검사는 (a) 매니페스트의 **직접 의존성 허용 목록**과 (b) 소스의 `use`/`::` 경로를 본다.
+//! * 이 검사는 (a) 패키지마다 **직접 의존성 허용 목록**과 (b) 소스의 크레이트 경로를 본다.
 //!   재수출 경로(`wz_render::wgpu::…`)로 경계를 넘는 코드는 `cargo deny` 가 못 잡는다.
 //!
 //! # 우회 지점을 남기지 않는다
 //!
-//! `parse_dependencies` 는 `[dependencies]`·`[dev-dependencies]`·`[build-dependencies]`,
-//! `[target.'cfg(...)'.dependencies]`, `[dependencies.<name>]` 표 형식, 인라인 표와 점 표기의
-//! 리네임(`package = "..."`), 표 머리 뒤 인라인 주석을 모두 읽는다.
-//! 소스는 `src/`·`tests/`·`examples/`·`benches/`와 크레이트 루트의 `build.rs`를 본다.
+//! * 의존성은 TOML 을 직접 읽지 않고 `cargo metadata --no-deps` 로 받는다. 워크스페이스 상속,
+//!   리네임(`package = …`), 여러 줄 인라인 표, 따옴표 키, 타깃별 표를 Cargo 가 해석한 그대로 본다.
+//! * 워크스페이스 밖 패키지([`EXTRA_MANIFESTS`])도 같은 방법으로 읽고, `crates/`·`tools/` 아래
+//!   어느 깊이의 `Cargo.toml` 이든 규칙 없이 존재하면 실패한다.
+//! * 소스는 패키지 디렉터리 아래 모든 `.rs`(중첩 패키지·`target/` 제외)를 본다. 주석과 문자열을
+//!   지운 토큰열에서 `경로 :: 이름`, `이름 ::`, `use` 트리 안의 이름, `extern crate 이름` 을 찾는다.
+//!
 //! 규칙을 바꾸려면 이 파일의 [`RULES`]를 고쳐야 하고, 그 변경은 리뷰에서 보인다.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use crate::json::Json;
+use crate::lexer::references_crate;
 
 /// 크레이트 하나에 대한 허용 규칙.
 struct Rule {
     /// 패키지 이름.
     krate: &'static str,
-    /// 저장소 루트 기준 디렉터리.
-    dir: &'static str,
-    /// 매니페스트에서 허용하는 직접 의존성 이름(일반·개발·빌드 의존성 모두).
+    /// 직접 의존성(일반·개발·빌드, 실제 패키지 이름) 허용 목록.
     allowed_deps: &'static [&'static str],
     /// 소스에서 등장하면 안 되는 크레이트 경로(재수출 경유 포함).
     forbidden_source: &'static [&'static str],
 }
+
+/// 워크스페이스 밖 패키지(ADR-0003 의 GUI). 자체 `cargo metadata` 로 읽는다.
+const EXTRA_MANIFESTS: &[&str] = &["crates/wz-gui/Cargo.toml"];
+
+/// 빌드되지 않아 경계 검사에서 빼는 매니페스트. 다시 빌드하려면 여기서 빼고
+/// 워크스페이스나 [`EXTRA_MANIFESTS`] 와 [`RULES`] 에 넣는다.
+///
+/// * `tools/render-spike`: 워크스페이스 멤버도 exclude 도 아닌 채 `.workspace = true` 를 써서
+///   Cargo 가 패키지로 읽지 못한다(`docs/render-spike.md` 의 일회성 실험).
+const IGNORED_MANIFESTS: &[&str] = &["tools/render-spike/Cargo.toml"];
 
 /// GPU·GUI·스크립트·비동기 런타임을 모르는 계층이 공통으로 금지하는 경로.
 const NOT_IN_DOMAIN: &[&str] = &[
@@ -47,19 +62,16 @@ const NOT_IN_DOMAIN: &[&str] = &[
 const RULES: &[Rule] = &[
     Rule {
         krate: "wz-error",
-        dir: "crates/wz-error",
         allowed_deps: &["thiserror"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
         krate: "wz-pool",
-        dir: "crates/wz-pool",
         allowed_deps: &["wz-error", "memmap2", "dashmap", "lru", "tempfile"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
         krate: "wz-core",
-        dir: "crates/wz-core",
         allowed_deps: &[
             "wz-error",
             "wz-pool",
@@ -76,14 +88,12 @@ const RULES: &[Rule] = &[
     },
     Rule {
         krate: "wz-image",
-        dir: "crates/wz-image",
         allowed_deps: &["wz-error", "wz-core", "wz-pool", "flate2", "crc32fast"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
         // ADR-4: wgpu 타입은 wz-render 밖으로 나가지 않는다.
         krate: "wz-render",
-        dir: "crates/wz-render",
         allowed_deps: &[
             "wz-error", "wz-pool", "wgpu", "glam", "bytemuck", "pollster", "naga",
         ],
@@ -99,7 +109,6 @@ const RULES: &[Rule] = &[
     },
     Rule {
         krate: "wz-db",
-        dir: "crates/wz-db",
         allowed_deps: &[
             "wz-error",
             "wz-core",
@@ -115,7 +124,6 @@ const RULES: &[Rule] = &[
     },
     Rule {
         krate: "wz-diff",
-        dir: "crates/wz-diff",
         allowed_deps: &[
             "wz-error",
             "wz-core",
@@ -133,7 +141,6 @@ const RULES: &[Rule] = &[
     Rule {
         // 렌더러를 쓰는 유일한 도메인 크레이트. wgpu 는 wz-render 를 거쳐서도 직접 쓰지 않는다.
         krate: "wz-avatar",
-        dir: "crates/wz-avatar",
         allowed_deps: &[
             "wz-error",
             "wz-core",
@@ -152,26 +159,22 @@ const RULES: &[Rule] = &[
     },
     Rule {
         krate: "wz-openapi",
-        dir: "crates/wz-openapi",
         allowed_deps: &["aes", "serde", "serde_json", "sha2"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
         krate: "wz-config",
-        dir: "crates/wz-config",
         allowed_deps: &["quick-xml", "thiserror", "serde", "serde_json"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
         krate: "wz-network",
-        dir: "crates/wz-network",
         allowed_deps: &["serde", "serde_json"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
         // 순수 Rust 원칙의 유일한 FFI 예외(mlua)를 가두는 크레이트.
         krate: "wz-lua",
-        dir: "crates/wz-lua",
         allowed_deps: &["mlua", "serde", "serde_json", "sha2"],
         forbidden_source: &[
             "wgpu",
@@ -186,7 +189,6 @@ const RULES: &[Rule] = &[
     Rule {
         // 헤드리스 CLI: 렌더러·Lua 는 각 크레이트의 API 로만 쓰고 wgpu·mlua 를 직접 만지지 않는다.
         krate: "wz-cli",
-        dir: "crates/wz-cli",
         allowed_deps: &[
             "wz-error",
             "wz-pool",
@@ -210,7 +212,6 @@ const RULES: &[Rule] = &[
     },
     Rule {
         krate: "corpus-builder",
-        dir: "tools/corpus-builder",
         allowed_deps: &[
             "wz-core",
             "wz-error",
@@ -222,24 +223,8 @@ const RULES: &[Rule] = &[
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
-        // 워크스페이스 밖의 렌더 스파이크(docs/render-spike.md). 렌더러 실험용이라 wgpu 를 쓴다.
-        krate: "render-spike",
-        dir: "tools/render-spike",
-        allowed_deps: &["wz-render", "wgpu", "bytemuck", "pollster", "naga"],
-        forbidden_source: &[
-            "wz_avatar",
-            "mlua",
-            "wz_lua",
-            "wz_cli",
-            "eframe",
-            "egui",
-            "tokio",
-        ],
-    },
-    Rule {
         // 오라클 차분 도구는 검사 대상 라이브러리를 쓰지 않는다(출력만 비교).
         krate: "oracle-diff",
-        dir: "tools/oracle-diff",
         allowed_deps: &["clap", "serde_json"],
         forbidden_source: &[
             "wz_core",
@@ -255,7 +240,6 @@ const RULES: &[Rule] = &[
     Rule {
         // 워크스페이스 밖(ADR-0003). 화면 표시를 위해 wgpu·eframe 을 직접 쓴다.
         krate: "wz-gui",
-        dir: "crates/wz-gui",
         allowed_deps: &[
             "serde",
             "serde_json",
@@ -284,7 +268,6 @@ const RULES: &[Rule] = &[
     Rule {
         // 검증 CLI: 검증 대상 라이브러리를 쓰지 않는다(서로를 가려 주지 않게).
         krate: "xtask",
-        dir: "xtask",
         allowed_deps: &[],
         forbidden_source: &[
             "wz_core",
@@ -301,6 +284,15 @@ const RULES: &[Rule] = &[
         ],
     },
 ];
+
+/// `cargo metadata` 에서 읽은 패키지 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Package {
+    name: String,
+    manifest_path: PathBuf,
+    /// 실제 패키지 이름(리네임은 풀려 있다).
+    deps: Vec<String>,
+}
 
 /// 저장소에 절대 커밋하면 안 되는 파일(게임 자산·원본 C# 소스, ADR-0004).
 fn forbidden_tracked_path(path: &str) -> bool {
@@ -335,306 +327,212 @@ pub(crate) fn run() -> ExitCode {
 fn check(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
 
-    for rule in RULES {
-        let manifest = crate_dir(root, rule).join("Cargo.toml");
-        match std::fs::read_to_string(&manifest) {
-            Ok(text) => {
-                for dep in parse_dependencies(&text) {
-                    if !rule.allowed_deps.contains(&dep.as_str()) {
-                        violations.push(format!(
-                            "{}: 허용되지 않은 의존성 `{dep}` ({})",
-                            rule.krate,
-                            manifest.display()
-                        ));
-                    }
-                }
-            }
-            Err(err) => violations.push(format!(
-                "{}: 매니페스트를 읽을 수 없다: {err}",
-                manifest.display()
-            )),
-        }
-
-        for (path, text) in crate_sources(root, rule) {
-            for forbidden in rule.forbidden_source {
-                for (line_no, line) in text.lines().enumerate() {
-                    if references_crate(line, forbidden) {
-                        violations.push(format!(
-                            "{}: `{}` 참조 — {}:{}",
-                            rule.krate,
-                            forbidden,
-                            path.display(),
-                            line_no + 1
-                        ));
-                    }
-                }
-            }
+    let mut packages = Vec::new();
+    let mut manifests = vec![None];
+    manifests.extend(EXTRA_MANIFESTS.iter().map(|path| Some(root.join(path))));
+    for manifest in manifests {
+        match load_packages(root, manifest.as_deref()) {
+            Ok(found) => packages.extend(found),
+            Err(err) => violations.push(err),
         }
     }
 
-    violations.extend(unruled_members(root));
+    violations.extend(check_packages(root, &packages, RULES));
+    violations.extend(unknown_manifests(root, &packages));
     violations.extend(check_tracked_assets(root));
     violations
 }
 
-/// 규칙이 없는 크레이트가 새로 생기면 검사에서 조용히 빠진다. `crates/`·`tools/` 아래
-/// `Cargo.toml` 이 있는 디렉터리는 모두 규칙이 있어야 한다.
-fn unruled_members(root: &Path) -> Vec<String> {
+/// 패키지마다 규칙이 있는지, 직접 의존성과 소스가 규칙을 지키는지 본다.
+fn check_packages(root: &Path, packages: &[Package], rules: &[Rule]) -> Vec<String> {
     let mut violations = Vec::new();
-    for parent in ["crates", "tools"] {
-        let Ok(entries) = std::fs::read_dir(root.join(parent)) else {
+    for package in packages {
+        let Some(rule) = rules.iter().find(|rule| rule.krate == package.name) else {
+            violations.push(format!(
+                "{}: 경계 규칙이 없다 (xtask/src/arch.rs 의 RULES 에 추가한다) — {}",
+                package.name,
+                package.manifest_path.display()
+            ));
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.join("Cargo.toml").is_file() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            let dir = format!("{parent}/{name}");
-            if !RULES.iter().any(|rule| rule.dir == dir) {
-                violations.push(format!(
-                    "{dir}: 경계 규칙이 없다 (xtask/src/arch.rs 의 RULES 에 추가한다)"
-                ));
-            }
+        violations.extend(check_deps(rule, &package.deps));
+        let dir = package
+            .manifest_path
+            .parent()
+            .map_or_else(|| root.to_path_buf(), Path::to_path_buf);
+        for (path, text) in rust_sources(&dir) {
+            violations.extend(check_source(rule, &path, &text));
         }
     }
     violations
 }
 
-/// `line`이 `name` 크레이트를 실제로 참조하는가.
-///
-/// 문자열("egui"가 설명문에 나오는 경우)과 코드(`egui::`, `use egui`)를 구분한다.
-fn references_crate(line: &str, name: &str) -> bool {
-    let trimmed = line.trim_start();
+fn check_deps(rule: &Rule, deps: &[String]) -> Vec<String> {
+    let unique: BTreeSet<&str> = deps.iter().map(String::as_str).collect();
+    unique
+        .into_iter()
+        .filter(|dep| !rule.allowed_deps.contains(dep))
+        .map(|dep| format!("{}: 허용되지 않은 직접 의존성 `{dep}`", rule.krate))
+        .collect()
+}
 
-    // 주석은 규칙 설명에 크레이트 이름이 나오므로 건너뛴다.
-    if trimmed.starts_with("//") {
-        return false;
-    }
-
-    let patterns = [
-        format!("{name}::"),
-        format!("use {name};"),
-        format!("use {name} as"),
-        format!("extern crate {name}"),
-    ];
-
-    patterns
+fn check_source(rule: &Rule, path: &Path, text: &str) -> Vec<String> {
+    rule.forbidden_source
         .iter()
-        .any(|pattern| line.contains(pattern.as_str()))
+        .filter_map(|forbidden| {
+            references_crate(text, forbidden).map(|line| {
+                format!(
+                    "{}: `{forbidden}` 참조 — {}:{line}",
+                    rule.krate,
+                    path.display()
+                )
+            })
+        })
+        .collect()
 }
 
-/// 매니페스트에서 의존성 이름을 뽑는다.
-///
-/// `[dependencies]`·`[dev-dependencies]`·`[build-dependencies]`·`[target.*.dependencies]`와
-/// 그 표 형식(`[dependencies.<name>]`)을 모두 읽고, `package = "..."` 리네임은 **실제**
-/// 패키지 이름으로 센다(별칭으로 경계를 넘지 못하게).
-fn parse_dependencies(manifest: &str) -> Vec<String> {
-    let mut deps = Vec::new();
-    // 지금 읽는 표가 의존성 표인가, 그리고 그 표가 특정 크레이트 하나를 가리키는가.
-    let mut section: Option<Option<String>> = None;
-
-    for raw in manifest.lines() {
-        let line = strip_comment(raw).trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if line.starts_with('[') {
-            let section_text = line.trim_start_matches('[').trim_end_matches(']').trim();
-            section = dependency_section(section_text);
-            if let Some(Some(alias)) = &section {
-                // `[dependencies.<alias>]`: 안에 `package = "..."`가 있으면 그 이름으로 바꾼다.
-                deps.push(alias.clone());
-            }
-            continue;
-        }
-
-        match &section {
-            // `[dependencies]` 같은 표: `key = value`마다 의존성 하나.
-            Some(None) => {
-                if let Some((key, value)) = line.split_once('=') {
-                    let key = key.trim();
-                    if key.is_empty() || key.starts_with('#') || key == "package" {
-                        continue;
-                    }
-                    // 점 표기(`ui.package = "egui"`): 값이 별칭이 아니라 실제 패키지명이다.
-                    if key.ends_with(".package")
-                        && let Some(real) = first_quoted(value)
-                    {
-                        deps.push(real);
-                        continue;
-                    }
-                    let name = key.split_once('.').map_or(key, |(head, _rest)| head);
-                    match inline_package(value) {
-                        Some(real) => deps.push(real),
-                        None => deps.push(name.to_owned()),
-                    }
-                }
-            }
-            // `[dependencies.<alias>]` 표: `package = "real"`이면 별칭을 실제 이름으로 교체한다.
-            Some(Some(alias)) => {
-                if let Some((key, value)) = line.split_once('=')
-                    && key.trim() == "package"
-                    && let Some(real) = first_quoted(value)
-                    && let Some(last) = deps.last_mut()
-                    && last == alias
-                {
-                    *last = real;
-                }
-            }
-            None => {}
-        }
+/// `cargo metadata --no-deps` 로 패키지 목록을 읽는다. `manifest` 가 없으면 워크스페이스.
+fn load_packages(root: &Path, manifest: Option<&Path>) -> Result<Vec<Package>, String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let mut command = std::process::Command::new(cargo);
+    command
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(root);
+    if let Some(manifest) = manifest {
+        command.arg("--manifest-path").arg(manifest);
     }
-
-    deps
+    let output = command
+        .output()
+        .map_err(|err| format!("cargo metadata 실행 실패: {err}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata 실패({}): {}",
+            manifest.map_or_else(|| "workspace".to_owned(), |path| path.display().to_string()),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_metadata(&text)
 }
 
-/// 표 이름이 의존성 표인가. 특정 크레이트 표면 그 별칭을 돌려준다.
-///
-/// `"dependencies"` → `Some(None)`, `"dependencies.serde"` → `Some(Some("serde"))`,
-/// `"target.'cfg(unix)'.dependencies.foo"` → `Some(Some("foo"))`, 그 밖은 `None`.
-fn dependency_section(section: &str) -> Option<Option<String>> {
-    const DEP_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+/// `cargo metadata` JSON 에서 패키지 이름·매니페스트·직접 의존성을 뽑는다.
+fn parse_metadata(text: &str) -> Result<Vec<Package>, String> {
+    let json = Json::parse(text).map_err(|err| format!("cargo metadata JSON 해석 실패: {err}"))?;
+    let packages = json
+        .get("packages")
+        .and_then(Json::as_array)
+        .ok_or("cargo metadata 에 packages 가 없다")?;
 
-    let tokens = split_table_path(section);
-    let index = tokens
+    packages
         .iter()
-        .position(|token| DEP_TABLES.contains(&token.as_str()))?;
-
-    // 앞에는 `target`(과 그 조건)만 올 수 있다. `workspace.dependencies` 등은 검사 대상이 아니다.
-    let prefix = &tokens[..index];
-    if !prefix.is_empty() && prefix.first().is_none_or(|first| first != "target") {
-        return None;
-    }
-
-    let rest = &tokens[index + 1..];
-    if rest.is_empty() {
-        Some(None)
-    } else {
-        Some(Some(rest.join(".")))
-    }
+        .map(|package| {
+            let name = package
+                .get("name")
+                .and_then(Json::as_str)
+                .ok_or("패키지 name 이 없다")?;
+            let manifest_path = package
+                .get("manifest_path")
+                .and_then(Json::as_str)
+                .ok_or("패키지 manifest_path 가 없다")?;
+            let deps = package
+                .get("dependencies")
+                .and_then(Json::as_array)
+                .map(|deps| {
+                    deps.iter()
+                        .filter_map(|dep| dep.get("name").and_then(Json::as_str))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(Package {
+                name: name.to_owned(),
+                manifest_path: PathBuf::from(manifest_path),
+                deps,
+            })
+        })
+        .collect()
 }
 
-/// 표 이름을 `.`로 나누되 따옴표·괄호 안의 `.`은 나누지 않는다.
-fn split_table_path(section: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut depth = 0usize;
+/// `crates/`·`tools/` 아래 어느 깊이든, 알려진 패키지가 아닌 `Cargo.toml` 은 규칙 밖에 있다.
+fn unknown_manifests(root: &Path, packages: &[Package]) -> Vec<String> {
+    let known: BTreeSet<PathBuf> = packages
+        .iter()
+        .filter_map(|package| std::fs::canonicalize(&package.manifest_path).ok())
+        .collect();
+    let mut found = Vec::new();
+    for top in ["crates", "tools"] {
+        find_manifests(&root.join(top), &mut found);
+    }
+    let ignored: BTreeSet<PathBuf> = IGNORED_MANIFESTS
+        .iter()
+        .filter_map(|path| std::fs::canonicalize(root.join(path)).ok())
+        .collect();
+    found
+        .into_iter()
+        .filter(|path| {
+            std::fs::canonicalize(path).map_or(true, |canonical| !ignored.contains(&canonical))
+        })
+        .filter(|path| {
+            std::fs::canonicalize(path).map_or(true, |canonical| !known.contains(&canonical))
+        })
+        .map(|path| {
+            format!(
+                "{}: 워크스페이스·EXTRA_MANIFESTS 어디에도 없는 패키지 (경계 검사에서 빠진다)",
+                path.display()
+            )
+        })
+        .collect()
+}
 
-    for ch in section.chars() {
-        match ch {
-            '"' | '\'' if depth == 0 => {
-                if quote == Some(ch) {
-                    quote = None;
-                } else if quote.is_none() {
-                    quote = Some(ch);
-                }
-                current.push(ch);
+fn find_manifests(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !skip_dir(&path) {
+                find_manifests(&path, out);
             }
-            '(' | '[' if quote.is_none() => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' | ']' if quote.is_none() => {
-                depth = depth.saturating_sub(1);
-                current.push(ch);
-            }
-            '.' if quote.is_none() && depth == 0 => {
-                tokens.push(current.trim().trim_matches(['"', '\'']).to_owned());
-                current.clear();
-            }
-            _ => current.push(ch),
+        } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+            out.push(path);
         }
     }
-    tokens.push(current.trim().trim_matches(['"', '\'']).to_owned());
-    tokens
 }
 
-/// 인라인 표의 `package = "..."` 값을 뽑는다(`{ package = "egui", version = "0.37" }`).
+/// 빌드 산출물·숨김 디렉터리는 보지 않는다.
+fn skip_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "target" || name.starts_with('.'))
+}
+
+/// 패키지 디렉터리 아래 모든 `.rs`. 다른 패키지(자기 `Cargo.toml` 이 있는 하위 디렉터리)는 뺀다.
 ///
-/// 첫 `package` 등장을 찾으면 안 된다: `path = "../my-package"`처럼 **값**에 들어 있는
-/// `package`를 키로 오인해 실제 리네임을 놓친다. 따옴표 밖의 키 토큰만 본다.
-fn inline_package(value: &str) -> Option<String> {
-    for (start, end) in unquoted_tokens(value) {
-        if &value[start..end] != "package" {
-            continue;
-        }
-        let rest = value[end..].trim_start();
-        if let Some(rest) = rest.strip_prefix('=')
-            && let Some(real) = first_quoted(rest)
+/// 관례 밖 타깃 경로(`[[bin]] path = …`)와 `#[path]` 모듈도 패키지 안에만 있으면 함께 본다.
+fn rust_sources(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    collect_sources(dir, true, &mut out);
+    out
+}
+
+fn collect_sources(dir: &Path, is_root: bool, out: &mut Vec<(PathBuf, String)>) {
+    if !is_root && (skip_dir(dir) || dir.join("Cargo.toml").is_file()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_sources(&path, false, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && let Ok(text) = std::fs::read_to_string(&path)
         {
-            return Some(real);
+            out.push((path, text));
         }
     }
-    None
-}
-
-/// 따옴표 **밖**의 식별자 토큰(`package`, `version` …)의 바이트 범위를 순서대로 돌려준다.
-fn unquoted_tokens(value: &str) -> Vec<(usize, usize)> {
-    let mut tokens = Vec::new();
-    let mut quote: Option<char> = None;
-    let mut previous = '\0';
-    let mut start: Option<usize> = None;
-
-    for (index, ch) in value.char_indices() {
-        if let Some(open) = quote {
-            if ch == open && previous != '\\' {
-                quote = None;
-            }
-            previous = ch;
-            continue;
-        }
-        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            start.get_or_insert(index);
-        } else {
-            if let Some(token_start) = start.take() {
-                tokens.push((token_start, index));
-            }
-            if ch == '"' || ch == '\'' {
-                quote = Some(ch);
-            }
-        }
-        previous = ch;
-    }
-    if let Some(token_start) = start {
-        tokens.push((token_start, value.len()));
-    }
-    tokens
-}
-
-/// 값에서 첫 번째 따옴표 문자열을 뽑는다(`"wgpu"` → `wgpu`).
-fn first_quoted(value: &str) -> Option<String> {
-    let start = value.find(['"', '\''])?;
-    let quote = value[start..].chars().next()?;
-    let rest = &value[start + quote.len_utf8()..];
-    let end = rest.find(quote)?;
-    Some(rest[..end].to_owned())
-}
-
-/// TOML 줄에서 따옴표 밖의 `#`부터 끝을 지운다(`[dependencies] # 외부`).
-fn strip_comment(line: &str) -> &str {
-    let mut quote: Option<char> = None;
-    let mut previous = '\0';
-    for (index, ch) in line.char_indices() {
-        match ch {
-            '"' | '\'' if previous != '\\' => {
-                if quote == Some(ch) {
-                    quote = None;
-                } else if quote.is_none() {
-                    quote = Some(ch);
-                }
-            }
-            '#' if quote.is_none() => return &line[..index],
-            _ => {}
-        }
-        previous = ch;
-    }
-    line
 }
 
 /// 게임 자산(WZ/MS)·원본 C# 소스가 git에 추적되고 있지 않은지 확인한다.
@@ -694,241 +592,137 @@ pub(crate) fn repo_root() -> PathBuf {
         .map_or_else(|| PathBuf::from(manifest_dir), Path::to_path_buf)
 }
 
-fn crate_dir(root: &Path, rule: &Rule) -> PathBuf {
-    root.join(rule.dir)
-}
-
-/// 경계 검사 대상 소스: `src/`·`tests/`·`examples/`·`benches/`와 루트 `build.rs`.
-///
-/// 테스트·벤치·빌드 스크립트도 경계를 넘을 수 있으므로 함께 본다.
-fn crate_sources(root: &Path, rule: &Rule) -> Vec<(PathBuf, String)> {
-    let base = crate_dir(root, rule);
-    let mut out = Vec::new();
-
-    for name in ["src", "tests", "examples", "benches"] {
-        let dir = base.join(name);
-        if dir.is_dir() {
-            collect(&dir, &mut out);
-        }
-    }
-
-    let build_rs = base.join("build.rs");
-    if let Ok(text) = std::fs::read_to_string(&build_rs) {
-        out.push((build_rs, text));
-    }
-
-    out
-}
-
-fn collect(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs")
-            && let Ok(text) = std::fs::read_to_string(&path)
-        {
-            out.push((path, text));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{RULES, dependency_section, inline_package, parse_dependencies, references_crate};
+    use super::*;
 
-    /// 도메인 크레이트는 재수출 경로로도 wgpu 를 쓰지 못한다(ADR-4).
+    fn package(name: &str, dir: &Path, deps: &[&str]) -> Package {
+        Package {
+            name: name.to_owned(),
+            manifest_path: dir.join("Cargo.toml"),
+            deps: deps.iter().map(|dep| (*dep).to_owned()).collect(),
+        }
+    }
+
+    const TEST_RULES: &[Rule] = &[Rule {
+        krate: "domain",
+        allowed_deps: &["serde"],
+        forbidden_source: &["wgpu", "wz_render"],
+    }];
+
+    #[test]
+    fn current_tree_passes() {
+        let violations = check(&repo_root());
+        assert!(violations.is_empty(), "{violations:#?}");
+    }
+
+    /// 일부러 넣은 위반(허용 밖 의존성, 재수출 경유 경로, 규칙 없는 패키지)을 모두 잡는다.
+    #[test]
+    fn injected_violations_fail() {
+        let dir = tempfile_dir("injected");
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        // 리터럴로 쓰면 이 파일 자신이 검사에 걸리므로 조립한다.
+        let gpu = "wgpu";
+        std::fs::write(
+            src.join("lib.rs"),
+            format!("use other::{{{gpu} as gfx, Foo}};\nfn f() {{}}\n"),
+        )
+        .unwrap();
+
+        let packages = vec![
+            package("domain", &dir, &["serde", "eframe"]),
+            package("stray", &dir, &[]),
+        ];
+        let violations = check_packages(&dir, &packages, TEST_RULES);
+        assert!(
+            violations.iter().any(|v| v.contains("`eframe`")),
+            "{violations:#?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains(&format!("`{gpu}` 참조")) && v.ends_with(":1")),
+            "{violations:#?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.starts_with("stray: 경계 규칙이 없다")),
+            "{violations:#?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nested_packages_are_found_and_not_scanned_twice() {
+        let dir = tempfile_dir("nested");
+        let nested = dir.join("tools").join("group").join("inner");
+        std::fs::create_dir_all(nested.join("src")).unwrap();
+        std::fs::write(nested.join("Cargo.toml"), "[package]\nname = \"inner\"\n").unwrap();
+        let render = "wz_render";
+        std::fs::write(nested.join("src/lib.rs"), format!("use {render}::X;\n")).unwrap();
+
+        let unknown = unknown_manifests(&dir, &[]);
+        assert_eq!(unknown.len(), 1, "{unknown:#?}");
+        // 바깥 패키지의 소스 수집은 중첩 패키지 안으로 들어가지 않는다.
+        assert!(rust_sources(&dir.join("tools")).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn metadata_resolves_renames_and_workspace_inheritance() {
+        // `ui = { package = "egui" }` 처럼 리네임된 의존성도 실제 이름(name)으로 나온다.
+        let text = r#"{"packages":[{"name":"a","manifest_path":"/x/a/Cargo.toml",
+            "dependencies":[{"name":"egui","rename":"ui","kind":null},
+                            {"name":"package","rename":null,"kind":"dev"}]}],
+            "workspace_root":"/x"}"#;
+        let packages = parse_metadata(text).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].deps, vec!["egui", "package"]);
+    }
+
+    #[test]
+    fn flags_game_assets_and_upstream_paths() {
+        assert!(forbidden_tracked_path("Map.wz"));
+        assert!(forbidden_tracked_path("sub/Mob.ms"));
+        assert!(forbidden_tracked_path("upstream/Wz_File.cs"));
+        assert!(!forbidden_tracked_path("tools/corpus-builder/src/main.rs"));
+        assert!(!forbidden_tracked_path("crates/wz-core/src/lib.rs"));
+    }
+
     #[test]
     fn domain_rules_forbid_gpu_paths() {
         for name in ["wz-core", "wz-db", "wz-image", "wz-diff", "wz-avatar"] {
             let Some(rule) = RULES.iter().find(|rule| rule.krate == name) else {
                 panic!("{name} 규칙이 없다");
             };
-            assert!(
-                rule.forbidden_source.contains(&"wgpu"),
-                "{name} 은 wgpu 경로를 막아야 한다"
-            );
+            assert!(rule.forbidden_source.contains(&"wgpu"), "{name}");
         }
-        // 이 파일 자신이 검사 대상이라 식별자를 문자열로 조립해 둔다.
-        let crate_name = "wgpu";
-        let render = "wz_render";
-        let use_line = format!("let device: {render}::{crate_name}::Device;");
-        assert!(references_crate(&use_line, crate_name));
-        assert!(!references_crate(
-            &format!("// {crate_name} 는 렌더러만"),
-            crate_name
-        ));
     }
 
     #[test]
-    fn every_rule_dir_is_unique() {
+    fn every_rule_is_unique() {
         for (index, rule) in RULES.iter().enumerate() {
             assert!(
                 RULES
                     .iter()
                     .skip(index + 1)
-                    .all(|other| other.dir != rule.dir),
+                    .all(|other| other.krate != rule.krate),
                 "{} 규칙이 두 번 있다",
-                rule.dir
+                rule.krate
             );
         }
     }
 
-    #[test]
-    fn current_tree_passes() {
-        let violations = super::check(&super::repo_root());
-        assert!(violations.is_empty(), "{violations:#?}");
-    }
-
-    #[test]
-    fn flags_game_assets_and_upstream_paths() {
-        assert!(super::forbidden_tracked_path("Map.wz"));
-        assert!(super::forbidden_tracked_path("sub/Mob.ms"));
-        assert!(super::forbidden_tracked_path("upstream/Wz_File.cs"));
-        assert!(!super::forbidden_tracked_path(
-            "tools/corpus-builder/src/main.rs"
+    fn tempfile_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "wz-xtask-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
         ));
-        assert!(!super::forbidden_tracked_path("crates/wz-core/src/lib.rs"));
-    }
-
-    #[test]
-    fn parses_plain_sections() {
-        let manifest = r#"
-            [dependencies]
-            wz-core.workspace = true
-            egui = "0.37"
-
-            [dev-dependencies]
-            tempfile.workspace = true
-        "#;
-        let deps = parse_dependencies(manifest);
-        assert_eq!(deps, vec!["wz-core", "egui", "tempfile"]);
-    }
-
-    #[test]
-    fn parses_table_form_and_ignores_other_sections() {
-        let manifest = r#"
-            [package]
-            name = "x"
-
-            [dependencies.wz-db]
-            path = "../wz-db"
-
-            [features]
-            default = ["gpu"]
-        "#;
-        let deps = parse_dependencies(manifest);
-        assert_eq!(deps, vec!["wz-db"]);
-    }
-
-    #[test]
-    fn parses_dev_build_and_target_sections() {
-        let manifest = r#"
-            [build-dependencies]
-            cc = "1"
-
-            [dev-dependencies]
-            serde = "1"
-
-            [target.'cfg(unix)'.dependencies]
-            libc = "0.2"
-
-            [target.x86_64-pc-windows-msvc.dependencies.windows]
-            version = "0.1"
-        "#;
-        let deps = parse_dependencies(manifest);
-        assert_eq!(deps, vec!["cc", "serde", "libc", "windows"]);
-    }
-
-    #[test]
-    fn sees_through_renames() {
-        let manifest = r#"
-            [dependencies]
-            ui = { package = "egui", version = "0.37" }
-
-            [dependencies.gfx]
-            package = "wgpu"
-            version = "30"
-        "#;
-        let deps = parse_dependencies(manifest);
-        assert_eq!(deps, vec!["egui", "wgpu"]);
-    }
-
-    #[test]
-    fn ignores_inline_comments_on_headers_and_lines() {
-        let manifest = r#"
-            [dependencies] # 외부 크레이트
-            egui = "0.37" # UI
-        "#;
-        let deps = parse_dependencies(manifest);
-        assert_eq!(deps, vec!["egui"]);
-    }
-
-    #[test]
-    fn does_not_mistake_workspace_dependencies_for_a_crate_table() {
-        assert!(dependency_section("workspace.dependencies").is_none());
-        assert_eq!(dependency_section("dependencies"), Some(None));
-        assert_eq!(
-            dependency_section("target.'cfg(unix)'.dev-dependencies.foo"),
-            Some(Some("foo".to_owned()))
-        );
-    }
-
-    #[test]
-    fn reads_inline_package_field() {
-        assert_eq!(
-            inline_package(" { package = \"egui\", version = \"0.37\" }").as_deref(),
-            Some("egui")
-        );
-        assert_eq!(inline_package(" \"0.37\""), None);
-    }
-
-    #[test]
-    fn ignores_package_inside_an_earlier_string_value() {
-        // `../my-package`의 "package"를 키로 오인하면 첫 `=`에서 None이 되고 별칭이 남는다.
-        let manifest = r#"
-            [dependencies]
-            ui = { path = "../my-package", package = "egui" }
-        "#;
-        assert_eq!(parse_dependencies(manifest), vec!["egui"]);
-        assert_eq!(
-            inline_package(" { path = \"../my-package\", package = \"egui\" }").as_deref(),
-            Some("egui")
-        );
-        // 값에만 있고 키가 없으면 리네임이 아니다.
-        assert_eq!(inline_package(" { path = \"../my-package\" }"), None);
-    }
-
-    #[test]
-    fn sees_through_dotted_package_keys() {
-        let manifest = r#"
-            [dependencies]
-            ui.package = 'egui'
-            gfx.package = "wgpu"
-            plain.version = "1"
-        "#;
-        assert_eq!(parse_dependencies(manifest), vec!["egui", "wgpu", "plain"]);
-    }
-
-    #[test]
-    fn detects_code_references_only() {
-        // 리터럴을 그대로 쓰면 이 테스트 파일 자체가 경계 검사에 걸리므로 조립한다.
-        let krate = "egui";
-        assert!(references_crate(&format!("use {krate}::Context;"), krate));
-        assert!(references_crate(
-            &format!("let ctx: {krate}::Context = ui.ctx();"),
-            krate
-        ));
-        assert!(!references_crate(
-            &format!("// {krate}를 쓰지 않는다"),
-            krate
-        ));
-        assert!(!references_crate(
-            &format!("let text = \"{krate}\";"),
-            krate
-        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 }
