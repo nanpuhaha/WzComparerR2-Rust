@@ -97,6 +97,19 @@ args = ["mcp", "--data-root", "/path/to/MapleStory/Data"]
 
 큰 PNG 는 `--artifact-dir`(기본: 임시 디렉터리/wzcr-artifacts)에 내용 해시 이름으로 저장되고 `wz://artifact/{sha256}` 링크로 돌아옵니다. 같은 연산은 `wz call <op> --input '<json>'` 으로도 부를 수 있습니다.
 
+## 데몬 (선택)
+
+`wz daemon` 은 열린 아카이브와 캐시를 프로세스 밖에 살려 두어, 같은 데이터에 `wz call` 을 여러 번 부를 때 다시 열지 않게 합니다. 없어도 모든 명령이 그대로 동작합니다.
+
+```bash
+wz daemon start            # 백그라운드로 시작 (로그: 임시 디렉터리/wzcr/wzd.log)
+wz daemon status           # pid·가동 시간·열린 아카이브 수
+wz call node.get --input '{"root":"Data","path":"Character/Weapon/01302000.img"}'
+wz daemon stop
+```
+
+`--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
+
 ## 문서
 
 - [`GLOSSARY.md`](GLOSSARY.md) — WZ/문자열/아바타/맵/검증 도메인 용어

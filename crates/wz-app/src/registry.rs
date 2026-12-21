@@ -140,6 +140,25 @@ impl Registry {
             .collect()
     }
 
+    /// 연산 목록의 지문(`describe()` JSON 의 sha256, 16진수).
+    ///
+    /// 데몬과 클라이언트가 `hello` 에서 비교한다. 이름·메타·스키마 중 하나라도 다르면 값이 달라서,
+    /// 다른 빌드의 데몬에 연산을 보내지 않는다.
+    ///
+    /// # Errors
+    ///
+    /// [`Registry::describe`] 와 같다.
+    pub fn fingerprint(&self) -> Result<String, AppError> {
+        use sha2::{Digest, Sha256};
+        let described = self.describe()?;
+        let bytes = serde_json::to_vec(&described)
+            .map_err(|err| AppError::internal(format!("연산 목록 직렬화 실패: {err}")))?;
+        Ok(Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    }
+
     /// 이름과 JSON 입력으로 연산을 실행한다.
     ///
     /// 연산이 패닉하면 프로세스(데몬)를 죽이지 않고 [`ErrorCode::Internal`] 로 돌려준다.
@@ -353,5 +372,14 @@ mod tests {
         assert_eq!(echo.name, "test.echo");
         assert_eq!(echo.input_schema["properties"]["text"]["type"], "string");
         assert_eq!(echo.output_schema["required"], json!(["text"]));
+    }
+
+    #[test]
+    fn fingerprint_is_stable_and_tracks_the_op_list() {
+        let builtin = Registry::builtin().fingerprint().unwrap();
+        assert_eq!(builtin.len(), 64);
+        assert_eq!(builtin, Registry::builtin().fingerprint().unwrap());
+        let test_ops = Registry::new(&TEST_OPS[..1]).fingerprint().unwrap();
+        assert_ne!(builtin, test_ops);
     }
 }

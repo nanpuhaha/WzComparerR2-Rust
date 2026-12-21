@@ -64,6 +64,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # 오라클 차분은 프로세스 안 실행 결과를 본다. 러너에 데몬이 떠 있어도 쓰지 않는다(#60).
+  WZ_DAEMON: "off"
 
 jobs:
   # ── 1. C# 없이 도는 게이트 ────────────────────────────────────────────

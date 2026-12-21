@@ -2548,18 +2548,22 @@ name = "wz-cli"
 version = "0.2.0"
 dependencies = [
  "clap",
+ "corpus-builder",
  "regex",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "wz-app",
  "wz-avatar",
  "wz-config",
  "wz-core",
+ "wz-daemon",
  "wz-db",
  "wz-diff",
  "wz-error",
  "wz-image",
+ "wz-ipc",
  "wz-lua",
  "wz-mcp",
  "wz-network",
@@ -2592,6 +2596,18 @@ dependencies = [
  "sha2",
  "wz-error",
  "wz-pool",
+]
+
+[[package]]
+name = "wz-daemon"
+version = "0.2.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wz-app",
+ "wz-ipc",
 ]
 
 [[package]]
