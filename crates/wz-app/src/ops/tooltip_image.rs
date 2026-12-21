@@ -308,7 +308,9 @@ pub fn tooltip_images(
             .map(|s| s.join("/"))
             .unwrap_or_else(|_| path.clone());
         let result = match tooltip_text(engine, &ws, &linker, input.kind, path, cx) {
-            Ok(text) => {
+            Ok(mut text) => {
+                // 렌더러는 한 줄에 줄바꿈을 그리지 않으므로 여러 줄 설명은 미리 나눈다.
+                text.lines = physical_lines(text.lines);
                 // 그리지 못하는 이유는 폰트가 없는 것뿐이고, 그러면 모든 경로가 실패하므로 연산 오류다.
                 let (width, height, rgba) = wz_avatar::render_tooltip_bitmap(
                     ws.root(),
@@ -333,6 +335,20 @@ pub fn tooltip_images(
         out.push((normalized, result));
     }
     Ok(out)
+}
+
+/// 줄바꿈이 든 줄(스킬·퀘스트 설명 등)을 그려질 줄로 나눈다(`map_tooltip_lines` 의 `.lines()` 와 같다).
+fn physical_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .flat_map(|line| {
+            if line.contains(['\n', '\r']) {
+                line.lines().map(str::to_owned).collect()
+            } else {
+                vec![line]
+            }
+        })
+        .collect()
 }
 
 /// `tooltip.image`: 몬스터·맵·스킬·퀘스트·장비 툴팁을 PNG 로(여러 경로 한 번에, GPU 불필요).
@@ -386,5 +402,22 @@ impl Operation for TooltipImage {
             });
         }
         Ok(TooltipImageOutput { items })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::physical_lines;
+
+    #[test]
+    fn multiline_descriptions_become_separate_lines() {
+        let lines = vec![
+            "[마스터 레벨 : 20]".to_owned(),
+            "첫 줄\n둘째 줄\r\n셋째 줄".to_owned(),
+        ];
+        assert_eq!(
+            physical_lines(lines),
+            ["[마스터 레벨 : 20]", "첫 줄", "둘째 줄", "셋째 줄"]
+        );
     }
 }
