@@ -70,6 +70,16 @@ impl VDir {
     pub(crate) fn fs_dir(&self) -> Option<&Path> {
         self.fs_dir.as_deref()
     }
+
+    /// 실제 폴더는 떼고 WZ 블록만 남긴 사본. 이미 들어간 폴더를 링크로 다시 만났을 때 그
+    /// 폴더는 건너뛰되, 이 디렉터리에만 합쳐진 아카이브 내용은 살린다.
+    pub(crate) fn without_fs(&self) -> Self {
+        Self {
+            fs_dir: None,
+            own_name: None,
+            parts: self.parts.clone(),
+        }
+    }
 }
 
 /// WZ 디렉터리 블록을 이름 트리로 펼친 것.

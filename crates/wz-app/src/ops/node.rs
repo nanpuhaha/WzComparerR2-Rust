@@ -555,7 +555,10 @@ impl Search {
                         AppError::internal(format!("{}: {err}", fs_dir.display()))
                     })?;
                     if !self.seen_dirs.insert(real) {
-                        return Ok(());
+                        // 이미 본 폴더다(링크). 폴더 쪽은 건너뛰고 이 디렉터리에 합쳐진
+                        // 아카이브 내용만 본다. 아카이브 트리는 유한하니 끝난다.
+                        let parts_only = Located::Dir(dir.without_fs());
+                        return self.walk(engine, &parts_only, path, cx);
                     }
                 }
                 for child in workspace::children(at)? {

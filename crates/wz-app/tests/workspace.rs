@@ -315,6 +315,24 @@ fn search_does_not_loop_through_folder_links() {
     assert!(!names(&out, "children").contains(&"dangling".to_owned()));
 }
 
+#[cfg(unix)]
+#[test]
+fn search_keeps_archives_merged_into_a_linked_folder() {
+    // `B` 는 빈 폴더 `A` 를 가리키는 링크이고, `B.wz` 가 그 디렉터리에 합쳐진다.
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Data");
+    std::fs::create_dir_all(data.join("A")).unwrap();
+    std::os::unix::fs::symlink(data.join("A"), data.join("B")).unwrap();
+    std::fs::write(data.join("B.wz"), corpus_builder::props_pkg1()).unwrap();
+    let out = call(
+        &Engine::default(),
+        "node.search",
+        json!({ "root": data, "name": "incSTR" }),
+    )
+    .unwrap();
+    assert_eq!(names(&out, "hits"), ["B/01000000.img/info/incSTR"]);
+}
+
 #[test]
 fn detect_reports_header_and_version() {
     let dir = tempfile::tempdir().unwrap();
