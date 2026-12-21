@@ -125,6 +125,31 @@ fn duplicate_image_names_keep_each_entry() {
     assert_eq!(values, ["price: 5", "price: 7"]);
 }
 
+/// 원시 데이터·캔버스처럼 메타데이터 속성(`sub_property`)을 가진 노드도 그 자식을 질의한다
+/// (`node.list` 가 보여 주는 자식과 같다).
+#[test]
+fn metadata_children_are_queried() {
+    let mut b = corpus_builder::WzBuilder::new();
+    let root = b.root_property_begin();
+    b.raw_data_with_sub("blob", &[1, 2, 3, 4], 1, Some(("magic", 7)));
+    b.root_property_end(root, 1);
+    let body = b.into_vec();
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Raw.wz");
+    std::fs::write(&wz, corpus_builder::pkg1_with_images(&[("raw.img", &body)])).unwrap();
+    let engine = Engine::default();
+
+    let out = call(&engine, json!({ "root": wz, "props": ["magic>=7"] })).unwrap();
+    assert_eq!(paths(&out), ["raw.img/blob"]);
+    // 그 노드를 범위로 잡으면 메타데이터 자식이 바로 아래 항목이다.
+    let out = call(
+        &engine,
+        json!({ "root": wz, "path": "raw.img/blob", "name": "magic" }),
+    )
+    .unwrap();
+    assert_eq!(paths(&out), ["magic"]);
+}
+
 /// `Data/Item/Consume/Consume_000.wz` 처럼 폴더로 나뉜 데이터 루트.
 fn data_root(dir: &Path) -> PathBuf {
     let data = dir.join("Data");

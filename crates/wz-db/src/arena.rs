@@ -270,6 +270,43 @@ impl Arena {
         id
     }
 
+    /// [`ingest_image`](Self::ingest_image) 와 같지만 캔버스·원시 데이터·비디오 노드의 메타데이터
+    /// 속성(`origin`, `z` …, `sub_property`)도 자식으로 옮긴다. 원본 `Wz_Node` 트리처럼 그 노드들을
+    /// 경로·질의로 볼 때 쓴다(`node.query`, #64). 다른 곳의 동작은 그대로다.
+    pub fn ingest_image_with_metadata(&mut self, parent: NodeId, node: &WzNode) -> NodeId {
+        let value = node.value.as_ref().and_then(convert_value);
+        let id = self.alloc_flagged(node.name.clone(), value, Some(parent), true);
+        self.push_child(parent, id);
+        self.ingest_children_with_metadata(id, node);
+        id
+    }
+
+    fn ingest_children_with_metadata(&mut self, id: NodeId, node: &WzNode) {
+        use wz_core::image::ImageValue;
+        let meta = match &node.value {
+            Some(ImageValue::Property(inner)) => inner.children.as_slice(),
+            Some(ImageValue::Png(png)) => png
+                .sub_property
+                .as_deref()
+                .map_or(&[][..], |sub| sub.children.as_slice()),
+            Some(ImageValue::RawData(raw)) => raw
+                .sub_property
+                .as_deref()
+                .map_or(&[][..], |sub| sub.children.as_slice()),
+            Some(ImageValue::Video(video)) => video
+                .sub_property
+                .as_deref()
+                .map_or(&[][..], |sub| sub.children.as_slice()),
+            _ => &[],
+        };
+        for ch in meta.iter().chain(node.children.iter()) {
+            let value = ch.value.as_ref().and_then(convert_value);
+            let child = self.alloc(ch.name.clone(), value, Some(id));
+            self.push_child(id, child);
+            self.ingest_children_with_metadata(child, ch);
+        }
+    }
+
     /// 이미지 루트인가.
     pub fn is_image_root(&self, id: NodeId) -> bool {
         self.entry(id).is_some_and(|e| e.is_image_root)

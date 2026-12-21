@@ -85,7 +85,7 @@ impl ArenaBuilder {
         }
         self.images += 1;
         if let Ok(node) = workspace::parse(image) {
-            self.arena.ingest_image(parent, &node);
+            self.arena.ingest_image_with_metadata(parent, &node);
         }
     }
 
@@ -165,7 +165,7 @@ pub fn query_nodes(
         Located::Dir(_) => builder.dir(engine, root, &at, cx)?,
         Located::Image(image) => builder.image(root, image),
         Located::Node { node, .. } => {
-            builder.arena.ingest_image(root, node);
+            builder.arena.ingest_image_with_metadata(root, node);
         }
     }
     cx.check_cancelled()?;
