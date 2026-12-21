@@ -1275,23 +1275,27 @@ pub fn models_pkg1() -> Vec<u8> {
     ])
 }
 
+/// `props_pkg1.wz` 의 `canvas.img` 본문: 루트 Property { caption:int 1, canvas:Canvas 4x4 ARGB8888 }.
+/// 그대로 파일에 쓰면 단독 `.img` 파일이 된다(#104, 원본 `Wz_Structure.LoadImg`).
+pub fn canvas_img_body() -> Vec<u8> {
+    let mut b = WzBuilder::new();
+    let root = b.root_property_begin();
+    b.value_int("caption", 1);
+    // 4x4 ARGB8888 — 픽셀 값은 결정적이기만 하면 된다.
+    let texels: Vec<u8> = (0..4 * 4 * 4)
+        .map(|i| (i as u8).wrapping_mul(17).wrapping_add(3))
+        .collect();
+    b.canvas_plain("canvas", 4, 4, tex_format::ARGB8888, 0, 1, &texels);
+    b.root_property_end(root, 2);
+    b.into_vec()
+}
+
 /// `props_pkg1.wz`: 진짜 이미지 본문 두 개(`canvas.img`, `01000000.img`)를 담은 PKG1 컨테이너.
 ///
 /// 코퍼스 생성기와 다른 크레이트의 테스트(`wz-app`)가 같은 바이트를 쓰도록 여기 둔다.
 pub fn props_pkg1() -> Vec<u8> {
     // canvas.img: root Property { caption:int, canvas:Canvas }
-    let canvas_body = {
-        let mut b = WzBuilder::new();
-        let root = b.root_property_begin();
-        b.value_int("caption", 1);
-        // 4x4 ARGB8888 — 픽셀 값은 결정적이기만 하면 된다.
-        let texels: Vec<u8> = (0..4 * 4 * 4)
-            .map(|i| (i as u8).wrapping_mul(17).wrapping_add(3))
-            .collect();
-        b.canvas_plain("canvas", 4, 4, tex_format::ARGB8888, 0, 1, &texels);
-        b.root_property_end(root, 2);
-        b.into_vec()
-    };
+    let canvas_body = canvas_img_body();
 
     // 01000000.img: root Property { info:Property { ... } } — oracle stats
     let gear_body = {

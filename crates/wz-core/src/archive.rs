@@ -59,15 +59,100 @@ impl std::fmt::Debug for WzArchive {
 
 impl WzArchive {
     /// Opens a WZ or MS file from disk, using mmap where possible.
+    ///
+    /// A file whose extension is `.img` is opened as a standalone image ([`Self::open_img`]).
     pub fn open(path: impl AsRef<Path>) -> WzResult<Self> {
-        let src = open_file_arc(path.as_ref())?;
-        Self::open_source(src, 0)
+        Self::open_with_hash_version(path, 0)
     }
 
     /// Opens a WZ/MS file with an optional forced hashVersion (0 = auto-detect).
+    ///
+    /// A file whose extension is `.img` is opened as a standalone image ([`Self::open_img`]); the
+    /// hashVersion does not apply to it.
     pub fn open_with_hash_version(path: impl AsRef<Path>, hash_version: u64) -> WzResult<Self> {
-        let src = open_file_arc(path.as_ref())?;
+        let path = path.as_ref();
+        if is_img_path(path) {
+            return Self::open_img(path);
+        }
+        let src = open_file_arc(path)?;
         Self::open_source(src, hash_version)
+    }
+
+    /// 단독 `.img` 파일(이미지 본문만 있는 파일)을 연다. 원본 `Wz_Structure.LoadImg` 처럼
+    /// 루트 블록에 파일 이름의 이미지 하나(오프셋 0, 크기 = 파일 길이, 체크섬 0)가 있는 아카이브가
+    /// 된다. 암호화 키는 이미지를 풀 때처럼 첫 문자열로 추정한다.
+    ///
+    /// # Errors
+    ///
+    /// 파일을 읽지 못하거나, 비어 있거나, 첫 속성을 어떤 키로도 읽지 못하면 오류.
+    pub fn open_img(path: impl AsRef<Path>) -> WzResult<Self> {
+        let path = path.as_ref();
+        let src = open_file_arc(path)?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "image.img".to_owned());
+        Self::open_img_source(src, &name)
+    }
+
+    /// [`Self::open_img`] 와 같지만 바이트 소스와 이미지 이름을 직접 받는다.
+    ///
+    /// # Errors
+    ///
+    /// 소스가 비어 있거나 첫 속성을 어떤 키로도 읽지 못하면 오류.
+    pub fn open_img_source(src: Arc<dyn ByteSource>, name: &str) -> WzResult<Self> {
+        let len = src.len()?;
+        if len == 0 {
+            return Err(WzError::Format(WzFormatError::Malformed {
+                what: "Empty image file",
+                offset: 0,
+            }));
+        }
+        // 이미지인지 먼저 본다: 첫 속성 문자열을 어떤 키로도 읽지 못하면 이미지가 아니다.
+        let mut c = ReadCtx::new(src.clone());
+        ImageParser::new(None)
+            .detect_key(&mut c, 0, None)
+            .map_err(|_| {
+                WzError::Format(WzFormatError::Malformed {
+                    what: "Image key detection failed",
+                    offset: 0,
+                })
+            })?;
+        // 이름의 구분자는 폴더로 읽히지 않게 바꾼다(파일 이름에는 보통 없다).
+        let name = name.replace(['/', '\\'], "_");
+        let size = i32::try_from(len).unwrap_or(i32::MAX);
+        let tree = build_ms_dir_tree(&[(name.as_str(), size, 0, 0)]);
+        let detection = Detection {
+            profile: candidates_for(WzFileFormat::Pkg1)
+                .next()
+                .ok_or(WzError::Format(WzFormatError::Malformed {
+                    what: "No PKG1 profile",
+                    offset: 0,
+                }))?,
+            hash_version: 0,
+            detected: Detected {
+                profile: "IMG".into(),
+                hash1: None,
+                hash2: None,
+                header_len: 0,
+                capabilities: Capabilities::default(),
+                encver: None,
+            },
+            root_entry_count: 1,
+            validated_images: 1,
+            reason: "Img".into(),
+        };
+        Ok(Self {
+            src,
+            detection,
+            inner: ArchiveInner::Ms { tree },
+        })
+    }
+
+    /// 단독 이미지로 열린 아카이브인가([`Self::open_img`]).
+    #[must_use]
+    pub fn is_standalone_img(&self) -> bool {
+        self.detection.detected.profile == "IMG"
     }
 
     /// Opens a WZ or MS archive from an arbitrary byte source.
@@ -352,6 +437,12 @@ impl WzArchive {
             .with_string_ref_offset(offset);
         parser.parse_image_root(&mut c)
     }
+}
+
+/// 확장자가 `.img`(대소문자 무시)인가.
+fn is_img_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("img"))
 }
 
 #[derive(Debug)]
