@@ -102,7 +102,7 @@ args = ["mcp", "--data-root", "/path/to/MapleStory/Data"]
 `wz daemon` 은 열린 아카이브와 캐시를 프로세스 밖에 살려 두어, 같은 데이터에 `wz call` 을 여러 번 부를 때 다시 열지 않게 합니다. 없어도 모든 명령이 그대로 동작합니다.
 
 ```bash
-wz daemon start            # 백그라운드로 시작 (로그: 임시 디렉터리/wzcr/wzd.log)
+wz daemon start            # 백그라운드로 시작 (로그: 사용자 전용 폴더의 wzd.log, --log-file 로 바꿈)
 wz daemon status           # pid·가동 시간·열린 아카이브 수
 wz call node.get --input '{"root":"Data","path":"Character/Weapon/01302000.img"}'
 wz daemon stop
@@ -110,7 +110,7 @@ wz daemon install          # 로그온할 때 자동으로 뜨게 등록 (system
 wz daemon install --print  # 쓸 파일과 명령만 보기
 ```
 
-`--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 설정은 `daemon.toml`(`wz daemon config` 가 위치와 실제 값을 보여 줌)이나 명령줄 인자로 바꿉니다. 데몬은 5분 동안 연결·호출이 없으면 열린 WZ 파일을 닫아(`--idle-release <초>`, 0 은 끄기) 게임 패처가 파일을 바꿀 수 있게 합니다. 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
+`--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 설정은 `daemon.toml`(`wz daemon config` 가 위치와 실제 값을 보여 줌)이나 명령줄 인자로 바꿉니다. 로그는 시작·종료와 호출마다 한 줄(연산·걸린 시간·실패 코드)이며, `--log-file`/`log_file` 이 없으면 stderr 로 갑니다. 로그 파일은 10 MiB 를 넘으면 `<파일>.1` 로 옮기고 새로 씁니다(`--log-level`/`log_level`: off·error·warn·info·debug·trace). 데몬은 5분 동안 연결·호출이 없으면 열린 WZ 파일을 닫아(`--idle-release <초>`, 0 은 끄기) 게임 패처가 파일을 바꿀 수 있게 합니다. 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
 
 ## GUI
 

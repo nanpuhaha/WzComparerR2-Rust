@@ -1399,7 +1399,7 @@ enum Command {
 
 #[derive(Subcommand, Debug)]
 enum DaemonCommand {
-    /// 포그라운드로 실행 (서비스 관리자·디버깅용). 로그는 stderr
+    /// 포그라운드로 실행 (서비스 관리자·디버깅용). 로그는 stderr 또는 --log-file
     Run {
         /// 이 초 동안 연결·호출이 없으면 끝낸다
         #[arg(long)]
@@ -1411,8 +1411,14 @@ enum DaemonCommand {
         /// 호출이 산출물 위치를 주지 않을 때 쓸 디렉터리 (기본: 임시 디렉터리/wzcr-artifacts)
         #[arg(long)]
         artifact_dir: Option<PathBuf>,
+        /// 로그를 이 파일에 덧붙인다(10 MiB 를 넘으면 <파일>.1 로 옮긴다). 없으면 stderr
+        #[arg(long)]
+        log_file: Option<PathBuf>,
+        /// 로그 수준 [기본: info]
+        #[arg(long, value_enum)]
+        log_level: Option<commands::daemon_config::LogLevel>,
     },
-    /// 백그라운드로 시작하고 응답할 때까지 기다린다 (로그: 임시 디렉터리/wzcr/wzd.log)
+    /// 백그라운드로 시작하고 응답할 때까지 기다린다 (로그: daemon.toml 의 log_file 또는 사용자 임시 폴더의 wzd.log)
     Start {
         /// 이 초 동안 연결·호출이 없으면 끝낸다
         #[arg(long)]
@@ -1420,6 +1426,12 @@ enum DaemonCommand {
         /// 이 초 동안 연결·호출이 없으면 열린 WZ 파일을 닫는다(게임 패치가 파일을 바꿀 수 있게). 0 이면 닫지 않는다 [기본: 300]
         #[arg(long)]
         idle_release: Option<u64>,
+        /// 로그 파일 (기본: daemon.toml 의 log_file, 없으면 사용자 임시 폴더의 wzd.log)
+        #[arg(long)]
+        log_file: Option<PathBuf>,
+        /// 로그 수준 [기본: info]
+        #[arg(long, value_enum)]
+        log_level: Option<commands::daemon_config::LogLevel>,
     },
     /// 실행 중인 데몬을 멈춘다
     Stop,
@@ -1700,11 +1712,27 @@ fn run_cli() {
                 idle_exit,
                 idle_release,
                 artifact_dir,
-            } => commands::daemon::cmd_daemon_run(idle_exit, idle_release, artifact_dir),
+                log_file,
+                log_level,
+            } => commands::daemon::cmd_daemon_run(&commands::daemon_config::Overrides {
+                artifact_dir,
+                idle_exit,
+                idle_release,
+                log_file,
+                log_level,
+            }),
             DaemonCommand::Start {
                 idle_exit,
                 idle_release,
-            } => commands::daemon::cmd_daemon_start(idle_exit, idle_release),
+                log_file,
+                log_level,
+            } => commands::daemon::cmd_daemon_start(&commands::daemon_config::Overrides {
+                artifact_dir: None,
+                idle_exit,
+                idle_release,
+                log_file,
+                log_level,
+            }),
             DaemonCommand::Stop => commands::daemon::cmd_daemon_stop(),
             DaemonCommand::Config { json } => commands::daemon_config::cmd_daemon_config(json),
             DaemonCommand::Status { json } => commands::daemon::cmd_daemon_status(json),

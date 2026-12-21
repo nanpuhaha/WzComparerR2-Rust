@@ -8,8 +8,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
-# 로그는 stderr 로만 쓴다.
+# 로그는 `tracing` 으로 낸다. 어디에 쓸지는 실행 파일(wz-cli)이 정한다.
 [dependencies]
+tracing.workspace = true
 wz-app.workspace = true
 wz-ipc = { workspace = true, features = ["server"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }

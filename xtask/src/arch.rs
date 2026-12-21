@@ -278,6 +278,7 @@ const RULES: &[Rule] = &[
             "serde_json",
             "serde",
             "schemars",
+            "tracing",
         ],
         forbidden_source: &[
             "wz_core",
@@ -325,8 +326,10 @@ const RULES: &[Rule] = &[
             "serde_json",
             "regex",
             "sha2",
-            // `daemon.toml`(#60).
+            // `daemon.toml`·데몬 로그(#60).
             "toml",
+            "tracing",
+            "tracing-subscriber",
         ],
         forbidden_source: &["wgpu", "mlua", "eframe", "egui"],
     },

@@ -475,3 +475,153 @@ fn check_idle_release(daemon: &Daemon, root: &Path) {
     std::fs::remove_file(root.join("Item").join("Item_000.wz"))
         .expect("데몬이 놓은 WZ 파일을 지우지 못했다");
 }
+
+/// `--log-file`(#60): 시작·호출·실패·종료가 파일에 남고, `--log-level warn` 이면 실패만 남는다.
+#[test]
+fn log_file_records_calls_by_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let call = |daemon: &Daemon, path: &str| {
+        daemon.wz(&[
+            "--daemon",
+            "require",
+            "call",
+            "node.list",
+            "--input",
+            &json!({ "root": root, "path": path }).to_string(),
+        ])
+    };
+
+    let info_log = dir.path().join("logs").join("info.log");
+    let info_arg = info_log.display().to_string();
+    let daemon = Daemon::start_with(dir.path(), &["--log-file", &info_arg]);
+    assert!(call(&daemon, "Item").status.success());
+    assert!(!call(&daemon, "NoSuchPackage").status.success());
+    drop(daemon);
+    let text = std::fs::read_to_string(&info_log).unwrap();
+    for needle in ["수신", "op=node.list", "호출 완료", "호출 실패", "종료"] {
+        assert!(text.contains(needle), "{needle} 가 없다:\n{text}");
+    }
+
+    let warn_log = dir.path().join("warn.log");
+    let warn_arg = warn_log.display().to_string();
+    let daemon = Daemon::start_with(
+        dir.path(),
+        &["--log-file", &warn_arg, "--log-level", "warn"],
+    );
+    assert!(call(&daemon, "Item").status.success());
+    assert!(!call(&daemon, "NoSuchPackage").status.success());
+    drop(daemon);
+    let text = std::fs::read_to_string(&warn_log).unwrap();
+    assert!(text.contains("호출 실패"), "{text}");
+    assert!(
+        !text.contains("호출 완료") && !text.contains("수신"),
+        "{text}"
+    );
+}
+
+/// `wz daemon start` 는 `--log-file`·`--log-level` 을 띄운 데몬에 넘긴다.
+#[test]
+fn start_passes_log_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let log = dir.path().join("start.log");
+    let socket = if cfg!(windows) {
+        format!("wz-daemon-start-log-{}", std::process::id())
+    } else {
+        dir.path().join("sock").join("d.sock").display().to_string()
+    };
+    let wz = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(args)
+            .env("WZ_DAEMON_SOCKET", &socket)
+            .env_remove("WZ_DAEMON")
+            .env_remove("WZ_DAEMON_CONFIG")
+            .output()
+            .unwrap()
+    };
+    // `start` 의 출력은 파이프가 아니라 파일로 받는다. Windows 에서는 띄운 데몬이 `start` 의
+    // 상속 가능한 핸들(호출자가 준 출력 파이프)을 물려받아, 파이프로 받으면 데몬이 끝날 때까지
+    // 읽기가 끝나지 않는다(#89).
+    let start_out = dir.path().join("start.out");
+    let start_err = dir.path().join("start.err");
+    let status = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args([
+            "daemon",
+            "start",
+            "--idle-exit",
+            "60",
+            "--log-level",
+            "warn",
+            "--log-file",
+            &log.display().to_string(),
+        ])
+        .env("WZ_DAEMON_SOCKET", &socket)
+        .env_remove("WZ_DAEMON")
+        .env_remove("WZ_DAEMON_CONFIG")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(&start_out).unwrap())
+        .stderr(std::fs::File::create(&start_err).unwrap())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "{}",
+        std::fs::read_to_string(&start_err).unwrap_or_default()
+    );
+    let stdout = std::fs::read_to_string(&start_out).unwrap();
+    // `start` 가 돌아온 뒤에도 데몬이 살아 있어야 한다.
+    for round in 0..3 {
+        let status = wz(&["daemon", "status", "--json"]);
+        assert!(
+            status.status.success(),
+            "start 뒤 {round}번째 status 실패: {}\n로그: {:?}",
+            String::from_utf8_lossy(&status.stderr),
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let failed = wz(&[
+        "--daemon",
+        "require",
+        "call",
+        "node.list",
+        "--input",
+        &json!({ "root": root, "path": "NoSuchPackage" }).to_string(),
+    ]);
+    let stop = wz(&["daemon", "stop"]);
+    assert!(stop.status.success());
+    assert!(
+        !failed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&failed.stdout)
+    );
+    assert!(stdout.contains("start.log"), "{stdout}");
+    let mut text = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("호출 실패") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        text.contains("호출 실패"),
+        "로그: {text:?}\nstart: {stdout}\ncall stderr: {}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert!(!text.contains("수신"), "warn 이면 시작 줄은 없다:\n{text}");
+}
+
+/// 로그 파일을 아직 없는 소켓 폴더 안에 두어도 폴더가 사용자 전용으로 만들어져 데몬이 뜬다.
+#[cfg(unix)]
+#[test]
+fn log_file_inside_the_socket_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("sock").join("wzd.log");
+    let arg = log.display().to_string();
+    let daemon = Daemon::start_with(dir.path(), &["--log-file", &arg]);
+    drop(daemon);
+    assert!(std::fs::read_to_string(&log).unwrap().contains("수신"));
+}
