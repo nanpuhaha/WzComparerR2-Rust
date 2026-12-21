@@ -49,6 +49,7 @@ pub mod obj_types {
     pub const CONVEX_2D: &str = "Shape2D#Convex2D";
     pub const UOL: &str = "UOL";
     pub const RAW_DATA: &str = "RawData";
+    pub const SOUND_DX8: &str = "Sound_DX8";
 }
 
 /// WZ 텍스처 포맷 (원본 `Wz_TextureFormat`).
@@ -432,6 +433,39 @@ impl WzBuilder {
                 }
             }
             inner.extend_from_slice(&enc_len);
+            inner.extend_from_slice(payload);
+        })
+    }
+
+    /// `Sound_DX8` (`Wz_Image.cs:324-386`):
+    /// `u8 ver(0); compressed dataLen; compressed duration; u8 soundDecl; GUID major; GUID sub;
+    /// u8 fixed; u8 temporal; GUID format; [soundDecl==2 → compressed len + WAVEFORMATEX]; 페이로드`.
+    ///
+    /// `wave_format` 이 있으면 평문 `WAVEFORMATEX` 로 넣는다(`soundDecl = 2`).
+    pub fn sound_dx8(
+        &mut self,
+        name: &str,
+        payload: &[u8],
+        duration_ms: i32,
+        wave_format: Option<&[u8]>,
+    ) -> &mut Self {
+        let type_name = self.encode_string(obj_types::SOUND_DX8);
+        self.emit_extended(name, |inner| {
+            inner.push(0x73);
+            inner.extend_from_slice(&type_name);
+            inner.push(0); // ver
+            inner.extend_from_slice(&encode_compressed_i32(payload.len() as i32));
+            inner.extend_from_slice(&encode_compressed_i32(duration_ms));
+            inner.push(if wave_format.is_some() { 2 } else { 0 });
+            inner.extend_from_slice(&[0u8; 16]); // major type
+            inner.extend_from_slice(&[0u8; 16]); // sub type
+            inner.push(1); // fixed size samples
+            inner.push(0); // temporal compression
+            inner.extend_from_slice(&[0u8; 16]); // format type
+            if let Some(fmt) = wave_format {
+                inner.extend_from_slice(&encode_compressed_i32(fmt.len() as i32));
+                inner.extend_from_slice(fmt);
+            }
             inner.extend_from_slice(payload);
         })
     }
@@ -1019,6 +1053,34 @@ impl CanvasHeader {
     }
 }
 
+/// `sounds_pkg1.wz` 의 PCM 샘플(8 kHz, 모노, 16비트, 16 샘플).
+pub fn sound_pcm_samples() -> Vec<u8> {
+    (0..16i16)
+        .flat_map(|i| (i * 1000 - 8000).to_le_bytes())
+        .collect()
+}
+
+/// `sounds_pkg1.wz`: `Bgm.img` 하나 — 루트 Property { pcm: Sound_DX8(PCM WAVEFORMATEX) }.
+pub fn sounds_pkg1() -> Vec<u8> {
+    // WAVEFORMATEX: PCM, 1채널, 8000 Hz, 16000 B/s, block 2, 16비트, cbSize 0.
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&1u16.to_le_bytes());
+    fmt.extend_from_slice(&1u16.to_le_bytes());
+    fmt.extend_from_slice(&8000u32.to_le_bytes());
+    fmt.extend_from_slice(&16000u32.to_le_bytes());
+    fmt.extend_from_slice(&2u16.to_le_bytes());
+    fmt.extend_from_slice(&16u16.to_le_bytes());
+    fmt.extend_from_slice(&0u16.to_le_bytes());
+    let body = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        b.sound_dx8("pcm", &sound_pcm_samples(), 2, Some(&fmt));
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Bgm.img", &body)])
+}
+
 /// `props_pkg1.wz`: 진짜 이미지 본문 두 개(`canvas.img`, `01000000.img`)를 담은 PKG1 컨테이너.
 ///
 /// 코퍼스 생성기와 다른 크레이트의 테스트(`wz-app`)가 같은 바이트를 쓰도록 여기 둔다.
@@ -1209,6 +1271,30 @@ mod tests {
             b.len() - (len_pos + 4),
             "objDataLen 은 플래그를 제외한 본문 길이"
         );
+    }
+
+    #[test]
+    fn sound_fixture_parses_as_pcm() {
+        let dir = std::env::temp_dir().join(format!("corpus-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Sound.wz");
+        std::fs::write(&path, sounds_pkg1()).unwrap();
+        let archive = wz_core::WzArchive::open(&path).unwrap();
+        let off = archive.find_entry_offset("Bgm.img").unwrap();
+        let node = archive.parse_image_at(off).unwrap();
+        let pcm = node
+            .object_children()
+            .iter()
+            .find(|c| c.name.as_ref() == "pcm")
+            .unwrap();
+        let Some(wz_core::image::ImageValue::Sound(sound)) = &pcm.value else {
+            panic!("Sound_DX8 가 아니다");
+        };
+        let extracted = wz_core::extract_sound(archive.source(), sound).unwrap();
+        assert_eq!(extracted.extension, "wav");
+        assert_eq!(&extracted.bytes[..4], b"RIFF");
+        assert_eq!(&extracted.bytes[44..], sound_pcm_samples().as_slice());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

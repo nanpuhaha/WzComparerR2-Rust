@@ -7,6 +7,7 @@ mod archive;
 mod canvas;
 mod diff;
 mod engine;
+mod export;
 mod node;
 mod string;
 
@@ -15,6 +16,7 @@ pub use archive::{detect_file, DetectInput, DetectOutput};
 pub use canvas::{export_png, CanvasExportPng, PngImage};
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use engine::EngineStatsOp;
+pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use string::StringLookup;
 
@@ -28,6 +30,8 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<NodeSearch>(),
     OpEntry::of::<StringLookup>(),
     OpEntry::of::<CanvasExportPng>(),
+    OpEntry::of::<NodeExportXml>(),
+    OpEntry::of::<SoundExport>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

@@ -2,56 +2,32 @@
 
 use std::path::Path;
 
-use wz_core::image::ImageValue;
-use wz_core::{extract_sound, WzArchive};
-
 pub fn cmd_sound(
     wz_path: &Path,
     sound_path: &str,
     out: Option<&Path>,
     play: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let archive = WzArchive::open(wz_path)?;
-    let tree = archive.read_tree()?;
     let clean = sound_path.trim_matches('/');
-    let (img_name, sub) = match clean.split_once('/') {
-        Some((img, sub)) => (img.to_string(), sub),
-        None => {
-            return Err("사운드 경로는 '<이미지>.img/<이름>' 형식이어야 합니다".into());
-        }
+    let Some((img_name, sub)) = clean.split_once('/') else {
+        return Err("사운드 경로는 '<이미지>.img/<이름>' 형식이어야 합니다".into());
     };
     let img_name = if img_name.ends_with(".img") {
-        img_name
+        img_name.to_string()
     } else {
         format!("{img_name}.img")
     };
-    let entry = tree
-        .root
-        .entries
-        .iter()
-        .find(|e| e.name.as_deref() == Some(img_name.as_str()))
-        .ok_or_else(|| format!("이미지를 찾을 수 없습니다: {img_name}"))?;
-    let node = archive.parse_image_at(entry.offset.ok_or("이미지 오프셋 없음")?)?;
-
-    let mut cur = &node;
-    for segment in sub.split('/') {
-        cur = cur
-            .object_children()
-            .iter()
-            .find(|c| c.name.as_ref() == segment)
-            .ok_or_else(|| format!("사운드 노드를 찾을 수 없습니다: {sound_path}"))?;
-    }
-    let Some(ImageValue::Sound(sound)) = &cur.value else {
-        return Err(format!("Sound_DX8 노드가 아닙니다: {sound_path}").into());
-    };
-    let extracted = extract_sound(archive.source(), sound)?;
+    // 경로 해석과 추출은 `sound.export` 와 같은 `wz-app` 함수가 한다.
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let extracted = wz_app::ops::export_sound(&engine, wz_path, &format!("{img_name}/{sub}"), &cx)?;
     println!(
         "sound: {} codec={:?} ext={} data_len={} duration_ms={} format={:?}",
         sound_path,
         extracted.codec,
         extracted.extension,
-        sound.data_len,
-        sound.duration,
+        extracted.data_len,
+        extracted.duration_ms,
         extracted.format
     );
 

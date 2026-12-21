@@ -1,0 +1,103 @@
+//! 도구별 MCP 스모크 골든(#64). 합성 코퍼스를 임시 폴더에 두고 `wz mcp` 를 그 폴더에서 띄워
+//! 상대 경로로 도구를 부른다(골든에 임시 경로가 들어가지 않게). `WZ_UPDATE_GOLDEN=1` 이면 다시 만든다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+fn call(id: u64, name: &str, arguments: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": { "name": name, "arguments": arguments } })
+}
+
+fn session(dir: &std::path::Path, calls: &[Value]) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["mcp", "--artifact-dir", "artifacts"])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut requests = vec![
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "wz-test", "version": "0" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    ];
+    requests.extend_from_slice(calls);
+    let mut responses = Vec::new();
+    for request in &requests {
+        writeln!(stdin, "{request}").unwrap();
+        stdin.flush().unwrap();
+        let Some(id) = request.get("id") else {
+            continue;
+        };
+        loop {
+            let message: Value =
+                serde_json::from_str(&lines.next().expect("응답 없이 끝났다").unwrap()).unwrap();
+            if message.get("id") == Some(id) {
+                // initialize 응답(서버 버전)은 골든에 넣지 않는다.
+                if id != 1 {
+                    responses.push(message);
+                }
+                break;
+            }
+        }
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    Value::Array(responses)
+}
+
+#[test]
+fn export_tools_match_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Props.wz"), corpus_builder::props_pkg1()).unwrap();
+    std::fs::write(dir.path().join("Sound.wz"), corpus_builder::sounds_pkg1()).unwrap();
+    let actual = session(
+        dir.path(),
+        &[
+            call(
+                2,
+                "wz_node_export_xml",
+                json!({ "root": "Props.wz", "path": "01000000.img" }),
+            ),
+            call(
+                3,
+                "wz_node_export_xml",
+                json!({ "root": "Props.wz", "path": "canvas.img", "include_png": true }),
+            ),
+            call(
+                4,
+                "wz_sound_export",
+                json!({ "root": "Sound.wz", "path": "Bgm.img/pcm" }),
+            ),
+            call(
+                5,
+                "wz_sound_export",
+                json!({ "root": "Sound.wz", "path": "Bgm.img" }),
+            ),
+        ],
+    );
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/mcp_tools/export.json");
+    let text = serde_json::to_string_pretty(&actual).unwrap() + "\n";
+    if std::env::var_os("WZ_UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .expect("golden/mcp_tools/export.json 이 없다. WZ_UPDATE_GOLDEN=1 로 만든다")
+        .replace("\r\n", "\n");
+    assert_eq!(
+        text, expected,
+        "MCP 도구 응답이 골든과 다르다. 의도한 변경이면 WZ_UPDATE_GOLDEN=1 로 갱신"
+    );
+}

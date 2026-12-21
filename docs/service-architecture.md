@@ -72,7 +72,7 @@ pub trait Operation: Send + Sync + 'static {
 내보내지 않는 것: `lua-run`, `open-api-fetch`, `patch`, `updater-plan`, 개발용 명령.
 
 - 목록 응답은 `limit`(기본 200, 최대 5000)·`cursor`·`truncated`.
-- `wz-app` 연산 이름: `archive.detect`, `node.list`, `node.get`, `node.search`, `string.lookup`, `canvas.export_png`, `archive.diff`. `string.lookup`은 지금 `String.wz` 이미지만 읽는다(아이템·장비·스킬·맵·몬스터·NPC). 퀘스트·리액터·세트 아이템처럼 `Quest.wz`·`Etc.wz`가 필요한 표는 P1에서 붙인다. 만든 표는 `Engine`이 4벌까지 들고 있다가 `reload`(`close_all`) 때 버린다.
+- `wz-app` 연산 이름: `archive.detect`, `node.list`, `node.get`, `node.search`, `string.lookup`, `canvas.export_png`, `node.export_xml`, `sound.export`, `archive.diff`. `wz export-xml`·`wz sound`는 `node.export_xml`·`sound.export`와 같은 함수(`wz_app::ops::export_xml`·`export_sound`)를 쓴다(#64). `string.lookup`은 지금 `String.wz` 이미지만 읽는다(아이템·장비·스킬·맵·몬스터·NPC). 퀘스트·리액터·세트 아이템처럼 `Quest.wz`·`Etc.wz`가 필요한 표는 P1에서 붙인다. 만든 표는 `Engine`이 4벌까지 들고 있다가 `reload`(`close_all`) 때 버린다.
 - PNG는 1 MiB 이하면 이미지 콘텐츠, 넘으면 `wz://artifact/{sha256}` 리소스 링크와 파일 경로. 산출물은 사용자 캐시 디렉터리 아래 내용 해시 이름으로 저장한다.
 - 리소스: `wz://node/{path}`, `wz://artifact/{sha256}`, `wz://engine/stats`.
 - 연산은 `spawn_blocking` + 비용 등급별 세마포어. 취소는 위 `OpContext`의 협조적 규칙을 따른다.
@@ -107,7 +107,7 @@ pub trait Operation: Send + Sync + 'static {
 - 사용자가 직접 실행하는 독립 바이너리로 유지한다(ADR-0003). `wz gui`는 같은 폴더의 `wz-gui`를 찾아 띄우기만 한다.
 - 데몬에 의존하지 않는다. 기존 워커 스레드 구조를 유지하고 워커가 부르는 로직을 `wz-app` 연산으로 바꾼다.
 - `wz gui`는 `WZ_GUI`가 있으면 그 경로, 없으면 `wz`와 같은 폴더의 `wz-gui`(Windows `wz-gui.exe`)를 띄운다. `--wait`이면 GUI 종료 코드로 끝나고, `--` 뒤 인자는 GUI에 그대로 넘긴다.
-- 연산은 `crates/wz-gui/src/app_ops.rs`(`AppOps`)를 거친다. 1단계(#62)로 트리 패널의 이미지 자식 목록은 `node.list`, "Canvas PNG 저장"은 `canvas.export_png`와 같은 `wz_app::ops::export_png`를 쓴다. 나머지(검색·노드 보기·맵 로딩)는 다음 단계에서 옮긴다.
+- 연산은 `crates/wz-gui/src/app_ops.rs`(`AppOps`)를 거친다. 1단계(#62)로 트리 패널의 이미지 자식 목록은 `node.list`, "Canvas PNG 저장"은 `canvas.export_png`와 같은 `wz_app::ops::export_png`를 쓴다. 검색 패널·인스펙터는 맞는 연산이 생기면 옮긴다(#64). 맵 로딩은 대응 연산이 없어 그대로 둔다.
 - 화면 표시는 지금처럼 `wz-gui`가 wgpu를 직접 쓴다.
 
 ## 7. 크레이트 경계

@@ -1,7 +1,6 @@
 //! Export commands: `export-png`, `export-anim`, `export-xml`, and `skill-tooltip-export`.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use wz_avatar::{render_skill_tooltip, Skill};
 use wz_core::image::Node;
@@ -12,7 +11,7 @@ use wz_db::skill_tooltip::SkillTooltip;
 use wz_db::Arena;
 use wz_image::{
     collect_anim_frames, compose_anim_frames, decode_png_ref_to_rgba, encode_apng_rgba8,
-    encode_gif_rgba8, encode_png_rgba8, export_node_to_xml, AnimFrame,
+    encode_gif_rgba8, encode_png_rgba8, AnimFrame,
 };
 
 fn split_img_and_subpath(full: &str) -> (&str, Option<&str>) {
@@ -157,21 +156,17 @@ pub fn cmd_export_xml(
     include_png: bool,
     out_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (archive, mut root, effective_sub) = load_target_node(wz, target_path, None)?;
-    if root.name.is_empty() {
-        let img_base = split_img_and_subpath(target_path)
-            .0
-            .rsplit('/')
-            .next()
-            .unwrap_or(target_path);
-        root.name = Arc::from(img_base);
-    }
-    let target = match effective_sub.as_deref() {
-        Some(sub) => find_child_path(&root, sub)
-            .ok_or_else(|| format!("하위 노드를 찾을 수 없습니다: {sub}"))?,
-        None => &root,
+    // 경로 해석과 변환은 `node.export_xml` 과 같은 `wz-app` 함수가 한다.
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let xml = match wz_app::ops::export_xml(&engine, wz, target_path, include_png, &cx) {
+        // `export-png` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
+        Err(err) if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") => {
+            let target = with_img_suffix(target_path);
+            wz_app::ops::export_xml(&engine, wz, &target, include_png, &cx).map_err(|_| err)?
+        }
+        other => other?,
     };
-    let xml = export_node_to_xml(target, include_png.then_some(archive.source()));
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
@@ -182,6 +177,15 @@ pub fn cmd_export_xml(
         xml.len()
     );
     Ok(())
+}
+
+/// 첫 조각에 `.img` 를 붙인다(`canvas/a` → `canvas.img/a`).
+pub(crate) fn with_img_suffix(path: &str) -> String {
+    let path = path.trim_matches('/');
+    match path.split_once('/') {
+        Some((first, rest)) => format!("{first}.img/{rest}"),
+        None => format!("{path}.img"),
+    }
 }
 
 pub fn cmd_skill_tooltip_export(
