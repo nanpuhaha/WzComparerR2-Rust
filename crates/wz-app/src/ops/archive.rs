@@ -160,3 +160,131 @@ pub fn detect_file(
         version_error,
     })
 }
+
+/// 디렉터리 블록 엔트리 종류.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryType {
+    /// 하위 디렉터리.
+    Dir,
+    /// 이미지.
+    Image,
+    /// 이름을 다른 위치에서 빌리는 이미지(`IMAGE_NAMED_BY_REF`).
+    ImageRef,
+}
+
+/// 디렉터리 블록 엔트리 하나(원본 값 그대로).
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TreeEntry {
+    /// 종류.
+    #[serde(rename = "type")]
+    pub kind: EntryType,
+    /// 이름(풀지 못하면 빈 문자열).
+    pub name: String,
+    /// 파일 안 위치. 풀지 못하면 없다.
+    pub offset: Option<u64>,
+    /// 데이터 길이.
+    pub len: i32,
+    /// 체크섬 필드(`cs32`).
+    pub cs32: i32,
+}
+
+/// `archive.tree` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeInput {
+    /// WZ 파일 경로.
+    pub path: String,
+    /// `hashVersion` 을 강제한다. 0 이면 자동 검출.
+    #[serde(default)]
+    pub hash_version: u64,
+    /// 루트 블록만 읽는다.
+    #[serde(default)]
+    pub shallow: bool,
+}
+
+/// `archive.tree` 출력(`wz tree --json` 과 같다).
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TreeOutput {
+    /// 루트 블록.
+    pub root: Vec<TreeEntry>,
+    /// 하위 디렉터리 블록들(파일에 나오는 순서).
+    pub subdirs: Vec<Vec<TreeEntry>>,
+}
+
+/// `archive.tree`: 디렉터리 블록 원본(오프셋·길이·체크섬).
+#[derive(Debug)]
+pub struct ArchiveTree;
+
+impl Operation for ArchiveTree {
+    const NAME: &'static str = "archive.tree";
+    type Input = TreeInput;
+    type Output = TreeOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "WZ 파일의 디렉터리 블록 원본(엔트리 종류·이름·오프셋·길이·cs32). 이름으로 탐색하려면 node.list",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(engine: &Engine, input: TreeInput, cx: &OpContext) -> Result<TreeOutput, AppError> {
+        tree_file(
+            engine,
+            std::path::Path::new(&input.path),
+            input.hash_version,
+            input.shallow,
+            cx,
+        )
+    }
+}
+
+/// `archive.tree` 와 `wz tree --json` 이 함께 쓰는 디렉터리 블록 읽기.
+///
+/// # Errors
+///
+/// 파일을 열거나 디렉터리 블록을 읽지 못하면, 또는 취소되면 [`AppError`].
+pub fn tree_file(
+    engine: &Engine,
+    path: &std::path::Path,
+    hash_version: u64,
+    shallow: bool,
+    cx: &OpContext,
+) -> Result<TreeOutput, AppError> {
+    use wz_core::dirtree::{node_type, DirBlock};
+
+    if path.is_dir() {
+        return Err(AppError::invalid_input(format!(
+            "WZ 파일 경로여야 한다(폴더는 node.list): {}",
+            path.display()
+        )));
+    }
+    let archive = engine.archive(path, hash_version)?;
+    let tree = archive
+        .read_tree_with_mode(shallow)
+        .map_err(AppError::from)?;
+    cx.check_cancelled()?;
+    let block = |b: &DirBlock| {
+        b.entries
+            .iter()
+            .map(|e| TreeEntry {
+                kind: match e.node_type {
+                    node_type::DIRECTORY => EntryType::Dir,
+                    node_type::IMAGE_NAMED_BY_REF => EntryType::ImageRef,
+                    _ => EntryType::Image,
+                },
+                name: e.name.as_deref().unwrap_or("").to_owned(),
+                offset: e.offset,
+                len: e.data_len,
+                cs32: e.cs32,
+            })
+            .collect()
+    };
+    Ok(TreeOutput {
+        root: block(&tree.root),
+        subdirs: tree.blocks.iter().map(block).collect(),
+    })
+}

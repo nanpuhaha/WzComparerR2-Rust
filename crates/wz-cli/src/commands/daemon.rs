@@ -290,7 +290,7 @@ fn with_absolute_paths(op: &str, mut input: Value) -> Value {
 /// 연산 입력 중 파일 시스템 경로인 최상위 필드.
 fn filesystem_fields(op: &str) -> &'static [&'static str] {
     match op {
-        "archive.detect" => &["path"],
+        "archive.detect" | "archive.tree" => &["path"],
         "archive.diff" => &["old", "new"],
         _ => &["root"],
     }

@@ -262,3 +262,14 @@ fn query_command_matches_the_op() {
     assert_eq!(rows, out["results"]);
     assert_eq!(rows.as_array().unwrap().len(), 2);
 }
+
+/// `wz tree --json` 은 `archive.tree` 와 같다.
+#[test]
+fn tree_command_matches_the_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Props.wz");
+    std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+    let cli_out = cli(&["tree".as_ref(), wz.as_os_str(), "--json".as_ref()]);
+    assert_eq!(cli_out, op("archive.tree", json!({ "path": wz })));
+    assert_eq!(cli_out["root"][0]["name"], "canvas.img");
+}

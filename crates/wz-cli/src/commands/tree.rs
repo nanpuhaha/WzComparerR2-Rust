@@ -6,27 +6,31 @@ pub fn cmd_tree(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use wz_core::WzArchive;
 
+    if json {
+        // `archive.tree`(#64)과 같은 함수.
+        let engine = wz_app::Engine::default();
+        let cx = wz_app::OpContext::new(
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            wz_app::ArtifactPolicy::new(std::env::temp_dir()),
+        );
+        let out = wz_app::ops::tree_file(&engine, path, hash_version, shallow, &cx)?;
+        println!("{}", serde_json::to_string(&out)?);
+        return Ok(());
+    }
+
     let archive = WzArchive::open_with_hash_version(path, hash_version)?;
 
-    if !json {
-        println!("파일: {}", archive.source().describe());
-        println!(
-            "프로파일: {} / KMST{}",
-            archive.detection().reason,
-            archive.detection().profile.wz_version
-        );
-        println!("hashVersion: {:#018x}", archive.detection().hash_version);
-        println!("headerSize: {}", archive.detection().detected.header_len);
-    }
+    println!("파일: {}", archive.source().describe());
+    println!(
+        "프로파일: {} / KMST{}",
+        archive.detection().reason,
+        archive.detection().profile.wz_version
+    );
+    println!("hashVersion: {:#018x}", archive.detection().hash_version);
+    println!("headerSize: {}", archive.detection().detected.header_len);
 
     let tree = archive.read_tree_with_mode(shallow)?;
-
-    if json {
-        let out = tree_to_json(&tree);
-        println!("{out}");
-    } else {
-        print_tree(&tree, 0);
-    }
+    print_tree(&tree, 0);
     Ok(())
 }
 pub fn print_tree(tree: &wz_core::dirtree::DirTree, indent: usize) {
@@ -60,34 +64,4 @@ pub fn print_tree(tree: &wz_core::dirtree::DirTree, indent: usize) {
             }
         }
     }
-}
-pub fn tree_to_json(tree: &wz_core::dirtree::DirTree) -> String {
-    use wz_core::dirtree::node_type;
-    let block_json = |b: &wz_core::dirtree::DirBlock| {
-        let items: Vec<String> = b
-            .entries
-            .iter()
-            .map(|e| {
-                let ty = match e.node_type {
-                    node_type::DIRECTORY => "dir",
-                    node_type::IMAGE_NAMED_BY_REF => "image_ref",
-                    _ => "image",
-                };
-                format!(
-                    r#"{{"type":"{ty}","name":{},"offset":{},"len":{},"cs32":{}}}"#,
-                    serde_json::to_string(e.name.as_deref().unwrap_or("")).unwrap(),
-                    e.offset.map(|o| o.to_string()).unwrap_or("null".into()),
-                    e.data_len,
-                    e.cs32
-                )
-            })
-            .collect();
-        format!("[{}]", items.join(","))
-    };
-    let blocks: Vec<String> = tree.blocks.iter().map(block_json).collect();
-    format!(
-        r#"{{"root":{},"subdirs":[{}]}}"#,
-        block_json(&tree.root),
-        blocks.join(",")
-    )
 }
