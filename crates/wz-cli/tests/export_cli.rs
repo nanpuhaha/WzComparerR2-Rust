@@ -111,3 +111,68 @@ fn sound_prints_and_writes_like_before() {
     );
     assert_eq!(std::fs::read(&written).unwrap(), extracted.bytes);
 }
+
+/// `Data/Mob/Mob_000.wz`(1x1 + `_outlink`)와 `Data/Mob/_Canvas/_Canvas_000.wz`(픽셀) (#52).
+fn outlink_data_root(dir: &std::path::Path) -> std::path::PathBuf {
+    let data = dir.join("Data");
+    let mob = data.join("Mob");
+    std::fs::create_dir_all(mob.join("_Canvas")).unwrap();
+    let (main, canvas) = corpus_builder::outlink_mob_pkg1();
+    std::fs::write(mob.join("Mob_000.wz"), main).unwrap();
+    std::fs::write(mob.join("_Canvas").join("_Canvas_000.wz"), canvas).unwrap();
+    data
+}
+
+#[test]
+fn export_anim_follows_outlink_and_keeps_origin_and_delay() {
+    // 이슈 #52 재현: 본 팩만 열어도 `_Canvas` 의 픽셀과 본 팩의 origin·delay 로 프레임을 만든다.
+    let dir = tempfile::tempdir().unwrap();
+    let data = outlink_data_root(dir.path());
+    let pack = data.join("Mob").join("Mob_000.wz");
+    let frames = dir.path().join("frames");
+    let stdout = run(wz()
+        .arg("export-anim")
+        .arg(&pack)
+        .arg("0100100.img/move")
+        .args(["--format", "frames", "--out"])
+        .arg(&frames));
+    assert!(stdout.contains("프레임 2개"), "{stdout}");
+    let first = std::fs::read(frames.join("frame_0000.png")).unwrap();
+    let image = wz_app::ops::export_png(
+        &wz_app::Engine::default(),
+        &data,
+        "Mob/0100100.img/move/0",
+        &wz_app::OpContext::new(
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            wz_app::ArtifactPolicy::new(std::env::temp_dir()),
+        ),
+    )
+    .unwrap();
+    assert_eq!((image.width, image.height), (3, 2));
+    assert_eq!(first, image.bytes);
+
+    // GIF 는 origin 을 맞춰 겹친 캔버스 크기로 나온다. 프레임 0(3x2, origin 18,26)과
+    // 프레임 1(2x2, origin 17,25)을 합치면 왼쪽 -18..-15, 위 -26..-23 이라 3x3 이다.
+    let gif = dir.path().join("move.gif");
+    let stdout = run(wz()
+        .arg("export-anim")
+        .arg(&data)
+        .arg("Mob/0100100.img/move")
+        .arg("--out")
+        .arg(&gif));
+    assert!(stdout.contains("(3x3, 2프레임"), "{stdout}");
+}
+
+#[test]
+fn export_png_follows_outlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = outlink_data_root(dir.path());
+    let out = dir.path().join("move0.png");
+    let stdout = run(wz()
+        .arg("export-png")
+        .arg(data.join("Mob").join("Mob_000.wz"))
+        .arg("0100100.img")
+        .args(["--node", "move/0", "--out"])
+        .arg(&out));
+    assert!(stdout.contains("(3x2,"), "{stdout}");
+}

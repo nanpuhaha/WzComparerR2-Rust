@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crc32fast::Hasher as Crc32;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use wz_core::image::{ImageValue, Node, Vec2};
+use wz_core::image::{ImageValue, Node, PngRef, Vec2};
 use wz_pool::ByteSource;
 
 use crate::decoder::{decode_png_ref_to_rgba, encode_png_rgba8};
@@ -67,9 +67,30 @@ pub struct ExportFrame {
     pub delay_ms: u32,
 }
 
-fn decode_frame(frame: &Node, source: &Arc<dyn ByteSource>) -> Option<ExportFrame> {
-    let png = frame.first_canvas()?;
-    let (width, height, rgba) = decode_png_ref_to_rgba(&png, source).ok()?;
+/// The node holding [`Node::first_canvas`]: `node` itself when it is a Canvas, otherwise the
+/// first Canvas found in the same order.
+pub fn first_canvas_node(node: &Node) -> Option<&Node> {
+    if matches!(node.value, Some(ImageValue::Png(_))) {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .find_map(first_canvas_node)
+        .or_else(|| match &node.value {
+            Some(ImageValue::Property(p)) => p.children.iter().find_map(first_canvas_node),
+            _ => None,
+        })
+}
+
+fn decode_frame(
+    frame: &Node,
+    pixels: &mut dyn FnMut(&Node, &PngRef) -> Option<Pixels>,
+) -> Option<ExportFrame> {
+    let canvas = first_canvas_node(frame)?;
+    let Some(ImageValue::Png(png)) = &canvas.value else {
+        return None;
+    };
+    let (width, height, rgba) = pixels(canvas, png)?;
     let mini = |name: &str| {
         png.sub_property.as_ref().and_then(|sub| {
             sub.children
@@ -97,9 +118,25 @@ fn decode_frame(frame: &Node, source: &Arc<dyn ByteSource>) -> Option<ExportFram
     })
 }
 
+/// Decoded pixels: width, height and RGBA8 bytes.
+pub type Pixels = (u32, u32, Vec<u8>);
+
 /// Decodes the numbered frames under `node` in numeric order. A node without numbered
 /// frames yields its own first Canvas as a single frame.
 pub fn collect_anim_frames(node: &Node, source: &Arc<dyn ByteSource>) -> Vec<ExportFrame> {
+    collect_anim_frames_with(node, &mut |_, png| decode_png_ref_to_rgba(png, source).ok())
+}
+
+/// [`collect_anim_frames`] with the pixels supplied by `pixels(canvas_node, canvas)`.
+///
+/// `canvas_node` is the frame's first Canvas node ([`first_canvas_node`]) and `canvas` its
+/// descriptor. Origin and delay are still read from the frame, so a caller that follows a
+/// canvas link (`_inlink`/`_outlink`) to another node keeps the original frame's placement.
+/// A frame whose pixels are `None` is skipped.
+pub fn collect_anim_frames_with(
+    node: &Node,
+    pixels: &mut dyn FnMut(&Node, &PngRef) -> Option<Pixels>,
+) -> Vec<ExportFrame> {
     let mut numbered: Vec<(u32, &Node)> = node
         .object_children()
         .iter()
@@ -108,10 +145,10 @@ pub fn collect_anim_frames(node: &Node, source: &Arc<dyn ByteSource>) -> Vec<Exp
     numbered.sort_by_key(|(n, _)| *n);
     let frames: Vec<ExportFrame> = numbered
         .into_iter()
-        .filter_map(|(_, frame)| decode_frame(frame, source))
+        .filter_map(|(_, frame)| decode_frame(frame, pixels))
         .collect();
     if frames.is_empty() {
-        decode_frame(node, source).into_iter().collect()
+        decode_frame(node, pixels).into_iter().collect()
     } else {
         frames
     }

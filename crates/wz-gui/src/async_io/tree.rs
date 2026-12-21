@@ -197,6 +197,12 @@ pub fn poll_ops(state: &mut AppState, ctx: &egui::Context) {
                 });
                 state.image_children.insert(path, children);
             }
+            OpsDone::Anim { out, result } => {
+                state.status = match result {
+                    Ok(()) => format!("애니메이션 저장: {}", out.display()),
+                    Err(err) => format!("애니메이션 저장 실패: {err}"),
+                };
+            }
             OpsDone::Png { out, result } => {
                 state.status = match result {
                     Ok(()) => format!("PNG 저장: {}", out.display()),

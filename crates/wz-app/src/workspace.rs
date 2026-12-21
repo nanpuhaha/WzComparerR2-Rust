@@ -287,7 +287,7 @@ pub(crate) fn child(
 }
 
 /// 같은 이름이 여럿이면 마지막 것(`wz-db::Arena::find_child`, `docs/known-bugs.md` 와 같은 규칙).
-fn named_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+pub(crate) fn named_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     node_children(node).filter(|n| &*n.name == name).last()
 }
 
@@ -429,7 +429,7 @@ fn dir_child(
 }
 
 /// 경로 구성 요소 하나로만 해석되는 이름인가(`..`·`.`·구분자·드라이브·루트 없음).
-fn is_plain_component(name: &str) -> bool {
+pub(crate) fn is_plain_component(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."

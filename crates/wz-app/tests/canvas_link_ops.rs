@@ -1,0 +1,206 @@
+//! 캔버스 링크(`_outlink`·`_inlink`)를 따라가는 내보내기(#52)를 합성 데이터 루트로 확인한다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use wz_app::{ArtifactPolicy, Engine, OpContext, Registry};
+
+fn context() -> OpContext {
+    OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    )
+}
+
+/// `Data/Mob/Mob_000.wz`(본 팩)와 `Data/Mob/_Canvas/_Canvas_000.wz`(픽셀).
+fn data_root(dir: &Path) -> PathBuf {
+    let data = dir.join("Data");
+    let mob = data.join("Mob");
+    std::fs::create_dir_all(mob.join("_Canvas")).unwrap();
+    let (main, canvas) = corpus_builder::outlink_mob_pkg1();
+    std::fs::write(mob.join("Mob_000.wz"), main).unwrap();
+    std::fs::write(mob.join("_Canvas").join("_Canvas_000.wz"), canvas).unwrap();
+    data
+}
+
+/// 같은 픽셀이면 PNG 바이트도 같다(인코더가 결정적이다).
+fn png_of((width, height, rgba): (u32, u32, Vec<u8>)) -> Vec<u8> {
+    wz_image::encode_png_rgba8(width, height, &rgba)
+}
+
+/// `_Canvas` 팩의 캔버스를 직접 푼 픽셀.
+fn canvas_pack_pixels(root: &Path, frame: &str) -> (u32, u32, Vec<u8>) {
+    let archive =
+        wz_core::WzArchive::open(root.join("Mob").join("_Canvas").join("_Canvas_000.wz")).unwrap();
+    let image = archive
+        .parse_image_at(archive.find_entry_offset("0100100.img").unwrap())
+        .unwrap();
+    let mv = image
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "move")
+        .unwrap();
+    let png = mv
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == frame)
+        .unwrap()
+        .first_canvas()
+        .unwrap();
+    wz_image::decode_png_ref_to_rgba(&png, archive.source()).unwrap()
+}
+
+#[test]
+fn export_png_follows_outlink_from_a_data_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let image = wz_app::ops::export_png(
+        &Engine::default(),
+        &root,
+        "Mob/0100100.img/move/0",
+        &context(),
+    )
+    .unwrap();
+    assert_eq!((image.width, image.height), (3, 2));
+    assert_eq!(image.bytes, png_of(canvas_pack_pixels(&root, "0")));
+}
+
+#[test]
+fn export_png_follows_outlink_from_a_pack_file() {
+    // 팩 파일 하나를 루트로 열어도 위 폴더에서 데이터 루트(`Mob` 폴더를 가진 곳)를 찾는다.
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let pack = root.join("Mob").join("Mob_000.wz");
+    let image =
+        wz_app::ops::export_png(&Engine::default(), &pack, "0100100.img/move/1", &context())
+            .unwrap();
+    assert_eq!(image.bytes, png_of(canvas_pack_pixels(&root, "1")));
+}
+
+#[test]
+fn canvas_export_png_op_reports_the_linked_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let out: Value = Registry::builtin()
+        .dispatch(
+            &Engine::default(),
+            "canvas.export_png",
+            json!({ "root": root, "path": "Mob/0100100.img/move/0" }),
+            &context(),
+        )
+        .unwrap();
+    assert_eq!(
+        (out["width"].as_u64(), out["height"].as_u64()),
+        (Some(3), Some(2))
+    );
+}
+
+#[test]
+fn inlink_is_followed_and_chains_into_an_outlink() {
+    // `stand/0` → `_inlink` `move/1` → `_outlink` `_Canvas/.../move/1`.
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let image = wz_app::ops::export_png(
+        &Engine::default(),
+        &root,
+        "Mob/0100100.img/stand/0",
+        &context(),
+    )
+    .unwrap();
+    assert_eq!(image.bytes, png_of(canvas_pack_pixels(&root, "1")));
+}
+
+#[test]
+fn a_link_that_does_not_resolve_keeps_the_canvas_itself() {
+    // 원본 `BitmapOrigin` 처럼 링크를 찾지 못하면 캔버스 자신(1x1)을 쓴다.
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let image = wz_app::ops::export_png(
+        &Engine::default(),
+        &root,
+        "Mob/0100100.img/hit/0",
+        &context(),
+    )
+    .unwrap();
+    assert_eq!((image.width, image.height), (1, 1));
+}
+
+#[test]
+fn anim_frames_take_pixels_from_the_link_and_placement_from_the_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let frames = wz_app::ops::anim_frames(
+        &Engine::default(),
+        &root,
+        "Mob/0100100.img/move",
+        &context(),
+    )
+    .unwrap();
+    let summary: Vec<_> = frames
+        .iter()
+        .map(|f| (f.width, f.height, f.origin.x, f.origin.y, f.delay_ms))
+        .collect();
+    assert_eq!(summary, vec![(3, 2, 18, 26, 180), (2, 2, 17, 25, 180)]);
+    assert_eq!(frames[0].rgba, canvas_pack_pixels(&root, "0").2);
+    assert_eq!(frames[1].rgba, canvas_pack_pixels(&root, "1").2);
+}
+
+#[test]
+fn anim_frames_in_works_on_a_parsed_image() {
+    // GUI 처럼 아카이브와 파싱한 이미지를 들고 부른다.
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let pack = root.join("Mob").join("Mob_000.wz");
+    let archive = Arc::new(wz_core::WzArchive::open(&pack).unwrap());
+    let image = archive
+        .parse_image_at(archive.find_entry_offset("0100100.img").unwrap())
+        .unwrap();
+    let mv = image
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "move")
+        .unwrap();
+    let frames = wz_app::ops::anim_frames_in(
+        &Engine::default(),
+        Arc::clone(&archive),
+        &image,
+        mv,
+        Some(&pack),
+        &context(),
+    )
+    .unwrap();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| (f.width, f.height))
+            .collect::<Vec<_>>(),
+        vec![(3, 2), (2, 2)]
+    );
+    let png = wz_app::ops::export_png_in(
+        &Engine::default(),
+        archive,
+        &image,
+        mv,
+        Some(&pack),
+        &context(),
+    )
+    .unwrap();
+    assert_eq!((png.width, png.height), (3, 2));
+}
+
+#[test]
+fn cancelled_anim_export_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(true)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    );
+    let err = wz_app::ops::anim_frames(&Engine::default(), &root, "Mob/0100100.img/move", &cx)
+        .unwrap_err();
+    assert_eq!(err.code, wz_app::ErrorCode::Cancelled);
+}

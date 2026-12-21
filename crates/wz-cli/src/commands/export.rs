@@ -3,15 +3,14 @@
 use std::path::Path;
 
 use wz_avatar::{render_skill_tooltip, Skill};
-use wz_core::image::Node;
 use wz_core::WzArchive;
 use wz_db::linker::StringLinker;
 use wz_db::skill_summary::{parse_skill_summary_with_resolver, SkillSummaryOptions};
 use wz_db::skill_tooltip::SkillTooltip;
 use wz_db::Arena;
 use wz_image::{
-    collect_anim_frames, compose_anim_frames, decode_png_ref_to_rgba, encode_apng_rgba8,
-    encode_gif_rgba8, encode_png_rgba8, AnimFrame,
+    compose_anim_frames, decode_png_ref_to_rgba, encode_apng_rgba8, encode_gif_rgba8,
+    encode_png_rgba8, AnimFrame,
 };
 
 fn split_img_and_subpath(full: &str) -> (&str, Option<&str>) {
@@ -21,33 +20,6 @@ fn split_img_and_subpath(full: &str) -> (&str, Option<&str>) {
     } else {
         (full, None)
     }
-}
-
-fn find_child_path<'a>(mut node: &'a Node, subpath: &str) -> Option<&'a Node> {
-    for seg in subpath.split('/').filter(|s| !s.is_empty()) {
-        node = node
-            .object_children()
-            .iter()
-            .find(|c| c.name.as_ref() == seg)?;
-    }
-    Some(node)
-}
-
-fn load_target_node(
-    wz: &Path,
-    target_path: &str,
-    sub_node: Option<&str>,
-) -> Result<(WzArchive, Node, Option<String>), Box<dyn std::error::Error>> {
-    let archive = WzArchive::open(wz)?;
-    let (img_path, inline_sub) = split_img_and_subpath(target_path);
-    let offset = archive
-        .find_entry_offset(img_path)
-        .ok_or_else(|| format!("이미지를 찾을 수 없습니다: {img_path}"))?;
-    let root = archive.parse_image_at(offset)?;
-    let effective_sub = sub_node
-        .map(str::to_string)
-        .or_else(|| inline_sub.map(str::to_string));
-    Ok((archive, root, effective_sub))
 }
 
 pub fn cmd_export_png(
@@ -92,13 +64,25 @@ pub fn cmd_export_anim(
     format: &str,
     out_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (archive, root, effective_sub) = load_target_node(wz, target_path, sub_node)?;
-    let target = match effective_sub.as_deref() {
-        Some(sub) => find_child_path(&root, sub)
-            .ok_or_else(|| format!("하위 노드를 찾을 수 없습니다: {sub}"))?,
-        None => &root,
+    // 경로 해석·링크(`_outlink` 등) 해석·디코딩은 `wz-app` 이 한다(`export-png` 와 같다).
+    // `--node` 는 경로 안의 하위 경로를 바꾼다(`a.img/b` + `c` → `a.img/c`).
+    let with_node = |target: &str| match sub_node {
+        Some(sub) => format!(
+            "{}/{sub}",
+            split_img_and_subpath(target).0.trim_end_matches('/')
+        ),
+        None => target.to_owned(),
     };
-    let raw_frames = collect_anim_frames(target, archive.source());
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let raw_frames = match wz_app::ops::anim_frames(&engine, wz, &with_node(target_path), &cx) {
+        // `export-png` 처럼 `.img` 를 빼고 쓴 이미지 이름도 받는다.
+        Err(err) if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") => {
+            let target = with_img_suffix(target_path);
+            wz_app::ops::anim_frames(&engine, wz, &with_node(&target), &cx).map_err(|_| err)?
+        }
+        other => other?,
+    };
     if raw_frames.is_empty() {
         return Err("애니메이션 프레임을 찾지 못했습니다.".into());
     }

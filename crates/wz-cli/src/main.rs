@@ -293,7 +293,7 @@ enum Command {
 
     /// WZ/MS 이미지 내 Canvas(PNG)를 파일로 저장
     ExportPng {
-        /// WZ 또는 MS 파일
+        /// WZ·MS 파일 또는 데이터 루트 폴더. `_outlink` 픽셀은 위 폴더의 데이터 루트에서 찾는다
         wz: PathBuf,
         /// 이미지/노드 경로 (예: Mob/0100000.img/stand/0)
         path: String,
@@ -307,7 +307,7 @@ enum Command {
 
     /// WZ/MS 애니메이션을 GIF, APNG 또는 PNG 프레임 시퀀스로 내보내기
     ExportAnim {
-        /// WZ 또는 MS 파일
+        /// WZ·MS 파일 또는 데이터 루트 폴더. `_outlink` 픽셀은 위 폴더의 데이터 루트에서 찾는다
         wz: PathBuf,
         /// 이미지/노드 경로 (예: Mob/0100000.img/stand)
         path: String,
