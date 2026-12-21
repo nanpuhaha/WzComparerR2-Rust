@@ -66,7 +66,9 @@ pub fn cmd_gui(args: Vec<OsString>, wait: bool) -> Result<i32, Box<dyn std::erro
         return Ok(status.code().unwrap_or(1));
     }
     // 표준 입출력을 모두 끊는다. 하나라도 물려주면 `wz gui` 의 출력을 받는 쪽(스크립트·에이전트)이
-    // GUI 가 닫힐 때까지 끝을 기다린다.
+    // GUI 가 닫힐 때까지 끝을 기다린다. Windows 는 stdio 와 별개로 상속 가능한 핸들이 모두 넘어가므로
+    // 우리 표준 핸들의 상속도 끈다(#89).
+    super::detach::keep_std_handles_from_children();
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

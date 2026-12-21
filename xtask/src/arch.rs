@@ -330,6 +330,8 @@ const RULES: &[Rule] = &[
             "toml",
             "tracing",
             "tracing-subscriber",
+            // Windows 표준 핸들 상속 끄기(#89).
+            "windows-sys",
         ],
         forbidden_source: &["wgpu", "mlua", "eframe", "egui"],
     },

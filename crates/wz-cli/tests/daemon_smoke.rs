@@ -540,36 +540,30 @@ fn start_passes_log_settings() {
             .output()
             .unwrap()
     };
-    // `start` 의 출력은 파이프가 아니라 파일로 받는다. Windows 에서는 띄운 데몬이 `start` 의
-    // 상속 가능한 핸들(호출자가 준 출력 파이프)을 물려받아, 파이프로 받으면 데몬이 끝날 때까지
-    // 읽기가 끝나지 않는다(#89).
-    let start_out = dir.path().join("start.out");
-    let start_err = dir.path().join("start.err");
-    let status = Command::new(env!("CARGO_BIN_EXE_wz"))
-        .args([
-            "daemon",
-            "start",
-            "--idle-exit",
-            "60",
-            "--log-level",
-            "warn",
-            "--log-file",
-            &log.display().to_string(),
-        ])
-        .env("WZ_DAEMON_SOCKET", &socket)
-        .env_remove("WZ_DAEMON")
-        .env_remove("WZ_DAEMON_CONFIG")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::fs::File::create(&start_out).unwrap())
-        .stderr(std::fs::File::create(&start_err).unwrap())
-        .status()
-        .unwrap();
+    // 출력을 파이프로 받는다(에이전트·스크립트처럼). Windows 에서 데몬이 `start` 의 파이프를
+    // 물려받으면 데몬이 끝날 때(여기서는 60초 유휴 종료)까지 `output()` 이 돌아오지 않는다(#89).
+    let begun = Instant::now();
+    let out = wz(&[
+        "daemon",
+        "start",
+        "--idle-exit",
+        "60",
+        "--log-level",
+        "warn",
+        "--log-file",
+        &log.display().to_string(),
+    ]);
+    let took = begun.elapsed();
     assert!(
-        status.success(),
+        out.status.success(),
         "{}",
-        std::fs::read_to_string(&start_err).unwrap_or_default()
+        String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = std::fs::read_to_string(&start_out).unwrap();
+    assert!(
+        took < Duration::from_secs(20),
+        "`wz daemon start` 의 출력 파이프가 {took:?} 동안 닫히지 않았다(데몬이 물려받음)"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     // `start` 가 돌아온 뒤에도 데몬이 살아 있어야 한다.
     for round in 0..3 {
         let status = wz(&["daemon", "status", "--json"]);

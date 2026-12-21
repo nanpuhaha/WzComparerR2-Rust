@@ -39,10 +39,16 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# `wz daemon start`·`wz gui` 가 표준 핸들 상속을 끈다(#89). 이미 트리에 있는 버전과 같다.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 # 데몬 차분 테스트용 합성 WZ 파일.
 corpus-builder = { path = "../../tools/corpus-builder", version = "0.2.0" }
 
 [lints.rust]
-unsafe_code = "forbid"
+# unsafe 는 `commands/detach.rs` 의 Windows `SetHandleInformation` 한 곳(#89)에만
+# `#[expect(unsafe_code)]` 로 허용한다. 그 밖의 unsafe 는 막는다.
+unsafe_code = "deny"

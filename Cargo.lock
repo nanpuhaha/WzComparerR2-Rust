@@ -2652,6 +2652,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows-sys",
  "wz-app",
  "wz-avatar",
  "wz-config",
