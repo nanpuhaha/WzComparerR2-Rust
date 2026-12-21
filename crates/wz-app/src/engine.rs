@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
+use std::io::Read as _;
+
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use wz_core::WzArchive;
 
 use crate::AppError;
@@ -26,14 +29,21 @@ impl Default for EngineConfig {
     }
 }
 
-/// 같은 파일이라도 크기나 수정 시각이 바뀌면(게임 패치) 다른 키가 되어 새로 연다.
+/// 같은 경로라도 크기·수정 시각·파일 정체성·앞부분 해시 중 하나가 바뀌면(게임 패치) 다른 키가
+/// 되어 새로 연다. 앞 64 KiB 뒤만 바뀌고 나머지가 모두 같은 제자리 덮어쓰기는 구별할 수 없으므로
+/// 그때는 [`Engine::close_all`](데몬의 `reload`)을 불러야 한다(docs/service-architecture.md).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ArchiveKey {
     path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
+    identity: Option<(u64, u64)>,
+    header_sha256: [u8; 32],
     hash_version: u64,
 }
+
+/// 키에 넣는 앞부분 해시 범위.
+const HEADER_HASH_LEN: u64 = 64 * 1024;
 
 #[derive(Debug)]
 struct Slot {
@@ -47,6 +57,9 @@ pub struct Engine {
     config: EngineConfig,
     archives: Mutex<HashMap<ArchiveKey, Slot>>,
     clock: AtomicU64,
+    /// [`Engine::close_all`] 마다 늘어난다. 여는 도중 닫기가 일어났으면 새 아카이브를 캐시에
+    /// 넣지 않는다.
+    generation: AtomicU64,
     hits: AtomicU64,
     misses: AtomicU64,
 }
@@ -90,10 +103,15 @@ impl Engine {
         }
 
         // 여는 동안 락을 쥐지 않는다. 같은 파일을 동시에 처음 열면 둘 다 열고 하나만 남는다.
+        let generation = self.generation.load(Ordering::Acquire);
         let archive = Arc::new(WzArchive::open_with_hash_version(&key.path, hash_version)?);
         self.misses.fetch_add(1, Ordering::Relaxed);
 
         let mut archives = self.lock();
+        if self.generation.load(Ordering::Acquire) != generation {
+            // 여는 동안 close_all 이 지나갔다. 이 호출에는 돌려주되 캐시에는 남기지 않는다.
+            return Ok(archive);
+        }
         let slot = archives.entry(key).or_insert(Slot {
             archive,
             last_used: tick,
@@ -104,8 +122,13 @@ impl Engine {
     }
 
     /// 열린 아카이브를 모두 닫는다(게임 패치 직전 `reload`).
+    ///
+    /// 이미 돌려준 핸들은 그 호출이 끝날 때까지 살아 있다. 데몬의 `reload` 는 진행 중인 호출이
+    /// 끝난 뒤 패치하라고 안내한다.
     pub fn close_all(&self) {
-        self.lock().clear();
+        let mut archives = self.lock();
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        archives.clear();
     }
 
     /// 캐시 통계.
@@ -128,21 +151,42 @@ impl Engine {
 }
 
 fn archive_key(path: &Path, hash_version: u64) -> Result<ArchiveKey, AppError> {
-    let path = std::fs::canonicalize(path).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
+    let path = std::fs::canonicalize(path).map_err(|err| match err.kind() {
+        // 부모 경로에 파일이 끼어 있어도(NotADirectory) 호출자에게는 "없다"와 같다.
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
             AppError::not_found(format!("파일이 없다: {}", path.display()))
-        } else {
-            AppError::internal(format!("경로를 확인할 수 없다: {}: {err}", path.display()))
         }
+        _ => AppError::internal(format!("경로를 확인할 수 없다: {}: {err}", path.display())),
     })?;
-    let metadata = std::fs::metadata(&path)
+    let mut file = std::fs::File::open(&path)
+        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
+    let metadata = file
+        .metadata()
+        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut (&mut file).take(HEADER_HASH_LEN), &mut hasher)
         .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
     Ok(ArchiveKey {
         len: metadata.len(),
         modified: metadata.modified().ok(),
+        identity: file_identity(&metadata),
+        header_sha256: hasher.finalize().into(),
         path,
         hash_version,
     })
+}
+
+/// 같은 경로에 새 파일이 생기면(교체) 바뀌는 값. Unix 는 (장치, inode).
+#[cfg(unix)]
+fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+/// Windows 의 볼륨 일련번호·파일 인덱스는 안정 API 가 없어 앞부분 해시와 메타데이터로 대신한다.
+#[cfg(not(unix))]
+fn file_identity(_: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 fn evict(archives: &mut HashMap<ArchiveKey, Slot>, max: usize) {
@@ -171,6 +215,38 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
         assert_eq!(engine.stats().archive_misses, 0);
+    }
+
+    #[test]
+    fn non_directory_parent_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plain");
+        std::fs::write(&file, b"x").unwrap();
+        let err = Engine::default()
+            .archive(&file.join("Base.wz"), 0)
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn key_changes_when_header_bytes_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.wz");
+        std::fs::write(&file, b"AAAA").unwrap();
+        let before = archive_key(&file, 0).unwrap();
+        let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, b"BBBB").unwrap();
+        // 크기·수정 시각을 그대로 되돌려도 앞부분 해시가 다르면 다른 키다.
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let after = archive_key(&file, 0).unwrap();
+        assert_eq!(before.len, after.len);
+        assert_eq!(before.modified, after.modified);
+        assert_ne!(before, after);
     }
 
     #[test]

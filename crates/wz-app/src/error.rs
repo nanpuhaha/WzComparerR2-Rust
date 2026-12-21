@@ -3,7 +3,7 @@
 //! 코드 하나가 CLI 종료 코드, JSON-RPC 오류, MCP `isError` 결과에 한 곳에서 대응한다.
 
 use serde::{Deserialize, Serialize};
-use wz_error::{WzError, WzIoError};
+use wz_error::{WzCryptoError, WzError, WzFormatError, WzImageError, WzIoError};
 
 /// 안정 오류 코드. 이름은 바깥(에이전트·스크립트)이 의존하므로 바꾸지 않는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -15,8 +15,10 @@ pub enum ErrorCode {
     UnknownOperation,
     /// 경로·노드·파일을 찾을 수 없다.
     NotFound,
-    /// 알 수 없거나 지원하지 않는 포맷.
+    /// 알 수 없거나 지원하지 않는 포맷(매직·프로파일·암호 키 종류·텍스처 포맷).
     UnsupportedFormat,
+    /// 지원하는 포맷이지만 내용이 깨졌다(구조 오류·해시 불일치·압축 해제 실패 등).
+    CorruptData,
     /// 호출자가 취소했다.
     Cancelled,
     /// 렌더러(GPU 어댑터)를 쓸 수 없다.
@@ -34,6 +36,7 @@ impl ErrorCode {
             Self::InvalidInput | Self::UnknownOperation => 2,
             Self::NotFound => 3,
             Self::UnsupportedFormat
+            | Self::CorruptData
             | Self::Cancelled
             | Self::RendererUnavailable
             | Self::Internal => 1,
@@ -114,12 +117,47 @@ impl From<WzError> for AppError {
                 ErrorCode::NotFound
             }
             WzError::Cancelled => ErrorCode::Cancelled,
-            WzError::Format(_) | WzError::Crypto(_) | WzError::Image(_) => {
-                ErrorCode::UnsupportedFormat
-            }
+            WzError::Format(err) => format_code(err),
+            WzError::Crypto(err) => crypto_code(err),
+            WzError::Image(err) => image_code(err),
             WzError::Io(_) | WzError::NotOpen(_) => ErrorCode::Internal,
         };
         Self::new(code, err.to_string())
+    }
+}
+
+fn format_code(err: &WzFormatError) -> ErrorCode {
+    match err {
+        WzFormatError::UnknownMagic { .. } | WzFormatError::UnsupportedProfile { .. } => {
+            ErrorCode::UnsupportedFormat
+        }
+        WzFormatError::Malformed { .. }
+        | WzFormatError::ObjectLengthMismatch { .. }
+        | WzFormatError::UolDepthExceeded { .. }
+        | WzFormatError::UolUnresolved { .. } => ErrorCode::CorruptData,
+        WzFormatError::Crypto(err) => crypto_code(err),
+    }
+}
+
+fn crypto_code(err: &WzCryptoError) -> ErrorCode {
+    match err {
+        WzCryptoError::UnknownKeyType(_) => ErrorCode::UnsupportedFormat,
+        WzCryptoError::HashMismatch { .. } | WzCryptoError::StringDecode { .. } => {
+            ErrorCode::CorruptData
+        }
+        // 키 길이는 데이터가 아니라 설정 문제다.
+        WzCryptoError::Snow2KeyLen(_) | WzCryptoError::ChaCha20KeyLen(_) => ErrorCode::Internal,
+    }
+}
+
+fn image_code(err: &WzImageError) -> ErrorCode {
+    match err {
+        WzImageError::UnsupportedFormat(..) => ErrorCode::UnsupportedFormat,
+        WzImageError::ZlibHeader(_)
+        | WzImageError::Inflate { .. }
+        | WzImageError::SizeOverflow { .. } => ErrorCode::CorruptData,
+        // 호출자가 없는 페이지를 요청했다.
+        WzImageError::PageOutOfRange { .. } => ErrorCode::InvalidInput,
     }
 }
 
@@ -147,5 +185,32 @@ mod tests {
         assert_eq!(err.code, ErrorCode::NotFound);
         let err: AppError = WzError::Cancelled.into();
         assert_eq!(err.code, ErrorCode::Cancelled);
+    }
+
+    #[test]
+    fn unsupported_and_corrupt_are_distinct() {
+        let err: AppError = WzError::Format(WzFormatError::UnknownMagic {
+            magic: *b"ABCD",
+            offset: 0,
+        })
+        .into();
+        assert_eq!(err.code, ErrorCode::UnsupportedFormat);
+        let err: AppError = WzError::Format(WzFormatError::Malformed {
+            what: "header",
+            offset: 4,
+        })
+        .into();
+        assert_eq!(err.code, ErrorCode::CorruptData);
+        let err: AppError = WzError::Image(WzImageError::ZlibHeader([0, 0])).into();
+        assert_eq!(err.code, ErrorCode::CorruptData);
+        let err: AppError = WzError::Format(WzFormatError::Crypto(WzCryptoError::HashMismatch {
+            expected: 1,
+            actual: 2,
+        }))
+        .into();
+        assert_eq!(err.code, ErrorCode::CorruptData);
+        let err: AppError =
+            WzError::Image(WzImageError::UnsupportedFormat("bc7".into(), 99)).into();
+        assert_eq!(err.code, ErrorCode::UnsupportedFormat);
     }
 }

@@ -114,15 +114,28 @@ impl Registry {
     }
 
     /// 이름·메타·스키마 목록.
-    #[must_use]
-    pub fn describe(&self) -> Vec<OpDescription> {
+    ///
+    /// # Errors
+    ///
+    /// 어떤 연산의 메타·스키마 생성이 패닉하면 [`ErrorCode::Internal`]. 목록을 만들다 데몬이
+    /// 죽지 않게 `dispatch` 와 같이 격리한다.
+    pub fn describe(&self) -> Result<Vec<OpDescription>, AppError> {
         self.entries
             .iter()
-            .map(|entry| OpDescription {
-                name: entry.name,
-                meta: entry.meta(),
-                input_schema: entry.input_schema(),
-                output_schema: entry.output_schema(),
+            .map(|entry| {
+                catch_unwind(AssertUnwindSafe(|| OpDescription {
+                    name: entry.name,
+                    meta: entry.meta(),
+                    input_schema: entry.input_schema(),
+                    output_schema: entry.output_schema(),
+                }))
+                .map_err(|payload| {
+                    AppError::internal(format!(
+                        "연산 `{}` 의 메타·스키마 생성이 패닉했다: {}",
+                        entry.name,
+                        panic_message(payload.as_ref())
+                    ))
+                })
             })
             .collect()
     }
@@ -312,9 +325,30 @@ mod tests {
         }
     }
 
+    struct BadMeta;
+    impl Operation for BadMeta {
+        const NAME: &'static str = "test.bad_meta";
+        type Input = EchoInput;
+        type Output = EchoOutput;
+        fn meta() -> OpMeta {
+            panic!("메타 패닉");
+        }
+        fn run(_: &Engine, input: EchoInput, _: &OpContext) -> Result<EchoOutput, AppError> {
+            Ok(EchoOutput { text: input.text })
+        }
+    }
+
+    #[test]
+    fn describe_isolates_panicking_metadata() {
+        static OPS: &[OpEntry] = &[OpEntry::of::<Echo>(), OpEntry::of::<BadMeta>()];
+        let err = Registry::new(OPS).describe().unwrap_err();
+        assert_eq!(err.code, ErrorCode::Internal);
+        assert!(err.message.contains("test.bad_meta"), "{}", err.message);
+    }
+
     #[test]
     fn describe_includes_schemas() {
-        let described = Registry::new(TEST_OPS).describe();
+        let described = Registry::new(TEST_OPS).describe().unwrap();
         let echo = &described[0];
         assert_eq!(echo.name, "test.echo");
         assert_eq!(echo.input_schema["properties"]["text"]["type"], "string");

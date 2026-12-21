@@ -215,6 +215,7 @@ const RULES: &[Rule] = &[
         // 헤드리스 CLI: 렌더러·Lua 는 각 크레이트의 API 로만 쓰고 wgpu·mlua 를 직접 만지지 않는다.
         krate: "wz-cli",
         allowed_deps: &[
+            "wz-app",
             "wz-error",
             "wz-pool",
             "wz-core",

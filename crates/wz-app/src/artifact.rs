@@ -29,20 +29,38 @@ impl ArtifactPolicy {
         }
     }
 
-    /// 바이트를 산출물로 만든다. 상한을 넘으면 `<sha256>.<ext>` 로 쓴다.
+    /// 바이트를 산출물로 만든다. 상한을 넘으면 `<dir>/<sha256>.<ext>` 절대 경로로 쓴다.
+    ///
+    /// `extension` 은 ASCII 영숫자 1~16자만 받는다. 경로 구분자나 `..` 가 들어가 산출물 디렉터리
+    /// 밖으로 나가는 일을 막는다.
     ///
     /// # Errors
     ///
-    /// 디렉터리를 만들거나 파일을 쓰지 못하면 [`crate::ErrorCode::Internal`].
+    /// 확장자가 규칙에 맞지 않거나 디렉터리를 만들거나 파일을 쓰지 못하면
+    /// [`crate::ErrorCode::Internal`].
     pub fn store(&self, bytes: &[u8], mime: &str, extension: &str) -> Result<Artifact, AppError> {
+        if extension.is_empty()
+            || extension.len() > 16
+            || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return Err(AppError::internal(format!(
+                "산출물 확장자는 ASCII 영숫자 1~16자여야 한다: {extension:?}"
+            )));
+        }
         let sha256 = hex(&Sha256::digest(bytes));
         let location = if bytes.len() <= self.inline_limit {
             ArtifactLocation::Inline {
                 base64: crate::base64::encode(bytes),
             }
         } else {
-            let path = self.dir.join(format!("{sha256}.{extension}"));
-            write_once(&self.dir, &path, bytes)?;
+            let dir = std::path::absolute(&self.dir).map_err(|err| {
+                AppError::internal(format!(
+                    "산출물 디렉터리를 절대 경로로 만들 수 없다: {}: {err}",
+                    self.dir.display()
+                ))
+            })?;
+            let path = dir.join(format!("{sha256}.{extension}"));
+            write_once(&dir, &path, bytes)?;
             ArtifactLocation::File { path }
         };
         Ok(Artifact {
@@ -84,39 +102,41 @@ pub enum ArtifactLocation {
 }
 
 fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
-    if path.is_file() {
+    // 이름은 내용 해시다. 이미 있는 파일이 같은 바이트일 때만 그대로 쓰고, 다르면(손상·덮어씀)
+    // 새로 써서 바꾼다.
+    if path.is_file() && existing_matches(path, bytes) {
         return Ok(());
     }
     std::fs::create_dir_all(dir)
         .map_err(|err| AppError::internal(format!("산출물 디렉터리 생성 실패: {err}")))?;
-    // 반쯤 쓴 파일이 보이지 않게 호출마다 따로 만든 임시 파일에 쓰고 옮긴다.
-    // 이름은 프로세스 ID + 프로세스 안 일련번호이고 `create_new` 로 열어 겹치면 실패한다.
-    let temp = unique_temp(path)?;
-    let written = std::fs::write(&temp.path, bytes);
+    // 반쯤 쓴 파일이 보이지 않게 호출마다 따로 만든 임시 파일에 쓰고 옮긴다. 임시 파일은
+    // `create_new` 로 만들고 그 핸들로만 쓴다 — 미리 놓인 링크를 따라가지 않는다.
+    let (temp, mut file) = unique_temp(path)?;
+    let written = std::io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(err) = written {
-        let _ = std::fs::remove_file(&temp.path);
+        let _ = std::fs::remove_file(&temp);
         return Err(AppError::internal(format!("산출물 쓰기 실패: {err}")));
     }
-    match std::fs::rename(&temp.path, path) {
+    match std::fs::rename(&temp, path) {
         Ok(()) => Ok(()),
         // 같은 내용을 다른 호출이 먼저 옮겼다(Windows 는 대상이 있으면 rename 이 실패한다).
-        // 이름이 내용 해시이므로 그 파일을 그대로 쓴다.
-        Err(_) if path.is_file() => {
-            let _ = std::fs::remove_file(&temp.path);
+        Err(_) if path.is_file() && existing_matches(path, bytes) => {
+            let _ = std::fs::remove_file(&temp);
             Ok(())
         }
         Err(err) => {
-            let _ = std::fs::remove_file(&temp.path);
+            let _ = std::fs::remove_file(&temp);
             Err(AppError::internal(format!("산출물 이동 실패: {err}")))
         }
     }
 }
 
-struct TempFile {
-    path: PathBuf,
+fn existing_matches(path: &Path, bytes: &[u8]) -> bool {
+    std::fs::read(path).is_ok_and(|existing| existing == bytes)
 }
 
-fn unique_temp(path: &Path) -> Result<TempFile, AppError> {
+fn unique_temp(path: &Path) -> Result<(PathBuf, std::fs::File), AppError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..16 {
@@ -127,8 +147,8 @@ fn unique_temp(path: &Path) -> Result<TempFile, AppError> {
             .create_new(true)
             .open(&candidate)
         {
-            Ok(_) => return Ok(TempFile { path: candidate }),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => {
                 return Err(AppError::internal(format!(
                     "산출물 임시 파일 생성 실패: {err}"
@@ -187,6 +207,33 @@ mod tests {
             std::fs::read_dir(dir.path().join("out")).unwrap().count(),
             1
         );
+    }
+
+    #[test]
+    fn rejects_path_like_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = ArtifactPolicy::new(dir.path());
+        policy.inline_limit = 0;
+        for bad in ["", "../x", "a/b", "png\\..", "p.ng", "aaaaaaaaaaaaaaaaa"] {
+            let err = policy.store(b"x", "text/plain", bad).unwrap_err();
+            assert_eq!(err.code, crate::ErrorCode::Internal, "{bad:?}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn corrupted_existing_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = ArtifactPolicy::new(dir.path());
+        policy.inline_limit = 0;
+        let first = policy.store(b"hello", "text/plain", "txt").unwrap();
+        let ArtifactLocation::File { path } = &first.location else {
+            panic!("파일이어야 한다");
+        };
+        assert!(path.is_absolute());
+        std::fs::write(path, b"HELLO").unwrap();
+        policy.store(b"hello", "text/plain", "txt").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"hello");
     }
 
     #[test]
