@@ -22,6 +22,10 @@ use clap::{Parser, Subcommand};
     long_about = "MapleStory WZ 파일을 읽고 비교하는 도구.\nGUI 없이 모든 기능을 수행한다."
 )]
 struct Cli {
+    /// 데몬 사용: auto(떠 있으면 사용), require(데몬만, 없으면 종료 코드 4), off. 기본은 `WZ_DAEMON` 또는 auto
+    #[arg(long, global = true, value_enum)]
+    daemon: Option<commands::daemon::DaemonMode>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -68,6 +72,14 @@ enum Command {
         /// 큰 산출물(이미지 등)을 쓸 디렉터리 (기본: 임시 디렉터리/wzcr-artifacts)
         #[arg(long)]
         artifact_dir: Option<PathBuf>,
+    },
+
+    /// 선택적 데몬: 열린 아카이브·캐시를 프로세스 밖에 살려 두어 반복 호출을 빠르게 한다
+    ///
+    /// 데몬이 없어도 모든 명령이 동작한다. 사용자당 하나만 뜬다.
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
     },
 
     /// 주어진 수의 포맷 정렬 (정렬이 결정적인지 확인)
@@ -1373,6 +1385,34 @@ enum Command {
 }
 
 #[derive(Subcommand, Debug)]
+enum DaemonCommand {
+    /// 포그라운드로 실행 (서비스 관리자·디버깅용). 로그는 stderr
+    Run {
+        /// 이 초 동안 연결·호출이 없으면 끝낸다
+        #[arg(long)]
+        idle_exit: Option<u64>,
+
+        /// 호출이 산출물 위치를 주지 않을 때 쓸 디렉터리 (기본: 임시 디렉터리/wzcr-artifacts)
+        #[arg(long)]
+        artifact_dir: Option<PathBuf>,
+    },
+    /// 백그라운드로 시작하고 응답할 때까지 기다린다 (로그: 임시 디렉터리/wzcr/wzd.log)
+    Start {
+        /// 이 초 동안 연결·호출이 없으면 끝낸다
+        #[arg(long)]
+        idle_exit: Option<u64>,
+    },
+    /// 실행 중인 데몬을 멈춘다
+    Stop,
+    /// 실행 중이면 pid·통계를 보여 준다 (없으면 종료 코드 3)
+    Status {
+        /// JSON 출력
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum ConfigCommand {
     /// 전체 설정 출력 (파일이 없으면 기본값으로 생성)
     Show {
@@ -1609,7 +1649,19 @@ fn run_cli() {
             op,
             input,
             artifact_dir,
-        } => commands::cmd_call(&op, &input, artifact_dir.as_deref()),
+        } => match commands::daemon::DaemonMode::resolve(cli.daemon) {
+            Ok(mode) => commands::cmd_call(&op, &input, artifact_dir.as_deref(), mode),
+            Err(message) => Err(message.into()),
+        },
+        Command::Daemon { command } => match command {
+            DaemonCommand::Run {
+                idle_exit,
+                artifact_dir,
+            } => commands::daemon::cmd_daemon_run(idle_exit, artifact_dir),
+            DaemonCommand::Start { idle_exit } => commands::daemon::cmd_daemon_start(idle_exit),
+            DaemonCommand::Stop => commands::daemon::cmd_daemon_stop(),
+            DaemonCommand::Status { json } => commands::daemon::cmd_daemon_status(json),
+        },
         Command::Mcp {
             data_root,
             artifact_dir,

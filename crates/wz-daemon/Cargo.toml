@@ -1,0 +1,24 @@
+[package]
+name = "wz-daemon"
+description = "wz-app 엔진을 오래 살려 두는 선택적 데몬 (ADR-0007)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+# 로그는 stderr 로만 쓴다.
+[dependencies]
+wz-app.workspace = true
+wz-ipc = { workspace = true, features = ["server"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+# 테스트용 연산(잠자기·진행률)을 만든다.
+serde.workspace = true
+schemars.workspace = true
+
+[lints]
+workspace = true

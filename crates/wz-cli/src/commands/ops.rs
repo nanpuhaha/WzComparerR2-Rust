@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use wz_app::{AppError, ArtifactPolicy, Engine, OpContext, Registry};
 
+use super::daemon::{self, DaemonMode};
+
 /// `wz ops`: 연산 목록. `--json` 이면 이름·메타·입력/출력 JSON Schema.
 pub fn cmd_ops(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let described = Registry::builtin().describe()?;
@@ -28,27 +30,51 @@ pub fn cmd_ops(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// `--input` 은 JSON 문자열, `@파일`, 또는 `-`(표준 입력). 실패하면 `{"error": {...}}` 를
 /// 표준 출력에 쓰고 오류 코드에 맞는 종료 코드(2 입력, 3 없음, 1 기타)로 끝낸다.
-pub fn cmd_call(op: &str, input: &str, artifact_dir: Option<&Path>) -> ! {
-    let code = match call(op, input, artifact_dir) {
+/// 데몬이 필요한데(`--daemon require`) 쓸 수 없으면 종료 코드 4.
+pub fn cmd_call(op: &str, input: &str, artifact_dir: Option<&Path>, mode: DaemonMode) -> ! {
+    let outcome = match parse_input(input) {
         Ok(value) => {
+            let dir = artifact_dir.map_or_else(default_artifact_dir, Path::to_path_buf);
+            daemon::run_op(mode, op, value, &dir, |value| call_local(op, value, &dir))
+        }
+        Err(err) => daemon::Outcome::Done(Err(err)),
+    };
+    let code = match outcome {
+        daemon::Outcome::Done(Ok(value)) => {
             println!("{}", pretty(&value));
             0
         }
-        Err(err) => {
+        daemon::Outcome::Done(Err(err)) => {
             println!("{}", pretty(&serde_json::json!({ "error": err })));
             err.code.exit_code()
+        }
+        daemon::Outcome::DaemonRequired(why) => {
+            eprintln!("wz: 데몬이 필요하다(--daemon require): {why}");
+            daemon::EXIT_DAEMON_REQUIRED
         }
     };
     std::process::exit(code)
 }
 
-fn call(op: &str, input: &str, artifact_dir: Option<&Path>) -> Result<serde_json::Value, AppError> {
+fn parse_input(input: &str) -> Result<serde_json::Value, AppError> {
     let text = read_input(input)?;
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|err| AppError::invalid_input(format!("--input 이 JSON 이 아니다: {err}")))?;
-    let dir = artifact_dir.map_or_else(default_artifact_dir, Path::to_path_buf);
+    serde_json::from_str(&text)
+        .map_err(|err| AppError::invalid_input(format!("--input 이 JSON 이 아니다: {err}")))
+}
+
+fn call_local(
+    op: &str,
+    value: serde_json::Value,
+    dir: &Path,
+) -> Result<serde_json::Value, AppError> {
     let cx = OpContext::new(Arc::new(AtomicBool::new(false)), ArtifactPolicy::new(dir));
     Registry::builtin().dispatch(&Engine::default(), op, value, &cx)
+}
+
+#[cfg(test)]
+fn call(op: &str, input: &str, artifact_dir: Option<&Path>) -> Result<serde_json::Value, AppError> {
+    let dir = artifact_dir.map_or_else(default_artifact_dir, Path::to_path_buf);
+    call_local(op, parse_input(input)?, &dir)
 }
 
 fn read_input(input: &str) -> Result<String, AppError> {

@@ -27,11 +27,18 @@ wz-lua.workspace = true
 wz-render.workspace = true
 wz-app.workspace = true
 wz-mcp.workspace = true
+wz-ipc.workspace = true
+wz-daemon.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
 sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+# 데몬 차분 테스트용 합성 WZ 파일.
+corpus-builder = { path = "../../tools/corpus-builder", version = "0.2.0" }
 
 [lints.rust]
 unsafe_code = "forbid"

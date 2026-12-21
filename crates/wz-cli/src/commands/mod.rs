@@ -11,6 +11,7 @@ mod character;
 pub use character::*;
 pub use config::*;
 mod corpus;
+pub mod daemon;
 pub use corpus::*;
 mod db2;
 pub mod parity;
