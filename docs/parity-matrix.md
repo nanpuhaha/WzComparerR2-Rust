@@ -46,7 +46,7 @@
 | 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
 |---|---|---|---|---|
 | WZ 비교(트리 차이) | `Comparer/WzFileComparer` | `wz-diff`, `archive.diff`, `wz diff`, GUI 비교 패널 | 구현됨 | `crates/wz-diff/tests/diffdata_parity.rs`(C# 대조) |
-| EasyComparer HTML 보고서 | `Comparer/EasyComparer` | `archive.easy_compare`, `wz easy-compare` | 부분 | `crates/wz-diff/tests/easy_compare_parity.rs`(C# 참조 구현과 바이트 대조), `crates/wz-app/tests/easy_ops.rs`. 이미지 산출 옵션 #107 |
+| EasyComparer HTML 보고서 | `Comparer/EasyComparer` | `archive.easy_compare`, `wz easy-compare`(`--output-png`·`--output-added-img`·`--output-removed-img`·`--hash-png-file-name`), GUI 비교 패널 | 부분 | `crates/wz-diff/tests/easy_compare_parity.rs`(C# 참조 구현과 바이트 대조), `crates/wz-app/tests/easy_ops.rs`(PNG·MP3 이름·크기·상한). Base 분할 비교·`ResolvePngLink` 는 아직 없다 |
 | Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | 없음 | 미구현 | #105 |
 
 ## CharaSim

@@ -1095,6 +1095,66 @@ pub fn sound_pcm_samples() -> Vec<u8> {
         .collect()
 }
 
+/// EasyComparer 이미지 산출(#107) 시험용 두 버전. `newer` 가 거짓이면 이전, 참이면 새 버전이다.
+///
+/// - `a.img`: `keep`(같음), `change`(2x2 → 3x3), `removed`(이전만), `added`(새 버전만),
+///   `bgm`(PCM 사운드, 길이 2ms → 3ms)
+/// - `_Canvas.img/c`: 2x2 → 4x4 (보고서가 `_Canvas` 하위 폴더에 둔다)
+/// - `gone.img`(이전만), `fresh.img`(새 버전만): 캔버스 하나씩
+pub fn easy_png_pkg1(newer: bool) -> Vec<u8> {
+    fn texels(size: i32, bgra: [u8; 4]) -> Vec<u8> {
+        bgra.repeat((size * size) as usize)
+    }
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&1u16.to_le_bytes());
+    fmt.extend_from_slice(&1u16.to_le_bytes());
+    fmt.extend_from_slice(&8000u32.to_le_bytes());
+    fmt.extend_from_slice(&16000u32.to_le_bytes());
+    fmt.extend_from_slice(&2u16.to_le_bytes());
+    fmt.extend_from_slice(&16u16.to_le_bytes());
+    fmt.extend_from_slice(&0u16.to_le_bytes());
+    let a = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        b.canvas_plain_with_props("keep", 2, 2, &texels(2, [0, 0, 255, 255]), |_| 0);
+        let size = if newer { 3 } else { 2 };
+        b.canvas_plain_with_props("change", size, size, &texels(size, [0, 255, 0, 255]), |_| 0);
+        let extra = if newer { "added" } else { "removed" };
+        b.canvas_plain_with_props(extra, 2, 2, &texels(2, [255, 0, 0, 255]), |_| 0);
+        b.sound_dx8(
+            "bgm",
+            &sound_pcm_samples(),
+            if newer { 3 } else { 2 },
+            Some(&fmt),
+        );
+        b.root_property_end(root, 4);
+        b.into_vec()
+    };
+    let canvas = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let size = if newer { 4 } else { 2 };
+        b.canvas_plain_with_props("c", size, size, &texels(size, [0, 255, 255, 255]), |_| 0);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let only = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        b.canvas_plain_with_props(
+            if newer { "y" } else { "x" },
+            2,
+            2,
+            &texels(2, [255, 255, 0, 255]),
+            |_| 0,
+        );
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let only_name = if newer { "fresh.img" } else { "gone.img" };
+    pkg1_with_images(&[("a.img", &a), ("_Canvas.img", &canvas), (only_name, &only)])
+}
+
 /// `sounds_pkg1.wz`: `Bgm.img` 하나 — 루트 Property { pcm: Sound_DX8(PCM WAVEFORMATEX) }.
 pub fn sounds_pkg1() -> Vec<u8> {
     // WAVEFORMATEX: PCM, 1채널, 8000 Hz, 16000 B/s, block 2, 16비트, cbSize 0.

@@ -9,6 +9,7 @@ pub fn cmd_easy_compare(
     old_wz: &Path,
     new_wz: &Path,
     out: &Path,
+    images: &wz_app::ops::EasyImageOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 읽기·비교·HTML 쓰기는 `archive.easy_compare` 와 같은 `wz_app::ops::easy_compare` 가 한다.
     let summary = wz_app::ops::easy_compare(
@@ -16,6 +17,8 @@ pub fn cmd_easy_compare(
         new_wz,
         out,
         &SystemClock,
+        images,
+        None,
         &super::ops::local_context(),
     )?;
     println!(
@@ -33,6 +36,13 @@ pub fn cmd_easy_compare(
         );
     }
     println!("index.html, style.css, {}.html", summary.kind);
+    if images.output_png {
+        let assets = summary.assets;
+        println!(
+            "이미지·사운드: {}개 ({} 바이트), 실패 {}",
+            assets.written, assets.bytes, assets.failed
+        );
+    }
     Ok(())
 }
 
@@ -56,7 +66,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        super::cmd_easy_compare(&wz, &wz, &out).unwrap();
+        super::cmd_easy_compare(&wz, &wz, &out, &wz_app::ops::EasyImageOptions::default()).unwrap();
         let html = std::fs::read_to_string(out.join("Map.html")).unwrap();
         assert!(html.contains("<a name=\"m_0\">변경:0</a>"));
         assert!(html.contains("<a name=\"m_1\">추가:0</a>"));

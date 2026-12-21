@@ -3279,11 +3279,16 @@
             "readOnlyHint": true,
             "title": "archive.easy_compare"
           },
-          "description": "두 WZ 파일의 EasyComparer HTML 보고서(index·style·타입 페이지를 산출물로). 구조화 차이는 archive.diff",
+          "description": "두 WZ 파일의 EasyComparer HTML 보고서(index·style·타입 페이지, output_png 면 바뀐 캔버스 PNG·사운드도 산출물로). 구조화 차이는 archive.diff",
           "inputSchema": {
             "additionalProperties": false,
             "description": "`archive.easy_compare` 입력.",
             "properties": {
+              "hash_png_file_name": {
+                "default": false,
+                "description": "PNG 파일 이름을 노드 경로의 MD5 로 쓴다(원본 \"PNG 파일명 해시\").",
+                "type": "boolean"
+              },
               "new": {
                 "description": "새 버전 WZ 파일.",
                 "type": "string"
@@ -3291,6 +3296,21 @@
               "old": {
                 "description": "이전 버전 WZ 파일(단일 타입, `Character_000.wz` 등).",
                 "type": "string"
+              },
+              "output_added_img": {
+                "default": false,
+                "description": "더해진 이미지도 펼쳐 낸다(원본 `-OutputAddedImg`).",
+                "type": "boolean"
+              },
+              "output_png": {
+                "default": false,
+                "description": "바뀐 캔버스·사운드를 PNG·MP3 로 함께 낸다(원본 `-OutputPng`). 보고서가 `<타입>_files/`\n아래 파일을 링크한다.",
+                "type": "boolean"
+              },
+              "output_removed_img": {
+                "default": false,
+                "description": "빠진 이미지도 펼쳐 낸다(원본 `-OutputRemovedImg`).",
+                "type": "boolean"
               }
             },
             "required": [
@@ -3374,6 +3394,42 @@
                   }
                 ]
               },
+              "EasyAssetCounts": {
+                "description": "이미지·사운드 파일 집계.",
+                "properties": {
+                  "bytes": {
+                    "description": "쓴 바이트 합.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "failed": {
+                    "description": "풀거나 쓰지 못한 파일 수(원본도 기록만 하고 넘어간다).",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "skipped": {
+                    "description": "상한·취소로 쓰지 않은 파일 수. 보고서의 링크는 남는다.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "written": {
+                    "description": "쓴 파일 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "written",
+                  "bytes",
+                  "skipped",
+                  "failed"
+                ],
+                "type": "object"
+              },
               "EasyCompareFile": {
                 "description": "보고서 파일 하나.",
                 "properties": {
@@ -3434,8 +3490,12 @@
             },
             "description": "`archive.easy_compare` 출력.",
             "properties": {
+              "assets": {
+                "$ref": "#/$defs/EasyAssetCounts",
+                "description": "이미지·사운드 파일 집계(`output_png` 를 켰을 때만 0 이 아니다)."
+              },
               "files": {
-                "description": "`index.html`·`style.css`·타입 페이지.",
+                "description": "`index.html`·`style.css`·타입 페이지, 그다음 이미지·사운드(`<타입>_files/…`, 이름순).\n이름은 `/` 로 나눈 상대 경로라 같은 구조로 두면 서로 링크된다.",
                 "items": {
                   "$ref": "#/$defs/EasyCompareFile"
                 },
@@ -3468,6 +3528,7 @@
               "new_version",
               "old_version",
               "pages",
+              "assets",
               "files"
             ],
             "title": "EasyCompareOutput",
