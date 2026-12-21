@@ -116,18 +116,26 @@ fn child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
         .find(|c| c.name.as_ref() == name)
 }
 
-/// `node` 의 `icon` 캔버스(링크를 따라간 픽셀).
+/// `node` 의 `icon` 캔버스(링크를 따라간 픽셀). `node_path` 는 이미지 안에서 `node` 의 경로로,
+/// `icon` 이 UOL 이면 이 경로를 기준으로 푼다(`chara_node::bitmap_origin` 과 같다).
 fn icon_of(
     engine: &Engine,
     ws: &Workspace,
     archive: &std::sync::Arc<wz_core::WzArchive>,
     image_root: &Node,
     node: &Node,
+    node_path: &[String],
     cx: &OpContext,
 ) -> Result<Option<(u32, u32, Vec<u8>)>, AppError> {
-    let Some(icon) = child(node, "icon") else {
+    let Some(mut icon) = child(node, "icon") else {
         return Ok(None);
     };
+    if let Some(ImageValue::Uol(target)) = &icon.value {
+        match wz_avatar::chara_node::resolve_uol(image_root, node_path, target) {
+            Some(target) => icon = target,
+            None => return Ok(None),
+        }
+    }
     let Some(ImageValue::Png(png)) = &icon.value else {
         return Ok(None);
     };
@@ -185,6 +193,12 @@ fn tooltip_text(
         }
         TooltipKind::Skill => {
             let segments = workspace::split_path(path)?;
+            // 이미지 안에서 스킬 노드의 경로(`skill/<ID>`). 아이콘 UOL 의 기준이다.
+            let inner: Vec<String> = segments
+                .iter()
+                .position(|s| s.ends_with(".img"))
+                .map(|at| segments[at + 1..].iter().map(|s| (*s).to_owned()).collect())
+                .unwrap_or_default();
             let id = match segments.as_slice() {
                 [.., image, "skill", id] if image.ends_with(".img") => id.parse::<i32>().ok(),
                 _ => None,
@@ -201,10 +215,13 @@ fn tooltip_text(
             let desc = sr.and_then(|sr| sr.desc.clone());
             let tooltip = wz_db::SkillTooltip::from_node(&node, id, name, desc);
             let image_root = workspace::parse(&image)?;
-            let icon = icon_of(engine, ws, &image.archive, &image_root, &node, cx)?;
+            let icon = icon_of(engine, ws, &image.archive, &image_root, &node, &inner, cx)?;
+            // `lines` 첫 줄은 이름이라 제목과 겹친다. 원본처럼 레벨 줄 다음에 설명을 둔다.
+            let mut lines: Vec<String> = tooltip.lines.into_iter().skip(1).collect();
+            lines.extend(tooltip.desc.filter(|d| !d.is_empty()));
             Ok(TooltipText {
                 title: tooltip.name,
-                lines: tooltip.lines,
+                lines,
                 icon,
             })
         }
@@ -246,7 +263,15 @@ fn tooltip_text(
             if star > 0 {
                 lines.push(format!("최대 스타포스 : {star}"));
             }
-            let icon = icon_of(engine, ws, &image.archive, &image_root, info, cx)?;
+            let icon = icon_of(
+                engine,
+                ws,
+                &image.archive,
+                &image_root,
+                info,
+                &["info".to_owned()],
+                cx,
+            )?;
             Ok(TooltipText { title, lines, icon })
         }
     }

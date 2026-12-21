@@ -104,6 +104,18 @@ fn tooltip_image_draws_each_kind_with_the_text_ops_strings() {
                 .and_then(Value::as_str)
                 .unwrap();
             assert!(title.contains(name), "{kind}: {title} / {name}");
+            // 스킬은 설명도 그리고, 이름을 줄에 다시 넣지 않는다.
+            if kind == "skill" {
+                let desc = text["tooltip"]["desc"].as_str().unwrap();
+                let lines: Vec<&str> = item["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                assert!(lines.contains(&desc), "{lines:?}");
+                assert_ne!(lines.first(), Some(&name), "{lines:?}");
+            }
         }
     }
 }
@@ -143,4 +155,44 @@ fn tooltip_image_without_game_font_is_not_found() {
         call(json!({ "root": root, "kind": "mob", "paths": ["Mob/8800000.img"] })).unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
     assert!(err.message.contains("Font.img"), "{}", err.message);
+}
+
+#[test]
+fn tooltip_image_follows_uol_icons() {
+    // 운영체제 기본 폰트가 없으면 건너뛴다.
+    let Some(font) = system_font() else {
+        return;
+    };
+    let draw = |valid: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("World");
+        for (rel, bytes) in [
+            ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
+            ("Skill/Skill_000.wz", corpus_builder::icon_uol_pkg1(valid)),
+            (
+                "Character/Weapon/Weapon_000.wz",
+                corpus_builder::icon_uol_pkg1(valid),
+            ),
+            ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
+        ] {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        [
+            ("skill", "Skill/100.img/skill/1001003"),
+            ("gear", "Character/Weapon/01302000.img"),
+        ]
+        .map(|(kind, path)| {
+            let out = call(json!({ "root": data, "kind": kind, "paths": [path] })).unwrap();
+            let item = out["items"][0].clone();
+            assert!(item.get("error").is_none(), "{kind}: {item}");
+            item["png"].clone()
+        })
+    };
+    let with_icon = draw(true);
+    let without = draw(false);
+    // UOL 을 따라간 아이콘이 그려져, 같은 툴팁이라도 그림이 다르다.
+    assert_ne!(with_icon[0], without[0], "skill");
+    assert_ne!(with_icon[1], without[1], "gear");
 }
