@@ -171,6 +171,20 @@ fn tooltip_tools_match_golden() {
         corpus_builder::models_pkg1(),
     )
     .unwrap();
+    // 몬스터·맵 툴팁용 두 번째 데이터 루트(#64).
+    let world = dir.path().join("World");
+    for (rel, bytes) in [
+        ("Mob/Mob_000.wz", corpus_builder::models_pkg1()),
+        ("Npc/Npc_000.wz", corpus_builder::models_pkg1()),
+        ("Map/Map/Map1/Map1_000.wz", corpus_builder::models_pkg1()),
+        ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
+        ("Etc/Etc_000.wz", corpus_builder::mob_location_pkg1()),
+    ] {
+        let path = world.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    std::fs::create_dir_all(world.join("Skill")).unwrap();
     let actual = session(
         dir.path(),
         &[
@@ -183,6 +197,21 @@ fn tooltip_tools_match_golden() {
                 3,
                 "wz_item_tooltip",
                 json!({ "root": "Data", "path": "Item/Consume/0200.img" }),
+            ),
+            call(
+                4,
+                "wz_mob_tooltip",
+                json!({ "root": "World", "path": "Mob/8800000.img" }),
+            ),
+            call(
+                5,
+                "wz_map_tooltip",
+                json!({ "root": "World", "path": "Map/Map/Map1/100000000.img" }),
+            ),
+            call(
+                6,
+                "wz_map_tooltip",
+                json!({ "root": "World", "path": "Map/Map/Map1/8800000.img" }),
             ),
         ],
     );

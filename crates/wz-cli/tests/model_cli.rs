@@ -137,3 +137,61 @@ fn item_tooltip_command_matches_the_op() {
     assert_eq!(cli_out, op_out);
     assert_eq!(cli_out["name"], "Red Potion");
 }
+
+/// 몬스터·맵 툴팁용 데이터 루트(`Mob`·`Npc`·`Skill`·`Map`·`String`·`Etc`).
+fn world_root(dir: &std::path::Path) -> std::path::PathBuf {
+    let data = dir.join("Data");
+    for (rel, bytes) in [
+        ("Mob/Mob_000.wz", corpus_builder::models_pkg1()),
+        ("Npc/Npc_000.wz", corpus_builder::models_pkg1()),
+        ("Map/Map/Map1/Map1_000.wz", corpus_builder::models_pkg1()),
+        ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
+        ("Etc/Etc_000.wz", corpus_builder::mob_location_pkg1()),
+    ] {
+        let path = data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    std::fs::create_dir_all(data.join("Skill")).unwrap();
+    data
+}
+
+/// `wz mob-tooltip` 과 `wz map-tooltips --json` 은 `mob.tooltip`·`map.tooltip` 과 같은 결과다.
+#[test]
+fn mob_and_map_tooltip_commands_match_the_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = world_root(dir.path());
+
+    let cli_mob = cli(&[
+        "mob-tooltip".as_ref(),
+        data.join("Mob").join("Mob_000.wz").as_os_str(),
+        "--id".as_ref(),
+        "8800000".as_ref(),
+        "--data".as_ref(),
+        data.as_os_str(),
+    ]);
+    let op_mob = op(
+        "mob.tooltip",
+        json!({ "root": data, "path": "Mob/8800000.img" }),
+    );
+    assert_eq!(cli_mob, op_mob["tooltip"]);
+    assert_eq!(cli_mob["name"], "Zakum");
+
+    let cli_maps = cli(&[
+        "map-tooltips".as_ref(),
+        data.join("Map")
+            .join("Map")
+            .join("Map1")
+            .join("Map1_000.wz")
+            .as_os_str(),
+        "--string".as_ref(),
+        data.join("String").join("String_000.wz").as_os_str(),
+        "--json".as_ref(),
+    ]);
+    let op_map = op(
+        "map.tooltip",
+        json!({ "root": data, "path": "Map/Map/Map1/100000000.img" }),
+    );
+    assert_eq!(cli_maps, json!([op_map["tooltip"]]));
+    assert_eq!(cli_maps[0]["map_name"], "Henesys");
+}

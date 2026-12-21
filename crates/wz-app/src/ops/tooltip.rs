@@ -1,7 +1,12 @@
-//! `item.tooltip` — 아이템 툴팁 문자열(이름·설명·속성 태그, `ItemTooltipRender2`)(#64).
+//! 툴팁 문자열 연산(#64): `item.tooltip`(`ItemTooltipRender2`), `mob.tooltip`(`MobTooltipRenderer`),
+//! `map.tooltip`(`MapTooltipRenderer`).
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use wz_core::image::Node;
+use wz_db::StringLinker;
 
+use super::model::load_image;
 use super::string::string_table;
 use crate::workspace::{self, Located, Workspace};
 use crate::{AppError, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces};
@@ -86,6 +91,188 @@ impl Operation for ItemTooltip {
             desc: view.desc,
             auto_desc: view.auto_desc,
             attributes: view.attributes,
+        })
+    }
+}
+
+/// 몬스터·맵 툴팁 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageTooltipInput {
+    /// 데이터 루트 폴더(`String`·`Etc` 를 함께 읽는다).
+    pub root: String,
+    /// 이미지 가상 경로(`Mob/8800000.img`, `Map/Map/Map1/100000000.img`).
+    pub path: String,
+    /// `String` 이미지들이 있는 가상 경로(기본 `String`).
+    #[serde(default = "default_strings")]
+    pub strings: String,
+}
+
+/// 몬스터·맵 툴팁 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct ImageTooltipOutput {
+    /// 정규화된 경로.
+    pub path: String,
+    /// 툴팁 문자열(`wz mob-tooltip`·`wz map-tooltips --json` 의 한 항목과 같다).
+    pub tooltip: Value,
+}
+
+/// 몬스터 이미지(`8800000.img`)의 `MobTooltipRenderer` 문자열: 이름·ID·스탯 블록·등장 위치.
+///
+/// 이름과 맵 이름은 `linker`, 등장 위치는 `lookup` 의 `Etc/MobLocation.img/<id>` 를 본다.
+/// 몬스터가 아니면 `None`.
+#[must_use]
+pub fn mob_tooltip_json(
+    image: &Node,
+    linker: &StringLinker,
+    lookup: Option<&dyn wz_avatar::WzLookup>,
+) -> Option<Value> {
+    let mob = wz_avatar::Mob::create_from_node(image, &[], image, lookup)?;
+    let mut locations: Vec<wz_avatar::MobLocationEntry> = Vec::new();
+    if let Some(node) =
+        lookup.and_then(|lookup| lookup.find_node(&format!("Etc/MobLocation.img/{}", mob.id)))
+    {
+        for child in node.object_children() {
+            let map_id = wz_avatar::chara_node::get_value_i32(Some(child), -1);
+            locations.push((child.name.to_string(), (map_id >= 0).then_some(map_id)));
+        }
+    }
+    let mob_name = |id: i32| linker.string_mob.get(&id).map(|sr| sr.name.clone());
+    let map_name = |id: i32| linker.string_map.get(&id).map(|sr| sr.name.clone());
+    let tooltip = wz_avatar::mob_tooltip(&mob, &mob_name, &locations, &map_name);
+    Some(json!({
+        "id": mob.id,
+        "name": tooltip.name,
+        "id_text": tooltip.id_text,
+        "blocks": tooltip.blocks,
+        "locations": tooltip.locations,
+    }))
+}
+
+/// 맵 이미지(`100000000.img`)의 `MapTooltipRenderer` 문자열: 거리·맵 이름·설명·BGM·몬스터·NPC.
+///
+/// 이름표는 맵 ID, 없으면 `info/link` 대상의 것을 쓴다. 맵이 아니면 `None`.
+#[must_use]
+pub fn map_tooltip_json(image: &Node, linker: &StringLinker) -> Option<Value> {
+    let map = wz_avatar::MapModel::create_from_node(image, &[], image, None)?;
+    let sr = linker
+        .string_map
+        .get(&map.map_id)
+        .or_else(|| map.link.and_then(|link| linker.string_map.get(&link)));
+    let street = sr.and_then(|sr| sr.street_name.clone());
+    let map_name = sr.and_then(|sr| sr.map_name.clone());
+    let desc = sr
+        .and_then(|sr| sr.values.get("mapDesc").cloned())
+        .filter(|s| !s.is_empty());
+    let text = map.text(
+        street,
+        map_name,
+        desc,
+        &|id| linker.string_mob.get(&id).map(|sr| sr.name.clone()),
+        &|id| linker.string_npc.get(&id).map(|sr| sr.name.clone()),
+    );
+    Some(json!({
+        "id": map.map_id,
+        "link": map.link,
+        "barrier": map.barrier,
+        "barrier_arc": map.barrier_arc,
+        "barrier_aut": map.barrier_aut,
+        "map_mark": map.map_mark,
+        "bgm": map.bgm,
+        "street": text.street,
+        "map_name": text.map_name,
+        "id_text": text.id_text,
+        "desc": text.desc,
+        "bgm_text": text.bgm,
+        "mobs": text.mobs,
+        "npcs": text.npcs,
+    }))
+}
+
+fn image_tooltip_meta(summary: &'static str) -> OpMeta {
+    OpMeta {
+        summary,
+        effect: Effect::ReadOnly,
+        cost: Cost::Heavy,
+        surfaces: Surfaces::ALL,
+        needs: Needs::default(),
+    }
+}
+
+/// `mob.tooltip`.
+#[derive(Debug)]
+pub struct MobTooltip;
+
+impl Operation for MobTooltip {
+    const NAME: &'static str = "mob.tooltip";
+    type Input = ImageTooltipInput;
+    type Output = ImageTooltipOutput;
+
+    fn meta() -> OpMeta {
+        image_tooltip_meta(
+            "몬스터 툴팁 문자열(이름·스탯 블록·속성·등장 위치). String·Etc/MobLocation 과 함께 읽는다",
+        )
+    }
+
+    fn run(
+        engine: &Engine,
+        input: ImageTooltipInput,
+        cx: &OpContext,
+    ) -> Result<ImageTooltipOutput, AppError> {
+        let (node, data_root) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
+        let ws = Workspace::open(input.root.as_ref())?;
+        let linker = string_table(engine, &ws, &input.strings, cx)?;
+        let lookup = data_root.map(wz_avatar::DataRootLookup::new);
+        let lookup = lookup
+            .as_ref()
+            .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
+        let tooltip = mob_tooltip_json(&node, &linker, lookup).ok_or_else(|| {
+            AppError::invalid_input(format!(
+                "몬스터 이미지가 아니다(이름이 ID 가 아니거나 필요한 노드가 없다): {}",
+                input.path
+            ))
+        })?;
+        cx.check_cancelled()?;
+        Ok(ImageTooltipOutput {
+            path: workspace::split_path(&input.path)?.join("/"),
+            tooltip,
+        })
+    }
+}
+
+/// `map.tooltip`.
+#[derive(Debug)]
+pub struct MapTooltip;
+
+impl Operation for MapTooltip {
+    const NAME: &'static str = "map.tooltip";
+    type Input = ImageTooltipInput;
+    type Output = ImageTooltipOutput;
+
+    fn meta() -> OpMeta {
+        image_tooltip_meta(
+            "맵 툴팁 문자열(거리·맵 이름·설명·BGM·몬스터·NPC). String 과 함께 읽는다",
+        )
+    }
+
+    fn run(
+        engine: &Engine,
+        input: ImageTooltipInput,
+        cx: &OpContext,
+    ) -> Result<ImageTooltipOutput, AppError> {
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
+        let ws = Workspace::open(input.root.as_ref())?;
+        let linker = string_table(engine, &ws, &input.strings, cx)?;
+        let tooltip = map_tooltip_json(&node, &linker).ok_or_else(|| {
+            AppError::invalid_input(format!(
+                "맵 이미지가 아니다(이름이 9자리 맵 ID 가 아니다): {}",
+                input.path
+            ))
+        })?;
+        cx.check_cancelled()?;
+        Ok(ImageTooltipOutput {
+            path: workspace::split_path(&input.path)?.join("/"),
+            tooltip,
         })
     }
 }

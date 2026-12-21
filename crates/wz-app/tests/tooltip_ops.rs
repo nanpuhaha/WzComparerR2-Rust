@@ -97,3 +97,127 @@ fn item_tooltip_matches_build_item_tooltip() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
 }
+
+/// 몬스터·맵 툴팁용 데이터 루트: `Mob`·`Npc`·`Map`(models_pkg1), `Skill`(빈 폴더),
+/// `String`(world_strings_pkg1), `Etc`(MobLocation.img).
+fn world_root(dir: &Path) -> PathBuf {
+    let data = dir.join("Data");
+    let write = |rel: &[&str], bytes: Vec<u8>| {
+        let mut path = data.clone();
+        for part in rel {
+            path.push(part);
+        }
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    write(&["Mob", "Mob_000.wz"], corpus_builder::models_pkg1());
+    write(&["Npc", "Npc_000.wz"], corpus_builder::models_pkg1());
+    write(
+        &["Map", "Map", "Map1", "Map1_000.wz"],
+        corpus_builder::models_pkg1(),
+    );
+    write(
+        &["String", "String_000.wz"],
+        corpus_builder::world_strings_pkg1(),
+    );
+    write(&["Etc", "Etc_000.wz"], corpus_builder::mob_location_pkg1());
+    std::fs::create_dir_all(data.join("Skill")).unwrap();
+    data
+}
+
+fn world_linker(root: &Path) -> wz_db::StringLinker {
+    let strings = wz_core::WzArchive::open(root.join("String").join("String_000.wz")).unwrap();
+    let (arena, sroot) = wz_db::Arena::from_archive(&strings);
+    let mut linker = wz_db::StringLinker::new();
+    assert!(linker.load_string_wz(&arena, sroot));
+    linker
+}
+
+fn named_image(wz: &Path, name: &str) -> wz_core::image::Node {
+    let archive = wz_core::WzArchive::open(wz).unwrap();
+    let mut image = archive
+        .parse_image_at(archive.find_entry_offset(name).unwrap())
+        .unwrap();
+    image.name = name.into();
+    image
+}
+
+#[test]
+fn mob_tooltip_reads_names_and_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = world_root(dir.path());
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "mob.tooltip",
+        json!({ "root": root, "path": "Mob/8800000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Mob/8800000.img");
+    let tooltip = &out["tooltip"];
+    assert_eq!(tooltip["id"], 8_800_000);
+    assert_eq!(tooltip["name"], "Zakum");
+    let locations = tooltip["locations"].as_array().unwrap();
+    assert_eq!(locations.len(), 2, "{tooltip}");
+    assert!(
+        locations[0].as_str().unwrap().contains("Henesys"),
+        "{tooltip}"
+    );
+
+    // 예전 CLI 처럼 직접 만든 결과와 같다.
+    let image = named_image(&root.join("Mob").join("Mob_000.wz"), "8800000.img");
+    let mob = wz_avatar::Mob::create_from_node(&image, &[], &image, None).unwrap();
+    let linker = world_linker(&root);
+    let expected = wz_avatar::mob_tooltip(
+        &mob,
+        &|id| linker.string_mob.get(&id).map(|sr| sr.name.clone()),
+        &[
+            ("0".into(), Some(100_000_000)),
+            ("1".into(), Some(999_999_999)),
+        ],
+        &|id| linker.string_map.get(&id).map(|sr| sr.name.clone()),
+    );
+    assert_eq!(tooltip["blocks"], json!(expected.blocks));
+    assert_eq!(tooltip["locations"], json!(expected.locations));
+    assert_eq!(tooltip["id_text"], json!(expected.id_text));
+
+    // 몬스터가 아닌 이미지(이름이 ID 가 아님)는 invalid_input.
+    let err = call(
+        &engine,
+        "mob.tooltip",
+        json!({ "root": root, "path": "Mob/0200.img" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+}
+
+#[test]
+fn map_tooltip_reads_names_life_and_bgm() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = world_root(dir.path());
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "map.tooltip",
+        json!({ "root": root, "path": "Map/Map/Map1/100000000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Map/Map/Map1/100000000.img");
+    let tooltip = &out["tooltip"];
+    assert_eq!(tooltip["id"], 100_000_000);
+    assert_eq!(tooltip["street"], "Victoria Road");
+    assert_eq!(tooltip["map_name"], "Henesys");
+    assert_eq!(tooltip["desc"], "A peaceful town.");
+    assert_eq!(tooltip["bgm_text"], "Bgm00/GoPicnic");
+    assert_eq!(tooltip["mobs"], json!([[8_800_000, "Zakum"]]));
+    assert_eq!(tooltip["npcs"], json!([[1_002_000, "Phil"]]));
+
+    // 맵이 아닌 이미지는 invalid_input.
+    let err = call(
+        &engine,
+        "map.tooltip",
+        json!({ "root": root, "path": "Map/Map/Map1/8800000.img" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+}

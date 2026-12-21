@@ -8,9 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use wz_avatar::chara_node::get_value_i32;
 use wz_avatar::skill_force::{force_con_source, force_icon_exists, force_overlay_outcome};
-use wz_avatar::{mob_tooltip, DataRootLookup, Mob, MobLocationEntry, Skill, WzLookup};
+use wz_avatar::{DataRootLookup, Skill};
 use wz_db::{Arena, StringLinker};
 
 use super::chara_models::{image_names, load_image, open_archive};
@@ -131,30 +130,9 @@ pub fn cmd_mob_tooltip(
     let loaded = open_archive(wz)?;
     let image_name = format!("{id:07}.img");
     let node = load_image(&loaded, &image_name)?;
-    let mob = Mob::create_from_node(&node, &[], &node, Some(&lookup))
+    // `mob.tooltip`(#64)과 같은 함수.
+    let tooltip = wz_app::ops::mob_tooltip_json(&node, &linker, Some(&lookup))
         .ok_or_else(|| format!("Mob.CreateFromNode 실패: {image_name}"))?;
-
-    let mut locations: Vec<MobLocationEntry> = Vec::new();
-    if let Some(loc_node) = lookup.find_node(&format!("Etc/MobLocation.img/{id}")) {
-        for child in loc_node.object_children() {
-            let map_id = get_value_i32(Some(child), -1);
-            locations.push((child.name.to_string(), (map_id >= 0).then_some(map_id)));
-        }
-    }
-
-    let mob_name = |mob_id: i32| linker.string_mob.get(&mob_id).map(|sr| sr.name.clone());
-    let map_name = |map_id: i32| linker.string_map.get(&map_id).map(|sr| sr.name.clone());
-    let tooltip = mob_tooltip(&mob, &mob_name, &locations, &map_name);
-
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "id": mob.id,
-            "name": tooltip.name,
-            "id_text": tooltip.id_text,
-            "blocks": tooltip.blocks,
-            "locations": tooltip.locations,
-        }))?
-    );
+    println!("{}", serde_json::to_string_pretty(&tooltip)?);
     Ok(())
 }

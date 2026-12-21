@@ -176,7 +176,7 @@ pub fn gear_model(image: &Node, cx: &GearContext) -> Option<Value> {
 }
 
 /// 가상 경로의 이미지를 읽고 루트 이름을 `<id>.img` 로 맞춘다(모델은 이름에서 ID 를 읽는다).
-fn load_image(
+pub(crate) fn load_image(
     engine: &Engine,
     root: &Path,
     path: &str,

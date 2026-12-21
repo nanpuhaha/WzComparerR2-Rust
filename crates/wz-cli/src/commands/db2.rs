@@ -3027,41 +3027,11 @@ pub fn cmd_map_tooltips(
             continue;
         };
         node.name = std::sync::Arc::from(name);
-        let Some(map) = wz_avatar::MapModel::create_from_node(&node, &[], &node, None) else {
+        // `map.tooltip`(#64)과 같은 함수.
+        let Some(row) = wz_app::ops::map_tooltip_json(&node, &linker) else {
             continue;
         };
-        let sr = linker
-            .string_map
-            .get(&map.map_id)
-            .or_else(|| map.link.and_then(|link| linker.string_map.get(&link)));
-        let street = sr.and_then(|sr| sr.street_name.clone());
-        let map_name = sr.and_then(|sr| sr.map_name.clone());
-        let desc = sr
-            .and_then(|sr| sr.values.get("mapDesc").cloned())
-            .filter(|s| !s.is_empty());
-        let text = map.text(
-            street,
-            map_name,
-            desc,
-            &|id| linker.string_mob.get(&id).map(|sr| sr.name.clone()),
-            &|id| linker.string_npc.get(&id).map(|sr| sr.name.clone()),
-        );
-        rows.push(serde_json::json!({
-            "id": map.map_id,
-            "link": map.link,
-            "barrier": map.barrier,
-            "barrier_arc": map.barrier_arc,
-            "barrier_aut": map.barrier_aut,
-            "map_mark": map.map_mark,
-            "bgm": map.bgm,
-            "street": text.street,
-            "map_name": text.map_name,
-            "id_text": text.id_text,
-            "desc": text.desc,
-            "bgm_text": text.bgm,
-            "mobs": text.mobs,
-            "npcs": text.npcs,
-        }));
+        rows.push(row);
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);

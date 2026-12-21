@@ -1115,7 +1115,16 @@ pub fn models_pkg1() -> Vec<u8> {
         b.value_int("returnMap", 100000000);
         b.value_string("bgm", "Bgm00/GoPicnic");
         b.property_end(info, 3);
-        b.root_property_end(root, 1);
+        // 몬스터·NPC 하나씩(맵 툴팁 #64). 실제 데이터처럼 `id` 는 문자열이다.
+        let life = b.property_begin("life");
+        for (index, kind, id) in [("0", "m", "8800000"), ("1", "n", "1002000")] {
+            let one = b.property_begin(index);
+            b.value_string("type", kind);
+            b.value_string("id", id);
+            b.property_end(one, 2);
+        }
+        b.property_end(life, 2);
+        b.root_property_end(root, 2);
         b.into_vec()
     };
     let skill = {
@@ -1256,6 +1265,60 @@ pub fn item_strings_pkg1() -> Vec<u8> {
         b.into_vec()
     };
     pkg1_with_images(&[("Consume.img", &consume)])
+}
+
+/// `world_strings_pkg1.wz`: `Mob.img`(8800000 "Zakum"), `Npc.img`(1002000 "Phil"),
+/// `Map.img`(victoria/100000000 "Victoria Road"·"Henesys"·설명). 몬스터·맵 툴팁(#64) 시험용으로
+/// `models_pkg1()` 의 이미지들과 짝이다.
+pub fn world_strings_pkg1() -> Vec<u8> {
+    let mob = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let one = b.property_begin("8800000");
+        b.value_string("name", "Zakum");
+        b.property_end(one, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let npc = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let one = b.property_begin("1002000");
+        b.value_string("name", "Phil");
+        b.value_string("func", "Taxi");
+        b.property_end(one, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let map = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let region = b.property_begin("victoria");
+        let one = b.property_begin("100000000");
+        b.value_string("streetName", "Victoria Road");
+        b.value_string("mapName", "Henesys");
+        b.value_string("mapDesc", "A peaceful town.");
+        b.property_end(one, 3);
+        b.property_end(region, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Mob.img", &mob), ("Npc.img", &npc), ("Map.img", &map)])
+}
+
+/// `mob_location_pkg1.wz`: `MobLocation.img` — 8800000 은 맵 100000000 과 999999999(이름 없음).
+pub fn mob_location_pkg1() -> Vec<u8> {
+    let location = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let one = b.property_begin("8800000");
+        b.value_int("0", 100_000_000);
+        b.value_int("1", 999_999_999);
+        b.property_end(one, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("MobLocation.img", &location)])
 }
 
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
