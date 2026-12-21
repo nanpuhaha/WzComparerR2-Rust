@@ -210,7 +210,24 @@ fn item_tooltip_text_follows_item_tooltip_render2() {
         "#c장착 시 1회에 한해 의지 5, 매력 20의 경험치를 얻을 수 있습니다.(일일제한, 최대치 초과 시 제외)#"
             .to_owned(),
     );
+    expected.push("< 사용 제한조건 >".to_owned());
+    expected.push("· (null) 4레벨 이상".to_owned());
     assert_eq!(none.bottom_attributes, expected);
+
+    // `reqSkill` 이 없으면 첫 레시피를 만 단위로 내린 스킬(2510000) 이름을 쓴다.
+    let mut skilled = linker.clone();
+    skilled.string_skill.insert(
+        2_510_000,
+        wz_db::StringResult {
+            name: "장비제작".into(),
+            ..Default::default()
+        },
+    );
+    let named = wz_app::ops::item_tooltip_text(plain, 5_010_000, &skilled);
+    assert_eq!(
+        named.bottom_attributes.last().map(String::as_str),
+        Some("· 장비 제작 4레벨 이상")
+    );
 }
 
 #[test]

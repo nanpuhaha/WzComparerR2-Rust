@@ -1498,7 +1498,7 @@ pub fn outlink_mob_pkg1() -> (Vec<u8>, Vec<u8>) {
 /// `0200.img/02000000`: `info/icon` 2x2 캔버스(origin `(0,2)`, seed 3), `tradeBlock`·`noRevive`,
 /// `consumableFrom` `202601010900`, `tradeAvailable` 1. `0200.img/02000001`: 아이콘이 없고
 /// `info/1/exp`(숫자 이름 속성)·`pointCost` 30·`cash`·`noMoveToLocker`·`charmEXP` 20·`willEXP` 5,
-/// `spec/recipeValidDay` 7·`spec/recipeUseCount` 3 이 있다. `0200.img/02000002`: `info/icon` 이 UOL
+/// `spec/recipeValidDay` 7·`spec/recipeUseCount` 3·`spec/recipe` 2511000·`spec/reqSkillLevel` 4 가 있다. `0200.img/02000002`: `info/icon` 이 UOL
 /// `../../source/icon` 이다. `0200.img/source/icon`: 3x1 캔버스(origin `(1,1)`, seed 7).
 /// `0200.img/02000003`: 아이템 노드 자체가 UOL `02000000`. `0200.img/02000004`: `info` 가 UOL
 /// `../02000000/info`.
@@ -1533,7 +1533,9 @@ pub fn item_tooltip_pkg1() -> Vec<u8> {
         let spec = b.property_begin("spec");
         b.value_int("recipeValidDay", 7);
         b.value_int("recipeUseCount", 3);
-        b.property_end(spec, 2);
+        b.value_int("recipe", 2_511_000);
+        b.value_int("reqSkillLevel", 4);
+        b.property_end(spec, 4);
         b.property_end(two, 2);
         let three = b.property_begin("02000002");
         let info = b.property_begin("info");
