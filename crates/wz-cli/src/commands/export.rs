@@ -57,6 +57,45 @@ pub fn cmd_export_png(
     Ok(())
 }
 
+/// `wz item-tooltip-image`: `item.tooltip_image` 과 같은 함수로 그려 PNG 로 저장한다.
+pub fn cmd_item_tooltip_image(
+    data_root: &Path,
+    path: &str,
+    strings: &str,
+    out_path: &Path,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let rendered = wz_app::ops::item_tooltip_image(&engine, data_root, path, strings, &cx)?;
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(out_path, &rendered.image.bytes)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "path": rendered.path,
+                "id": rendered.id,
+                "width": rendered.image.width,
+                "height": rendered.image.height,
+                "out": out_path.display().to_string(),
+                "text": rendered.text,
+            }))?
+        );
+    } else {
+        println!(
+            "PNG 저장 완료: {} ({}x{}, {} 바이트)",
+            out_path.display(),
+            rendered.image.width,
+            rendered.image.height,
+            rendered.image.bytes.len()
+        );
+    }
+    Ok(())
+}
+
 pub fn cmd_export_anim(
     wz: &Path,
     target_path: &str,

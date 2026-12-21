@@ -531,6 +531,23 @@ enum Command {
         limit: usize,
     },
 
+    /// 아이템 툴팁 이미지를 PNG 로 저장 (`item.tooltip_image` 연산과 같다)
+    ItemTooltipImage {
+        /// 데이터 루트 폴더. 게임 폰트(`Etc/*.wz` 의 `Font.img`)도 여기서 읽는다
+        data_root: PathBuf,
+        /// 아이템 노드 경로 (예: Item/Consume/0200.img/02000000)
+        path: String,
+        /// `String` 이미지들이 있는 가상 경로
+        #[arg(long, default_value = "String")]
+        strings: String,
+        /// 출력 PNG 경로
+        #[arg(long)]
+        out: PathBuf,
+        /// 그린 문자열을 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// ItemTooltip 오프스크린 렌더(파서→배치→아이콘→폰트) 해시 출력
     ItemTooltipRender {
         /// Data 루트
@@ -1931,6 +1948,13 @@ fn run_cli() {
             dir,
             limit,
         } => commands::cmd_frame_geometry_fixture(&data_root, &dir, limit),
+        Command::ItemTooltipImage {
+            data_root,
+            path,
+            strings,
+            out,
+            json,
+        } => commands::cmd_item_tooltip_image(&data_root, &path, &strings, &out, json),
         Command::ItemTooltipRender {
             data_root,
             fixture,

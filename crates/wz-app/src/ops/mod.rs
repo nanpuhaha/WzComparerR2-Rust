@@ -12,6 +12,7 @@ mod export;
 mod model;
 mod node;
 mod query;
+mod render;
 mod string;
 mod tooltip;
 
@@ -37,6 +38,10 @@ pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use query::{
     infer_value_type, parse_prop_filter, query_nodes, NodeQuery, NodeQueryInput, NodeQueryOutput,
     QueryMatch, QueryOutcome,
+};
+pub use render::{
+    item_tooltip_image, item_tooltip_text, ItemTooltipImage, ItemTooltipImageInput,
+    ItemTooltipImageOutput, ItemTooltipText, RenderedItemTooltip,
 };
 pub use string::StringLookup;
 pub use tooltip::{
@@ -70,6 +75,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<MapTooltip>(),
     OpEntry::of::<SkillTooltip>(),
     OpEntry::of::<QuestTooltip>(),
+    OpEntry::of::<ItemTooltipImage>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),
     OpEntry::of::<EngineStatsOp>(),

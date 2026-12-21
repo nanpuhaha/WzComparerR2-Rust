@@ -1493,6 +1493,124 @@ pub fn outlink_mob_pkg1() -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+/// 아이템 툴팁 이미지(#97) 시험용 소비 아이템 팩. `item_strings_pkg1()` 과 짝이다.
+///
+/// `0200.img/02000000`: `info/icon` 2x2 캔버스(origin `(0,2)`, seed 3), `tradeBlock`·`noRevive`,
+/// `consumableFrom` `202601010900`, `tradeAvailable` 1. `0200.img/02000001`: 아이콘이 없고
+/// `info/1/exp`(숫자 이름 속성)·`reqLevel` 30·`pointCost` 30·`cash`·`noMoveToLocker`·`charmEXP` 20·`willEXP` 5·`exp_minLev` 1·`exp_maxLev` 3·
+/// `cantAccountSharable/tooltip`,
+/// `spec/recipeValidDay` 7·`spec/recipeUseCount` 3·`spec/recipe` 2511000·`spec/reqSkillLevel` 4 가 있다. `0200.img/02000002`: `info/icon` 이 UOL
+/// `../../source/icon` 이다. `0200.img/source/icon`: 3x1 캔버스(origin `(1,1)`, seed 7).
+/// `0200.img/02000003`: 아이템 노드 자체가 UOL `02000000`. `0200.img/02000004`: `info` 가 UOL
+/// `../02000000/info`.
+pub fn item_tooltip_pkg1() -> Vec<u8> {
+    let consume = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let one = b.property_begin("02000000");
+        let info = b.property_begin("info");
+        b.canvas_plain_with_props("icon", 2, 2, &outlink_texels(2, 2, 3), |p| {
+            p.vector2d("origin", 0, 2);
+            1
+        });
+        b.value_int("tradeBlock", 1);
+        b.value_int("noRevive", 1);
+        b.value_int("tradeAvailable", 1);
+        b.value_string("consumableFrom", "202601010900");
+        b.property_end(info, 5);
+        b.property_end(one, 1);
+        let two = b.property_begin("02000001");
+        let info = b.property_begin("info");
+        b.value_int("price", 10);
+        let level = b.property_begin("1");
+        b.value_int("exp", 10);
+        b.property_end(level, 1);
+        b.value_int("pointCost", 30);
+        b.value_int("cash", 1);
+        b.value_int("noMoveToLocker", 1);
+        b.value_int("charmEXP", 20);
+        b.value_int("willEXP", 5);
+        b.value_int("reqLevel", 30);
+        b.value_int("exp_minLev", 1);
+        b.value_int("exp_maxLev", 3);
+        let sharable = b.property_begin("cantAccountSharable");
+        b.value_string("tooltip", "같은 계정 안에서만 옮길 수 있습니다.");
+        b.property_end(sharable, 1);
+        b.property_end(info, 11);
+        let spec = b.property_begin("spec");
+        b.value_int("recipeValidDay", 7);
+        b.value_int("recipeUseCount", 3);
+        b.value_int("recipe", 2_511_000);
+        b.value_int("reqSkillLevel", 4);
+        b.property_end(spec, 4);
+        b.property_end(two, 2);
+        let three = b.property_begin("02000002");
+        let info = b.property_begin("info");
+        b.uol("icon", "../../source/icon");
+        b.property_end(info, 1);
+        b.property_end(three, 1);
+        let source = b.property_begin("source");
+        b.canvas_plain_with_props("icon", 3, 1, &outlink_texels(3, 1, 7), |p| {
+            p.vector2d("origin", 1, 1);
+            1
+        });
+        b.property_end(source, 1);
+        b.uol("02000003", "02000000");
+        let five = b.property_begin("02000004");
+        b.uol("info", "../02000000/info");
+        b.property_end(five, 1);
+        // 실데이터처럼 이름 끝에 공백이 있는 아이템.
+        let six = b.property_begin("02000005 ");
+        let info = b.property_begin("info");
+        b.value_int("price", 1);
+        b.property_end(info, 1);
+        b.property_end(six, 1);
+        // 경험치 범위가 `info/exp/minLev`·`maxLev` 로 중첩된 아이템.
+        let seven = b.property_begin("02000006");
+        let info = b.property_begin("info");
+        let exp = b.property_begin("exp");
+        b.value_int("minLev", 1);
+        b.value_int("maxLev", 3);
+        b.property_end(exp, 2);
+        b.property_end(info, 1);
+        b.property_end(seven, 1);
+        b.root_property_end(root, 8);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("0200.img", &consume)])
+}
+
+/// 이미지 자체가 아이템인 펫 팩(`Item/Pet` 모양): `5000000.img` 에 `info/icon` 2x2 캔버스
+/// (origin `(0,2)`, seed 5)와 `info/reqLevel` 10.
+pub fn pet_item_pkg1() -> Vec<u8> {
+    let pet = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.canvas_plain_with_props("icon", 2, 2, &outlink_texels(2, 2, 5), |p| {
+            p.vector2d("origin", 0, 2);
+            1
+        });
+        b.value_int("reqLevel", 10);
+        b.property_end(info, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("5000000.img", &pet)])
+}
+
+/// 게임 폰트를 가진 `Etc` 팩: `Font.img/NotoSansMP-Medium` `RawData` 에 `font` 바이트를 담는다.
+pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
+    let body = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        b.raw_data("NotoSansMP-Medium", font, 0);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Font.img", &body)])
+}
+
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;
