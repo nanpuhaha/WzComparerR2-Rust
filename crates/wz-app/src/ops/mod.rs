@@ -35,8 +35,10 @@ pub use query::{
     QueryMatch, QueryOutcome,
 };
 pub use render::{
-    item_tooltip_image, item_tooltip_text, ItemTooltipImage, ItemTooltipImageInput,
-    ItemTooltipImageOutput, ItemTooltipText, RenderedItemTooltip,
+    item_tooltip_image, item_tooltip_text, render_avatar, AvatarItem, AvatarRender,
+    AvatarRenderInput, AvatarRenderOutput, AvatarRenderPart, ItemTooltipImage,
+    ItemTooltipImageInput, ItemTooltipImageOutput, ItemTooltipText, RenderedAvatar,
+    RenderedItemTooltip,
 };
 pub use string::StringLookup;
 pub use tooltip::{
@@ -71,6 +73,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<SkillTooltip>(),
     OpEntry::of::<QuestTooltip>(),
     OpEntry::of::<ItemTooltipImage>(),
+    OpEntry::of::<AvatarRender>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

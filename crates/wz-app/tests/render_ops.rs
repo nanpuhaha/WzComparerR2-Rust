@@ -472,3 +472,114 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
     .unwrap();
     assert_eq!(spaced["id"], "02000005 ");
 }
+
+/// `Character/_Canvas/_Canvas_000.wz`(몸·머리)와 `Character/Cap/_Canvas/_Canvas_000.wz`(모자).
+fn avatar_root(dir: &Path) -> PathBuf {
+    let data = dir.join("Data");
+    let (body, cap) = corpus_builder::avatar_canvas_pkg1();
+    for (rel, bytes) in [
+        ("Character/_Canvas/_Canvas_000.wz", body),
+        ("Character/Cap/_Canvas/_Canvas_000.wz", cap),
+    ] {
+        let path = data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    data
+}
+
+#[test]
+fn avatar_render_composes_the_loader_parts_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "avatar.render",
+        json!({ "root": root, "items": [{ "id": 1002000 }] }),
+    )
+    .unwrap();
+
+    // GUI 아바타 패널과 같은 로더가 정한 파트를 그 순서·위치 그대로 겹친다.
+    let loaded =
+        wz_avatar::load_avatar_with_equipment(&root, 2000, &[("Cap".into(), 1002000)]).unwrap();
+    let slots: Vec<&str> = loaded.parts.iter().map(|p| p.slot.as_str()).collect();
+    assert!(
+        slots.contains(&"body") && slots.contains(&"head"),
+        "{slots:?}"
+    );
+    assert!(slots.iter().any(|s| s.starts_with("cap")), "{slots:?}");
+    let parts: Vec<Value> = loaded
+        .parts
+        .iter()
+        .map(|p| {
+            json!({ "slot": p.slot, "x": p.position.x, "y": p.position.y,
+                "width": p.width, "height": p.height })
+        })
+        .collect();
+    assert_eq!(out["parts"], Value::Array(parts));
+
+    let sources: Vec<wz_avatar::LayerSource<'_>> = loaded
+        .parts
+        .iter()
+        .map(|p| wz_avatar::LayerSource {
+            rgba: &p.rgba,
+            width: p.width,
+            height: p.height,
+            pos: p.position,
+            alpha: 255,
+        })
+        .collect();
+    let composed = wz_avatar::compose(&sources).unwrap();
+    let (min, _, _) = wz_avatar::bounding_box(&sources).unwrap();
+    assert_eq!(out["width"], composed.width);
+    assert_eq!(out["height"], composed.height);
+    assert_eq!(
+        (out["origin_x"].clone(), out["origin_y"].clone()),
+        (json!(min.x), json!(min.y))
+    );
+    let rendered = wz_app::ops::render_avatar(
+        &serde_json::from_value(json!({ "root": root, "items": [{ "id": 1002000 }] })).unwrap(),
+        &cx(),
+    )
+    .unwrap();
+    assert_eq!(
+        rendered.image.bytes,
+        wz_image::encode_png_rgba8(composed.width, composed.height, &composed.rgba)
+    );
+}
+
+#[test]
+fn avatar_render_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let engine = Engine::default();
+    // ID 로 슬롯을 정하지 못하거나 모르는 슬롯.
+    for items in [
+        json!([{ "id": 9_999_999 }]),
+        json!([{ "id": 1002000, "slot": "Nope" }]),
+    ] {
+        let err = call(
+            &engine,
+            "avatar.render",
+            json!({ "root": root, "items": items }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+    }
+    // 몸 이미지가 없는 피부, 없는 폴더.
+    let err = call(
+        &engine,
+        "avatar.render",
+        json!({ "root": root, "skin": 2001 }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+    let err = call(
+        &engine,
+        "avatar.render",
+        json!({ "root": dir.path().join("missing") }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+}
