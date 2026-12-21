@@ -23,12 +23,8 @@ pub fn render_skill_tooltip(
     render_tooltip_bitmap(data_root, title, lines, icon)
 }
 
-/// Renders a Mob tooltip RGBA bitmap (`(width, height, rgba)`).
-pub fn render_mob_tooltip(
-    data_root: &Path,
-    tooltip: &MobTooltip,
-    icon: Option<(u32, u32, Vec<u8>)>,
-) -> Option<(u32, u32, Vec<u8>)> {
+/// Mob tooltip title and lines as drawn by [`render_mob_tooltip`].
+pub fn mob_tooltip_lines(tooltip: &MobTooltip) -> (String, Vec<String>) {
     let title = match &tooltip.id_text {
         Some(id) => format!("{} (ID: {id})", tooltip.name),
         None => tooltip.name.clone(),
@@ -45,15 +41,21 @@ pub fn render_mob_tooltip(
         lines.push("출현 위치:".to_string());
         lines.extend(tooltip.locations.iter().cloned());
     }
+    (title, lines)
+}
+
+/// Renders a Mob tooltip RGBA bitmap (`(width, height, rgba)`).
+pub fn render_mob_tooltip(
+    data_root: &Path,
+    tooltip: &MobTooltip,
+    icon: Option<(u32, u32, Vec<u8>)>,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let (title, lines) = mob_tooltip_lines(tooltip);
     render_tooltip_bitmap(data_root, &title, &lines, icon)
 }
 
-/// Renders a Map tooltip RGBA bitmap (`(width, height, rgba)`).
-pub fn render_map_tooltip(
-    data_root: &Path,
-    map_text: &MapTooltipText,
-    minimap: Option<(u32, u32, Vec<u8>)>,
-) -> Option<(u32, u32, Vec<u8>)> {
+/// Map tooltip title and lines as drawn by [`render_map_tooltip`].
+pub fn map_tooltip_lines(map_text: &MapTooltipText) -> (String, Vec<String>) {
     let title = format!(
         "{} - {} ({})",
         map_text.street, map_text.map_name, map_text.id_text
@@ -83,6 +85,16 @@ pub fn render_map_tooltip(
             names.join(", ")
         ));
     }
+    (title, lines)
+}
+
+/// Renders a Map tooltip RGBA bitmap (`(width, height, rgba)`).
+pub fn render_map_tooltip(
+    data_root: &Path,
+    map_text: &MapTooltipText,
+    minimap: Option<(u32, u32, Vec<u8>)>,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let (title, lines) = map_tooltip_lines(map_text);
     render_tooltip_bitmap(data_root, &title, &lines, minimap)
 }
 

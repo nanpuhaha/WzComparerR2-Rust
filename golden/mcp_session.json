@@ -2303,6 +2303,301 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "tooltip.image"
+          },
+          "description": "툴팁 PNG(몬스터·맵·스킬·퀘스트·장비). 문자열 연산과 같은 문자열을 게임 폰트로 CPU 합성한다. 경로 50개까지 한 번에",
+          "inputSchema": {
+            "$defs": {
+              "TooltipKind": {
+                "description": "툴팁 종류.",
+                "oneOf": [
+                  {
+                    "const": "mob",
+                    "description": "몬스터 이미지(`Mob/8800000.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "map",
+                    "description": "맵 이미지(`Map/Map/Map1/100000000.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "skill",
+                    "description": "스킬 노드(`Skill/100.img/skill/1001003`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "quest",
+                    "description": "퀘스트 이미지(`Quest/QuestData/1000.img`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "gear",
+                    "description": "장비 이미지(`Character/Weapon/01302000.img`).",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "`tooltip.image` 입력.",
+            "properties": {
+              "kind": {
+                "$ref": "#/$defs/TooltipKind",
+                "description": "툴팁 종류. `paths` 는 모두 이 종류의 가상 경로다."
+              },
+              "paths": {
+                "description": "가상 경로 1..=50 개. 하나가 실패해도 나머지는 그린다.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "root": {
+                "description": "데이터 루트 폴더(`String` 과 게임 폰트 `Etc/*.wz` 의 `Font.img` 를 함께 읽는다).",
+                "type": "string"
+              },
+              "strings": {
+                "default": "String",
+                "description": "`String` 이미지들이 있는 가상 경로(기본 `String`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "kind",
+              "paths"
+            ],
+            "title": "TooltipImageInput",
+            "type": "object"
+          },
+          "name": "wz_tooltip_image",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "ErrorCode": {
+                "description": "안정 오류 코드. 이름은 바깥(에이전트·스크립트)이 의존하므로 바꾸지 않는다.",
+                "oneOf": [
+                  {
+                    "const": "invalid_input",
+                    "description": "입력이 스키마나 값 범위에 맞지 않는다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "unknown_operation",
+                    "description": "레지스트리에 없는 연산 이름.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "not_found",
+                    "description": "경로·노드·파일을 찾을 수 없다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "unsupported_format",
+                    "description": "알 수 없거나 지원하지 않는 포맷(매직·프로파일·암호 키 종류·텍스처 포맷).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "corrupt_data",
+                    "description": "지원하는 포맷이지만 내용이 깨졌다(구조 오류·해시 불일치·압축 해제 실패 등).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "cancelled",
+                    "description": "호출자가 취소했다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "renderer_unavailable",
+                    "description": "렌더러(GPU 어댑터)를 쓸 수 없다.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "internal",
+                    "description": "그 밖의 실패. 패닉도 여기로 바뀐다.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "TooltipImageError": {
+                "description": "실패한 경로의 오류.",
+                "properties": {
+                  "code": {
+                    "$ref": "#/$defs/ErrorCode"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "type": "object"
+              },
+              "TooltipImageItem": {
+                "description": "경로 하나의 결과.",
+                "properties": {
+                  "error": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TooltipImageError"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "이 경로가 실패한 이유."
+                  },
+                  "height": {
+                    "description": "높이(픽셀).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "lines": {
+                    "description": "그린 줄.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "path": {
+                    "description": "정규화된 경로.",
+                    "type": "string"
+                  },
+                  "png": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Artifact"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "PNG."
+                  },
+                  "title": {
+                    "description": "그린 제목. 실패하면 없다.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "width": {
+                    "description": "너비(픽셀).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "lines"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`tooltip.image` 출력.",
+            "properties": {
+              "items": {
+                "description": "받은 순서대로.",
+                "items": {
+                  "$ref": "#/$defs/TooltipImageItem"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "title": "TooltipImageOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "avatar.render"
           },
           "description": "아바타 한 프레임(PNG). 몸·머리·장비 파트를 GUI 와 같은 위치로, 원본 zmap 순서로 CPU 합성한다",

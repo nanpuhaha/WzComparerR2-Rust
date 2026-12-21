@@ -416,6 +416,24 @@ fn max_star(info: &Node) -> i32 {
     value
 }
 
+/// 장비 `info` 노드의 능력치 줄(원본 툴팁 순서, [`tooltip_stat_line`]).
+pub fn gear_stat_lines(info: &Node) -> Vec<String> {
+    let mut lines = Vec::new();
+    for key in PROP_ORDER {
+        if let Some(value) = int(info, key) {
+            if let Some(line) = tooltip_stat_line(key, value) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+/// 장비 `info` 노드의 최대 스타포스(0 이면 강화 불가).
+pub fn gear_max_star(info: &Node) -> i32 {
+    max_star(info)
+}
+
 /// 장비 한 개의 툴팁 텍스트/아이콘을 만든다.
 pub fn build_gear_tooltip(
     data_root: &std::path::Path,
@@ -436,14 +454,7 @@ pub fn build_gear_tooltip_full(
 ) -> Option<GearTooltip> {
     let (node, source) = find_item_image(data_root, slot, item_id)?;
     let info = child(&node, "info").unwrap_or(&node);
-    let mut lines = Vec::new();
-    for key in PROP_ORDER {
-        if let Some(value) = int(info, key) {
-            if let Some(line) = tooltip_stat_line(key, value) {
-                lines.push(line);
-            }
-        }
-    }
+    let mut lines = gear_stat_lines(info);
     let icon = child(info, "icon")
         .and_then(|n| n.first_canvas())
         .and_then(|png| wz_image::decode_png_ref_to_rgba(&png, &source).ok());

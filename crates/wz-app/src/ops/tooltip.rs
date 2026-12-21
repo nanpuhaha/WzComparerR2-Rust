@@ -12,7 +12,7 @@ use super::string::string_table;
 use crate::workspace::{self, Located, Workspace};
 use crate::{AppError, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces};
 
-fn default_strings() -> String {
+pub(super) fn default_strings() -> String {
     "String".to_owned()
 }
 
@@ -130,6 +130,23 @@ pub fn mob_tooltip_json(
     lookup: Option<&dyn wz_avatar::WzLookup>,
     locations: Option<&Node>,
 ) -> Option<Value> {
+    let (id, tooltip) = mob_tooltip_model(image, linker, lookup, locations)?;
+    Some(json!({
+        "id": id,
+        "name": tooltip.name,
+        "id_text": tooltip.id_text,
+        "blocks": tooltip.blocks,
+        "locations": tooltip.locations,
+    }))
+}
+
+/// [`mob_tooltip_json`] 의 모델: 몬스터 ID 와 `MobTooltipRenderer` 문자열.
+pub(crate) fn mob_tooltip_model(
+    image: &Node,
+    linker: &StringLinker,
+    lookup: Option<&dyn wz_avatar::WzLookup>,
+    locations: Option<&Node>,
+) -> Option<(i32, wz_avatar::MobTooltip)> {
     let mob = wz_avatar::Mob::create_from_node(image, &[], image, lookup)?;
     let mut entries: Vec<wz_avatar::MobLocationEntry> = Vec::new();
     if let Some(node) = locations {
@@ -140,14 +157,33 @@ pub fn mob_tooltip_json(
     }
     let mob_name = |id: i32| linker.string_mob.get(&id).map(|sr| sr.name.clone());
     let map_name = |id: i32| linker.string_map.get(&id).map(|sr| sr.name.clone());
-    let tooltip = wz_avatar::mob_tooltip(&mob, &mob_name, &entries, &map_name);
-    Some(json!({
-        "id": mob.id,
-        "name": tooltip.name,
-        "id_text": tooltip.id_text,
-        "blocks": tooltip.blocks,
-        "locations": tooltip.locations,
-    }))
+    Some((
+        mob.id,
+        wz_avatar::mob_tooltip(&mob, &mob_name, &entries, &map_name),
+    ))
+}
+
+/// 몬스터 이미지의 등장 위치 노드(`Etc/MobLocation.img/<id>`). 나뉜 `Etc/*.wz` 와 예전 `Etc.wz` 를
+/// 모두 읽는다. 없으면 `None`.
+pub(crate) fn mob_locations(
+    engine: &Engine,
+    ws: &Workspace,
+    image: &Node,
+    cx: &OpContext,
+) -> Result<Option<Node>, AppError> {
+    let Some(id) = image
+        .name
+        .strip_suffix(".img")
+        .and_then(|id| id.parse::<i32>().ok())
+    else {
+        return Ok(None);
+    };
+    match ws.resolve(engine, &format!("Etc/MobLocation.img/{id}"), cx) {
+        Ok(Located::Node { node, .. }) => Ok(Some(node)),
+        Ok(_) => Ok(None),
+        Err(err) if err.code == crate::ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 /// 맵 이미지(`100000000.img`)의 `MapTooltipRenderer` 문자열: 거리·맵 이름·설명·BGM·몬스터·NPC.
@@ -155,6 +191,30 @@ pub fn mob_tooltip_json(
 /// 이름표는 맵 ID, 없으면 `info/link` 대상의 것을 쓴다. 맵이 아니면 `None`.
 #[must_use]
 pub fn map_tooltip_json(image: &Node, linker: &StringLinker) -> Option<Value> {
+    let (map, text) = map_tooltip_model(image, linker)?;
+    Some(json!({
+        "id": map.map_id,
+        "link": map.link,
+        "barrier": map.barrier,
+        "barrier_arc": map.barrier_arc,
+        "barrier_aut": map.barrier_aut,
+        "map_mark": map.map_mark,
+        "bgm": map.bgm,
+        "street": text.street,
+        "map_name": text.map_name,
+        "id_text": text.id_text,
+        "desc": text.desc,
+        "bgm_text": text.bgm,
+        "mobs": text.mobs,
+        "npcs": text.npcs,
+    }))
+}
+
+/// [`map_tooltip_json`] 의 모델: 맵 모델과 `MapTooltipRenderer` 문자열.
+pub(crate) fn map_tooltip_model(
+    image: &Node,
+    linker: &StringLinker,
+) -> Option<(wz_avatar::MapModel, wz_avatar::MapTooltipText)> {
     let map = wz_avatar::MapModel::create_from_node(image, &[], image, None)?;
     let sr = linker
         .string_map
@@ -172,22 +232,7 @@ pub fn map_tooltip_json(image: &Node, linker: &StringLinker) -> Option<Value> {
         &|id| linker.string_mob.get(&id).map(|sr| sr.name.clone()),
         &|id| linker.string_npc.get(&id).map(|sr| sr.name.clone()),
     );
-    Some(json!({
-        "id": map.map_id,
-        "link": map.link,
-        "barrier": map.barrier,
-        "barrier_arc": map.barrier_arc,
-        "barrier_aut": map.barrier_aut,
-        "map_mark": map.map_mark,
-        "bgm": map.bgm,
-        "street": text.street,
-        "map_name": text.map_name,
-        "id_text": text.id_text,
-        "desc": text.desc,
-        "bgm_text": text.bgm,
-        "mobs": text.mobs,
-        "npcs": text.npcs,
-    }))
+    Some((map, text))
 }
 
 fn image_tooltip_meta(summary: &'static str) -> OpMeta {
@@ -232,19 +277,7 @@ impl Operation for MobTooltip {
             .as_ref()
             .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
         // 등장 위치는 작업 공간 가상 경로로 찾는다. 나뉜 `Etc/*.wz` 와 예전 `Etc.wz` 를 모두 읽는다.
-        let locations = match node
-            .name
-            .strip_suffix(".img")
-            .and_then(|id| id.parse::<i32>().ok())
-        {
-            Some(id) => match ws.resolve(engine, &format!("Etc/MobLocation.img/{id}"), cx) {
-                Ok(Located::Node { node, .. }) => Some(node),
-                Ok(_) => None,
-                Err(err) if err.code == crate::ErrorCode::NotFound => None,
-                Err(err) => return Err(err),
-            },
-            None => None,
-        };
+        let locations = mob_locations(engine, &ws, &node, cx)?;
         let tooltip =
             mob_tooltip_json(&node, &linker, lookup, locations.as_ref()).ok_or_else(|| {
                 AppError::invalid_input(format!(

@@ -16,6 +16,7 @@ mod query;
 mod render;
 mod string;
 mod tooltip;
+mod tooltip_image;
 
 pub use archive::{
     detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,
@@ -55,6 +56,10 @@ pub use tooltip::{
     ImageTooltipOutput, ItemTooltip, MapTooltip, MobTooltip, QuestTooltip, QuestTooltipInput,
     SkillTooltip, SkillTooltipInput,
 };
+pub use tooltip_image::{
+    tooltip_images, RenderedTooltip, TooltipImage, TooltipImageError, TooltipImageInput,
+    TooltipImageItem, TooltipImageOutput, TooltipKind, TooltipResult, MAX_TOOLTIP_PATHS,
+};
 
 use crate::OpEntry;
 
@@ -82,6 +87,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<SkillTooltip>(),
     OpEntry::of::<QuestTooltip>(),
     OpEntry::of::<ItemTooltipImage>(),
+    OpEntry::of::<TooltipImage>(),
     OpEntry::of::<AvatarRender>(),
     OpEntry::of::<MapRender>(),
     OpEntry::of::<ArchiveDiff>(),
