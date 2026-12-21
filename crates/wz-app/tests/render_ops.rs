@@ -472,3 +472,195 @@ fn item_tooltip_image_draws_the_icon_with_the_game_font() {
     .unwrap();
     assert_eq!(spaced["id"], "02000005 ");
 }
+
+/// `Character/_Canvas/_Canvas_000.wz`(몸·머리)와 `Character/Cap/_Canvas/_Canvas_000.wz`(모자).
+fn avatar_root(dir: &Path) -> PathBuf {
+    let data = dir.join("Data");
+    let (body, cap) = corpus_builder::avatar_canvas_pkg1();
+    for (rel, bytes) in [
+        ("Character/_Canvas/_Canvas_000.wz", body),
+        ("Character/Cap/_Canvas/_Canvas_000.wz", cap),
+    ] {
+        let path = data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    data
+}
+
+#[test]
+fn avatar_render_composes_the_loader_parts_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "avatar.render",
+        json!({ "root": root, "items": [{ "id": 1002000 }] }),
+    )
+    .unwrap();
+
+    // GUI 아바타 패널과 같은 로더가 정한 파트를 그 순서·위치 그대로 겹친다.
+    let loaded =
+        wz_avatar::load_avatar_with_equipment(&root, 2000, &[("Cap".into(), 1002000)]).unwrap();
+    let slots: Vec<&str> = loaded.parts.iter().map(|p| p.slot.as_str()).collect();
+    assert!(
+        slots.contains(&"body") && slots.contains(&"head"),
+        "{slots:?}"
+    );
+    assert!(slots.iter().any(|s| s.starts_with("cap")), "{slots:?}");
+    let ordered: Vec<&wz_avatar::AvatarPart> = wz_avatar::draw_order(&loaded.zmap, &loaded.parts)
+        .into_iter()
+        .map(|i| &loaded.parts[i])
+        .collect();
+    let parts: Vec<Value> = ordered
+        .iter()
+        .map(|p| {
+            json!({ "slot": p.slot, "x": p.position.x, "y": p.position.y,
+                "width": p.width, "height": p.height })
+        })
+        .collect();
+    assert_eq!(out["parts"], Value::Array(parts));
+
+    let sources: Vec<wz_avatar::LayerSource<'_>> = ordered
+        .iter()
+        .map(|p| wz_avatar::LayerSource {
+            rgba: &p.rgba,
+            width: p.width,
+            height: p.height,
+            pos: p.position,
+            alpha: 255,
+        })
+        .collect();
+    let mut composed = wz_avatar::compose(&sources).unwrap();
+    // 반투명 픽셀이 있어야 straight alpha 변환을 시험한다.
+    assert!(composed.rgba.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
+    wz_app::ops::unpremultiply(&mut composed.rgba);
+    let (min, _, _) = wz_avatar::bounding_box(&sources).unwrap();
+    assert_eq!(out["width"], composed.width);
+    assert_eq!(out["height"], composed.height);
+    assert_eq!(
+        (out["origin_x"].clone(), out["origin_y"].clone()),
+        (json!(min.x), json!(min.y))
+    );
+    let rendered = wz_app::ops::render_avatar(
+        &serde_json::from_value(json!({ "root": root, "items": [{ "id": 1002000 }] })).unwrap(),
+        &cx(),
+    )
+    .unwrap();
+    assert_eq!(
+        rendered.image.bytes,
+        wz_image::encode_png_rgba8(composed.width, composed.height, &composed.rgba)
+    );
+}
+
+#[test]
+fn avatar_render_unpremultiplies_for_png() {
+    // `compose` 는 RGB 에 알파가 곱해진 값을 낸다: 흰색 반투명은 회색이 된다.
+    let mut px = vec![128u8, 128, 128, 128, 0, 0, 0, 0, 10, 20, 30, 255];
+    wz_app::ops::unpremultiply(&mut px);
+    assert_eq!(px, vec![255, 255, 255, 128, 0, 0, 0, 0, 10, 20, 30, 255]);
+}
+
+#[test]
+fn avatar_render_frame_without_action_uses_stand1() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let engine = Engine::default();
+    let render = |input: Value| call(&engine, "avatar.render", input).unwrap();
+    let default = render(json!({ "root": root }));
+    let frame1 = render(json!({ "root": root, "frame": 1 }));
+    let explicit = render(json!({ "root": root, "action": "stand1", "frame": 1 }));
+    assert_eq!(frame1["parts"], explicit["parts"]);
+    assert_eq!(frame1["png"], explicit["png"]);
+    assert_ne!(frame1["parts"], default["parts"]);
+
+    // 장비도 몸과 같은 프레임을 쓴다: 모자 `stand1/1` 은 4x3.
+    let capped = render(json!({ "root": root, "action": "stand1", "frame": 1,
+        "items": [{ "id": 1002000 }] }));
+    let cap = capped["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["slot"].as_str().unwrap().starts_with("cap"))
+        .unwrap();
+    assert_eq!(
+        (cap["width"].clone(), cap["height"].clone()),
+        (json!(4), json!(3))
+    );
+}
+
+#[test]
+fn avatar_render_draws_in_zmap_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let out = call(
+        &Engine::default(),
+        "avatar.render",
+        json!({ "root": root, "items": [{ "id": 1002000 }] }),
+    )
+    .unwrap();
+    // `Base/zmap.img` 가 없으면 원본 `DefaultZMap`: 앞쪽이 앞(모자 > 머리 > 몸)이라 몸부터 그린다.
+    let slots: Vec<&str> = out["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["slot"].as_str().unwrap())
+        .collect();
+    let at = |prefix: &str| slots.iter().position(|s| s.starts_with(prefix)).unwrap();
+    assert!(
+        at("body") < at("head") && at("head") < at("cap"),
+        "{slots:?}"
+    );
+
+    let zmap = wz_avatar::ZMap::new(vec!["front".into(), "back".into()]);
+    let part = |z: Option<&str>, z_index: i32| wz_avatar::AvatarPart {
+        z: z.map(str::to_owned),
+        z_index,
+        ..Default::default()
+    };
+    let parts = [
+        part(Some("front"), 0),
+        part(Some("back"), 0),
+        part(None, 0),
+        part(Some("unknown"), 0),
+        part(None, -3),
+    ];
+    // 우선순위: front 0, back 1, 숫자 0 → -1, 모르는 문자열 → 2, 숫자 -3 → 2+3=5. 큰 것부터.
+    assert_eq!(wz_avatar::draw_order(&zmap, &parts), vec![4, 3, 1, 0, 2]);
+}
+
+#[test]
+fn avatar_render_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = avatar_root(dir.path());
+    let engine = Engine::default();
+    // ID 로 슬롯을 정하지 못하거나 모르는 슬롯.
+    for items in [
+        json!([{ "id": 9_999_999 }]),
+        json!([{ "id": 1002000, "slot": "Nope" }]),
+    ] {
+        let err = call(
+            &engine,
+            "avatar.render",
+            json!({ "root": root, "items": items }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+    }
+    // 몸 이미지가 없는 피부, 없는 폴더.
+    let err = call(
+        &engine,
+        "avatar.render",
+        json!({ "root": root, "skin": 2001 }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+    let err = call(
+        &engine,
+        "avatar.render",
+        json!({ "root": dir.path().join("missing") }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+}

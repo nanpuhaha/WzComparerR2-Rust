@@ -19,7 +19,7 @@ use wz_image::decode_png_ref_to_rgba;
 
 use crate::{AvatarScene, Bone, SkinLayer, ZMap};
 
-use crate::zmap::{part_z_tag, STANDARD_ZMAP};
+use crate::zmap::{part_z_tag, DEFAULT_ZMAP};
 
 /// C# `AvatarCanvas.EmotionTable`.
 const EMOTION_TABLE: &[&str] = &[
@@ -64,6 +64,9 @@ pub struct AvatarPart {
     pub origin: crate::Point,
     /// 최종 z 인덱스 (GUI/씬 정렬용).
     pub z_index: i32,
+    /// 캔버스의 문자열 `z`(예: `body`, `capOverHair`). 있으면 원본처럼 zmap 순서로 그린다
+    /// ([`draw_order`]). 숫자 `z` 만 있으면 `None`.
+    pub z: Option<String>,
     /// `info/customOrigin` — WZ child name → custom origin ID.
     pub custom_origin_map: std::collections::BTreeMap<String, String>,
 }
@@ -1102,6 +1105,7 @@ fn load_frame_parts_at(
             position: layer.pos,
             origin: layer.origin,
             z_index: layer.z_int.unwrap_or(0),
+            z: layer.z.clone(),
             custom_origin_map: Default::default(),
         })
         .collect();
@@ -1633,6 +1637,7 @@ fn font_text_chair_part(
         position: pos,
         origin: crate::Point::ZERO,
         z_index: z,
+        z: None,
         custom_origin_map: Default::default(),
     };
     Some((root, vec![part]))
@@ -1744,6 +1749,7 @@ fn text_chair_part(
         position: pos,
         origin: crate::Point::ZERO,
         z_index: z,
+        z: None,
         custom_origin_map: Default::default(),
     };
     Some((root, vec![part]))
@@ -1842,6 +1848,7 @@ fn load_identity_digits(
             position: pos,
             origin: crate::Point::ZERO,
             z_index: 1,
+            z: None,
             custom_origin_map: Default::default(),
         });
         cursor += *w as i32;
@@ -1887,6 +1894,7 @@ fn load_score_chair_effect(
             position: crate::Point::new(-origin.x, -origin.y),
             origin,
             z_index: z,
+            z: None,
             custom_origin_map: Default::default(),
         }]);
         delays.push(100);
@@ -2004,6 +2012,7 @@ fn load_android_chair_item(
             position: android.pos,
             origin: crate::Point::ZERO,
             z_index: android.z,
+            z: None,
             custom_origin_map: Default::default(),
         }]);
         // WZ 에 delay 가 없어서 100ms 고정.
@@ -2079,6 +2088,7 @@ fn build_rolling_frame(
             position: crate::Point::new(layer.pos.x - offset.x, layer.pos.y - offset.y),
             origin: layer.origin,
             z_index: z,
+            z: None,
             custom_origin_map: Default::default(),
         });
     }
@@ -2150,6 +2160,7 @@ fn load_pet_equip_frames(
                 position: crate::Point::new(-origin.x, -origin.y),
                 origin,
                 z_index,
+                z: None,
                 custom_origin_map: Default::default(),
             };
             place_pet_parts(std::slice::from_mut(&mut part), pos, flip);
@@ -2222,6 +2233,7 @@ fn load_pet_action_frames(
                 position: crate::Point::new(-origin.x, -origin.y),
                 origin,
                 z_index,
+                z: None,
                 custom_origin_map: Default::default(),
             };
             place_pet_parts(std::slice::from_mut(&mut part), pos, flip);
@@ -2459,6 +2471,7 @@ pub fn load_body_action_frames(
                 position: layer.pos,
                 origin: layer.origin,
                 z_index: layer.z_int.unwrap_or(0),
+                z: layer.z.clone(),
                 custom_origin_map: Default::default(),
             })
             .collect();
@@ -2554,6 +2567,7 @@ pub fn load_item_action_frames(
                         position: layer.pos,
                         origin: layer.origin,
                         z_index: layer.z_int.unwrap_or(0),
+                        z: layer.z.clone(),
                         custom_origin_map: custom_origin.clone(),
                     }
                 })
@@ -2862,6 +2876,7 @@ fn chair_effect_part(
         position: crate::Point::new(body_move.x - origin.x, body_move.y - origin.y),
         origin,
         z_index,
+        z: None,
         custom_origin_map: Default::default(),
     }
 }
@@ -3484,6 +3499,19 @@ fn load_item_frame(
     action_names: &[&str],
     slot: &str,
 ) -> Option<(Bone, Vec<AvatarPart>)> {
+    load_item_frame_at(archive, image_name, action_names, slot, None)
+}
+
+/// [`load_item_frame`] 에 프레임 번호를 더한 것. `frame` 은 찾은 동작이 `action_names[0]`
+/// (호출자가 요청한 동작)일 때만 쓰고, 그 번호의 프레임이 없으면 첫 프레임이다. 몸과 같은
+/// 프레임의 장비를 그리기 위해서다(원본 `AvatarCanvas` 는 동작·프레임을 모든 부위에 같게 쓴다).
+fn load_item_frame_at(
+    archive: &WzArchive,
+    image_name: Option<&str>,
+    action_names: &[&str],
+    slot: &str,
+    frame: Option<usize>,
+) -> Option<(Bone, Vec<AvatarPart>)> {
     use wz_core::image::ImageValue;
 
     let tree = archive.read_tree().ok()?;
@@ -3507,13 +3535,24 @@ fn load_item_frame(
         Some(ImageValue::Property(p)) => &p.children,
         _ => &action.children,
     };
+    let requested = frame.filter(|_| {
+        action_names
+            .first()
+            .is_some_and(|name| action.name.as_ref() == *name)
+    });
     let frame = if action_children
         .iter()
         .any(|c| matches!(c.value, Some(ImageValue::Png(_))))
     {
         action
     } else {
-        action_children.first().unwrap_or(action)
+        requested
+            .and_then(|n| {
+                let name = n.to_string();
+                action_children.iter().find(|c| c.name.as_ref() == name)
+            })
+            .or_else(|| action_children.first())
+            .unwrap_or(action)
     };
 
     let assembly = crate::collect_frame_assembly(frame, archive, Some(archive)).ok()?;
@@ -3536,6 +3575,7 @@ fn load_item_frame(
                 position: layer.pos,
                 origin: layer.origin,
                 z_index: layer.z_int.unwrap_or(0),
+                z: layer.z.clone(),
                 custom_origin_map: custom_origin.clone(),
             }
         })
@@ -3670,9 +3710,9 @@ pub fn load_from_character_wz_with_skin(
         return None;
     }
 
-    // `Base/zmap.img` 가 있으면 그 순서를, 없으면 표준 MapleStory 순서를 쓴다.
+    // `Base/zmap.img` 가 있으면 그 순서를, 없으면 원본 `AvatarCanvas.DefaultZMap` 을 쓴다.
     let mut zmap_order: Vec<String> = load_zmap_order(data_root.as_deref())
-        .unwrap_or_else(|| STANDARD_ZMAP.iter().map(|s| s.to_string()).collect());
+        .unwrap_or_else(|| DEFAULT_ZMAP.iter().map(|s| s.to_string()).collect());
     // 로드된 파트의 z-tag 가 표준에 없으면 추가
     for p in &parts {
         let zt = part_z_tag(&p.slot);
@@ -3787,6 +3827,31 @@ pub fn load_equipment_item(
     let (w, h, rgba) = decode_png_ref_to_rgba(&png, &src).ok()?;
     let slot = item_id_to_slot(item_id).unwrap_or("Unknown").to_string();
     Some((slot, w, h, rgba))
+}
+
+/// 원본 `AvatarCanvas.CreateFrameLayers` 의 그리기 순서(뒤에서 앞으로)로 `parts` 의 번호를 돌려준다.
+///
+/// 문자열 `z` 가 있으면 zmap 위치(없으면 `default` 는 0, 나머지는 zmap 길이), 숫자 `z` 만 있으면
+/// 음수는 `길이 - z`, 아니면 `-1 - z` 를 우선순위로 삼아 **큰 것부터** 그린다(zmap 앞쪽이 앞에
+/// 보인다). 같은 우선순위는 로더 순서를 지킨다.
+#[must_use]
+pub fn draw_order(zmap: &crate::ZMap, parts: &[AvatarPart]) -> Vec<usize> {
+    let count = i32::try_from(zmap.len()).unwrap_or(i32::MAX);
+    let priority = |part: &AvatarPart| match part.z.as_deref().filter(|z| !z.is_empty()) {
+        Some(z) => zmap
+            .index_of(z)
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or(if z.eq_ignore_ascii_case("default") {
+                0
+            } else {
+                count
+            }),
+        None if part.z_index < 0 => count.saturating_sub(part.z_index),
+        None => -1 - part.z_index,
+    };
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(priority(&parts[i])));
+    order
 }
 
 /// 장비 아이템 ID 목록으로 아바타를 로드한다.
@@ -4287,8 +4352,10 @@ pub fn load_avatar_with_equipment_and_mix(
             } else {
                 dir.to_string()
             };
+            // 몸에 동작·프레임을 주었으면 장비도 같은 프레임을 쓴다.
+            let frame = mix.body_action.as_ref().and(mix.body_frame);
             if let Some((mut item_root, mut item_parts)) =
-                load_item_frame(&archive, Some(&image_name), &actions, &part_slot)
+                load_item_frame_at(&archive, Some(&image_name), &actions, &part_slot, frame)
             {
                 item_parts.retain(|part| !part.slot.contains("icon"));
                 if item_parts.is_empty() {
@@ -4326,6 +4393,7 @@ pub fn load_avatar_with_equipment_and_mix(
                                     position: local,
                                     origin,
                                     z_index: z,
+                                    z: None,
                                     custom_origin_map: Default::default(),
                                 }]
                             })
@@ -4496,9 +4564,9 @@ pub fn load_avatar_with_equipment_and_mix(
         return None;
     }
 
-    // `Base/zmap.img` 가 있으면 그 순서를, 없으면 표준 MapleStory 순서를 쓴다.
+    // `Base/zmap.img` 가 있으면 그 순서를, 없으면 원본 `AvatarCanvas.DefaultZMap` 을 쓴다.
     let mut zmap_order: Vec<String> = load_zmap_order(Some(data_root))
-        .unwrap_or_else(|| STANDARD_ZMAP.iter().map(|s| s.to_string()).collect());
+        .unwrap_or_else(|| DEFAULT_ZMAP.iter().map(|s| s.to_string()).collect());
     for p in &parts {
         let zt = part_z_tag(&p.slot);
         if !zmap_order.contains(&zt) {
