@@ -43,6 +43,10 @@ pub struct DaemonConfig {
     pub artifact_dir: PathBuf,
     /// 이 시간 동안 연결도 호출도 없으면 끝난다.
     pub idle_exit: Option<Duration>,
+    /// 이 시간 동안 연결도 호출도 없으면 열린 아카이브·캐시를 닫는다(`reload` 와 같다). 게임
+    /// 패처가 WZ 파일을 덮어쓸 수 있게 파일 핸들을 놓는다(Windows 는 열린 파일을 바꾸지 못한다).
+    /// 다음 호출이 다시 연다.
+    pub idle_release: Option<Duration>,
     /// `call` 하트비트 간격.
     pub heartbeat: Duration,
     /// 내보낼 연산 목록(기본은 내장 연산 전부).
@@ -50,18 +54,22 @@ pub struct DaemonConfig {
 }
 
 impl DaemonConfig {
-    /// 기본값: 하트비트 5초, 유휴 종료 없음.
+    /// 기본값: 하트비트 5초, 유휴 종료 없음, 5분 유휴면 아카이브 해제.
     #[must_use]
     pub fn new(endpoint: Endpoint, artifact_dir: PathBuf) -> Self {
         Self {
             endpoint,
             artifact_dir,
             idle_exit: None,
+            idle_release: Some(DEFAULT_IDLE_RELEASE),
             heartbeat: Duration::from_secs(5),
             registry: Registry::builtin(),
         }
     }
 }
+
+/// [`DaemonConfig::idle_release`] 기본값.
+pub const DEFAULT_IDLE_RELEASE: Duration = Duration::from_secs(300);
 
 /// 데몬 실행 오류.
 #[derive(Debug)]
@@ -144,6 +152,8 @@ pub fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         connections: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
         last_activity: Mutex::new(Instant::now()),
+        released: AtomicBool::new(true),
+        idle_releases: AtomicUsize::new(0),
         shutdown: Notify::new(),
         started: Instant::now(),
     });
@@ -228,6 +238,10 @@ struct State {
     connections: AtomicUsize,
     calls: AtomicUsize,
     last_activity: Mutex<Instant>,
+    /// 마지막 활동 뒤 유휴 해제를 이미 했다(또는 아직 아무것도 열지 않았다).
+    released: AtomicBool,
+    /// 유휴 해제 횟수(`stats`).
+    idle_releases: AtomicUsize,
     shutdown: Notify,
     started: Instant,
 }
@@ -237,6 +251,26 @@ impl State {
         if let Ok(mut last) = self.last_activity.lock() {
             *last = Instant::now();
         }
+        self.released.store(false, Ordering::SeqCst);
+    }
+
+    /// 유휴 시간이 `limit` 를 넘었으면 열린 아카이브·캐시를 닫는다. 진행 중인 호출이 있으면
+    /// (`reload_gate` 를 바로 못 잡으면) 다음 틱에 다시 본다.
+    fn release_if_idle(&self, limit: Duration) -> bool {
+        if self.released.load(Ordering::SeqCst) || self.idle_for() < limit {
+            return false;
+        }
+        let Ok(_gate) = self.reload_gate.try_write() else {
+            return false;
+        };
+        // 게이트를 잡는 사이 새 활동이 있었으면 그만둔다.
+        if self.idle_for() < limit {
+            return false;
+        }
+        self.engine.close_all();
+        self.released.store(true, Ordering::SeqCst);
+        self.idle_releases.fetch_add(1, Ordering::SeqCst);
+        true
     }
 
     fn idle_for(&self) -> Duration {
@@ -287,6 +321,11 @@ async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonErr
                 if config.idle_exit.is_some_and(|limit| state.idle_for() >= limit) {
                     log!("유휴 시간이 지나 끝낸다");
                     break;
+                }
+                if let Some(limit) = config.idle_release {
+                    if state.release_if_idle(limit) {
+                        log!("유휴 시간이 지나 열린 아카이브를 닫았다");
+                    }
                 }
             }
         }
@@ -477,6 +516,7 @@ fn stats(state: &State) -> Value {
         "uptime_secs": state.started.elapsed().as_secs(),
         "connections": state.connections.load(Ordering::SeqCst),
         "calls_in_flight": state.calls.load(Ordering::SeqCst),
+        "idle_releases": state.idle_releases.load(Ordering::SeqCst),
         "engine": state.engine.stats(),
     })
 }

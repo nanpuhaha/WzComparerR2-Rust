@@ -91,7 +91,7 @@ pub trait Operation: Send + Sync + 'static {
 - 연결 실패·`hello` 실패(버전 불일치 포함)·기한 초과일 때 모드별 규칙: `auto`는 stderr에 경고하고 프로세스 안 실행으로 넘어간다. `require`는 실행하지 않고 종료 코드 4(데몬 필요)로 끝난다. `off`는 처음부터 연결하지 않는다.
 - `auto`에서 `call` 도중 실패는 `ReadOnly` 연산만 프로세스 안에서 다시 실행하고, 파일을 쓰는 연산은 결과가 불확실하므로 다시 실행하지 않고 오류로 알린다.
 - 설정 `daemon.toml`(사용자 설정 디렉터리): `data_roots`, `cache_budget_mb`, `artifact_dir`, `idle_exit`, `log_level`.
-- Windows에서 열린 아카이브가 게임 패처를 막지 않도록 유휴 핸들을 해제하고 `reload`를 둔다.
+- Windows에서 열린 아카이브가 게임 패처를 막지 않도록 유휴 핸들을 해제하고 `reload`를 둔다. 구현: `DaemonConfig::idle_release`(기본 300초, `wz daemon run|start --idle-release <초>`, 0이면 끔). 연결·호출이 없는 시간이 넘으면 `reload`처럼 `reload_gate`를 잡고(`try_write`, 진행 중 호출이 있으면 다음 틱) `Engine::close_all`을 부른다. 다음 활동 뒤 다시 유휴가 되기 전에는 반복하지 않는다. 횟수는 `stats.idle_releases`. 모든 OS에서 같게 동작한다.
 
 ### 서비스 등록 (사용자 수준)
 

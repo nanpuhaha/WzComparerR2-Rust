@@ -16,6 +16,10 @@ struct Daemon {
 
 impl Daemon {
     fn start(dir: &Path) -> Self {
+        Self::start_with(dir, &[])
+    }
+
+    fn start_with(dir: &Path, extra: &[&str]) -> Self {
         // 테스트마다 따로 띄우도록 소켓 위치를 정한다.
         // 테스트가 동시에 돌므로 데몬마다 다른 파이프 이름을 쓴다(Windows 는 파이프가 기계 전체에 하나).
         let socket = if cfg!(windows) {
@@ -30,6 +34,7 @@ impl Daemon {
         };
         let child = Command::new(env!("CARGO_BIN_EXE_wz"))
             .args(["daemon", "run", "--idle-exit", "120"])
+            .args(extra)
             .env("WZ_DAEMON_SOCKET", &socket)
             .spawn()
             .unwrap();
@@ -359,4 +364,42 @@ fn mcp_require_without_daemon_reports_an_error() {
     assert_eq!(out[0]["result"]["isError"], true, "{}", out[0]);
     let text = out[0]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("데몬이 필요하다"), "{text}");
+}
+
+/// 유휴 해제(#60): 호출 뒤 연결이 없으면 데몬이 열린 WZ 파일을 닫는다. Windows 에서는 열린 파일을
+/// 지울 수 없으므로, 지우기가 성공하는 것이 핸들을 놓았다는 증거다.
+#[test]
+fn idle_release_closes_archive_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let daemon = Daemon::start_with(dir.path(), &["--idle-release", "1"]);
+    let out = daemon.wz(&[
+        "--daemon",
+        "require",
+        "call",
+        "node.list",
+        "--input",
+        &json!({ "root": root, "path": "Item" }).to_string(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // `status` 도 연결이라 유휴 시계를 다시 맞춘다. 그래서 충분히 기다린 뒤 한 번씩만 본다.
+    let mut stats = serde_json::Value::Null;
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(2500));
+        let out = daemon.wz(&["daemon", "status", "--json"]);
+        assert!(out.status.success());
+        stats = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["stats"].clone();
+        if stats["idle_releases"].as_u64().unwrap_or(0) >= 1 {
+            break;
+        }
+    }
+    assert!(stats["idle_releases"].as_u64().unwrap() >= 1, "{stats}");
+    assert_eq!(stats["engine"]["open_archives"], 0, "{stats}");
+    std::fs::remove_file(root.join("Item").join("Item_000.wz"))
+        .expect("데몬이 놓은 WZ 파일을 지우지 못했다");
 }
