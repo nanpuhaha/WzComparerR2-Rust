@@ -548,6 +548,30 @@ enum Command {
         json: bool,
     },
 
+    /// 아바타 한 프레임을 PNG 로 저장 (`avatar.render` 연산과 같다, GPU 불필요)
+    AvatarRender {
+        /// 데이터 루트 폴더 (`Character/_Canvas/_Canvas_000.wz` 를 읽는다)
+        data_root: PathBuf,
+        /// 피부 (몸 이미지 `0000<skin>.img`)
+        #[arg(long, default_value_t = 2000)]
+        skin: i32,
+        /// 장비·머리·얼굴 ID. 슬롯을 정하려면 `ID:슬롯` (예: --item 1002000 --item 1702000:CashWeapon)
+        #[arg(long = "item")]
+        items: Vec<String>,
+        /// 몸 동작 (예: walk1). 생략하면 stand1
+        #[arg(long)]
+        action: Option<String>,
+        /// 동작의 프레임 번호
+        #[arg(long)]
+        frame: Option<usize>,
+        /// 출력 PNG 경로
+        #[arg(long)]
+        out: PathBuf,
+        /// 파트 목록을 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// ItemTooltip 오프스크린 렌더(파서→배치→아이콘→폰트) 해시 출력
     ItemTooltipRender {
         /// Data 루트
@@ -1955,6 +1979,15 @@ fn run_cli() {
             out,
             json,
         } => commands::cmd_item_tooltip_image(&data_root, &path, &strings, &out, json),
+        Command::AvatarRender {
+            data_root,
+            skin,
+            items,
+            action,
+            frame,
+            out,
+            json,
+        } => commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json),
         Command::ItemTooltipRender {
             data_root,
             fixture,

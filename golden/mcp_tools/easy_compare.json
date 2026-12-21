@@ -1,0 +1,15 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"not_found\",\"message\":\"WZ 파일이 없다: missing.wz\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]

@@ -106,11 +106,11 @@ pub use item::{item_base_type, item_model_json, parse_item_id, CoreSpecNode, Ite
 pub use item_tooltip_canvas::{render_item_tooltip, ItemTooltipSpec};
 pub use job_name::{get_fifth_job_name, get_job_name};
 pub use loader::{
-    item_id_to_slot, load_avatar_with_equipment, load_avatar_with_equipment_and_mix,
+    draw_order, item_id_to_slot, load_avatar_with_equipment, load_avatar_with_equipment_and_mix,
     load_body_action_frames, load_equipment_item, load_from_character_wz,
-    load_from_character_wz_with_skin, load_item_action_frames, render_tooltip_bitmap, AvatarPart,
-    ChairInfo, ChairUserData, CustomChairInfo, CustomChairType, EffectFrames, LoadedAvatar,
-    MixOptions,
+    load_from_character_wz_with_skin, load_item_action_frames, render_tooltip_bitmap,
+    slot_dir_name, AvatarPart, ChairInfo, ChairUserData, CustomChairInfo, CustomChairType,
+    EffectFrames, LoadedAvatar, MixOptions,
 };
 pub use map_model::{map_model_json, parse_map_id, MapModel, MapTooltipText, MiniMapIcon};
 pub use mix::mix_rgba8;
@@ -381,6 +381,18 @@ impl ZMap {
     /// Looks up the z index for a given layer tag.
     pub fn index_of(&self, z: &str) -> Option<usize> {
         self.order.iter().position(|name| name == z)
+    }
+
+    /// zmap 항목 수.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    /// zmap 이 비었는지.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
     }
 
     /// Computes the sort priority. Higher value draws on top (ascending order in 2D painter's algorithm).

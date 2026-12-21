@@ -279,7 +279,28 @@ fn archive_tree_tool_matches_golden() {
     check_golden("archive", &actual);
 }
 
-/// 렌더 도구(#97). 게임 폰트는 저장소에 없으므로(ADR-0004) 폰트가 없을 때의 `not_found` 와
+/// `archive.easy_compare`(#97). HTML 에 생성 시각이 들어가 성공 응답은 실행마다 다르므로 오류
+/// 경로를 고정한다. 성공 경로는 `wz-app` 의 `easy_ops` 가 본다.
+#[test]
+fn easy_compare_tool_matches_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("Item_000.wz"),
+        corpus_builder::models_pkg1(),
+    )
+    .unwrap();
+    let actual = session(
+        dir.path(),
+        &[call(
+            2,
+            "wz_archive_easy_compare",
+            json!({ "old": "Item_000.wz", "new": "missing.wz" }),
+        )],
+    );
+    check_golden("easy_compare", &actual);
+}
+
+/// 렌더 도구(#97). 아바타는 합성 캔버스로 성공 경로까지 고정한다. 게임 폰트는 저장소에 없으므로(ADR-0004) 폰트가 없을 때의 `not_found` 와
 /// 아이템이 아닌 경로의 `invalid_input` 을 고정한다. 그리는 경로는 `wz-app` 의 `render_ops` 가
 /// 운영체제 폰트로 확인한다.
 #[test]
@@ -298,6 +319,15 @@ fn render_tools_match_golden() {
         corpus_builder::item_tooltip_pkg1(),
     )
     .unwrap();
+    let (body, cap) = corpus_builder::avatar_canvas_pkg1();
+    for (rel, bytes) in [
+        ("Character/_Canvas/_Canvas_000.wz", body),
+        ("Character/Cap/_Canvas/_Canvas_000.wz", cap),
+    ] {
+        let path = data.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
     let actual = session(
         dir.path(),
         &[
@@ -310,6 +340,16 @@ fn render_tools_match_golden() {
                 3,
                 "wz_item_tooltip_image",
                 json!({ "root": "Data", "path": "Item/Consume/0200.img" }),
+            ),
+            call(
+                4,
+                "wz_avatar_render",
+                json!({ "root": "Data", "items": [{ "id": 1002000 }] }),
+            ),
+            call(
+                5,
+                "wz_avatar_render",
+                json!({ "root": "Data", "items": [{ "id": 9999999 }] }),
             ),
         ],
     );
