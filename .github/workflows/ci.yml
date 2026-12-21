@@ -1,7 +1,8 @@
 name: ci
 
-# Regression gate on every pull request and push to main. It runs the same Rust
-# gates as differential-ci.yml's `rust-gates` job, which only runs on manual dispatch.
+# Regression gate on every pull request and push to main: `cargo xtask gate` on
+# Windows, Linux and macOS. differential-ci.yml's `rust-gates` job runs the same Rust
+# gates on manual dispatch.
 # The C# oracle comparison stays manual (see differential-ci.yml).
 
 on:
@@ -27,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -43,27 +44,9 @@ jobs:
             .
             crates/wz-gui
 
-      - name: cargo fmt --check
-        run: cargo fmt --all -- --check
-
-      - name: cargo clippy (workspace)
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: cargo test (workspace)
-        run: cargo test --workspace
-
-      - name: wz-gui fmt
-        run: cargo fmt --manifest-path crates/wz-gui/Cargo.toml --all -- --check
-
-      # The GUI crate is outside the workspace. Windows has the WARP software adapter
-      # for the offscreen render tests; the Linux runner has no GPU adapter, so it
-      # only builds and lints the GUI.
-      - name: wz-gui clippy + test (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          cargo clippy --manifest-path crates/wz-gui/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path crates/wz-gui/Cargo.toml
-
-      - name: wz-gui clippy (Linux)
-        if: runner.os == 'Linux'
-        run: cargo clippy --manifest-path crates/wz-gui/Cargo.toml --no-default-features -- -D warnings
+      # 완료의 정의는 `cargo xtask gate` 통과다(AGENTS.md). 경계 검사, fmt, clippy -D warnings,
+      # test, doc, wz-gui 검사를 한 명령으로 재현한다. GUI 단계는 OS별로 다르다:
+      # Linux 러너에는 GPU 어댑터가 없어 wz-gui 를 --no-default-features 로 린트만 하고,
+      # 오프스크린 렌더 테스트는 WARP 소프트웨어 어댑터가 있는 Windows 에서만 돈다.
+      - name: cargo xtask gate
+        run: cargo xtask gate
