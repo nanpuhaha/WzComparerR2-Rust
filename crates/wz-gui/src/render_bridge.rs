@@ -671,8 +671,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             state.viewport_cached_layers.clear();
             state.viewport_cached_has_back = false;
             if state.map_back_image.is_some()
-                || !state.map_tile_images.is_empty()
-                || !state.map_obj_images.is_empty()
+                || !state.map_layer_images.is_empty()
                 || !state.map_background_images.is_empty()
             {
                 state.viewport_cached_has_back = state.map_back_image.is_some();
@@ -682,26 +681,17 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                         .viewport_cached_layers
                         .push((GpuKey(2), [0.0, 0.0, 0.0, 0.0], -1000.0));
                 }
-                // tiles: z = -500
-                for (i, (tx, ty, tw, th, _)) in state.map_tile_images.iter().enumerate() {
+                // 오브젝트·타일: 이미 `layer_order` 순서다. z 는 -500 부터 그 순서대로 조금씩 올린다.
+                for (i, layer) in state.map_layer_images.iter().enumerate() {
                     state.viewport_cached_layers.push((
                         GpuKey(100 + i as u32),
-                        [*tx as f32, *ty as f32, *tw as f32, *th as f32],
-                        -500.0,
-                    ));
-                }
-                // objects: z = ObjItem.z
-                for (i, (ox, oy, ow, oh, _)) in state.map_obj_images.iter().enumerate() {
-                    let z = state
-                        .current_map
-                        .as_ref()
-                        .and_then(|m| m.objects.get(i))
-                        .map(|o| o.z)
-                        .unwrap_or(0) as f32;
-                    state.viewport_cached_layers.push((
-                        GpuKey(200 + i as u32),
-                        [*ox as f32, *oy as f32, *ow as f32, *oh as f32],
-                        z,
+                        [
+                            layer.x as f32,
+                            layer.y as f32,
+                            layer.width as f32,
+                            layer.height as f32,
+                        ],
+                        -500.0 + i as f32 * 1e-3,
                     ));
                 }
             }
@@ -722,11 +712,13 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some((bw, bh, bpx)) = &state.map_back_image {
                 let _ = rc.create_texture(GpuKey(2), *bw, *bh, bpx);
             }
-            for (i, (_, _, tw, th, tpx)) in state.map_tile_images.iter().enumerate() {
-                let _ = rc.create_texture(GpuKey(100 + i as u32), *tw, *th, tpx);
-            }
-            for (i, (_, _, ow, oh, opx)) in state.map_obj_images.iter().enumerate() {
-                let _ = rc.create_texture(GpuKey(200 + i as u32), *ow, *oh, opx);
+            for (i, layer) in state.map_layer_images.iter().enumerate() {
+                let _ = rc.create_texture(
+                    GpuKey(100 + i as u32),
+                    layer.width,
+                    layer.height,
+                    &layer.rgba,
+                );
             }
             for (i, view) in state.map_reactor_images.iter().enumerate() {
                 for (si, (_, animation)) in view.stages.iter().enumerate() {
@@ -829,8 +821,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             }
         } else if state.map_back_image.is_none()
-            && state.map_tile_images.is_empty()
-            && state.map_obj_images.is_empty()
+            && state.map_layer_images.is_empty()
             && state.map_reactor_images.is_empty()
             && state.map_background_images.is_empty()
             && state.map_waters.is_empty()
@@ -1013,8 +1004,8 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             "발판 {}개, 배경 {}개, 타일 {}개, 오브젝트 {}개, 리액터 {}개, 파티클 {}개, 광원 {}개 표시",
             m.footholds.len(),
             state.map_background_images.len(),
-            state.map_tile_images.len(),
-            state.map_obj_images.len(),
+            state.map_layer_images.iter().filter(|l| l.tile).count(),
+            state.map_layer_images.iter().filter(|l| !l.tile).count(),
             state.map_reactor_images.len(),
             state.map_particle_layers.len(),
             m.light.as_ref().map(|l| l.lights.len()).unwrap_or(0)

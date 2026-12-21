@@ -39,7 +39,7 @@ pub fn open_file_dialog(state: &mut AppState) {
     state.selected = None;
     state.image_textures.clear();
     state.map_back_image = None;
-    state.map_tile_images.clear();
+    state.map_layer_images.clear();
     state.current_map = None;
     state.avatar_image = None;
 
@@ -78,8 +78,7 @@ pub fn open_file_dialog_with_path(state: &mut AppState, path: std::path::PathBuf
     state.selected = None;
     state.image_textures.clear();
     state.map_back_image = None;
-    state.map_tile_images.clear();
-    state.map_obj_images.clear();
+    state.map_layer_images.clear();
     state.current_map = None;
     state.avatar_image = None;
 

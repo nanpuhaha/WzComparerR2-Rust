@@ -63,8 +63,7 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
     match rx.try_recv() {
         Ok(imgs) => {
             // back 은 이미 동기적으로 로드되었으므로 덮어쓰지 않는다.
-            state.map_tile_images = imgs.tiles;
-            state.map_obj_images = imgs.objs;
+            state.map_layer_images = imgs.layers;
             state.map_reactor_images = imgs.reactors;
             state.map_background_images = imgs.backgrounds;
             state.map_waters = imgs.waters;

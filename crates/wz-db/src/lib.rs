@@ -72,6 +72,7 @@ pub mod map_background;
 pub mod map_camera;
 pub mod map_event;
 pub mod map_math;
+pub mod map_scene;
 pub mod map_ui;
 pub mod model_bound;
 pub mod node;
