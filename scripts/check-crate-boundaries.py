@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 import sys
 import tempfile
 
@@ -82,6 +83,11 @@ def run_case(checkout, graph, crate, declaration, banned):
     return ok, f"{expect}, actual exit {result.returncode}\n{tail}"
 
 
+# `git worktree add/remove` 는 저장소의 공유 메타데이터(.git/worktrees, config)를 잠근다.
+# 여러 스레드가 동시에 부르면 잠금 경합으로 실패하므로(exit 128) 그 둘만 차례로 돌린다.
+WORKTREE_LOCK = threading.Lock()
+
+
 def run_in_worktree(scratch, index, case):
     label, graph, crate, declaration, banned = case
     if crate is None:
@@ -89,7 +95,8 @@ def run_in_worktree(scratch, index, case):
         return label, ok, detail
     checkout = scratch / f"case-{index}"
     git = ["git", "-C", str(ROOT), "worktree"]
-    subprocess.run([*git, "add", "--detach", str(checkout), "HEAD"], check=True, capture_output=True)
+    with WORKTREE_LOCK:
+        subprocess.run([*git, "add", "--detach", str(checkout), "HEAD"], check=True, capture_output=True)
     try:
         for _, config in (ROOT_GRAPH, GUI_GRAPH):
             shutil.copyfile(ROOT / config, checkout / config)
@@ -97,7 +104,8 @@ def run_in_worktree(scratch, index, case):
     finally:
         if checkout.resolve().parent != scratch:
             raise RuntimeError(f"Refusing to remove worktree outside {scratch}")
-        subprocess.run([*git, "remove", "--force", str(checkout)], check=True, capture_output=True)
+        with WORKTREE_LOCK:
+            subprocess.run([*git, "remove", "--force", str(checkout)], check=True, capture_output=True)
     return label, ok, detail
 
 

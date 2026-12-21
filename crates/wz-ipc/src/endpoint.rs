@@ -4,7 +4,7 @@
 //! | --- | --- |
 //! | Linux | `$XDG_RUNTIME_DIR/wzcr/wzd.sock`, 없으면 `/tmp/wzcr-<uid>/wzd.sock` |
 //! | macOS | `$TMPDIR/wzcr/wzd.sock`(사용자별 임시 폴더), 없으면 `/tmp/wzcr-<uid>/wzd.sock` |
-//! | Windows | `\\.\pipe\wzcr-<사용자 이름>` |
+//! | Windows | `\\.\pipe\wzcr-<도메인>-<사용자 이름>` |
 //!
 //! Unix 에서는 소켓이 든 폴더가 현재 사용자 소유이고 다른 사용자가 들어올 수 없어야(0700) 한다.
 //! 데몬은 폴더를 만들고, 클라이언트는 연결 전에 같은 조건을 확인한다. 그래서 다른 사용자가 미리 만든
@@ -129,13 +129,25 @@ fn normalize(location: OsString) -> PathBuf {
     PathBuf::from(location)
 }
 
+/// 파이프 이름은 기계 전체에서 하나다. 로컬 계정과 도메인 계정이 같은 사용자 이름을 쓸 수 있으므로
+/// 도메인(로컬 계정은 컴퓨터 이름)까지 넣어 계정마다 다른 이름을 만든다.
 #[cfg(windows)]
 fn default_path() -> io::Result<PathBuf> {
     let user = std::env::var("USERNAME")
         .ok()
         .filter(|u| !u.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "USERNAME 이 없다"))?;
-    Ok(PathBuf::from(format!(r"\\.\pipe\wzcr-{}", sanitize(&user))))
+    let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+    Ok(PathBuf::from(pipe_name(&domain, &user)))
+}
+
+#[cfg(any(windows, test))]
+fn pipe_name(domain: &str, user: &str) -> String {
+    if domain.is_empty() {
+        format!(r"\\.\pipe\wzcr-{}", sanitize(user))
+    } else {
+        format!(r"\\.\pipe\wzcr-{}-{}", sanitize(domain), sanitize(user))
+    }
 }
 
 /// 파이프 이름에 못 쓰는 문자를 `_` 로 바꾼다.
@@ -173,6 +185,13 @@ fn default_path() -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_names_differ_by_domain() {
+        assert_eq!(pipe_name("PC1", "kim"), r"\\.\pipe\wzcr-PC1-kim");
+        assert_eq!(pipe_name("CORP", "kim"), r"\\.\pipe\wzcr-CORP-kim");
+        assert_eq!(pipe_name("", "kim"), r"\\.\pipe\wzcr-kim");
+    }
 
     #[test]
     fn sanitizes_pipe_names() {

@@ -1,10 +1,12 @@
 //! 동기 클라이언트. CLI 가 tokio 없이 쓴다.
 //!
-//! 받는 쪽은 별도 스레드가 줄을 읽어 채널로 넘긴다. 그래서 응답·하트비트를 기한을 두고 기다릴 수 있다
-//! (Windows 이름 있는 파이프에는 읽기 시간 제한이 없다). 읽기 스레드는 데몬이 연결을 닫으면 끝난다.
-//! 오래 사는 프로세스는 클라이언트 하나를 계속 쓴다.
+//! 소켓은 비차단으로 연다(Windows 이름 있는 파이프에는 읽기·쓰기 시간 제한이 없기 때문이다).
+//! * 받는 쪽은 별도 스레드가 바이트를 읽어 줄로 나눠 채널로 넘긴다. 그래서 응답·하트비트를 기한을
+//!   두고 기다릴 수 있다. 클라이언트를 버리면 읽기 스레드가 곧 끝나고 연결이 닫힌다.
+//! * 쓰기도 기한 안에서만 다시 시도한다. 데몬이 읽지 않아 버퍼가 차도 호출이 끝없이 막히지 않는다.
 
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +16,7 @@ use interprocess::ConnectWaitMode;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::frame::{read_frame, write_frame, FrameError, MAX_FRAME};
+use crate::frame::{encode, Decoder, FrameError, MAX_FRAME};
 use crate::protocol::{
     method, CallParams, CancelParams, HelloParams, HelloResult, Incoming, ProgressParams, Request,
     RpcError, PROTOCOL_VERSION,
@@ -124,7 +126,22 @@ pub struct Client {
     stream: Arc<Stream>,
     inbox: Inbox,
     next_id: u64,
+    /// 켜면 읽기 스레드가 끝난다.
+    closed: Arc<AtomicBool>,
 }
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 비차단 소켓을 다시 볼 때까지 쉬는 시간. 처음엔 짧게, 오래 비면 길게.
+const POLL_MIN: Duration = Duration::from_micros(200);
+const POLL_MAX: Duration = Duration::from_millis(20);
+
+/// 끊긴 연결에 남은 `cancel` 처럼 실패해도 되는 쓰기의 기한.
+const BEST_EFFORT_WRITE: Duration = Duration::from_secs(1);
 
 impl Client {
     /// 연결한다. Unix 에서는 소켓 폴더가 현재 사용자 전용인지 먼저 확인한다.
@@ -137,34 +154,23 @@ impl Client {
         let stream = ConnectOptions::new()
             .name(name)
             .wait_mode(ConnectWaitMode::Timeout(timeout))
+            .nonblocking_stream(true)
             .connect_sync()
             .map_err(ClientError::Connect)?;
         let stream = Arc::new(stream);
-        let recv = Shared(Arc::clone(&stream));
+        let closed = Arc::new(AtomicBool::new(false));
         let (tx, inbox) = mpsc::channel();
+        let reader_stream = Arc::clone(&stream);
+        let reader_closed = Arc::clone(&closed);
         std::thread::Builder::new()
             .name("wz-ipc-reader".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(recv);
-                loop {
-                    let message = match read_frame(&mut reader, MAX_FRAME) {
-                        Ok(Some(line)) => {
-                            Incoming::parse(&line).map_err(|err| ClientError::Protocol(err.message))
-                        }
-                        Ok(None) => Err(ClientError::Closed),
-                        Err(err) => Err(err.into()),
-                    };
-                    let stop = message.is_err();
-                    if tx.send(message).is_err() || stop {
-                        break;
-                    }
-                }
-            })
+            .spawn(move || read_loop(&reader_stream, &reader_closed, &tx))
             .map_err(ClientError::Connect)?;
         Ok(Self {
             stream,
             inbox,
             next_id: 1,
+            closed,
         })
     }
 
@@ -208,8 +214,8 @@ impl Client {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, ClientError> {
-        let id = self.send(method, params)?;
         let deadline = Instant::now() + timeout;
+        let id = self.send(method, params, deadline)?;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.inbox.recv_timeout(left) {
@@ -242,7 +248,7 @@ impl Client {
     ) -> Result<Value, ClientError> {
         let value =
             serde_json::to_value(params).map_err(|e| ClientError::Protocol(e.to_string()))?;
-        let id = self.send(method::CALL, value)?;
+        let id = self.send(method::CALL, value, Instant::now() + options.idle_timeout)?;
         loop {
             match self.inbox.recv_timeout(options.idle_timeout) {
                 Ok(message) => match message? {
@@ -282,12 +288,8 @@ impl Client {
     /// # Errors
     /// 쓰기 실패.
     pub fn notify(&mut self, method: &str, params: Value) -> Result<(), ClientError> {
-        write_frame(
-            &mut Shared(Arc::clone(&self.stream)),
-            &Request::notification(method, params),
-            MAX_FRAME,
-        )?;
-        Ok(())
+        let note = Request::notification(method, params);
+        self.write(&note, Instant::now() + BEST_EFFORT_WRITE)
     }
 
     fn request_as<T: DeserializeOwned>(
@@ -300,35 +302,96 @@ impl Client {
         serde_json::from_value(value).map_err(|e| ClientError::Protocol(e.to_string()))
     }
 
-    fn send(&mut self, method: &str, params: Value) -> Result<u64, ClientError> {
+    fn send(&mut self, method: &str, params: Value, deadline: Instant) -> Result<u64, ClientError> {
         let id = self.next_id;
         self.next_id += 1;
-        write_frame(
-            &mut Shared(Arc::clone(&self.stream)),
-            &Request::new(id, method, params),
-            MAX_FRAME,
-        )?;
+        self.write(&Request::new(id, method, params), deadline)?;
         Ok(id)
     }
-}
 
-/// `&Stream` 은 `Read`·`Write` 다. 읽기 스레드와 쓰는 쪽이 한 연결을 나눠 쓴다.
-#[derive(Debug)]
-struct Shared(Arc<Stream>);
-
-impl Read for Shared {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        (&*self.0).read(buf)
+    /// 한 줄을 기한 안에 다 쓴다. 비차단 소켓이 `WouldBlock` 이면 잠시 쉬고 다시 쓴다.
+    fn write(&self, message: &Request, deadline: Instant) -> Result<(), ClientError> {
+        let mut line = encode(message)?;
+        if line.len() > MAX_FRAME {
+            return Err(FrameError::TooLarge { limit: MAX_FRAME }.into());
+        }
+        line.push(b'\n');
+        let mut rest = line.as_slice();
+        let mut pause = POLL_MIN;
+        while !rest.is_empty() {
+            match (&*self.stream).write(rest) {
+                Ok(0) => return Err(ClientError::Closed),
+                Ok(n) => {
+                    rest = &rest[n..];
+                    pause = POLL_MIN;
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(ClientError::Timeout {
+                            method: "write",
+                            after: deadline.saturating_duration_since(Instant::now()),
+                        });
+                    }
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(POLL_MAX);
+                }
+                Err(err) => return Err(FrameError::Io(err).into()),
+            }
+        }
+        Ok(())
     }
 }
 
-impl Write for Shared {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        (&*self.0).write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        (&*self.0).flush()
+/// 읽기 스레드. 클라이언트가 버려지면(`closed`) 끝나고, 그때 연결이 닫힌다.
+fn read_loop(
+    stream: &Stream,
+    closed: &AtomicBool,
+    tx: &mpsc::Sender<Result<Incoming, ClientError>>,
+) {
+    let mut decoder = Decoder::new(MAX_FRAME);
+    let mut chunk = vec![0_u8; 64 * 1024];
+    let mut pause = POLL_MIN;
+    let deliver = |line: &[u8]| {
+        let message = Incoming::parse(line).map_err(|err| ClientError::Protocol(err.message));
+        tx.send(message).is_ok()
+    };
+    while !closed.load(Ordering::Relaxed) {
+        let mut reader = stream;
+        match reader.read(&mut chunk) {
+            Ok(0) => {
+                if let Some(line) = decoder.finish() {
+                    deliver(&line);
+                }
+                let _ = tx.send(Err(ClientError::Closed));
+                return;
+            }
+            Ok(n) => {
+                pause = POLL_MIN;
+                match decoder.push(&chunk[..n]) {
+                    Ok(lines) => {
+                        for line in lines {
+                            if !deliver(&line) {
+                                return;
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.send(Err(err.into()));
+                        return;
+                    }
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(POLL_MAX);
+            }
+            Err(err) => {
+                let _ = tx.send(Err(FrameError::Io(err).into()));
+                return;
+            }
+        }
     }
 }
 

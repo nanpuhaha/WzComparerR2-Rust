@@ -235,6 +235,9 @@ pub struct CallParams {
     /// 연산 입력 JSON.
     #[serde(default = "empty_object")]
     pub input: Value,
+    /// 큰 산출물을 쓸 디렉터리. 없으면 데몬의 기본 위치.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_dir: Option<String>,
 }
 
 fn empty_object() -> Value {

@@ -93,6 +93,14 @@ async fn serve(mut conn: Connection) {
 
 /// 수신기를 별도 런타임 스레드에서 띄우고, 준비되면 돌려준다.
 fn spawn_daemon(endpoint: &Endpoint) -> std::thread::JoinHandle<()> {
+    spawn_with(endpoint, serve)
+}
+
+fn spawn_with<F, Fut>(endpoint: &Endpoint, handler: F) -> std::thread::JoinHandle<()>
+where
+    F: Fn(Connection) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     let endpoint = endpoint.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || {
@@ -104,7 +112,7 @@ fn spawn_daemon(endpoint: &Endpoint) -> std::thread::JoinHandle<()> {
             let listener = Listener::bind(&endpoint).unwrap();
             ready_tx.send(()).unwrap();
             while let Ok(conn) = listener.accept().await {
-                tokio::spawn(serve(conn));
+                tokio::spawn(handler(conn));
             }
         });
     });
@@ -136,6 +144,7 @@ fn hello_call_progress_and_errors() {
             &CallParams {
                 op: "echo".into(),
                 input: input.clone(),
+                artifact_dir: None,
             },
             CallOptions::default(),
             |p| steps.push(p.message.clone()),
@@ -149,6 +158,7 @@ fn hello_call_progress_and_errors() {
             &CallParams {
                 op: "null".into(),
                 input: json!({}),
+                artifact_dir: None,
             },
             CallOptions::default(),
             |_| {},
@@ -160,6 +170,7 @@ fn hello_call_progress_and_errors() {
         &CallParams {
             op: "fail".into(),
             input: json!({}),
+            artifact_dir: None,
         },
         CallOptions::default(),
         |_| {},
@@ -195,6 +206,7 @@ fn silent_daemon_is_cancelled_after_idle_timeout() {
         &CallParams {
             op: "hang".into(),
             input: json!({}),
+            artifact_dir: None,
         },
         CallOptions {
             idle_timeout: Duration::from_millis(300),
@@ -249,4 +261,67 @@ fn no_daemon_is_a_connect_error() {
         Client::connect(&endpoint, Duration::from_millis(200)),
         Err(ClientError::Connect(_))
     ));
+}
+
+/// 클라이언트를 버리면 연결이 닫혀 데몬이 알 수 있다(읽기 스레드가 남지 않는다).
+#[test]
+fn dropping_the_client_closes_the_connection() {
+    let endpoint = unique_endpoint("drop");
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel::<()>();
+    let closed_tx = std::sync::Arc::new(std::sync::Mutex::new(closed_tx));
+    let _daemon = spawn_with(&endpoint, move |mut conn: Connection| {
+        let closed_tx = std::sync::Arc::clone(&closed_tx);
+        async move {
+            let writer = conn.writer();
+            while let Ok(Some(Ok(Incoming::Request(request)))) = conn.next().await {
+                if let Some(id) = request.id {
+                    let _ = writer.send(&Response::ok(id, Value::Null)).await;
+                }
+            }
+            let _ = closed_tx.lock().unwrap().send(());
+        }
+    });
+    let mut client = Client::connect(&endpoint, Duration::from_secs(1)).unwrap();
+    client
+        .request(method::STATS, Value::Null, Duration::from_secs(2))
+        .unwrap();
+    drop(client);
+    closed_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("클라이언트를 버렸는데 연결이 닫히지 않았다");
+}
+
+/// 데몬이 읽지 않아 쓰기 버퍼가 차도 호출은 기한 안에 끝난다.
+#[test]
+fn writes_respect_the_deadline_when_the_daemon_stops_reading() {
+    let endpoint = unique_endpoint("stall");
+    let _daemon = spawn_with(&endpoint, |conn: Connection| async move {
+        // 받기만 하고 읽지 않는다.
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        drop(conn);
+    });
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let endpoint_for_client = endpoint.clone();
+    std::thread::spawn(move || {
+        let mut client = Client::connect(&endpoint_for_client, Duration::from_secs(1)).unwrap();
+        let big = "x".repeat(MAX_FRAME - 1024);
+        let started = std::time::Instant::now();
+        let result = client.call(
+            &CallParams {
+                op: "echo".into(),
+                input: json!({ "big": big }),
+                artifact_dir: None,
+            },
+            CallOptions {
+                idle_timeout: Duration::from_millis(500),
+            },
+            |_| {},
+        );
+        let _ = done_tx.send((result.is_err(), started.elapsed()));
+    });
+    let (failed, elapsed) = done_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("쓰기가 기한을 넘겨 막혔다");
+    assert!(failed);
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }

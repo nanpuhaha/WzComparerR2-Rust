@@ -95,6 +95,46 @@ pub fn write_frame<W: Write, T: serde::Serialize>(
     Ok(())
 }
 
+/// 읽기 차단 없이 받은 바이트를 줄로 나눈다. 비차단 소켓에서 조각조각 받은 바이트를 넣는다.
+#[derive(Debug)]
+pub(crate) struct Decoder {
+    buf: Vec<u8>,
+    limit: usize,
+}
+
+impl Decoder {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            limit,
+        }
+    }
+
+    /// 바이트를 넣고, 완성된 줄을 돌려준다. 줄바꿈 전 길이가 상한을 넘으면 오류다.
+    pub(crate) fn push(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, FrameError> {
+        let mut frames = Vec::new();
+        let mut rest = data;
+        while let Some(at) = rest.iter().position(|&b| b == b'\n') {
+            if self.buf.len() + at > self.limit {
+                return Err(FrameError::TooLarge { limit: self.limit });
+            }
+            self.buf.extend_from_slice(&rest[..at]);
+            frames.push(std::mem::take(&mut self.buf));
+            rest = &rest[at + 1..];
+        }
+        if self.buf.len() + rest.len() > self.limit {
+            return Err(FrameError::TooLarge { limit: self.limit });
+        }
+        self.buf.extend_from_slice(rest);
+        Ok(frames)
+    }
+
+    /// 연결이 끝났을 때 줄바꿈 없이 남은 조각.
+    pub(crate) fn finish(&mut self) -> Option<Vec<u8>> {
+        (!self.buf.is_empty()).then(|| std::mem::take(&mut self.buf))
+    }
+}
+
 pub(crate) fn encode<T: serde::Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
     serde_json::to_vec(message).map_err(|err| FrameError::Io(io::Error::other(err)))
 }
@@ -136,6 +176,28 @@ mod tests {
             read_frame(&mut r, 100).ok().flatten().map(|l| l.len()),
             Some(100)
         );
+    }
+
+    #[test]
+    fn decoder_splits_chunks_and_enforces_limit() {
+        let mut d = Decoder::new(5);
+        assert_eq!(d.push(b"ab").ok(), Some(vec![]));
+        assert_eq!(
+            d.push(b"c\nde\nf").ok(),
+            Some(vec![b"abc".to_vec(), b"de".to_vec()])
+        );
+        assert_eq!(d.finish(), Some(b"f".to_vec()));
+        assert_eq!(d.finish(), None);
+        assert!(matches!(
+            d.push(b"123456"),
+            Err(FrameError::TooLarge { limit: 5 })
+        ));
+        let mut d = Decoder::new(5);
+        assert!(d.push(b"12345\n").is_ok());
+        assert!(matches!(
+            d.push(b"123\n456789"),
+            Err(FrameError::TooLarge { .. })
+        ));
     }
 
     #[test]
