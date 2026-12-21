@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use wz_avatar::skill_force::{force_con_source, force_icon_exists, force_overlay_outcome};
-use wz_avatar::{DataRootLookup, Skill};
+use wz_avatar::{DataRootLookup, Skill, WzLookup};
 use wz_db::{Arena, StringLinker};
 
 use super::chara_models::{image_names, load_image, open_archive};
@@ -131,7 +131,8 @@ pub fn cmd_mob_tooltip(
     let image_name = format!("{id:07}.img");
     let node = load_image(&loaded, &image_name)?;
     // `mob.tooltip`(#64)과 같은 함수.
-    let tooltip = wz_app::ops::mob_tooltip_json(&node, &linker, Some(&lookup))
+    let locations = lookup.find_node(&format!("Etc/MobLocation.img/{id}"));
+    let tooltip = wz_app::ops::mob_tooltip_json(&node, &linker, Some(&lookup), locations.as_ref())
         .ok_or_else(|| format!("Mob.CreateFromNode 실패: {image_name}"))?;
     println!("{}", serde_json::to_string_pretty(&tooltip)?);
     Ok(())

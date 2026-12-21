@@ -119,27 +119,27 @@ pub struct ImageTooltipOutput {
 
 /// 몬스터 이미지(`8800000.img`)의 `MobTooltipRenderer` 문자열: 이름·ID·스탯 블록·등장 위치.
 ///
-/// 이름과 맵 이름은 `linker`, 등장 위치는 `lookup` 의 `Etc/MobLocation.img/<id>` 를 본다.
+/// 이름과 맵 이름은 `linker` 에서 찾는다. `locations` 는 호출자가 찾은
+/// `Etc/MobLocation.img/<id>` 노드다(없으면 등장 위치가 비어 있다). `lookup` 은 `info/link` 용이다.
 /// 몬스터가 아니면 `None`.
 #[must_use]
 pub fn mob_tooltip_json(
     image: &Node,
     linker: &StringLinker,
     lookup: Option<&dyn wz_avatar::WzLookup>,
+    locations: Option<&Node>,
 ) -> Option<Value> {
     let mob = wz_avatar::Mob::create_from_node(image, &[], image, lookup)?;
-    let mut locations: Vec<wz_avatar::MobLocationEntry> = Vec::new();
-    if let Some(node) =
-        lookup.and_then(|lookup| lookup.find_node(&format!("Etc/MobLocation.img/{}", mob.id)))
-    {
+    let mut entries: Vec<wz_avatar::MobLocationEntry> = Vec::new();
+    if let Some(node) = locations {
         for child in node.object_children() {
             let map_id = wz_avatar::chara_node::get_value_i32(Some(child), -1);
-            locations.push((child.name.to_string(), (map_id >= 0).then_some(map_id)));
+            entries.push((child.name.to_string(), (map_id >= 0).then_some(map_id)));
         }
     }
     let mob_name = |id: i32| linker.string_mob.get(&id).map(|sr| sr.name.clone());
     let map_name = |id: i32| linker.string_map.get(&id).map(|sr| sr.name.clone());
-    let tooltip = wz_avatar::mob_tooltip(&mob, &mob_name, &locations, &map_name);
+    let tooltip = wz_avatar::mob_tooltip(&mob, &mob_name, &entries, &map_name);
     Some(json!({
         "id": mob.id,
         "name": tooltip.name,
@@ -222,20 +222,35 @@ impl Operation for MobTooltip {
         let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
         let ws = Workspace::open(input.root.as_ref())?;
         let linker = string_table(engine, &ws, &input.strings, cx)?;
-        // 등장 위치(`Etc/MobLocation.img`)와 `info/link` 는 받은 데이터 루트에서 바로 찾는다.
-        // 캐릭터 모델용 `chara_data_root` 처럼 `Npc`·`Skill` 폴더까지 요구하지 않는다(`wz mob-tooltip --data` 와 같다).
+        // `info/link` 는 받은 데이터 루트에서 바로 찾는다. 캐릭터 모델용 `chara_data_root` 처럼
+        // `Npc`·`Skill` 폴더까지 요구하지 않는다(`wz mob-tooltip --data` 와 같다).
         let lookup = Some(ws.root())
             .filter(|root| root.is_dir())
             .map(wz_avatar::DataRootLookup::new);
         let lookup = lookup
             .as_ref()
             .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
-        let tooltip = mob_tooltip_json(&node, &linker, lookup).ok_or_else(|| {
-            AppError::invalid_input(format!(
-                "몬스터 이미지가 아니다(이름이 ID 가 아니거나 필요한 노드가 없다): {}",
-                input.path
-            ))
-        })?;
+        // 등장 위치는 작업 공간 가상 경로로 찾는다. 나뉜 `Etc/*.wz` 와 예전 `Etc.wz` 를 모두 읽는다.
+        let locations = match node
+            .name
+            .strip_suffix(".img")
+            .and_then(|id| id.parse::<i32>().ok())
+        {
+            Some(id) => match ws.resolve(engine, &format!("Etc/MobLocation.img/{id}"), cx) {
+                Ok(Located::Node { node, .. }) => Some(node),
+                Ok(_) => None,
+                Err(err) if err.code == crate::ErrorCode::NotFound => None,
+                Err(err) => return Err(err),
+            },
+            None => None,
+        };
+        let tooltip =
+            mob_tooltip_json(&node, &linker, lookup, locations.as_ref()).ok_or_else(|| {
+                AppError::invalid_input(format!(
+                    "몬스터 이미지가 아니다(이름이 ID 가 아니거나 필요한 노드가 없다): {}",
+                    input.path
+                ))
+            })?;
         cx.check_cancelled()?;
         Ok(ImageTooltipOutput {
             path: workspace::split_path(&input.path)?.join("/"),

@@ -99,7 +99,8 @@ fn item_tooltip_matches_build_item_tooltip() {
 }
 
 /// 몬스터·맵 툴팁용 데이터 루트: `Mob`·`Npc`·`Map`(models_pkg1), `String`(world_strings_pkg1),
-/// `Etc`(MobLocation.img). 캐릭터 모델용 `Skill` 폴더는 일부러 두지 않는다(툴팁에는 필요 없다).
+/// 예전 배치의 `Etc.wz`(MobLocation.img). 캐릭터 모델용 `Skill` 폴더는 일부러 두지 않는다(툴팁에는
+/// 필요 없다). 나뉜 `Etc/Etc_000.wz` 배치는 CLI·MCP 골든 테스트가 쓴다.
 fn world_root(dir: &Path) -> PathBuf {
     let data = dir.join("Data");
     let write = |rel: &[&str], bytes: Vec<u8>| {
@@ -120,7 +121,7 @@ fn world_root(dir: &Path) -> PathBuf {
         &["String", "String_000.wz"],
         corpus_builder::world_strings_pkg1(),
     );
-    write(&["Etc", "Etc_000.wz"], corpus_builder::mob_location_pkg1());
+    write(&["Etc.wz"], corpus_builder::mob_location_pkg1());
     data
 }
 
