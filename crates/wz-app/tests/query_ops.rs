@@ -244,3 +244,44 @@ fn folder_links_do_not_loop() {
         ["Item/Consume/0200.img/02000001", "Etc/01000000.img"]
     );
 }
+
+#[test]
+fn archive_tree_lists_raw_directory_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Props.wz");
+    std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+    let engine = Engine::default();
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    );
+    let tree = |input: Value| Registry::builtin().dispatch(&engine, "archive.tree", input, &cx);
+
+    let out = tree(json!({ "path": wz })).unwrap();
+    let root = out["root"].as_array().unwrap();
+    let names: Vec<_> = root.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["canvas.img", "01000000.img"]);
+    assert!(root
+        .iter()
+        .all(|e| e["type"] == "image" && e["offset"].is_u64()));
+    assert_eq!(out["subdirs"], json!([]));
+
+    // `wz-core` 가 읽은 값 그대로다.
+    let archive = wz_core::WzArchive::open(&wz).unwrap();
+    let raw = archive.read_tree().unwrap();
+    for (entry, raw) in root.iter().zip(&raw.root.entries) {
+        assert_eq!(entry["offset"], json!(raw.offset));
+        assert_eq!(entry["len"], raw.data_len);
+        assert_eq!(entry["cs32"], raw.cs32);
+    }
+    assert_eq!(
+        tree(json!({ "path": wz, "shallow": true })).unwrap()["root"],
+        out["root"]
+    );
+
+    // 폴더는 invalid_input, 없는 파일은 not_found.
+    let err = tree(json!({ "path": dir.path() })).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err:?}");
+    let err = tree(json!({ "path": dir.path().join("none.wz") })).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+}

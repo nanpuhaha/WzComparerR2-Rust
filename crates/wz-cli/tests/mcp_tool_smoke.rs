@@ -264,3 +264,17 @@ fn query_tool_matches_golden() {
     );
     check_golden("query", &actual);
 }
+
+#[test]
+fn archive_tree_tool_matches_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Props.wz"), corpus_builder::props_pkg1()).unwrap();
+    let actual = session(
+        dir.path(),
+        &[
+            call(2, "wz_archive_tree", json!({ "path": "Props.wz" })),
+            call(3, "wz_archive_tree", json!({ "path": "." })),
+        ],
+    );
+    check_golden("archive", &actual);
+}

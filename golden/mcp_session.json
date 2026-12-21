@@ -184,6 +184,133 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "archive.tree"
+          },
+          "description": "WZ 파일의 디렉터리 블록 원본(엔트리 종류·이름·오프셋·길이·cs32). 이름으로 탐색하려면 node.list",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`archive.tree` 입력.",
+            "properties": {
+              "hash_version": {
+                "default": 0,
+                "description": "`hashVersion` 을 강제한다. 0 이면 자동 검출.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "WZ 파일 경로.",
+                "type": "string"
+              },
+              "shallow": {
+                "default": false,
+                "description": "루트 블록만 읽는다.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "title": "TreeInput",
+            "type": "object"
+          },
+          "name": "wz_archive_tree",
+          "outputSchema": {
+            "$defs": {
+              "EntryType": {
+                "description": "디렉터리 블록 엔트리 종류.",
+                "oneOf": [
+                  {
+                    "const": "dir",
+                    "description": "하위 디렉터리.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image",
+                    "description": "이미지.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "image_ref",
+                    "description": "이름을 다른 위치에서 빌리는 이미지(`IMAGE_NAMED_BY_REF`).",
+                    "type": "string"
+                  }
+                ]
+              },
+              "TreeEntry": {
+                "description": "디렉터리 블록 엔트리 하나(원본 값 그대로).",
+                "properties": {
+                  "cs32": {
+                    "description": "체크섬 필드(`cs32`).",
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "len": {
+                    "description": "데이터 길이.",
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "name": {
+                    "description": "이름(풀지 못하면 빈 문자열).",
+                    "type": "string"
+                  },
+                  "offset": {
+                    "description": "파일 안 위치. 풀지 못하면 없다.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "$ref": "#/$defs/EntryType",
+                    "description": "종류."
+                  }
+                },
+                "required": [
+                  "type",
+                  "name",
+                  "len",
+                  "cs32"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`archive.tree` 출력(`wz tree --json` 과 같다).",
+            "properties": {
+              "root": {
+                "description": "루트 블록.",
+                "items": {
+                  "$ref": "#/$defs/TreeEntry"
+                },
+                "type": "array"
+              },
+              "subdirs": {
+                "description": "하위 디렉터리 블록들(파일에 나오는 순서).",
+                "items": {
+                  "items": {
+                    "$ref": "#/$defs/TreeEntry"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "root",
+              "subdirs"
+            ],
+            "title": "TreeOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "node.list"
           },
           "description": "가상 경로의 자식 목록(디렉터리·이미지·속성). limit/cursor 로 나눠 받는다",

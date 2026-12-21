@@ -1,0 +1,47 @@
+[
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"root\":[{\"cs32\":305419896,\"len\":166,\"name\":\"canvas.img\",\"offset\":137,\"type\":\"image\"},{\"cs32\":305419896,\"len\":231,\"name\":\"01000000.img\",\"offset\":303,\"type\":\"image\"}],\"subdirs\":[]}",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "root": [
+          {
+            "cs32": 305419896,
+            "len": 166,
+            "name": "canvas.img",
+            "offset": 137,
+            "type": "image"
+          },
+          {
+            "cs32": 305419896,
+            "len": 231,
+            "name": "01000000.img",
+            "offset": 303,
+            "type": "image"
+          }
+        ],
+        "subdirs": []
+      }
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"WZ 파일 경로여야 한다(폴더는 node.list): .\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
+  }
+]

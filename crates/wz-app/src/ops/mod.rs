@@ -14,8 +14,10 @@ mod query;
 mod string;
 mod tooltip;
 
-pub use archive::ArchiveDetect;
-pub use archive::{detect_file, DetectInput, DetectOutput};
+pub use archive::{
+    detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,
+    TreeEntry, TreeInput, TreeOutput,
+};
 pub use canvas::{export_png, CanvasExportPng, PngImage};
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use engine::EngineStatsOp;
@@ -41,6 +43,7 @@ use crate::OpEntry;
 /// 내장 연산 전부. 순서는 `wz ops` 출력 순서다.
 pub static ALL: &[OpEntry] = &[
     OpEntry::of::<ArchiveDetect>(),
+    OpEntry::of::<ArchiveTree>(),
     OpEntry::of::<NodeList>(),
     OpEntry::of::<NodeGet>(),
     OpEntry::of::<NodeSearch>(),
