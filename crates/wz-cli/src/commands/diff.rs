@@ -20,7 +20,8 @@ pub fn cmd_diff(
     json: bool,
     png_comparison: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use wz_diff::{DiffEngine, PngByteSources, PngComparison};
+    use wz_app::ops::{diff_items, DiffFiles};
+    use wz_diff::PngComparison;
 
     let png = match png_comparison.unwrap_or("size-and-data") {
         "size" => PngComparison::SizeOnly,
@@ -34,49 +35,25 @@ pub fn cmd_diff(
         }
     };
 
-    let (old_off, new_off) = match (old_offset, new_offset) {
-        (Some(o1), Some(o2)) => (Some(o1), Some(o2)),
-        (Some(o1), None) => (Some(o1), Some(o1)),
-        (None, Some(o2)) => (Some(o2), Some(o2)),
-        (None, None) => (None, None),
-    };
-
-    match (old_off, new_off) {
-        (Some(o1), Some(o2)) => {
-            let a1 = wz_core::WzArchive::open(old_wz)?;
-            let a2 = wz_core::WzArchive::open(new_wz)?;
-            let n1 = a1.parse_image_at(o1)?;
-            let n2 = a2.parse_image_at(o2)?;
-            // 단일 이미지 경로도 아카이브 소스를 넘겨야 `Pixel` 이 동작한다.
-            let diffs = DiffEngine::diff_core_nodes_with_sources(
-                Some(&n1),
-                Some(&n2),
-                "root",
-                png,
-                PngByteSources::new(Some(a1.source()), Some(a2.source())),
-            );
-            if json {
-                println!("{}", serde_json::to_string_pretty(&diffs)?);
-            } else {
-                print_diffs("=== 이미지 노드 차이점 ===", &diffs);
-            }
-        }
-        _ => {
-            let a1 = wz_core::WzArchive::open(old_wz)?;
-            let a2 = wz_core::WzArchive::open(new_wz)?;
-            let t1 = a1.read_tree()?;
-            let t2 = a2.read_tree()?;
-            // 디렉터리 트리 비교는 `.img` 내부를 펼치지 않으므로 `Pixel`
-            // 정책을 쓸 수 없다. 아카이브 경로는 이미지를 펼치면서 각
-            // `PngRef` 의 바이트 소스도 함께 넘긴다.
-            let diffs = DiffEngine::diff_archives_with(&a1, &t1, &a2, &t2, "root", png);
-
-            if json {
-                println!("{}", serde_json::to_string_pretty(&diffs)?);
-            } else {
-                print_diffs("=== WZ 디렉터리 트리 차이점 ===", &diffs);
-            }
-        }
+    // 비교는 `archive.diff` 와 같은 `wz-app` 함수가 한다. 여기서는 출력만 맡는다.
+    let single_image = old_offset.is_some() || new_offset.is_some();
+    let diffs = diff_items(
+        &wz_app::Engine::default(),
+        &DiffFiles {
+            old: old_wz,
+            new: new_wz,
+            old_offset,
+            new_offset,
+            png,
+        },
+        &super::ops::local_context(),
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&diffs)?);
+    } else if single_image {
+        print_diffs("=== 이미지 노드 차이점 ===", &diffs);
+    } else {
+        print_diffs("=== WZ 디렉터리 트리 차이점 ===", &diffs);
     }
     Ok(())
 }

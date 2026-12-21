@@ -344,8 +344,26 @@ fn detect_reports_header_and_version() {
     )
     .unwrap();
     assert_eq!(out["header"]["profile"], "PKG1_ENCVER_MISSING");
+    assert_eq!(out["header"]["dir_start_position"], 60);
     assert_eq!(out["version"]["wz_version"], 777);
     assert_eq!(out["version"]["root_entry_count"], 2);
+}
+
+#[test]
+fn detect_reports_unknown_headers_without_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("not-a-wz.bin");
+    std::fs::write(&file, b"hello, not a wz file").unwrap();
+    let out = call(
+        &Engine::default(),
+        "archive.detect",
+        json!({ "path": file }),
+    )
+    .unwrap();
+    assert_eq!(out["file_size"], 20);
+    assert!(out.get("header").is_none());
+    assert!(!out["header_error"].as_str().unwrap().is_empty());
+    assert!(out.get("version").is_none());
 }
 
 #[test]
