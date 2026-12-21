@@ -44,12 +44,15 @@ pub fn chara_data_root(path: &Path) -> Option<PathBuf> {
 }
 
 /// 이미지 루트 노드(`name` 이 `<id>.img`)에서 모델 JSON. 그 종류의 이미지가 아니면 `None`.
+///
+/// `lookup` 은 `info/link` 등 다른 이미지를 찾는 데 쓴다. 여러 이미지를 차례로 처리하면 같은
+/// [`wz_avatar::DataRootLookup`] 을 넘겨 그 캐시(아카이브·인덱스·파싱한 이미지)를 살린다.
 #[must_use]
-pub fn image_model(kind: ImageModel, image: &Node, data_root: Option<&Path>) -> Option<Value> {
-    let lookup = data_root.map(wz_avatar::DataRootLookup::new);
-    let lookup = lookup
-        .as_ref()
-        .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
+pub fn image_model(
+    kind: ImageModel,
+    image: &Node,
+    lookup: Option<&dyn wz_avatar::WzLookup>,
+) -> Option<Value> {
     match kind {
         ImageModel::Mob => wz_avatar::Mob::create_from_node(image, &[], image, lookup)
             .map(|mob| wz_avatar::mob_model_json(&mob)),
@@ -134,7 +137,11 @@ fn run_image_model(
     cx: &OpContext,
 ) -> Result<ImageModelOutput, AppError> {
     let (node, data_root) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
-    let model = image_model(kind, &node, data_root.as_deref()).ok_or_else(|| {
+    let lookup = data_root.map(wz_avatar::DataRootLookup::new);
+    let lookup = lookup
+        .as_ref()
+        .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
+    let model = image_model(kind, &node, lookup).ok_or_else(|| {
         AppError::invalid_input(format!(
             "{} 이미지가 아니다(이름이 ID 가 아니거나 필요한 노드가 없다): {}",
             kind.label(),

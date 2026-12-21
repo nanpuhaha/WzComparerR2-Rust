@@ -105,11 +105,12 @@ const CASES: &[Case] = &[
         Expect::Banned("wgpu"),
     ),
     // ADR-0007 서비스 계층. wz-core->wz-app 은 순환이라 cargo 가 먼저 거부하므로, 순환이 없는
-    // 도메인 크레이트(wz-render)로 "도메인이 서비스 계층을 쓰면 막힌다" 를 본다.
+    // 도메인 크레이트로 "도메인이 서비스 계층을 쓰면 막힌다" 를 본다. wz-render 는 #64 부터
+    // wz-app → wz-avatar → wz-render(선택 의존) 로 이어져 순환이 되므로 wz-lua 를 쓴다.
     case(
-        "wz-render->wz-app",
+        "wz-lua->wz-app",
         Graph::Root,
-        Some("wz-render"),
+        Some("wz-lua"),
         "wz-app.workspace = true",
         Expect::Banned("wz-app"),
     ),

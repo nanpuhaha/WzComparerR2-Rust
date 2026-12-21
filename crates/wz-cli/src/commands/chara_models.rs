@@ -539,7 +539,8 @@ pub fn cmd_mob_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let data_root = wz_app::ops::chara_data_root(wz);
+    // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
+    let lookup = wz_app::ops::chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -548,9 +549,11 @@ pub fn cmd_mob_model(
         }
         let node = load_image(&loaded, &name)?;
         // `mob.model` 과 같은 함수.
-        let Some(model) =
-            wz_app::ops::image_model(wz_app::ops::ImageModel::Mob, &node, data_root.as_deref())
-        else {
+        let Some(model) = wz_app::ops::image_model(
+            wz_app::ops::ImageModel::Mob,
+            &node,
+            lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup),
+        ) else {
             continue;
         };
         rows.push(json!({
@@ -570,7 +573,8 @@ pub fn cmd_npc_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let data_root = wz_app::ops::chara_data_root(wz);
+    // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
+    let lookup = wz_app::ops::chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -579,9 +583,11 @@ pub fn cmd_npc_model(
         }
         let node = load_image(&loaded, &name)?;
         // `npc.model` 과 같은 함수.
-        let Some(model) =
-            wz_app::ops::image_model(wz_app::ops::ImageModel::Npc, &node, data_root.as_deref())
-        else {
+        let Some(model) = wz_app::ops::image_model(
+            wz_app::ops::ImageModel::Npc,
+            &node,
+            lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup),
+        ) else {
             continue;
         };
         rows.push(json!({
@@ -637,7 +643,8 @@ pub fn cmd_map_model(
     limit: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let loaded = open_archive(wz)?;
-    let data_root = wz_app::ops::chara_data_root(wz);
+    // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
+    let lookup = wz_app::ops::chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
     let mut remaining = limit;
     let mut rows = Vec::new();
     for name in image_names(&loaded, image) {
@@ -646,9 +653,11 @@ pub fn cmd_map_model(
         }
         let node = load_image(&loaded, &name)?;
         // `map.model` 과 같은 함수.
-        let Some(model) =
-            wz_app::ops::image_model(wz_app::ops::ImageModel::Map, &node, data_root.as_deref())
-        else {
+        let Some(model) = wz_app::ops::image_model(
+            wz_app::ops::ImageModel::Map,
+            &node,
+            lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup),
+        ) else {
             continue;
         };
         rows.push(json!({
