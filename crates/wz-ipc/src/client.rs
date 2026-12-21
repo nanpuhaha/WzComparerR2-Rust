@@ -310,17 +310,34 @@ impl Client {
     }
 
     /// 한 줄을 기한 안에 다 쓴다. 비차단 소켓이 `WouldBlock` 이면 잠시 쉬고 다시 쓴다.
+    ///
+    /// 줄의 일부만 쓴 채 실패하면 데몬 쪽에 끝나지 않은 줄이 남는다. 그 뒤 메시지는 그 줄에 붙어
+    /// 깨지므로, 연결을 닫고 이후 쓰기는 [`ClientError::Closed`] 로 거절한다(다시 연결해야 한다).
     fn write(&self, message: &Request, deadline: Instant) -> Result<(), ClientError> {
-        let mut line = encode(message)?;
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(ClientError::Closed);
+        }
+        let result = self.write_line(message, deadline);
+        if let Err((written, _)) = &result {
+            if *written > 0 {
+                self.closed.store(true, Ordering::Relaxed);
+            }
+        }
+        result.map_err(|(_, err)| err)
+    }
+
+    /// 쓴 바이트 수와 함께 실패를 돌려준다.
+    fn write_line(&self, message: &Request, deadline: Instant) -> Result<(), (usize, ClientError)> {
+        let mut line = encode(message).map_err(|err| (0, err.into()))?;
         if line.len() > MAX_FRAME {
-            return Err(FrameError::TooLarge { limit: MAX_FRAME }.into());
+            return Err((0, FrameError::TooLarge { limit: MAX_FRAME }.into()));
         }
         line.push(b'\n');
         let mut rest = line.as_slice();
         let mut pause = POLL_MIN;
         while !rest.is_empty() {
             match (&*self.stream).write(rest) {
-                Ok(0) => return Err(ClientError::Closed),
+                Ok(0) => return Err((line.len() - rest.len(), ClientError::Closed)),
                 Ok(n) => {
                     rest = &rest[n..];
                     pause = POLL_MIN;
@@ -328,15 +345,16 @@ impl Client {
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                     if Instant::now() >= deadline {
-                        return Err(ClientError::Timeout {
+                        let timeout = ClientError::Timeout {
                             method: "write",
                             after: deadline.saturating_duration_since(Instant::now()),
-                        });
+                        };
+                        return Err((line.len() - rest.len(), timeout));
                     }
                     std::thread::sleep(pause);
                     pause = (pause * 2).min(POLL_MAX);
                 }
-                Err(err) => return Err(FrameError::Io(err).into()),
+                Err(err) => return Err((line.len() - rest.len(), FrameError::Io(err).into())),
             }
         }
         Ok(())

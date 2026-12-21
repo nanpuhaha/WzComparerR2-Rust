@@ -317,7 +317,12 @@ fn writes_respect_the_deadline_when_the_daemon_stops_reading() {
             },
             |_| {},
         );
-        let _ = done_tx.send((result.is_err(), started.elapsed()));
+        // 줄 일부만 보낸 연결은 다시 쓰지 않는다(다음 메시지가 남은 줄에 붙어 깨진다).
+        let after = client.request(method::STATS, Value::Null, Duration::from_secs(1));
+        let _ = done_tx.send((
+            result.is_err() && matches!(after, Err(ClientError::Closed)),
+            started.elapsed(),
+        ));
     });
     let (failed, elapsed) = done_rx
         .recv_timeout(Duration::from_secs(10))
