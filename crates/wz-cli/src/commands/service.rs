@@ -5,16 +5,21 @@
 //!
 //! | OS | 등록 |
 //! | --- | --- |
-//! | Linux | `~/.config/systemd/user/wzcr.service` + `systemctl --user enable --now` |
+//! | Linux | `$XDG_CONFIG_HOME/systemd/user/wzcr.service`(없으면 `~/.config/…`) + `systemctl --user enable --now` |
 //! | macOS | `~/Library/LaunchAgents/io.github.nanpuhaha.wzcr.plist` + `launchctl bootstrap gui/<uid>` |
-//! | Windows | 작업 스케줄러 로그온 작업 → `wz daemon start`(창 없이 `daemon run` 을 띄운다) |
+//! | Windows | `HKCU\…\CurrentVersion\Run` 값 → 로그온 때 `wz daemon start`(창 없이 `daemon run` 을 띄운다) |
+//!
+//! Windows 는 작업 스케줄러 대신 HKCU `Run` 키를 쓴다. `schtasks /SC ONLOGON` 은 모든 사용자 로그온
+//! 트리거라 관리자 권한이 있어야 만들 수 있다.
 
 use std::path::{Path, PathBuf};
 
 /// launchd 레이블.
 pub const LAUNCHD_LABEL: &str = "io.github.nanpuhaha.wzcr";
-/// 작업 스케줄러 작업 이름.
-pub const TASK_NAME: &str = "WzComparerR2 daemon";
+/// 로그온 때 실행할 프로그램을 적는 사용자 레지스트리 키.
+pub const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+/// `Run` 키 안의 값 이름.
+pub const RUN_VALUE: &str = "WzComparerR2Daemon";
 /// systemd 유닛 이름.
 pub const SYSTEMD_UNIT: &str = "wzcr.service";
 
@@ -25,7 +30,7 @@ pub enum Platform {
     Linux,
     /// launchd 사용자 에이전트.
     MacOs,
-    /// 작업 스케줄러.
+    /// 사용자 `Run` 레지스트리 키.
     Windows,
 }
 
@@ -53,6 +58,8 @@ pub struct Context {
     pub home: PathBuf,
     /// 사용자 uid(macOS `launchctl` 대상).
     pub uid: String,
+    /// `XDG_CONFIG_HOME`(Linux). 절대 경로일 때만 쓰고, 아니면 `~/.config`.
+    pub config_home: Option<PathBuf>,
 }
 
 /// 쓸 파일 하나.
@@ -122,12 +129,15 @@ fn cmd_line(command: &[String]) -> String {
         .join(" ")
 }
 
+/// POSIX 셸에 그대로 붙여 넣을 수 있게, 안전한 글자만으로 된 인자가 아니면 `'…'` 로 감싼다.
 fn shell_line(command: &[String]) -> String {
+    fn safe(c: char) -> bool {
+        c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)
+    }
     command
         .iter()
         .map(|arg| {
-            if arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || "\"'$`\\".contains(c))
-            {
+            if arg.is_empty() || !arg.chars().all(safe) {
                 format!("'{}'", arg.replace('\'', r"'\''"))
             } else {
                 arg.clone()
@@ -147,7 +157,7 @@ pub fn install_plan(platform: Platform, cx: &Context) -> Plan {
         Platform::Linux => Plan {
             cmd_quoting: false,
             files: vec![File {
-                path: systemd_path(&cx.home),
+                path: systemd_path(cx),
                 contents: systemd_unit(&cx.exe),
             }],
             commands: vec![
@@ -174,19 +184,26 @@ pub fn install_plan(platform: Platform, cx: &Context) -> Plan {
         Platform::Windows => Plan {
             files: Vec::new(),
             cmd_quoting: true,
-            commands: vec![vec![
-                "schtasks".into(),
-                "/Create".into(),
-                "/TN".into(),
-                TASK_NAME.into(),
-                "/TR".into(),
-                format!("\"{}\" daemon start", cx.exe.display()),
-                "/SC".into(),
-                "ONLOGON".into(),
-                "/RL".into(),
-                "LIMITED".into(),
-                "/F".into(),
-            ]],
+            commands: vec![
+                vec![
+                    "reg".into(),
+                    "add".into(),
+                    RUN_KEY.into(),
+                    "/v".into(),
+                    RUN_VALUE.into(),
+                    "/t".into(),
+                    "REG_SZ".into(),
+                    "/d".into(),
+                    format!("\"{}\" daemon start", cx.exe.display()),
+                    "/f".into(),
+                ],
+                // systemd `--now`, launchd `RunAtLoad` 처럼 지금도 띄운다(이미 떠 있으면 그대로 둔다).
+                vec![
+                    cx.exe.display().to_string(),
+                    "daemon".into(),
+                    "start".into(),
+                ],
+            ],
         },
     }
 }
@@ -197,7 +214,7 @@ pub fn uninstall_plan(platform: Platform, cx: &Context) -> Plan {
         Platform::Linux => Plan {
             cmd_quoting: false,
             files: vec![File {
-                path: systemd_path(&cx.home),
+                path: systemd_path(cx),
                 contents: String::new(),
             }],
             commands: vec![
@@ -220,7 +237,7 @@ pub fn uninstall_plan(platform: Platform, cx: &Context) -> Plan {
         Platform::Windows => Plan {
             files: Vec::new(),
             cmd_quoting: true,
-            commands: vec![s(&["schtasks", "/Delete", "/TN", TASK_NAME, "/F"])],
+            commands: vec![s(&["reg", "delete", RUN_KEY, "/v", RUN_VALUE, "/f"])],
         },
     }
 }
@@ -234,8 +251,14 @@ fn unix_join(home: &Path, rest: &str) -> PathBuf {
     ))
 }
 
-fn systemd_path(home: &Path) -> PathBuf {
-    unix_join(home, &format!(".config/systemd/user/{SYSTEMD_UNIT}"))
+/// systemd 사용자 유닛 경로. systemd 는 `$XDG_CONFIG_HOME/systemd/user` 를 찾고, 없을 때만
+/// `~/.config/systemd/user` 를 찾는다. XDG 규약대로 상대 경로는 무시한다.
+fn systemd_path(cx: &Context) -> PathBuf {
+    let rest = format!("systemd/user/{SYSTEMD_UNIT}");
+    match &cx.config_home {
+        Some(dir) if dir.display().to_string().starts_with('/') => unix_join(dir, &rest),
+        _ => unix_join(&cx.home, &format!(".config/{rest}")),
+    }
 }
 
 fn launchd_path(home: &Path) -> PathBuf {
@@ -280,11 +303,7 @@ fn xml_escape(value: &str) -> String {
 }
 
 fn launchd_plist(exe: &Path, home: &Path) -> String {
-    let log = home
-        .join("Library")
-        .join("Logs")
-        .join("wzcr")
-        .join("wzd.log");
+    let log = unix_join(home, "Library/Logs/wzcr/wzd.log");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -331,7 +350,15 @@ fn current_context() -> Result<Context, Box<dyn std::error::Error>> {
     } else {
         String::new()
     };
-    Ok(Context { exe, home, uid })
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    Ok(Context {
+        exe,
+        home,
+        uid,
+        config_home,
+    })
 }
 
 /// `wz daemon install [--print]`.
@@ -416,6 +443,7 @@ mod tests {
             exe: PathBuf::from("/opt/wz tools/bin/wz"),
             home: PathBuf::from("/home/kim"),
             uid: "501".into(),
+            config_home: None,
         }
     }
 
@@ -450,6 +478,39 @@ mod tests {
                 &uninstall_plan(platform, &cx()).render("uninstall"),
             );
         }
+    }
+
+    #[test]
+    fn systemd_unit_follows_xdg_config_home() {
+        let mut cx = cx();
+        cx.config_home = Some(PathBuf::from("/srv/conf/"));
+        assert_eq!(
+            systemd_path(&cx),
+            PathBuf::from("/srv/conf/systemd/user/wzcr.service")
+        );
+        // XDG 규약: 상대 경로는 무시한다.
+        cx.config_home = Some(PathBuf::from("conf"));
+        assert_eq!(
+            systemd_path(&cx),
+            PathBuf::from("/home/kim/.config/systemd/user/wzcr.service")
+        );
+    }
+
+    #[test]
+    fn printed_shell_commands_quote_every_metacharacter() {
+        let line = shell_line(&s(&[
+            "launchctl",
+            "/Users/test(1)/a.plist",
+            "x&y",
+            "a;b",
+            "it's",
+            "*",
+            "gui/501",
+        ]));
+        assert_eq!(
+            line,
+            r"launchctl '/Users/test(1)/a.plist' 'x&y' 'a;b' 'it'\''s' '*' gui/501"
+        );
     }
 
     #[test]

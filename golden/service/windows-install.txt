@@ -1,2 +1,3 @@
 # 명령
-schtasks /Create /TN "WzComparerR2 daemon" /TR "\"/opt/wz tools/bin/wz\" daemon start" /SC ONLOGON /RL LIMITED /F
+reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v WzComparerR2Daemon /t REG_SZ /d "\"/opt/wz tools/bin/wz\" daemon start" /f
+"/opt/wz tools/bin/wz" daemon start

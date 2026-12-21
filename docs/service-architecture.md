@@ -98,7 +98,7 @@ pub trait Operation: Send + Sync + 'static {
 | --- | --- |
 | Linux | `~/.config/systemd/user/wzcr.service` + `systemctl --user enable --now wzcr` |
 | macOS | `~/Library/LaunchAgents/io.github.nanpuhaha.wzcr.plist` + `launchctl bootstrap gui/<uid>` |
-| Windows | 작업 스케줄러 로그온 작업 → `wz daemon start`가 `CREATE_NO_WINDOW`로 `daemon run` 실행 |
+| Windows | HKCU `Run` 레지스트리 값(로그온 때, 관리자 권한 불필요) → `wz daemon start`가 `CREATE_NO_WINDOW`로 `daemon run` 실행 |
 
 `--print`는 파일 내용과 명령만 보여 준다. Windows 서비스(SCM)는 관리자 권한과 세션 0 문제로 쓰지 않는다.
 

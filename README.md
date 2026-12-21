@@ -106,7 +106,7 @@ wz daemon start            # 백그라운드로 시작 (로그: 임시 디렉터
 wz daemon status           # pid·가동 시간·열린 아카이브 수
 wz call node.get --input '{"root":"Data","path":"Character/Weapon/01302000.img"}'
 wz daemon stop
-wz daemon install          # 로그온할 때 자동으로 뜨게 등록 (systemd·launchd·작업 스케줄러, 관리자 권한 불필요)
+wz daemon install          # 로그온할 때 자동으로 뜨게 등록 (systemd·launchd·HKCU Run 키, 관리자 권한 불필요)
 wz daemon install --print  # 쓸 파일과 명령만 보기
 ```
 

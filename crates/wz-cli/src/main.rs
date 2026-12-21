@@ -1410,7 +1410,7 @@ enum DaemonCommand {
         #[arg(long)]
         json: bool,
     },
-    /// 로그온할 때 데몬이 뜨도록 현재 사용자 서비스로 등록 (systemd·launchd·작업 스케줄러)
+    /// 로그온할 때 데몬이 뜨도록 현재 사용자 서비스로 등록 (systemd·launchd·HKCU Run 키)
     Install {
         /// 쓸 파일과 실행할 명령만 보여 주고 아무것도 바꾸지 않는다
         #[arg(long)]

@@ -1,2 +1,2 @@
 # 명령
-schtasks /Delete /TN "WzComparerR2 daemon" /F
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v WzComparerR2Daemon /f

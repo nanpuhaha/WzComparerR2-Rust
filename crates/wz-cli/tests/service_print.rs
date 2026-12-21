@@ -39,10 +39,10 @@ fn print_shows_the_plan_and_changes_nothing() {
         assert!(uninstall.contains("launchctl bootout gui/"));
     } else if cfg!(windows) {
         assert!(
-            install.contains("schtasks /Create") && install.contains("daemon start"),
+            install.contains("reg add") && install.contains("daemon start"),
             "{install}"
         );
-        assert!(uninstall.contains("schtasks /Delete"));
+        assert!(uninstall.contains("reg delete"));
     }
     // 아무 파일도 만들지 않았다.
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
