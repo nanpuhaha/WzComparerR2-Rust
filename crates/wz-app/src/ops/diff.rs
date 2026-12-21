@@ -146,38 +146,17 @@ impl Operation for ArchiveDiff {
                 input.limit
             )));
         }
-        let old = engine.archive(input.old.as_ref(), 0)?;
-        let new = engine.archive(input.new.as_ref(), 0)?;
-        cx.check_cancelled()?;
-        let png = PngComparison::from(input.png_comparison);
-        let offsets = match (input.old_offset, input.new_offset) {
-            (Some(o), Some(n)) => Some((o, n)),
-            (Some(o), None) => Some((o, o)),
-            (None, Some(n)) => Some((n, n)),
-            (None, None) => None,
-        };
-        // 비교 한 번은 중간에 멈출 수 없다. 앞뒤로 취소를 본다.
-        let items = match offsets {
-            Some((o, n)) => {
-                let old_root = old.parse_image_at(o).map_err(AppError::from)?;
-                let new_root = new.parse_image_at(n).map_err(AppError::from)?;
-                cx.check_cancelled()?;
-                DiffEngine::diff_core_nodes_with_sources(
-                    Some(&old_root),
-                    Some(&new_root),
-                    "root",
-                    png,
-                    PngByteSources::new(Some(old.source()), Some(new.source())),
-                )
-            }
-            None => {
-                let old_tree = old.read_tree().map_err(AppError::from)?;
-                let new_tree = new.read_tree().map_err(AppError::from)?;
-                cx.check_cancelled()?;
-                DiffEngine::diff_archives_with(&old, &old_tree, &new, &new_tree, "root", png)
-            }
-        };
-        cx.check_cancelled()?;
+        let items = diff_items(
+            engine,
+            &DiffFiles {
+                old: input.old.as_ref(),
+                new: input.new.as_ref(),
+                old_offset: input.old_offset,
+                new_offset: input.new_offset,
+                png: input.png_comparison.into(),
+            },
+            cx,
+        )?;
 
         let start = match &input.cursor {
             None => 0,
@@ -198,6 +177,67 @@ impl Operation for ArchiveDiff {
             next_cursor,
         })
     }
+}
+
+/// [`diff_items`] 가 비교할 두 파일.
+#[derive(Debug, Clone, Copy)]
+pub struct DiffFiles<'a> {
+    /// 이전 버전 WZ 파일.
+    pub old: &'a std::path::Path,
+    /// 새 버전 WZ 파일.
+    pub new: &'a std::path::Path,
+    /// 이전 파일 안 이미지 오프셋. 하나만 주면 양쪽에 같은 값을 쓴다.
+    pub old_offset: Option<u64>,
+    /// 새 파일 안 이미지 오프셋.
+    pub new_offset: Option<u64>,
+    /// 캔버스 비교 기준.
+    pub png: PngComparison,
+}
+
+/// `archive.diff` 와 `wz diff` 가 함께 쓰는 비교. 차이 전체를 `wz-diff` 순서 그대로 돌려준다.
+///
+/// 오프셋이 있으면 이미지 하나끼리, 없으면 아카이브 전체(이미지를 펼쳐서)를 비교한다. 비교 한 번은
+/// 중간에 멈출 수 없으니 앞뒤로 취소를 본다.
+///
+/// # Errors
+///
+/// 파일을 열거나 이미지를 파싱하지 못하면, 또는 취소되면 [`AppError`].
+pub fn diff_items(
+    engine: &Engine,
+    files: &DiffFiles<'_>,
+    cx: &OpContext,
+) -> Result<Vec<DiffItem>, AppError> {
+    let old = engine.archive(files.old, 0)?;
+    let new = engine.archive(files.new, 0)?;
+    cx.check_cancelled()?;
+    let offsets = match (files.old_offset, files.new_offset) {
+        (Some(o), Some(n)) => Some((o, n)),
+        (Some(o), None) => Some((o, o)),
+        (None, Some(n)) => Some((n, n)),
+        (None, None) => None,
+    };
+    let items = match offsets {
+        Some((o, n)) => {
+            let old_root = old.parse_image_at(o).map_err(AppError::from)?;
+            let new_root = new.parse_image_at(n).map_err(AppError::from)?;
+            cx.check_cancelled()?;
+            DiffEngine::diff_core_nodes_with_sources(
+                Some(&old_root),
+                Some(&new_root),
+                "root",
+                files.png,
+                PngByteSources::new(Some(old.source()), Some(new.source())),
+            )
+        }
+        None => {
+            let old_tree = old.read_tree().map_err(AppError::from)?;
+            let new_tree = new.read_tree().map_err(AppError::from)?;
+            cx.check_cancelled()?;
+            DiffEngine::diff_archives_with(&old, &old_tree, &new, &new_tree, "root", files.png)
+        }
+    };
+    cx.check_cancelled()?;
+    Ok(items)
 }
 
 /// 커서는 `<다음 시작 위치>:<앞 쪽 마지막 경로>` 다(`node.list` 와 같다).
