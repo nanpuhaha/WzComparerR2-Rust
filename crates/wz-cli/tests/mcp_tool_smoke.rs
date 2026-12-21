@@ -373,6 +373,17 @@ fn render_tools_match_golden() {
                 json!({ "root": "Data", "path": "Map/Map/Map1/100000000.img",
                         "rect": { "left": 0, "top": 0, "right": 0, "bottom": 1 } }),
             ),
+            // 몬스터 이미지가 없으면 그 경로만 not_found, 빈 목록은 invalid_input.
+            call(
+                8,
+                "wz_tooltip_image",
+                json!({ "root": "Data", "kind": "mob", "paths": ["Mob/8800000.img"] }),
+            ),
+            call(
+                9,
+                "wz_tooltip_image",
+                json!({ "root": "Data", "kind": "mob", "paths": [] }),
+            ),
         ],
     );
     check_golden("render", &actual);

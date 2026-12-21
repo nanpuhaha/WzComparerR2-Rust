@@ -1853,6 +1853,49 @@ pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
     pkg1_with_images(&[("Font.img", &body)])
 }
 
+/// 아이콘이 UOL 인 스킬·장비(#108). 스킬북 `100.img` 의 `skill/1001003/icon` 은
+/// `../1001004/icon`(빨강 4x4) 을, 장비 `01302000.img` 의 `info/icon` 은 `iconRaw` 를 가리킨다.
+/// `valid` 가 거짓이면 두 UOL 이 없는 노드를 가리킨다(아이콘 없음과 같다).
+pub fn icon_uol_pkg1(valid: bool) -> Vec<u8> {
+    let red: Vec<u8> = [0u8, 0, 255, 255].repeat(16);
+    let skill = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let skills = b.property_begin("skill");
+        let one = b.property_begin("1001003");
+        b.uol(
+            "icon",
+            if valid {
+                "../1001004/icon"
+            } else {
+                "../nope/icon"
+            },
+        );
+        let common = b.property_begin("common");
+        b.value_int("maxLevel", 20);
+        b.property_end(common, 1);
+        b.property_end(one, 2);
+        let two = b.property_begin("1001004");
+        b.canvas_plain_with_props("icon", 4, 4, &red, |_| 0);
+        b.property_end(two, 1);
+        b.property_end(skills, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let gear = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("reqLevel", 10);
+        b.uol("icon", if valid { "iconRaw" } else { "nope" });
+        b.canvas_plain_with_props("iconRaw", 4, 4, &red, |_| 0);
+        b.property_end(info, 3);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("100.img", &skill), ("01302000.img", &gear)])
+}
+
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;

@@ -96,6 +96,85 @@ pub fn cmd_item_tooltip_image(
     Ok(())
 }
 
+/// `wz tooltip-images` 가 경로로 만드는 파일 이름(`Mob/8800000.img` → `Mob_8800000.img.png`).
+fn tooltip_file_name(path: &str) -> String {
+    let stem: String = path
+        .trim_matches('/')
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c => c,
+        })
+        .collect();
+    format!("{stem}.png")
+}
+
+/// `wz tooltip-images`: `tooltip.image` 과 같은 함수로 그려 `--out` 폴더에 PNG 로 저장한다.
+/// 경로 하나가 실패해도 나머지는 저장하고, 실패가 있으면 끝에 오류로 알린다.
+pub fn cmd_tooltip_images(
+    kind: &str,
+    data_root: &Path,
+    paths: Vec<String>,
+    strings: &str,
+    out_dir: &Path,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let kind: wz_app::ops::TooltipKind = serde_json::from_value(serde_json::json!(kind))?;
+    let input = wz_app::ops::TooltipImageInput {
+        root: data_root.to_string_lossy().into_owned(),
+        kind,
+        paths,
+        strings: strings.to_owned(),
+    };
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let results = wz_app::ops::tooltip_images(&engine, &input, &cx)?;
+    std::fs::create_dir_all(out_dir)?;
+    let mut report = Vec::with_capacity(results.len());
+    let mut failed = 0usize;
+    for (path, result) in results {
+        match result {
+            Ok(rendered) => {
+                let file = out_dir.join(tooltip_file_name(&path));
+                std::fs::write(&file, &rendered.image.bytes)?;
+                if !json {
+                    println!(
+                        "PNG 저장 완료: {} ({}x{})",
+                        file.display(),
+                        rendered.image.width,
+                        rendered.image.height
+                    );
+                }
+                report.push(serde_json::json!({
+                    "path": path,
+                    "out": file.display().to_string(),
+                    "title": rendered.title,
+                    "lines": rendered.lines,
+                    "width": rendered.image.width,
+                    "height": rendered.image.height,
+                }));
+            }
+            Err(err) => {
+                failed += 1;
+                if !json {
+                    eprintln!("실패: {path}: {}", err.message);
+                }
+                report.push(serde_json::json!({
+                    "path": path,
+                    "error": { "code": err.code, "message": err.message },
+                }));
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    }
+    if failed > 0 {
+        return Err(format!("{failed}개 경로를 그리지 못했다").into());
+    }
+    Ok(())
+}
+
 /// `wz avatar-render`: `avatar.render` 과 같은 함수로 합성해 PNG 로 저장한다.
 pub fn cmd_avatar_render(
     data_root: &Path,
@@ -474,7 +553,17 @@ pub fn cmd_skill_tooltip_export(
 
 #[cfg(test)]
 mod tests {
-    use super::with_img_suffix;
+    use super::{tooltip_file_name, with_img_suffix};
+
+    #[test]
+    fn tooltip_file_name_flattens_the_path() {
+        assert_eq!(tooltip_file_name("Mob/8800000.img"), "Mob_8800000.img.png");
+        assert_eq!(
+            tooltip_file_name("/Skill/100.img/skill/1001003/"),
+            "Skill_100.img_skill_1001003.png"
+        );
+        assert_eq!(tooltip_file_name(r"a\b:c"), "a_b_c.png");
+    }
 
     /// 폴더 안 이미지도 마지막 조각에 `.img` 를 붙인다(예전 `find_entry_offset` 과 같다).
     #[test]

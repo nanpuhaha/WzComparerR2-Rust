@@ -95,8 +95,8 @@ pub use gear_level_info::{
 };
 pub use gear_sealed_info::{parse_sealed_node, GearSealedInfo, UnknownSealedProp};
 pub use gear_tooltip::{
-    build_gear_tooltip, build_gear_tooltip_full, gear_prop_line, render_gear_tooltip,
-    tooltip_stat_line, GearTooltip,
+    build_gear_tooltip, build_gear_tooltip_full, gear_max_star, gear_prop_line, gear_stat_lines,
+    render_gear_tooltip, tooltip_stat_line, GearTooltip,
 };
 pub use gear_tooltip::{
     gear_prop_diff_pair, gear_prop_diff_string, gear_prop_line_with_sign, gear_prop_pair,
@@ -148,8 +148,9 @@ pub use skill_force::{
 };
 pub use stats::{compute_character_stats, CharacterStats, SetStatus, StatOptions};
 pub use tooltip_renderers::{
-    render_familiar_tooltip, render_map_tooltip, render_mob_tooltip, render_morph_tooltip,
-    render_recipe_tooltip, render_set_item_tooltip, render_skill_tooltip,
+    map_tooltip_lines, mob_tooltip_lines, render_familiar_tooltip, render_map_tooltip,
+    render_mob_tooltip, render_morph_tooltip, render_recipe_tooltip, render_set_item_tooltip,
+    render_skill_tooltip,
 };
 pub use wz_db::{get_cosmetic_gender, get_gear_type, get_gender, is_sub_weapon};
 

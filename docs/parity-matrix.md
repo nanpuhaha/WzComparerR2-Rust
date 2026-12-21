@@ -55,9 +55,9 @@
 |---|---|---|---|---|
 | 모델(장비·아이템·스킬·몬스터·NPC·퀘스트·맵·레시피·세트·변신·패밀리어) | `Common/CharaSim/*` | `wz-avatar` 모델, `*.model` 연산, `wz *-model` | 구현됨 | `crates/wz-avatar/tests/*_models_parity.rs`(C# 대조) |
 | 툴팁 텍스트(아이템·장비·스킬·몬스터·NPC·리액터·맵·퀘스트·업적·월드 아카이브·도움말·캐시 패키지) | `CharaSimControl/*TooltipRender*` | `item/mob/map/skill/quest.tooltip` 연산, `wz item-tooltip` 등 | 구현됨 | `parity-inventory.md`, `crates/wz-avatar/tests/*_parity.rs`·`crates/wz-db/tests/*_parity.rs` |
-| 툴팁 이미지 | 같은 렌더러(GDI+) | `item.tooltip_image`(#99), `wz-avatar` 렌더러(장비·스킬·몬스터·맵 등) | 부분 | `crates/wz-app/tests/render_ops.rs`. 다른 툴팁의 연산·일괄 저장 #108. 픽셀은 ADR-0008 |
+| 툴팁 이미지 | 같은 렌더러(GDI+) | `item.tooltip_image`(#99), `tooltip.image`(몬스터·맵·스킬·퀘스트·장비, #108) | 구현됨 | `crates/wz-app/tests/render_ops.rs`·`tooltip_image_ops.rs`. 픽셀은 ADR-0008 |
 | 스킬 툴팁 일괄 내보내기 | `FrmSkillTooltipExport` | `wz skill-tooltip-export`, GUI 패널 | 구현됨 | `csharp-coverage.md` |
-| 모든 툴팁 저장 | `MainForm` 메뉴 | 없음 | 미구현 | #108 |
+| 모든 툴팁 저장 | `MainForm` 메뉴 | `tooltip.image`(경로 1..=50개), `wz tooltip-images --out <폴더>` | 구현됨 | `crates/wz-cli/tests/tooltip_images_cli.rs`. 종류 하나·여러 경로로 받는다(메뉴의 종류별 전체 저장은 경로 목록을 넘기면 된다) |
 | 아바타(부위 선택·위치·합성) | `AvatarCommon/*`, `Avatar/*` | `wz-avatar`, `avatar.render` 연산(#102, MCP `wz_avatar_render`·`wz avatar-render`), GUI 아바타 패널 | 구현됨 | `crates/wz-avatar/tests/chara_loader_parity.rs`(부위 로딩 C# 대조), `crates/wz-app/tests/render_ops.rs` 의 `avatar_render_*`(그리기 순서·프레임·합성). 픽셀은 ADR-0008 |
 | 캐릭터 능력치·장비 규칙 | `CharaSim/Character*`·`CharaEquip` | `wz character`·`chara-equip`·`gear-upgrade` | 구현됨 | `crates/wz-avatar/tests/character_parity.rs` |
 | CharaSim 창(능력치·장비창·인벤토리, 세트 아이템 정리, 말풍선 반지 합치기) | `CharaSim` UI | 없음 | 미구현 | #110 |
@@ -96,6 +96,6 @@ CLI(`wz`), MCP(`wz mcp`), 데몬(`wz daemon`)은 원본에 없다. 모두 `wz-ap
 | 영역 | 지금 | 연결 |
 |---|---|---|
 | 트리·이미지·통계·스킬 수식 | 차분 오라클 op `tree`·`image`·`stats`·`expr`(`differential-ci.yml`, ADR-0001) | — |
-| 모델·툴팁 텍스트·맵 계산·행동 | C# 하네스 fixture 와 비교(`*_parity.rs`). CI 에서 C# 을 다시 돌리지는 않는다 | #113 |
-| 비교 보고서(diff·EasyComparer) | C# 하네스 fixture 와 비교(`diffdata_parity.rs`·`easy_compare_parity.rs`). 차분 오라클 op 는 없다 | #113 |
+| 모델·툴팁 텍스트·맵 계산·행동 | C# 하네스 fixture 와 비교(`*_parity.rs`). CI 에서 C# 을 다시 돌리지는 않는다. 툴팁 텍스트는 fixture 에 남기고(오라클 `tooltip` 은 Advisory), fixture 재생성 검사를 더한다(`docs/oracle-spec.md` "자동 대조 확대 판단") | #120 |
+| 비교 보고서(diff·EasyComparer) | C# 하네스 fixture 와 비교(`diffdata_parity.rs`·`easy_compare_parity.rs`). `diff` 는 배포본 DLL 로 오라클 짝을 만들고, EasyComparer 는 원본을 직접 부를 수 없어 fixture 로 남긴다 | #119·#120 |
 | 신뢰할 수 없는 입력 | 퍼징·회귀 시드(#103) | — |
