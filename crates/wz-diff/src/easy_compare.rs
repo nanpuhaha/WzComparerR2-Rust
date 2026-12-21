@@ -1202,7 +1202,15 @@ fn render_img_table(
             EasyDiffType::Append => 1,
             EasyDiffType::Remove => 2,
         };
-        let (full_path, full_path_to_file) = diff.side_path();
+        let (full_path, inner_path_to_file) = diff.side_path();
+        // 이미지 안 노드의 `FullPathToFile` 은 `OwnerNode` 를 거쳐 파일까지 올라간다. 이미지 안 경로는
+        // 이미지 이름부터 시작하므로, 이미지 자신의 경로(`img_name`)에서 이미지 이름을 뺀 앞부분을 붙인다.
+        // 이름만으로 고르면 다른 폴더의 같은 이름 이미지가 같은 PNG 파일을 덮어쓴다.
+        let file_path = match img_name.rsplit_once('\\') {
+            Some((parent, _)) => join_path(parent, inner_path_to_file),
+            None => inner_path_to_file.to_string(),
+        };
+        let full_path_to_file = file_path.as_str();
         let _ = write!(rows, "<tr class=\"r{idx}\">");
         let _ = write!(
             rows,
@@ -2125,6 +2133,97 @@ mod tests {
         assert!(
             html.contains("<tr><td>현재시각</td><td colspan='3'>2026-11-08 12:34:56.789</td></tr>")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 저장 경로·신구를 모으는 [`AssetSink`].
+    #[derive(Default)]
+    struct Recorder(std::cell::RefCell<Vec<(PathBuf, AssetSide, i32)>>);
+
+    impl AssetSink for Recorder {
+        fn save_png(&self, path: &Path, side: AssetSide, png: &PngRef) {
+            self.0
+                .borrow_mut()
+                .push((path.to_path_buf(), side, png.width));
+        }
+        fn save_sound(&self, _: &Path, _: AssetSide, _: &SoundRef) {}
+    }
+
+    fn png(width: i32) -> PngRef {
+        PngRef {
+            width,
+            height: 1,
+            format: 2,
+            scale: 0,
+            pages: 0,
+            unknown1: 0,
+            data_len: 10,
+            offset: 0,
+            sub_property: None,
+        }
+    }
+
+    /// `dir/common.img` 의 `icon` 이 `width` 인 노드.
+    fn dir_with_image(dir: &str, width: i32) -> EasyNode {
+        let mut icon = EasyNode::new("icon");
+        icon.value = Some(EasyValue::Value(NodeValue::Canvas(png(width))));
+        let mut root = EasyNode::new("common.img");
+        root.children.push(icon);
+        let mut image = EasyNode::new("common.img");
+        image.value = Some(EasyValue::Image {
+            size: i64::from(width),
+            checksum: width,
+        });
+        image.image_root = Some(Box::new(root));
+        let mut folder = EasyNode::new(dir);
+        folder.children.push(image);
+        folder
+    }
+
+    #[test]
+    fn same_image_name_in_two_folders_gets_two_files() {
+        let tree = |w: i32| {
+            let mut root = EasyNode::new("Etc");
+            root.children = vec![dir_with_image("A", w), dir_with_image("B", w + 1)];
+            EasyFile::new("Etc", "Etc.wz", root)
+        };
+        let (old, new) = (tree(2), tree(5));
+        let dir = std::env::temp_dir().join(format!(
+            "wz_easy_dirs_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sink = Recorder::default();
+        let mut report = EasyReport::default();
+        let options = EasyOptions {
+            output_png: true,
+            ..opts()
+        };
+        let clock = FixedClock("2026-11-08 12:34:56.789".into());
+        easy_compare_files(&new, &old, &dir, &mut report, &options, &clock, Some(&sink)).unwrap();
+        let saved = sink.0.into_inner();
+        let names: Vec<String> = saved
+            .iter()
+            .map(|(p, side, w)| {
+                format!("{}:{side:?}:{w}", p.file_name().unwrap().to_string_lossy())
+            })
+            .collect();
+        // 원본 `FullPathToFile` 처럼 폴더까지 들어가 파일 이름이 겹치지 않는다.
+        assert_eq!(
+            names,
+            [
+                "Etc.A.common.img.icon_new.png:New:5",
+                "Etc.A.common.img.icon_old.png:Old:2",
+                "Etc.B.common.img.icon_new.png:New:6",
+                "Etc.B.common.img.icon_old.png:Old:3",
+            ]
+        );
+        assert!(saved
+            .iter()
+            .all(|(p, ..)| p.parent().unwrap().ends_with("Etc_files")));
         let _ = fs::remove_dir_all(&dir);
     }
 }

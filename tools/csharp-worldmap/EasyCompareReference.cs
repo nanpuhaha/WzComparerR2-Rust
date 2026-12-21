@@ -616,6 +616,7 @@ static class Reference
                 case 1: idx = 1; fullPath = diff.NewPath; fullPathToFile = diff.NewPathToFile; break;
                 case 2: idx = 2; fullPath = diff.OldPath; fullPathToFile = diff.OldPathToFile; break;
             }
+            fullPathToFile = ToFile(imgName, fullPathToFile);
             sb.AppendFormat("<tr class=\"r{0}\">", idx);
             sb.AppendFormat("<td>{0}</td>", fullPath ?? " ");
             // 원본 `CompareImg` 는 `srcDirPath`(`{page}_files`)를 넘긴다.
@@ -633,6 +634,14 @@ static class Reference
         sw.AppendLine("</table>");
     }
 
+    // 원본 `Wz_Node.FullPathToFile` 은 이미지 안 노드에서 `OwnerNode` 를 거쳐 파일까지 올라간다.
+    // 이미지 안 경로는 이미지 이름부터 시작하므로, 이미지 경로(`imgName`)의 앞부분을 붙인다.
+    static string ToFile(string imgName, string inner)
+    {
+        int i = imgName.LastIndexOf('\\');
+        return i < 0 ? inner : imgName.Substring(0, i) + "\\" + inner;
+    }
+
     static void OutputImg(RN img, int idx, string imgName, string anchorName,
         string menuAnchorName, string outputDir, StringBuilder sw, Opt opts)
     {
@@ -641,7 +650,7 @@ static class Reference
         {
             if (node == null) return;
             string fullPath = path;
-            string fullPathToFile = path;
+            string fullPathToFile = ToFile(imgName, path);
             sb.AppendFormat("<tr class=\"r{0}\">", idx);
             sb.AppendFormat("<td>{0}</td>", fullPath ?? " ");
             sb.AppendFormat("<td>{0}</td>", OutputNodeValue(fullPathToFile, node, 0, outputDir, opts) ?? " ");

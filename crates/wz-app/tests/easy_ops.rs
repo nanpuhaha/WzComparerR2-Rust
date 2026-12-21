@@ -191,7 +191,7 @@ fn easy_compare_outputs_changed_canvases_and_sounds() {
         })
         .collect();
     let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
-    // 원본 `OutputNodeValue` 이름 규칙: `<이미지 안 경로를 . 로>_<new|old>.png`, `_Canvas` 가 든
+    // 원본 `OutputNodeValue` 이름 규칙: `<파일까지의 경로(FullPathToFile)를 . 로>_<new|old>.png`, `_Canvas` 가 든
     // 이름은 하위 폴더, 펼친 추가·제거 이미지는 열 0(`_new`).
     assert_eq!(
         names,
@@ -199,32 +199,41 @@ fn easy_compare_outputs_changed_canvases_and_sounds() {
             "index.html",
             "style.css",
             "Etc.html",
-            "Etc_files/_Canvas/_Canvas.img.c_new.png",
-            "Etc_files/_Canvas/_Canvas.img.c_old.png",
-            "Etc_files/a.img.added_new.png",
-            "Etc_files/a.img.bgm_new.mp3",
-            "Etc_files/a.img.bgm_old.mp3",
-            "Etc_files/a.img.change_new.png",
-            "Etc_files/a.img.change_old.png",
-            "Etc_files/a.img.removed_old.png",
-            "Etc_files/fresh.img.y_new.png",
-            "Etc_files/gone.img.x_new.png",
+            "Etc_files/Etc_000.a.img.added_new.png",
+            "Etc_files/Etc_000.a.img.bgm_new.mp3",
+            "Etc_files/Etc_000.a.img.bgm_old.mp3",
+            "Etc_files/Etc_000.a.img.change_new.png",
+            "Etc_files/Etc_000.a.img.change_old.png",
+            "Etc_files/Etc_000.a.img.removed_old.png",
+            "Etc_files/Etc_000.fresh.img.y_new.png",
+            "Etc_files/Etc_000.gone.img.x_new.png",
+            "Etc_files/_Canvas/Etc_000._Canvas.img.c_new.png",
+            "Etc_files/_Canvas/Etc_000._Canvas.img.c_old.png",
         ]
     );
     let file = |name: &str| &files.iter().find(|(n, _)| *n == name).unwrap().1;
-    assert_eq!(png_size(file("Etc_files/a.img.change_new.png")), (3, 3));
-    assert_eq!(png_size(file("Etc_files/a.img.change_old.png")), (2, 2));
     assert_eq!(
-        png_size(file("Etc_files/_Canvas/_Canvas.img.c_new.png")),
+        png_size(file("Etc_files/Etc_000.a.img.change_new.png")),
+        (3, 3)
+    );
+    assert_eq!(
+        png_size(file("Etc_files/Etc_000.a.img.change_old.png")),
+        (2, 2)
+    );
+    assert_eq!(
+        png_size(file("Etc_files/_Canvas/Etc_000._Canvas.img.c_new.png")),
         (4, 4)
     );
     // 빠진 이미지(`gone.img`)는 이전 파일에서 푼다.
-    assert_eq!(png_size(file("Etc_files/gone.img.x_new.png")), (2, 2));
-    assert!(!file("Etc_files/a.img.bgm_new.mp3").is_empty());
+    assert_eq!(
+        png_size(file("Etc_files/Etc_000.gone.img.x_new.png")),
+        (2, 2)
+    );
+    assert!(!file("Etc_files/Etc_000.a.img.bgm_new.mp3").is_empty());
     let page = String::from_utf8(file("Etc.html").clone()).unwrap();
     for link in [
-        "<img src=\"Etc_files/a.img.change_new.png\" />",
-        "<audio controls src=\"Etc_files/a.img.bgm_old.mp3\"",
+        "<img src=\"Etc_files/Etc_000.a.img.change_new.png\" />",
+        "<audio controls src=\"Etc_files/Etc_000.a.img.bgm_old.mp3\"",
     ] {
         assert!(page.contains(link), "{link}");
     }
@@ -249,7 +258,7 @@ fn easy_compare_outputs_changed_canvases_and_sounds() {
         .filter(|n| n.ends_with(".png"))
         .collect();
     assert!(
-        hashed.contains(&"Etc_files/a0eced4f8d656950c2d2bef49b4c3bcc_new.png"),
+        hashed.contains(&"Etc_files/f2edcd4013d8708a0cc7a04b666bf56b_new.png"),
         "{hashed:?}"
     );
 }
