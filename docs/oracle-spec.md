@@ -347,6 +347,19 @@ CI 실행은 `.github/workflows/differential-ci.yml` (`workflow_dispatch` 전용
 실 파일 검증은 개발자 로컬 전용 스크립트로 한다
 (`scripts/differential-local.sh`, `.gitignore` 에서 `tests/corpus/wz/` 제외).
 
+## 자동 대조 확대 판단 (#113)
+
+오라클(`scripts/differential.sh`)은 양쪽을 **같은 입력으로 매번 다시 실행**한다. fixture 대조(`*_parity.rs`)는 C# 을 한 번 돌려 결과를 커밋해 두고 Rust 만 매번 돌린다. 어느 쪽에 둘지는 "C# 쪽이 원본 코드를 그대로 부를 수 있는가"로 정한다. 원본을 부를 수 있으면 오라클이 더 강하고, 전사본(참조 구현)밖에 없으면 오라클로 옮겨도 같은 전사본을 한 번 더 돌릴 뿐이라 fixture 가 낫다.
+
+| 대상 | 지금 대조 | 오라클 op 로 | C# 쪽 비용 | 입력 |
+|---|---|---|---|---|
+| `diff`(구조화 차이, `archive.diff`) | `diffdata_parity.rs`: 값 동일 규칙(`CompareData`)만. 트리 병합 순서·경로는 대조 안 됨 | **한다.** 원본 `WzFileComparer` 를 배포본 `WzComparerR2.dll` 참조로 부를 수 있다(`tools/csharp-worldmap` 의 `diffdata` 모드가 이미 이렇게 한다). 핀 커밋 소스 빌드가 안 되는 문제를 피한다. #119 | 오라클 op 하나, Windows·.NET 8 | 합성 코퍼스로 충분(`dirtree_pkg1`·`easy_png_pkg1`). `natural_cmp` 순서는 실데이터 한 쌍을 더 돌려 본다 |
+| `easy-compare`(HTML) | `easy_compare_parity.rs`: `EasyCompareReference.cs`(전사본)와 바이트 대조 | **하지 않는다.** 원본 `EasyComparer` 는 `StrCmpLogicalW` P/Invoke·실제 파일을 요구하는 `Wz_File`·`MessageBoxEx` 에 묶여 직접 부를 수 없다. 오라클로 옮겨도 전사본을 다시 돌릴 뿐이다. 대신 fixture 를 하네스로 다시 만들어 커밋본과 같은지 확인한다. #120 | 하네스 빌드(배포본 WzLib DLL) | 합성 메타 트리(fixture 안) |
+| `item-tooltip` 등 툴팁 텍스트 | 오라클 `tooltip` 은 `Advisory`(이름·설명만). 문자열 구간은 `*_parity.rs` fixture(`TooltipTextReference.cs` 등) | **Advisory 유지.** C# 툴팁은 문자열이 아니라 `Bitmap` 을 돌려준다(#25 KNOWN GAP 1). 문자열 대조는 fixture 쪽이 더 넓다. fixture 재생성은 #120 | 없음 | fixture 일부는 실데이터(`skillforce` 등). 합성으로 되는 것은 `TooltipTextReference` 케이스 |
+| `map.render`·`tooltip.image`·`avatar.render` 픽셀 | 합성 코퍼스 시험만 | **하지 않는다.** 원본은 GDI+·MonoGame 으로 그려 픽셀이 같을 수 없다(ADR-0008). 위치·순서 같은 계산은 이미 fixture 로 대조한다(`map_math_parity.rs`·`sprite_geometry_parity.rs`) | — | — |
+
+실데이터가 필요한 확인(실제 맵·툴팁 렌더, `natural_cmp` 순서의 실제 사례)은 클라우드에서 하지 않고 Windows 세션 몫이다(ADR-0004). CI 는 지금처럼 합성 코퍼스로 돈다.
+
 ## 상태
 
 | 항목 | 상태 |
@@ -356,5 +369,5 @@ CI 실행은 `.github/workflows/differential-ci.yml` (`workflow_dispatch` 전용
 | Rust `oracle` 서브커맨드 | ✅ tree/diff/image/tooltip/stats/expr/patch/map-scene + **avatar/timeline (#26/#27)** |
 | C# `WzComparerR2.Oracle` | ⏳ tree/image/tooltip/stats/expr 구현, avatar/timeline 은 exit-3 스텁 (#31 규약 문서 참조) |
 | `scripts/differential.sh` | ✅ (#29) 판정은 `tools/oracle-diff` |
-| GitHub Actions 차분 CI | ✅ `.github/workflows/differential-ci.yml` (#33, 수동 `workflow_dispatch` 전용) |
+| GitHub Actions 차분 CI | ✅ `.github/workflows/differential-ci.yml` (#33, 수동 `workflow_dispatch` 전용). `diff` 짝은 #119, fixture 재생성 검사는 #120 |
 | 실전 코퍼스 벌크 검증 | ✅ 2026 클라이언트 792개 WZ / 캔버스 4,610,672개 전부 (커밋 `b8f38b1`, `cargo run -p wz-cli --example bulk_scan`) |

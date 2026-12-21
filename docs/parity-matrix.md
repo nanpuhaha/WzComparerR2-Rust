@@ -96,6 +96,6 @@ CLI(`wz`), MCP(`wz mcp`), 데몬(`wz daemon`)은 원본에 없다. 모두 `wz-ap
 | 영역 | 지금 | 연결 |
 |---|---|---|
 | 트리·이미지·통계·스킬 수식 | 차분 오라클 op `tree`·`image`·`stats`·`expr`(`differential-ci.yml`, ADR-0001) | — |
-| 모델·툴팁 텍스트·맵 계산·행동 | C# 하네스 fixture 와 비교(`*_parity.rs`). CI 에서 C# 을 다시 돌리지는 않는다 | #113 |
-| 비교 보고서(diff·EasyComparer) | C# 하네스 fixture 와 비교(`diffdata_parity.rs`·`easy_compare_parity.rs`). 차분 오라클 op 는 없다 | #113 |
+| 모델·툴팁 텍스트·맵 계산·행동 | C# 하네스 fixture 와 비교(`*_parity.rs`). CI 에서 C# 을 다시 돌리지는 않는다. 툴팁 텍스트는 fixture 에 남기고(오라클 `tooltip` 은 Advisory), fixture 재생성 검사를 더한다(`docs/oracle-spec.md` "자동 대조 확대 판단") | #120 |
+| 비교 보고서(diff·EasyComparer) | C# 하네스 fixture 와 비교(`diffdata_parity.rs`·`easy_compare_parity.rs`). `diff` 는 배포본 DLL 로 오라클 짝을 만들고, EasyComparer 는 원본을 직접 부를 수 없어 fixture 로 남긴다 | #119·#120 |
 | 신뢰할 수 없는 입력 | 퍼징·회귀 시드(#103) | — |
