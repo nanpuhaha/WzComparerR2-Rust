@@ -16,6 +16,7 @@ use rfd::FileDialog;
 use wz_app::ops::{unity_list_items, unity_ogg, unity_png, UnityListItem, UnitySource};
 
 type OpenResult = Result<(Arc<UnitySource>, String), String>;
+type SaveResult = Result<PathBuf, String>;
 
 /// 패널 상태.
 #[derive(Default)]
@@ -23,6 +24,8 @@ pub struct UnityPanelState {
     engine: Arc<wz_app::Engine>,
     source: Option<Arc<UnitySource>>,
     pending: Option<Receiver<OpenResult>>,
+    /// 뒤 스레드에서 돌고 있는 PNG·Ogg 저장.
+    saving: Option<Receiver<SaveResult>>,
     /// 클라이언트 이름·버전 한 줄.
     pub info: String,
     /// 보고 있는 논리 경로(빈 문자열이면 맨 위).
@@ -86,6 +89,7 @@ impl UnityPanelState {
 
     /// 뒤 스레드 결과를 받는다.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_save(ctx);
         let Some(rx) = &self.pending else {
             return;
         };
@@ -107,6 +111,58 @@ impl UnityPanelState {
                 self.status = "여는 스레드가 멈췄다".into();
             }
         }
+    }
+
+    fn poll_save(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.saving else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(result) => {
+                self.saving = None;
+                self.status = match result {
+                    Ok(out) => format!("저장함: {}", out.display()),
+                    Err(e) => format!("저장하지 못했다: {e}"),
+                };
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.saving = None;
+                self.status = "저장 스레드가 멈췄다".into();
+            }
+        }
+    }
+
+    /// 저장이 진행 중인지(그동안 저장 단추를 잠근다).
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// `make` 로 바이트를 만들어 `out` 에 쓰는 일을 뒤 스레드로 보낸다(창이 멈추지 않게).
+    fn start_save(
+        &mut self,
+        out: PathBuf,
+        make: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
+        let (tx, rx) = channel();
+        let shown = out.display().to_string();
+        std::thread::spawn(move || {
+            let result = make()
+                .and_then(|bytes| std::fs::write(&out, bytes).map_err(|e| e.to_string()))
+                .map(|()| out);
+            let _ = tx.send(result);
+        });
+        self.saving = Some(rx);
+        self.status = format!("저장하는 중… {shown}");
+    }
+
+    /// 저장 대화상자를 띄운다(취소하면 `None`, 아무것도 만들지 않는다).
+    fn ask_save_path(path: &str, fallback: &str, filter: &str, ext: &str) -> Option<PathBuf> {
+        let name = path.rsplit('/').next().unwrap_or(fallback);
+        FileDialog::new()
+            .set_file_name(format!("{name}.{ext}"))
+            .add_filter(filter, &[ext])
+            .save_file()
     }
 
     pub fn is_loading(&self) -> bool {
@@ -162,45 +218,32 @@ impl UnityPanelState {
     }
 
     fn save_ogg(&mut self) {
-        let (Some(source), Some(path)) = (&self.source, &self.selected) else {
+        let (Some(source), Some(path)) = (self.source.clone(), self.selected.clone()) else {
             return;
         };
-        let name = path.rsplit('/').next().unwrap_or("sound");
-        let Some(out) = FileDialog::new()
-            .set_file_name(format!("{name}.ogg"))
-            .add_filter("Ogg Vorbis", &["ogg"])
-            .save_file()
-        else {
+        let Some(out) = Self::ask_save_path(&path, "sound", "Ogg Vorbis", "ogg") else {
             return;
         };
-        self.status = match unity_ogg(source, path)
-            .map_err(|e| e.to_string())
-            .and_then(|ogg| std::fs::write(&out, ogg.bytes).map_err(|e| e.to_string()))
-        {
-            Ok(()) => format!("저장함: {}", out.display()),
-            Err(e) => format!("저장하지 못했다: {e}"),
-        };
+        self.start_save(out, move || {
+            unity_ogg(&source, &path)
+                .map(|ogg| ogg.bytes)
+                .map_err(|e| e.to_string())
+        });
     }
 
     fn save_png(&mut self) {
-        let (Some(source), Some(path)) = (&self.source, &self.selected) else {
+        let (Some(source), Some(path)) = (self.source.clone(), self.selected.clone()) else {
             return;
         };
-        let name = path.rsplit('/').next().unwrap_or("image");
-        let Some(out) = FileDialog::new()
-            .set_file_name(format!("{name}.png"))
-            .add_filter("PNG", &["png"])
-            .save_file()
-        else {
+        let Some(out) = Self::ask_save_path(&path, "image", "PNG", "png") else {
             return;
         };
-        self.status = match unity_png(source, path, self.region.as_deref())
-            .map_err(|e| e.to_string())
-            .and_then(|png| std::fs::write(&out, png.bytes).map_err(|e| e.to_string()))
-        {
-            Ok(()) => format!("저장함: {}", out.display()),
-            Err(e) => format!("저장하지 못했다: {e}"),
-        };
+        let region = self.region.clone();
+        self.start_save(out, move || {
+            unity_png(&source, &path, region.as_deref())
+                .map(|png| png.bytes)
+                .map_err(|e| e.to_string())
+        });
     }
 }
 
@@ -306,13 +349,21 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
                 pick = state.selected.clone();
             }
         }
-        if state.selected_sound && ui.button("Ogg 저장…").clicked() {
+        let can_save = !state.is_saving();
+        if state.selected_sound
+            && ui
+                .add_enabled(can_save, egui::Button::new("Ogg 저장…"))
+                .clicked()
+        {
             state.save_ogg();
         }
         if let Some((tex, w, h)) = &state.preview {
             ui.add(egui::Image::new(tex).max_width(320.0).max_height(320.0));
             ui.label(format!("{w}x{h}"));
-            if ui.button("PNG 저장…").clicked() {
+            if ui
+                .add_enabled(can_save, egui::Button::new("PNG 저장…"))
+                .clicked()
+            {
                 state.save_png();
             }
         }
@@ -360,5 +411,41 @@ mod tests {
         assert!(has_picture(&item("canvas", Some(0))));
         assert!(has_picture(&item("uol", Some(0))));
         assert!(!has_picture(&item("sub", Some(1))));
+    }
+
+    fn wait_save(state: &mut UnityPanelState, ctx: &egui::Context) {
+        for _ in 0..500 {
+            state.poll(ctx);
+            if !state.is_saving() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("저장이 끝나지 않았다");
+    }
+
+    #[test]
+    fn saving_runs_in_the_background_and_reports() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("x.ogg");
+        let mut state = UnityPanelState::default();
+        let (go, wait) = channel::<()>();
+        state.start_save(out.clone(), move || {
+            let _ = wait.recv();
+            Ok(b"OggS".to_vec())
+        });
+        // 변환이 끝나기 전에는 창이 돌아오고 저장 단추가 잠긴다.
+        assert!(state.is_saving());
+        assert!(state.status.starts_with("저장하는 중"));
+        go.send(()).unwrap();
+        wait_save(&mut state, &ctx);
+        assert!(state.status.starts_with("저장함"), "{}", state.status);
+        assert_eq!(std::fs::read(&out).unwrap(), b"OggS");
+
+        state.start_save(dir.path().join("y.ogg"), || Err("깨진 조각".into()));
+        wait_save(&mut state, &ctx);
+        assert_eq!(state.status, "저장하지 못했다: 깨진 조각");
+        assert!(!dir.path().join("y.ogg").exists());
     }
 }

@@ -7,8 +7,8 @@ use std::path::Path;
 ///
 /// - `Character/00002000.img`: WZJS(`stand/0`·`walk/0` 캔버스, `info` = 7)
 /// - KR 스프라이트시트(WZSS, 2x2 RGBA32 페이지, 1x2 프레임 두 개)
-/// - `Sound/Bgm00.img` 의 `GoPicnic`·`Field/Wind`(같은 AudioClip, 2채널 44.1kHz 1.5초, 자원 노드
-///   `CAB-1.resource` 의 FSB5)
+/// - `Sound/Bgm00.img` 의 `GoPicnic`(2채널 44.1kHz 1.5초)·`Field/Wind`(1채널 22.05kHz 0.5초). 소리는
+///   자원 노드 `CAB-1.resource` 의 16바이트 뒤 FSB5
 /// - `Etc/Data` TextAsset(`{}`)
 ///
 /// # Errors
@@ -52,6 +52,12 @@ pub struct SampleSpec {
     pub sound_json: bool,
     /// 소리 묶음에 조각 `Extra` 를 더한다(같은 AudioClip).
     pub extra_clip: bool,
+    /// 소리 묶음에 읽을 수 없는 조각 `Broken` 을 더한다.
+    pub broken_clip: bool,
+    /// 같은 시트·페이지를 이 지역판으로도 올린다(지역판 두 개).
+    pub extra_region: Option<&'static str>,
+    /// `GoPicnic` AudioClip 의 `Length` 초.
+    pub clip_length: f32,
 }
 
 impl Default for SampleSpec {
@@ -65,6 +71,9 @@ impl Default for SampleSpec {
             sheet_region: "KR",
             sound_json: false,
             extra_clip: false,
+            broken_clip: false,
+            extra_region: None,
+            clip_length: 1.5,
         }
     }
 }
@@ -127,25 +136,35 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         &[vec![0; 8], vec![2; 8], vec![4; 8]],
         1000,
     );
-    let mut clip = W::default();
-    clip.string("GoPicnic")
-        .i32(0)
-        .i32(2)
-        .i32(44100)
-        .i32(16)
-        .f32(1.5)
-        .u8(0)
-        .u8(0)
-        .u8(0)
-        .align()
-        .i32(0)
-        .u8(0)
-        .u8(0)
-        .align()
-        .string("archive:/CAB-1/CAB-1.resource")
-        .u64(0)
-        .u64(fsb.len() as u64)
-        .i32(2);
+    // 자원 노드 앞에 채움 바이트를 두어 AudioClip 의 자원 위치가 0 이 아니게 한다.
+    const RESOURCE_PAD: usize = 16;
+    let resource: Vec<u8> = [vec![0xAB; RESOURCE_PAD], fsb.clone()].concat();
+    let audio_clip = |name: &str, channels: i32, frequency: i32, length: f32| {
+        let mut clip = W::default();
+        clip.string(name)
+            .i32(0)
+            .i32(channels)
+            .i32(frequency)
+            .i32(16)
+            .f32(length)
+            .u8(0)
+            .u8(0)
+            .u8(0)
+            .align()
+            .i32(0)
+            .u8(0)
+            .u8(0)
+            .align()
+            .string("archive:/CAB-1/CAB-1.resource")
+            .u64(RESOURCE_PAD as u64)
+            .u64(fsb.len() as u64)
+            .i32(2);
+        clip.0
+    };
+    let clip = audio_clip("GoPicnic", 2, 44100, spec.clip_length);
+    let wind = audio_clip("Wind", 1, 22050, 0.5);
+    // 읽을 수 없는 AudioClip(채널 0).
+    let broken = audio_clip("Broken", 0, 44100, 1.0);
 
     let sheet_index = format!(
         "Assets/WzAssets/SpriteSheet/{}/Character/00002000.img.wzspritesheet",
@@ -160,8 +179,8 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         (sheet_index.as_str(), 3),
         (sheet_page.as_str(), 4),
         ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
-        // 이름에 `/` 가 든 조각(같은 AudioClip).
-        ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Field/Wind.mp3", 5),
+        // 이름에 `/` 가 든 조각(다른 AudioClip).
+        ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Field/Wind.mp3", 7),
         ("Assets/WzAssets/Json/Etc/Data.json", 6),
     ];
     let mut container: Vec<(&str, i64)> = container
@@ -173,6 +192,19 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
     }
     if spec.extra_clip {
         container.push(("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Extra.mp3", 5));
+    }
+    let extra_sheet = spec.extra_region.map(|r| {
+        (
+            format!("Assets/WzAssets/SpriteSheet/{r}/Character/00002000.img.wzspritesheet"),
+            format!("Assets/WzAssets/SpriteSheet/{r}/Character/00002000.img_0.png"),
+        )
+    });
+    if let Some((index, page)) = &extra_sheet {
+        container.push((index.as_str(), 3));
+        container.push((page.as_str(), 4));
+    }
+    if spec.broken_clip {
+        container.push(("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Broken.mp3", 8));
     }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
@@ -214,7 +246,17 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
             ObjSpec {
                 path_id: 5,
                 class_id: 83,
-                data: clip.0,
+                data: clip,
+            },
+            ObjSpec {
+                path_id: 7,
+                class_id: 83,
+                data: wind,
+            },
+            ObjSpec {
+                path_id: 8,
+                class_id: 83,
+                data: broken,
             },
             ObjSpec {
                 path_id: 6,
@@ -235,7 +277,7 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
             NodeSpec {
                 name: "CAB-1.resource",
                 flags: 0,
-                data: &fsb,
+                data: &resource,
             },
         ],
         256,

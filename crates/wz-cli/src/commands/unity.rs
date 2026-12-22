@@ -122,14 +122,14 @@ pub fn cmd_unity_compare(
             "removed" => "-",
             _ => "~",
         };
-        println!("{mark} {} [{}]", change.path, change.content);
+        println!("{mark} {} [{}]", one_line(&change.path), change.content);
         for node in &change.nodes {
             println!(
                 "    {} {}: {} → {}",
                 node.kind,
-                node.path,
-                node.old.as_deref().unwrap_or("∅"),
-                node.new.as_deref().unwrap_or("∅")
+                one_line(&node.path),
+                node.old.as_deref().map_or("∅".into(), one_line),
+                node.new.as_deref().map_or("∅".into(), one_line)
             );
         }
         if change.truncated {
@@ -142,9 +142,35 @@ pub fn cmd_unity_compare(
     Ok(())
 }
 
+/// 데이터 값의 줄바꿈·탭을 `\\n` 처럼 적어 변화 하나가 한 줄에 남게 한다.
+fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn wz_unity_compare_options(pixels: bool) -> wz_app::ops::UnityCompareOptions {
     wz_app::ops::UnityCompareOptions {
         pixels,
         ..wz_app::ops::UnityCompareOptions::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_line;
+
+    #[test]
+    fn data_values_stay_on_one_line() {
+        assert_eq!(one_line("a\nb\r\tc\\d"), "a\\nb\\r\\tc\\\\d");
+        assert_eq!(one_line("한 줄"), "한 줄");
     }
 }

@@ -7,7 +7,8 @@
 //!   그림 픽셀로 비교한다(원본 `WzPngComparison.Pixel`). 픽셀 비교는 WZJS 가 같아도 시트가
 //!   바뀌었을 수 있으므로 바이트가 같아도 캔버스를 다시 본다.
 //! - TextAsset: 원문 바이트.
-//! - 소리 묶음: 조각마다 채널·주파수·길이·자원 크기(원본 AudioClip 비교).
+//! - 소리 묶음: 조각마다 채널·주파수·`Length`·자원 위치·크기(원본 AudioClip 비교)와 묶음 설명.
+//! - WZJS 벡터는 원본처럼 좌표를 반올림한 정수로, NaN 끼리는 같다고 본다.
 //!
 //! 원본의 HTML 보고서와 툴팁 모으기(`EasyComparer.Unity`)는 아직 옮기지 않았다.
 
@@ -93,6 +94,32 @@ pub fn compare_cancellable(
     options: CompareOptions,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<ImageChange>> {
+    compare_summary(old, new, options, usize::MAX, is_cancelled).map(|s| s.changes)
+}
+
+/// [`compare_summary`] 결과: 종류별 이미지 수는 전부 세고, 내용은 앞 `max_images` 개만 둔다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompareSummary {
+    pub changes: Vec<ImageChange>,
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+    /// 이미지 변화가 `max_images` 에서 잘렸는지.
+    pub truncated: bool,
+}
+
+/// [`compare_cancellable`] 과 같되 이미지 변화는 앞 `max_images` 개만 메모리에 둔다(수는 다 센다).
+///
+/// # Errors
+///
+/// 지금은 오류를 쓰지 않는다(이미지마다 `error` 에 적는다).
+pub fn compare_summary(
+    old: &ClassicSource,
+    new: &ClassicSource,
+    options: CompareOptions,
+    max_images: usize,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<CompareSummary> {
     let old_keys = image_keys(old);
     let new_keys = image_keys(new);
     let keys: BTreeSet<&String> = old_keys.keys().chain(new_keys.keys()).collect();
@@ -100,7 +127,7 @@ pub fn compare_cancellable(
         is_cancelled,
         changed_sheets: changed_sheets(old, new),
     };
-    let mut out = Vec::new();
+    let mut out = CompareSummary::default();
     for key in keys {
         if is_cancelled() {
             break;
@@ -108,27 +135,70 @@ pub fn compare_cancellable(
         let change = match (old_keys.get(key), new_keys.get(key)) {
             (Some(&c), None) => Some(whole(key, ChangeKind::Removed, c)),
             (None, Some(&c)) => Some(whole(key, ChangeKind::Added, c)),
-            (Some(&oc), Some(&nc)) => {
-                let image = compare_image(old, new, key, oc, nc, options, &run);
-                // 같은 열쇠에 WZJS 항목과 소리 묶음이 함께 있으면 소리 묶음도 따로 본다.
-                let sound_too = oc != class_id::AUDIO_CLIP
-                    && (old.catalog().sound.group(key).is_some()
-                        || new.catalog().sound.group(key).is_some());
-                if sound_too {
-                    merge_changes(
-                        image,
-                        compare_sound_group(old, new, key, options),
-                        options.max_node_changes,
-                    )
-                } else {
-                    image
-                }
-            }
+            (Some(_), Some(_)) => compare_key(old, new, key, options, &run),
             (None, None) => None,
         };
-        out.extend(change);
+        let Some(change) = change else {
+            continue;
+        };
+        match change.kind {
+            ChangeKind::Added => out.added += 1,
+            ChangeKind::Removed => out.removed += 1,
+            ChangeKind::Changed => out.changed += 1,
+        }
+        if out.changes.len() < max_images {
+            out.changes.push(change);
+        } else {
+            out.truncated = true;
+        }
     }
     Ok(out)
+}
+
+/// 두 쪽에 다 있는 열쇠. WZJS·TextAsset 등 항목과 소리 묶음을 따로 보고 합친다
+/// (한쪽에만 항목이나 묶음이 있어도 어느 방향으로든 같은 차이가 나온다).
+fn compare_key(
+    old: &ClassicSource,
+    new: &ClassicSource,
+    key: &str,
+    options: CompareOptions,
+    run: &Run<'_>,
+) -> Option<ImageChange> {
+    let class = |s: &ClassicSource| s.catalog().entries.get(key).map(|l| l.class_id);
+    let entry = match (class(old), class(new)) {
+        (Some(oc), Some(nc)) => compare_image(old, new, key, oc, nc, options, run),
+        (Some(c), None) => Some(one_sided_entry(key, ChangeKind::Removed, c, options)),
+        (None, Some(c)) => Some(one_sided_entry(key, ChangeKind::Added, c, options)),
+        (None, None) => None,
+    };
+    let has_group =
+        old.catalog().sound.group(key).is_some() || new.catalog().sound.group(key).is_some();
+    let sound = if has_group {
+        compare_sound_group(old, new, key, options)
+    } else {
+        None
+    };
+    merge_changes(entry, sound, options.max_node_changes)
+}
+
+/// 열쇠는 두 쪽에 있지만(소리 묶음 등) 항목은 한쪽에만 있다: 뿌리 마디 하나로 적는다.
+fn one_sided_entry(
+    key: &str,
+    kind: ChangeKind,
+    class: i32,
+    options: CompareOptions,
+) -> ImageChange {
+    let mut collector = Collector::new(options.max_node_changes);
+    let name = Some(content_name(class).to_string());
+    let (old, new) = match kind {
+        ChangeKind::Removed => (name, None),
+        _ => (None, name),
+    };
+    collector.push(String::new(), kind, old, new);
+    let mut change = whole(key, ChangeKind::Changed, class);
+    change.nodes = collector.changes;
+    change.truncated = collector.truncated;
+    change
 }
 
 /// 같은 열쇠의 두 변화(WZJS 와 소리 묶음)를 하나로. 합친 마디 수도 상한을 지킨다.
@@ -159,12 +229,7 @@ fn compare_sound_group(
     key: &str,
     options: CompareOptions,
 ) -> Option<ImageChange> {
-    let mut collector = Collector {
-        changes: Vec::new(),
-        limit: options.max_node_changes,
-        truncated: false,
-        error: None,
-    };
+    let mut collector = Collector::new(options.max_node_changes);
     let mut change = whole(key, ChangeKind::Changed, class_id::AUDIO_CLIP);
     if let Err(e) = compare_sound_clips(old, new, key, &mut collector) {
         change.error = Some(e.to_string());
@@ -261,24 +326,22 @@ fn compare_image(
     run: &Run<'_>,
 ) -> Option<ImageChange> {
     let mut change = whole(key, ChangeKind::Changed, new_class);
+    let mut collector = Collector::new(options.max_node_changes);
     if old_class != new_class {
-        change.nodes.push(NodeChange {
-            path: String::new(),
-            kind: ChangeKind::Changed,
-            old: Some(content_name(old_class).into()),
-            new: Some(content_name(new_class).into()),
-        });
+        // 종류가 바뀐 것도 마디 하나로 센다(상한을 지킨다).
+        collector.push(
+            String::new(),
+            ChangeKind::Changed,
+            Some(content_name(old_class).into()),
+            Some(content_name(new_class).into()),
+        );
+        change.nodes = collector.changes;
+        change.truncated = collector.truncated;
         return Some(change);
     }
-    let mut collector = Collector {
-        changes: Vec::new(),
-        limit: options.max_node_changes,
-        truncated: false,
-        error: None,
-    };
+    // 소리 묶음은 `compare_key` 가 따로 본다. 묶음에 들지 않은 AudioClip 항목은 바이트로.
     let result = match new_class {
         class_id::MONO_BEHAVIOUR => compare_wzjs(old, new, key, options, run, &mut collector),
-        class_id::AUDIO_CLIP => compare_sound(old, new, key, &mut collector),
         _ => compare_bytes(old, new, key, &mut collector),
     };
     if let Err(e) = result {
@@ -304,6 +367,15 @@ struct Collector {
 }
 
 impl Collector {
+    fn new(limit: usize) -> Self {
+        Self {
+            changes: Vec::new(),
+            limit,
+            truncated: false,
+            error: None,
+        }
+    }
+
     fn push(&mut self, path: String, kind: ChangeKind, old: Option<String>, new: Option<String>) {
         if self.changes.len() >= self.limit {
             self.truncated = true;
@@ -349,9 +421,12 @@ fn compare_wzjs(
     run: &Run<'_>,
     out: &mut Collector,
 ) -> Result<()> {
-    let same_bytes = entry_bytes(old, key)? == entry_bytes(new, key)?;
+    // 픽셀 비교는 바이트가 같아도 트리를 걷는다(바이트를 읽을 까닭이 없다).
     // 바이트가 같아도 지역판 시트가 늘거나 줄었으면 캔버스 지역판 목록은 바뀐다.
-    if same_bytes && !options.pixels && !run.may_touch_sheets(key) {
+    if !options.pixels
+        && !run.may_touch_sheets(key)
+        && entry_bytes(old, key)? == entry_bytes(new, key)?
+    {
         return Ok(());
     }
     let a = old.tree(key)?;
@@ -423,8 +498,25 @@ fn diff_children(cx: &mut TreeCx<'_>, path: &str, a: &WzjsNode, b: &WzjsNode) {
     }
 }
 
+/// 원본처럼 값을 비교한다: 벡터는 좌표를 `Math.Round`(짝수 쪽 반올림)한 정수로,
+/// 실수는 둘 다 NaN 이면 같다.
+fn same_value(a: &WzjsValue, b: &WzjsValue) -> bool {
+    fn same_f64(x: f64, y: f64) -> bool {
+        x == y || (x.is_nan() && y.is_nan())
+    }
+    match (a, b) {
+        (WzjsValue::Float(x), WzjsValue::Float(y)) => same_f64(f64::from(*x), f64::from(*y)),
+        (WzjsValue::Double(x), WzjsValue::Double(y)) => same_f64(*x, *y),
+        (WzjsValue::Vector(ax, ay), WzjsValue::Vector(bx, by)) => {
+            let r = |v: f32| f64::from(v).round_ties_even();
+            same_f64(r(*ax), r(*bx)) && same_f64(r(*ay), r(*by))
+        }
+        _ => a == b,
+    }
+}
+
 fn diff_node(cx: &mut TreeCx<'_>, path: &str, a: &WzjsNode, b: &WzjsNode) {
-    if a.value != b.value && !(a.is_canvas() && b.is_canvas()) {
+    if !same_value(&a.value, &b.value) && !(a.is_canvas() && b.is_canvas()) {
         cx.out.push(
             path.to_string(),
             ChangeKind::Changed,
@@ -449,15 +541,18 @@ fn diff_canvas(cx: &mut TreeCx<'_>, inner: &str) {
             Some(format!("지역판 {}", ra.join(","))),
             Some(format!("지역판 {}", rb.join(","))),
         );
-        return;
     }
     if !cx.pixels {
         return;
     }
-    let regions: Vec<Option<&str>> = if ra.is_empty() {
+    // 목록이 달라도 두 쪽에 다 있는 지역판은 픽셀까지 본다.
+    let regions: Vec<Option<&str>> = if ra.is_empty() && rb.is_empty() {
         vec![None]
     } else {
-        ra.iter().map(|r| Some(r.as_str())).collect()
+        ra.iter()
+            .filter(|r| rb.contains(r))
+            .map(|r| Some(r.as_str()))
+            .collect()
     };
     for region in regions {
         if (cx.is_cancelled)() {
@@ -513,18 +608,25 @@ fn compare_sound_clips(
     key: &str,
     out: &mut Collector,
 ) -> Result<()> {
-    let clips = |s: &ClassicSource| -> Result<BTreeMap<String, String>> {
+    // 원본 AudioClip 비교: 채널·주파수·`Length` 원값·자원 위치·크기. 보이기는 따로.
+    type Clip = ((i32, i32, u32, u64, u64), String);
+    let clips = |s: &ClassicSource| -> Result<BTreeMap<String, Clip>> {
         Ok(s.sound_clips(key)?
             .unwrap_or_default()
             .into_iter()
             .map(|c| {
-                (
-                    c.name,
-                    format!(
-                        "{}ch {}Hz {}ms {}B",
-                        c.channels, c.frequency, c.duration_ms, c.resource_size
-                    ),
-                )
+                let id = (
+                    c.channels,
+                    c.frequency,
+                    c.length.to_bits(),
+                    c.resource_offset,
+                    c.resource_size,
+                );
+                let shown = format!(
+                    "{}ch {}Hz {}s @{} {}B",
+                    c.channels, c.frequency, c.length, c.resource_offset, c.resource_size
+                );
+                (c.name, (id, shown))
             })
             .collect())
     };
@@ -532,13 +634,13 @@ fn compare_sound_clips(
     let b = clips(new)?;
     for name in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
         match (a.get(name), b.get(name)) {
-            (Some(x), None) => out.push(name.clone(), ChangeKind::Removed, Some(x.clone()), None),
-            (None, Some(y)) => out.push(name.clone(), ChangeKind::Added, None, Some(y.clone())),
-            (Some(x), Some(y)) if x != y => out.push(
+            (Some(x), None) => out.push(name.clone(), ChangeKind::Removed, Some(x.1.clone()), None),
+            (None, Some(y)) => out.push(name.clone(), ChangeKind::Added, None, Some(y.1.clone())),
+            (Some(x), Some(y)) if x.0 != y.0 => out.push(
                 name.clone(),
                 ChangeKind::Changed,
-                Some(x.clone()),
-                Some(y.clone()),
+                Some(x.1.clone()),
+                Some(y.1.clone()),
             ),
             _ => {}
         }
@@ -554,20 +656,6 @@ fn compare_sound_clips(
     if ma != mb {
         let len = |v: &Option<Vec<u8>>| v.as_ref().map(|v| format!("설명 {} 바이트", v.len()));
         out.push("(설명)".into(), ChangeKind::Changed, len(&ma), len(&mb));
-    }
-    Ok(())
-}
-
-fn compare_sound(
-    old: &ClassicSource,
-    new: &ClassicSource,
-    key: &str,
-    out: &mut Collector,
-) -> Result<()> {
-    compare_sound_clips(old, new, key, out)?;
-    // 소리 묶음이 entries 에도 있으면 그 바이트도 본다.
-    if old.catalog().entries.contains_key(key) || new.catalog().entries.contains_key(key) {
-        compare_bytes(old, new, key, out)?;
     }
     Ok(())
 }
@@ -767,6 +855,123 @@ mod tests {
         let added = compare(&c, &a, CompareOptions::default()).unwrap();
         assert_eq!(added[0].kind, ChangeKind::Added);
         std::fs::remove_dir_all(dc).unwrap();
+        for d in [da, db] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn sound_json_added_on_one_side_is_reported() {
+        let (a, da) = open("dir-a", &SampleSpec::default());
+        let (b, db) = open(
+            "dir-b",
+            &SampleSpec {
+                sound_json: true,
+                extra_clip: true,
+                ..SampleSpec::default()
+            },
+        );
+        let kinds = |changes: &[ImageChange]| {
+            let snd = changes.iter().find(|c| c.key == "Sound/Bgm00.img").unwrap();
+            snd.nodes
+                .iter()
+                .map(|n| (n.path.clone(), n.kind))
+                .collect::<Vec<_>>()
+        };
+        let added = compare(&a, &b, CompareOptions::default()).unwrap();
+        assert_eq!(
+            kinds(&added),
+            [
+                (String::new(), ChangeKind::Added),
+                ("Extra".to_string(), ChangeKind::Added)
+            ]
+        );
+        let removed = compare(&b, &a, CompareOptions::default()).unwrap();
+        assert_eq!(
+            kinds(&removed),
+            [
+                (String::new(), ChangeKind::Removed),
+                ("Extra".to_string(), ChangeKind::Removed)
+            ]
+        );
+        for d in [da, db] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn cancelling_midway_stops_after_the_current_image() {
+        let (a, da) = open("cancel-a", &SampleSpec::default());
+        let (b, db) = open(
+            "cancel-b",
+            &SampleSpec {
+                info: 8,
+                data_text: b"{\"x\":1}",
+                ..SampleSpec::default()
+            },
+        );
+        let calls = std::cell::Cell::new(0);
+        let cancel = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        };
+        let changes = compare_cancellable(&a, &b, CompareOptions::default(), &cancel).unwrap();
+        assert_eq!(changes.len(), 1, "취소 뒤 남은 이미지는 보지 않는다");
+        for d in [da, db] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn vectors_round_like_csharp_and_nan_equals_nan() {
+        assert!(same_value(
+            &WzjsValue::Double(f64::NAN),
+            &WzjsValue::Double(f64::NAN)
+        ));
+        let v = |x: f32, y: f32| WzjsValue::Vector(x, y);
+        assert!(same_value(&v(10.25, 20.0), &v(10.375, 20.0)));
+        assert!(!same_value(&v(10.75, 20.0), &v(10.25, 20.0)));
+    }
+
+    #[test]
+    fn region_list_change_still_compares_shared_regions() {
+        let (a, da) = open("isect-a", &SampleSpec::default());
+        let (b, db) = open(
+            "isect-b",
+            &SampleSpec {
+                extra_region: Some("JP"),
+                corner: [1, 2, 3, 255],
+                ..SampleSpec::default()
+            },
+        );
+        let pixels = CompareOptions {
+            pixels: true,
+            ..CompareOptions::default()
+        };
+        let changes = compare(&a, &b, pixels).unwrap();
+        let paths: Vec<&str> = changes[0].nodes.iter().map(|n| n.path.as_str()).collect();
+        assert!(paths.contains(&"stand/0"), "{paths:?}");
+        assert!(paths.contains(&"stand/0 [KR]"), "{paths:?}");
+        for d in [da, db] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn clip_length_is_compared_unrounded() {
+        let (a, da) = open("len-a", &SampleSpec::default());
+        let (b, db) = open(
+            "len-b",
+            &SampleSpec {
+                clip_length: 1.5004,
+                ..SampleSpec::default()
+            },
+        );
+        let changes = compare(&a, &b, CompareOptions::default()).unwrap();
+        let snd = changes.iter().find(|c| c.key == "Sound/Bgm00.img").unwrap();
+        assert_eq!(snd.nodes.len(), 1);
+        assert_eq!(snd.nodes[0].path, "GoPicnic");
+        assert_eq!(snd.nodes[0].kind, ChangeKind::Changed);
         for d in [da, db] {
             std::fs::remove_dir_all(d).unwrap();
         }

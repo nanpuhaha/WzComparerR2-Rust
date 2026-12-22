@@ -227,6 +227,10 @@ fn sound_groups_list_clips_and_export_ogg() {
     )
     .unwrap();
     assert_eq!(nested["path"], "Sound/Bgm00.img/Field/Wind");
+    // 다른 AudioClip 을 골랐는지(GoPicnic 은 2채널 44.1kHz).
+    assert_eq!(nested["channels"], 1);
+    assert_eq!(nested["frequency"], 22050);
+    assert_eq!(nested["duration_ms"], 500);
     assert_eq!(nested["ogg"]["mime"], "audio/ogg");
     let err = call(
         &engine,
@@ -274,7 +278,8 @@ fn compare_reports_image_changes() {
             "path": "Character/00002000.img",
             "kind": "changed",
             "content": "wzjs",
-            "nodes": [{ "path": "info", "kind": "changed", "old": "7", "new": "9" }]
+            "nodes": [{ "path": "info", "kind": "changed", "old": "7", "new": "9" }],
+            "truncated": false
         })
     );
     assert_eq!(out["changes"][1]["kind"], "removed");

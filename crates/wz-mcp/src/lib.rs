@@ -505,6 +505,8 @@ fn mime_of(path: &Path) -> &'static str {
         // `archive.easy_compare` 보고서(#97).
         Some("html") => "text/html",
         Some("css") => "text/css",
+        // `unity.sound`(#152).
+        Some("ogg") => "audio/ogg",
         _ => "application/octet-stream",
     }
 }
@@ -573,7 +575,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wz-mcp-mime-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sha = "a".repeat(64);
-        for (ext, mime) in [("html", "text/html"), ("css", "text/css")] {
+        for (ext, mime) in [
+            ("html", "text/html"),
+            ("css", "text/css"),
+            ("ogg", "audio/ogg"),
+        ] {
             let path = dir.join(format!("{sha}.{ext}"));
             std::fs::write(&path, b"<html></html>").unwrap();
             assert_eq!(mime_of(&path), mime);

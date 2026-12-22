@@ -5526,7 +5526,7 @@
             "properties": {
               "max_node_changes": {
                 "default": null,
-                "description": "이미지 하나에서 모으는 마디 변화 수 상한(기본 200).",
+                "description": "이미지 하나에서 모으는 마디 변화 수 상한(생략하면 `CompareOptions` 기본값 200).",
                 "format": "uint",
                 "minimum": 0,
                 "type": [
@@ -5577,6 +5577,7 @@
                     "type": "string"
                   },
                   "nodes": {
+                    "description": "바뀐 마디(이미지가 통째로 더해지거나 빠지면 비어 있다).",
                     "items": {
                       "$ref": "#/$defs/UnityNodeChange"
                     },
