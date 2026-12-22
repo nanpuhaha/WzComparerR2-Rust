@@ -58,10 +58,13 @@ fn equipping_adds_gear_stats() {
 
     // 같은 함수라 결과가 같다.
     let sim = wz_app::ops::simulate_character(
-        &serde_json::from_value(json!({
-            "root": root.to_str().unwrap(), "level": 10, "equips": [1000000, 1999999]
-        }))
-        .unwrap(),
+        &root,
+        &wz_app::ops::CharacterRequest {
+            job: 0,
+            level: 10,
+            version: "bigbang",
+            equips: &[1000000, 1999999],
+        },
         &cx(dir.path()),
     )
     .unwrap();
@@ -90,4 +93,20 @@ fn bad_inputs_are_rejected() {
     )
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
+
+    // 취소되면 장비를 찾다가도 멈춘다.
+    let cancel = Arc::new(AtomicBool::new(true));
+    let cx = OpContext::new(cancel, ArtifactPolicy::new(dir.path().to_path_buf()));
+    let err = wz_app::ops::simulate_character(
+        &root,
+        &wz_app::ops::CharacterRequest {
+            job: 0,
+            level: 1,
+            version: "bigbang",
+            equips: &[1000000],
+        },
+        &cx,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Cancelled);
 }

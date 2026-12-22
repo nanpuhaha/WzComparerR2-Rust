@@ -2037,6 +2037,65 @@ pub fn minimap_pkg1() -> MinimapPacks {
     }
 }
 
+/// Spine 4.2 아틀라스 텍스트(4x4 페이지 `page.png` 에 영역 `box`).
+pub const SPINE_ATLAS: &str =
+    "page.png\nsize: 4,4\nfilter: Nearest,Nearest\nbox\nbounds: 0,0,4,4\n";
+
+/// Spine 스켈레톤 JSON: 원점 가운데 4x4 상자 하나, 1초에 x 가 10 움직이는 `move`.
+#[must_use]
+pub fn spine_json(version: &str) -> String {
+    format!(
+        r#"{{"skeleton":{{"spine":"{version}"}},"bones":[{{"name":"root"}}],"slots":[{{"name":"s","bone":"root","attachment":"box"}}],"skins":[{{"name":"default","attachments":{{"s":{{"box":{{"width":4,"height":4}}}}}}}}],"animations":{{"move":{{"bones":{{"root":{{"translate":[{{"time":0,"x":0}},{{"time":1,"x":10}}]}}}}}}}}}}"#
+    )
+}
+
+/// Spine 이 든 `Effect` 팩(#111): `Spine.img` 아래
+///
+/// * `v4`: `box.atlas`·`box.json`(4.2.0)·`page.png`(빨강 4x4).
+/// * `shared`: 공용 이름 `atlas`, 이름만 있는 바이너리 `box`(RawData, 4.1.24 머리 뒤는 깨진 데이터),
+///   `page.png`.
+/// * `old`: `old.atlas`·`old.json`(2.1.27)·`page.png`.
+/// * `link`: `box.atlas`, `box.json` 은 `../v4/box.json` UOL, `page.png`.
+/// * `nopage`: `box.atlas`·`box.json`(4.2.0), 텍스처 없음.
+pub fn spine_pkg1() -> Vec<u8> {
+    let red = solid_texels(4, 4, [255, 0, 0, 255]);
+    // 4.1 머리: 런타임(4.2)에는 넘기지 않는다.
+    let mut binary = vec![1, 2, 3, 4, 5, 6, 7, 8, 7];
+    binary.extend_from_slice(b"4.1.24");
+    binary.extend_from_slice(&[0xff; 6]);
+    let body = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let v4 = b.property_begin("v4");
+        b.value_string("box.atlas", SPINE_ATLAS)
+            .value_string("box.json", &spine_json("4.2.0"));
+        b.canvas_plain_with_props("page.png", 4, 4, &red, |_| 0);
+        b.property_end(v4, 3);
+        let shared = b.property_begin("shared");
+        b.value_string("atlas", SPINE_ATLAS);
+        b.raw_data("box", &binary, 0);
+        b.canvas_plain_with_props("page.png", 4, 4, &red, |_| 0);
+        b.property_end(shared, 3);
+        let old = b.property_begin("old");
+        b.value_string("old.atlas", SPINE_ATLAS)
+            .value_string("old.json", &spine_json("2.1.27"));
+        b.canvas_plain_with_props("page.png", 4, 4, &red, |_| 0);
+        b.property_end(old, 3);
+        let link = b.property_begin("link");
+        b.value_string("box.atlas", SPINE_ATLAS);
+        b.uol("box.json", "../v4/box.json");
+        b.canvas_plain_with_props("page.png", 4, 4, &red, |_| 0);
+        b.property_end(link, 3);
+        let nopage = b.property_begin("nopage");
+        b.value_string("box.atlas", SPINE_ATLAS)
+            .value_string("box.json", &spine_json("4.2.0"));
+        b.property_end(nopage, 2);
+        b.root_property_end(root, 5);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Spine.img", &body)])
+}
+
 /// 게임 폰트를 가진 `Etc` 팩: `Font.img/NotoSansMP-Medium` `RawData` 에 `font` 바이트를 담는다.
 pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
     let body = {

@@ -19,12 +19,12 @@ pub fn cmd_character(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // `character.stats` 연산과 같은 함수(#110).
     let sim = wz_app::ops::simulate_character(
-        &wz_app::ops::CharacterStatsInput {
-            root: data.display().to_string(),
+        data,
+        &wz_app::ops::CharacterRequest {
             job,
             level,
-            version: Some(version.to_owned()),
-            equips: equips.to_vec(),
+            version,
+            equips,
         },
         &super::ops::local_context(),
     )?;

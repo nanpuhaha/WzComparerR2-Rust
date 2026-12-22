@@ -51,3 +51,15 @@ jobs:
       # 오프스크린 렌더 테스트는 WARP 소프트웨어 어댑터가 있는 Windows 에서만 돈다.
       - name: cargo xtask gate
         run: cargo xtask gate
+
+      # `spine` 기능(공식 Spine 런타임, 기본 꺼짐)을 켠 빌드도 시험한다(#111, docs/spine.md).
+      - name: spine feature tests
+        if: matrix.os == 'ubuntu-latest'
+        run: >-
+          cargo clippy -p wz-spine -p wz-app -p wz-cli --all-targets
+          --features wz-spine/runtime,wz-app/spine,wz-cli/spine -- -D warnings &&
+          cargo test -p wz-spine -p wz-app -p wz-cli
+          --features wz-spine/runtime,wz-app/spine,wz-cli/spine
+          --lib --test spine_ops --test spine_cli
+        env:
+          WZ_DAEMON: "off"

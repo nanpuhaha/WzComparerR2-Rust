@@ -231,6 +231,109 @@ pub fn cmd_avatar_render(
     Ok(())
 }
 
+/// `wz spine-info`: `spine.info` 와 같은 함수(#111).
+pub fn cmd_spine_info(
+    data_root: &Path,
+    path: &str,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let info = wz_app::ops::spine_info(
+        &wz_app::Engine::default(),
+        data_root,
+        path,
+        &super::ops::local_context(),
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&info)?);
+        return Ok(());
+    }
+    println!(
+        "Spine {} ({}): 아틀라스 {}, 스켈레톤 {}",
+        info.version, info.format, info.atlas, info.skeleton
+    );
+    for page in &info.pages {
+        println!(
+            "  페이지 {}{}",
+            page.name,
+            if page.found {
+                ""
+            } else {
+                " (캔버스 없음)"
+            }
+        );
+    }
+    for anim in &info.animations {
+        println!("  애니메이션 {} ({:.3}초)", anim.name, anim.duration);
+    }
+    if !info.runtime {
+        println!("  이 빌드에는 Spine 런타임이 없어 그리지 못한다(`spine` 기능, docs/spine.md)");
+    } else if !info.renderable {
+        println!("  이 버전은 아직 그리지 못한다(4.x 만)");
+    }
+    if let Some(err) = &info.load_error {
+        println!("  런타임이 읽지 못했다: {err}");
+    }
+    Ok(())
+}
+
+/// `wz spine-render`: `spine.render` 와 같은 함수로 프레임 PNG 와 `frames.json` 을 쓴다(#111).
+pub fn cmd_spine_render(
+    data_root: &Path,
+    input: wz_app::ops::SpineRenderInput,
+    out_dir: &Path,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rendered = wz_app::ops::render_spine(
+        &wz_app::Engine::default(),
+        data_root,
+        &input,
+        &super::ops::local_context(),
+    )?;
+    std::fs::create_dir_all(out_dir)?;
+    let mut files = Vec::new();
+    for (i, png) in rendered.pngs().iter().enumerate() {
+        let name = format!("frame_{i:03}.png");
+        std::fs::write(out_dir.join(&name), png)?;
+        files.push(name);
+    }
+    let summary = serde_json::json!({
+        "version": rendered.version,
+        "animation": rendered.animation,
+        "duration": rendered.duration,
+        "width": rendered.width,
+        "height": rendered.height,
+        "origin": rendered.origin,
+        "delay_ms": rendered.delay_ms,
+        "missing_pages": rendered.missing_pages,
+        "frames": files,
+    });
+    std::fs::write(
+        out_dir.join("frames.json"),
+        serde_json::to_string_pretty(&summary)?,
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        println!(
+            "프레임 {}장 저장: {} ({}x{}, {}ms, 기준점 {},{})",
+            files.len(),
+            out_dir.display(),
+            rendered.width,
+            rendered.height,
+            rendered.delay_ms,
+            rendered.origin[0],
+            rendered.origin[1]
+        );
+        if !rendered.missing_pages.is_empty() {
+            println!(
+                "  텍스처를 못 찾은 페이지: {}",
+                rendered.missing_pages.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
 /// `wz map-minimap`: `map.minimap` 과 같은 함수로 미니맵 창을 PNG 로 저장한다(#114).
 pub fn cmd_map_minimap(
     data_root: &Path,

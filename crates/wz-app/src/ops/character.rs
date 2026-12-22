@@ -7,7 +7,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use wz_avatar::{chara_prop_json, load_gear_by_id, load_set_items, Character, FormulaVersion};
+use wz_avatar::{
+    chara_prop_json, load_gear_by_id_with, load_set_items, Character, FormulaVersion, GearDeps,
+};
 
 use crate::workspace::Workspace;
 use crate::{AppError, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces};
@@ -68,34 +70,41 @@ pub fn parse_formula_version(text: &str) -> Result<FormulaVersion, AppError> {
     }
 }
 
-/// 원본 CharaSim 처럼 장비를 인벤토리에 넣고 차례로 착용한다.
+/// 원본 CharaSim 처럼 장비를 인벤토리에 넣고 차례로 착용한다. `root` 는 데이터 루트다(CLI 가
+/// 받은 경로를 그대로 넘긴다. 문자열로 바꾸면 UTF-8 이 아닌 경로가 깨진다).
 ///
 /// # Errors
 ///
 /// 데이터 루트가 없거나, 공식 버전을 모르거나, 장비가 너무 많거나, 취소되면 [`AppError`].
 /// 찾지 못하거나 착용하지 못한 장비는 `failures` 에 적고 넘어간다.
 pub fn simulate_character(
-    input: &CharacterStatsInput,
+    root: &Path,
+    request: &CharacterRequest<'_>,
     cx: &OpContext,
 ) -> Result<SimulatedCharacter, AppError> {
-    let root = Workspace::open(Path::new(&input.root))?;
-    let root = root.root();
-    let version = parse_formula_version(input.version.as_deref().unwrap_or("bigbang"))?;
-    if input.equips.len() > MAX_EQUIPS {
+    let ws = Workspace::open(root)?;
+    let root = ws.root();
+    let version = parse_formula_version(request.version)?;
+    if request.equips.len() > MAX_EQUIPS {
         return Err(AppError::invalid_input(format!(
             "장비는 {MAX_EQUIPS}개까지다({}개)",
-            input.equips.len()
+            request.equips.len()
         )));
     }
     let mut character = Character::new();
     character.version = version;
-    character.status.job = input.job;
-    character.status.level = input.level;
+    character.status.job = request.job;
+    character.status.level = request.level;
     let mut sets = load_set_items(root);
+    cx.check_cancelled()?;
+    // 장비마다 다시 읽지 않도록 의존 데이터(잠재·스타포스 표 등)는 한 번만 읽는다.
+    let deps = GearDeps::load(root);
     let mut failures = Vec::new();
-    for (index, item_id) in input.equips.iter().enumerate() {
+    for (index, item_id) in request.equips.iter().enumerate() {
         cx.check_cancelled()?;
-        let Some(gear) = load_gear_by_id(root, *item_id) else {
+        let gear = load_gear_by_id_with(root, *item_id, &deps, &|| cx.is_cancelled())
+            .map_err(|_| AppError::cancelled())?;
+        let Some(gear) = gear else {
             failures.push(format!("{item_id}: 장비 이미지를 찾지 못했습니다"));
             continue;
         };
@@ -105,11 +114,22 @@ pub fn simulate_character(
         }
     }
     character.update_props(&mut sets);
+    cx.check_cancelled()?;
     Ok(SimulatedCharacter {
         character,
         sets,
         failures,
     })
+}
+
+/// [`simulate_character`] 의 요청(데이터 루트 밖의 입력).
+#[derive(Debug, Clone, Copy)]
+pub struct CharacterRequest<'a> {
+    pub job: i32,
+    pub level: i32,
+    /// `bigbang`·`chaos`·`0`·`1`.
+    pub version: &'a str,
+    pub equips: &'a [i32],
 }
 
 fn equipment_json(character: &Character) -> Vec<Value> {
@@ -236,7 +256,16 @@ impl Operation for CharacterStats {
         input: CharacterStatsInput,
         cx: &OpContext,
     ) -> Result<CharacterStatsOutput, AppError> {
-        let sim = simulate_character(&input, cx)?;
+        let sim = simulate_character(
+            Path::new(&input.root),
+            &CharacterRequest {
+                job: input.job,
+                level: input.level,
+                version: input.version.as_deref().unwrap_or("bigbang"),
+                equips: &input.equips,
+            },
+            cx,
+        )?;
         Ok(CharacterStatsOutput(character_stats_json(&sim)))
     }
 }

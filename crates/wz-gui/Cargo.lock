@@ -4800,6 +4800,7 @@ dependencies = [
  "wz-error",
  "wz-image",
  "wz-pool",
+ "wz-spine",
 ]
 
 [[package]]
@@ -4959,6 +4960,13 @@ dependencies = [
  "wgpu",
  "wz-error",
  "wz-pool",
+]
+
+[[package]]
+name = "wz-spine"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

@@ -171,6 +171,13 @@ const RULES: &[Rule] = &[
         ],
     },
     Rule {
+        // Spine 감지·CPU 래스터. 공식 런타임(rusty_spine, Spine Runtimes License)은 `runtime`
+        // 기능으로만 이 크레이트 안에 들어온다(#111, docs/spine.md).
+        krate: "wz-spine",
+        allowed_deps: &["rusty_spine", "serde_json"],
+        forbidden_source: NOT_IN_DOMAIN,
+    },
+    Rule {
         krate: "wz-openapi",
         allowed_deps: &["aes", "serde", "serde_json", "sha2"],
         forbidden_source: NOT_IN_DOMAIN,
@@ -212,6 +219,8 @@ const RULES: &[Rule] = &[
             "wz-diff",
             // 도메인 모델(#64). `render` 기능을 꺼서 wz-render·wgpu 는 들어오지 않는다(deny 케이스).
             "wz-avatar",
+            // Spine 감지·렌더(#111). 공식 런타임은 `spine` 기능일 때만 들어온다.
+            "wz-spine",
             "serde",
             "serde_json",
             "schemars",

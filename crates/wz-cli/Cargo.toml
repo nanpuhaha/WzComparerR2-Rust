@@ -48,6 +48,12 @@ tempfile.workspace = true
 # 데몬 차분 테스트용 합성 WZ 파일.
 corpus-builder = { path = "../../tools/corpus-builder", version = "0.2.0" }
 
+[features]
+default = []
+# 공식 Spine 런타임으로 `wz spine-render`·`spine.render` 를 그린다. Spine Runtimes License 를
+# 따르므로 기본으로 끈다(#111, docs/spine.md).
+spine = ["wz-app/spine"]
+
 [lints.rust]
 # unsafe 는 `commands/detach.rs` 의 Windows `SetHandleInformation` 한 곳(#89)에만
 # `#[expect(unsafe_code)]` 로 허용한다. 그 밖의 unsafe 는 막는다.

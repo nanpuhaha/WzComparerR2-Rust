@@ -3325,6 +3325,370 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "spine.info"
+          },
+          "description": "Spine 애니메이션 노드 정보. 아틀라스·스켈레톤 짝, Spine 버전, 텍스처 페이지, 이 빌드가 그릴 수 있는지(런타임 기능이 있으면 애니메이션·스킨 목록)",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`spine.info` 입력.",
+            "properties": {
+              "path": {
+                "description": "아틀라스나 스켈레톤 노드, 또는 둘을 담은 노드의 가상 경로(`Effect/x.img/spine/a.atlas`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더나 WZ 파일.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "SpineInfoInput",
+            "type": "object"
+          },
+          "name": "wz_spine_info",
+          "outputSchema": {
+            "$defs": {
+              "SpineAnimation": {
+                "description": "애니메이션.",
+                "properties": {
+                  "duration": {
+                    "description": "길이(초).",
+                    "format": "float",
+                    "type": "number"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "duration"
+                ],
+                "type": "object"
+              },
+              "SpinePage": {
+                "description": "아틀라스 페이지.",
+                "properties": {
+                  "found": {
+                    "description": "캔버스를 찾았는지.",
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "description": "페이지 이름(아틀라스 노드의 형제 캔버스 경로).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "found"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`spine.info` 출력.",
+            "properties": {
+              "animations": {
+                "description": "런타임으로 읽은 애니메이션(런타임이 없거나 읽지 못하면 비어 있다).",
+                "items": {
+                  "$ref": "#/$defs/SpineAnimation"
+                },
+                "type": "array"
+              },
+              "atlas": {
+                "description": "아틀라스 노드 경로(UOL 을 푼 뒤, 이미지 안).",
+                "type": "string"
+              },
+              "format": {
+                "description": "`json` 또는 `binary`.",
+                "type": "string"
+              },
+              "load_error": {
+                "description": "런타임이 읽지 못한 이유.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "major": {
+                "description": "주 버전.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pages": {
+                "items": {
+                  "$ref": "#/$defs/SpinePage"
+                },
+                "type": "array"
+              },
+              "renderable": {
+                "description": "이 빌드가 그릴 수 있는지.",
+                "type": "boolean"
+              },
+              "runtime": {
+                "description": "이 빌드에 Spine 런타임이 있는지(`spine` 기능).",
+                "type": "boolean"
+              },
+              "runtime_version": {
+                "description": "런타임이 읽는 버전(`4.2`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "skeleton": {
+                "description": "스켈레톤 노드 경로(UOL 을 푼 뒤, 이미지 안).",
+                "type": "string"
+              },
+              "skins": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "version": {
+                "description": "데이터의 Spine 버전(`4.2.18`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "major",
+              "format",
+              "atlas",
+              "skeleton",
+              "pages",
+              "runtime",
+              "renderable",
+              "animations",
+              "skins"
+            ],
+            "title": "SpineInfoOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "spine.render"
+          },
+          "description": "Spine 4.x 애니메이션을 CPU 로 그린 프레임 PNG 들. `spine` 기능(공식 Spine 런타임, Spine Runtimes License)으로 빌드한 경우에만 그리고, 아니면 unsupported_format",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`spine.render` 입력.",
+            "properties": {
+              "animation": {
+                "default": null,
+                "description": "애니메이션 이름. 생략하면 첫 애니메이션(없으면 기본 자세 한 장).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fps": {
+                "default": null,
+                "description": "초당 프레임(1~240, 기본 30).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_frames": {
+                "default": null,
+                "description": "최대 프레임 수(1~600, 기본 120).",
+                "format": "uint",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "path": {
+                "description": "아틀라스나 스켈레톤 노드, 또는 둘을 담은 노드의 가상 경로.",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더나 WZ 파일.",
+                "type": "string"
+              },
+              "skin": {
+                "default": null,
+                "description": "스킨 이름. 생략하면 기본 스킨.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "SpineRenderInput",
+            "type": "object"
+          },
+          "name": "wz_spine_render",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "description": "`spine.render` 출력.",
+            "properties": {
+              "animation": {
+                "description": "그린 애니메이션.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "delay_ms": {
+                "description": "프레임 사이 시간(ms).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "duration": {
+                "description": "애니메이션 길이(초).",
+                "format": "float",
+                "type": "number"
+              },
+              "frames": {
+                "description": "프레임 PNG(순서대로).",
+                "items": {
+                  "$ref": "#/$defs/Artifact"
+                },
+                "type": "array"
+              },
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "missing_pages": {
+                "description": "텍스처 캔버스를 찾지 못한 페이지.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "origin": {
+                "description": "스켈레톤 원점이 그림에서 놓이는 픽셀 `[x, y]`(WZ 캔버스 `origin` 과 같은 뜻).",
+                "items": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "version": {
+                "type": "string"
+              },
+              "width": {
+                "description": "프레임 너비(모든 프레임이 같다).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "version",
+              "duration",
+              "width",
+              "height",
+              "origin",
+              "delay_ms",
+              "missing_pages",
+              "frames"
+            ],
+            "title": "SpineRenderOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "character.stats"
           },
           "description": "장비 ID 들을 차례로 착용한 캐릭터의 능력치·공격력·착용 슬롯·세트 효과(원본 CharaSim `ChangeGear`·`UpdateProps`·`CalcAttack`). 착용하지 못한 장비는 failures 에 이유를 적는다",

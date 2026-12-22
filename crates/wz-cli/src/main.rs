@@ -637,6 +637,44 @@ enum Command {
         json: bool,
     },
 
+    /// Spine 애니메이션 노드 정보: 아틀라스·스켈레톤 짝, 버전, 페이지 (`spine.info` 연산과 같다)
+    SpineInfo {
+        /// 데이터 루트 폴더나 WZ 파일
+        data_root: PathBuf,
+        /// 아틀라스·스켈레톤 노드나 둘을 담은 노드의 가상 경로 (예: Effect/x.img/spine/a.atlas)
+        path: String,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Spine 4.x 애니메이션을 프레임 PNG 들로 저장 (`spine.render` 연산과 같다).
+    /// `spine` 기능으로 빌드해야 그린다(공식 Spine 런타임, docs/spine.md)
+    SpineRender {
+        /// 데이터 루트 폴더나 WZ 파일
+        data_root: PathBuf,
+        /// 아틀라스·스켈레톤 노드나 둘을 담은 노드의 가상 경로
+        path: String,
+        /// 애니메이션 이름 (생략하면 첫 애니메이션)
+        #[arg(long)]
+        animation: Option<String>,
+        /// 스킨 이름 (생략하면 기본 스킨)
+        #[arg(long)]
+        skin: Option<String>,
+        /// 초당 프레임 (기본 30)
+        #[arg(long)]
+        fps: Option<u32>,
+        /// 최대 프레임 수 (기본 120, 최대 600)
+        #[arg(long)]
+        max_frames: Option<usize>,
+        /// 출력 폴더 (`frame_000.png`… 와 `frames.json`)
+        #[arg(long)]
+        out: PathBuf,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 맵 미니맵 창(프레임·캔버스·아이콘·마크·제목)을 PNG 로 저장 (`map.minimap` 연산과 같다, GPU 불필요)
     MapMinimap {
         /// 데이터 루트 폴더 (`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다)
@@ -2138,6 +2176,33 @@ fn run_cli() {
             out,
             json,
         } => commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json),
+        Command::SpineInfo {
+            data_root,
+            path,
+            json,
+        } => commands::cmd_spine_info(&data_root, &path, json),
+        Command::SpineRender {
+            data_root,
+            path,
+            animation,
+            skin,
+            fps,
+            max_frames,
+            out,
+            json,
+        } => commands::cmd_spine_render(
+            &data_root,
+            wz_app::ops::SpineRenderInput {
+                root: data_root.display().to_string(),
+                path,
+                animation,
+                skin,
+                fps,
+                max_frames,
+            },
+            &out,
+            json,
+        ),
         Command::MapMinimap {
             data_root,
             path,
