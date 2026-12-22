@@ -25,6 +25,8 @@ pub const INVENTORY_SIZE: usize = wz_avatar::TAB_SIZE;
 struct Pending {
     rx: Receiver<Result<SimulatedCharacter, String>>,
     cancel: Arc<AtomicBool>,
+    /// 이 계산에 넘긴 착용 순서. 결과가 올 때 아직 같으면 결과대로 목록을 맞춘다.
+    equips: Vec<i32>,
 }
 
 /// CharaSim 창 상태.
@@ -44,6 +46,8 @@ pub struct CharaSimPanelState {
     pending: Option<Pending>,
     /// 입력이 바뀌어 다시 계산해야 한다.
     dirty: bool,
+    /// 마지막으로 계산을 맡긴 데이터 루트. 바뀌면 다시 계산한다.
+    root: Option<PathBuf>,
 }
 
 impl Default for CharaSimPanelState {
@@ -59,6 +63,7 @@ impl Default for CharaSimPanelState {
             result: None,
             pending: None,
             dirty: true,
+            root: None,
         }
     }
 }
@@ -152,7 +157,13 @@ impl CharaSimPanelState {
     }
 
     /// 입력이 바뀌었으면 이전 계산을 취소하고 워커에서 다시 계산한다.
+    /// 데이터 루트가 바뀌어도 다시 계산한다(이전 데이터의 결과는 버린다).
     pub fn refresh(&mut self, root: PathBuf, waker: Option<egui::Context>) {
+        if self.root.as_ref() != Some(&root) {
+            self.root = Some(root.clone());
+            self.result = None;
+            self.dirty = true;
+        }
         if !self.dirty {
             return;
         }
@@ -190,7 +201,11 @@ impl CharaSimPanelState {
                 ctx.request_repaint();
             }
         });
-        self.pending = Some(Pending { rx, cancel });
+        self.pending = Some(Pending {
+            rx,
+            cancel,
+            equips: self.equips.clone(),
+        });
     }
 
     /// 끝난 계산을 받는다. 받았으면 `true`.
@@ -200,8 +215,8 @@ impl CharaSimPanelState {
         };
         match pending.rx.try_recv() {
             Ok(result) => {
-                self.result = Some(result);
-                self.pending = None;
+                let requested = self.pending.take().map(|p| p.equips);
+                self.accept(result, requested);
                 true
             }
             Err(crossbeam_channel::TryRecvError::Empty) => false,
@@ -213,11 +228,66 @@ impl CharaSimPanelState {
         }
     }
 
+    /// 계산 결과를 받아 둔다. 그 사이 입력이 바뀌지 않았으면 착용 목록을 결과에 맞춘다.
+    fn accept(&mut self, result: Result<SimulatedCharacter, String>, requested: Option<Vec<i32>>) {
+        if let (Ok(sim), Some(requested)) = (&result, requested) {
+            if !self.dirty && requested == self.equips {
+                self.reconcile(sim);
+            }
+        }
+        self.result = Some(result);
+    }
+
+    /// 원본처럼 실제로 장비 칸에 들어간 것만 착용 목록에 남긴다. 같은 칸의 다음 장비에 밀려나거나
+    /// 착용하지 못한 장비는 인벤토리로 돌아간다(원본 `change_gear` 가 인벤토리에 두는 것과 같다).
+    /// 그렇지 않으면 벗기를 누를 때 밀려났던 장비가 다시 착용된다.
+    fn reconcile(&mut self, sim: &SimulatedCharacter) {
+        let mut slots: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+        let equip = &sim.character.equip;
+        for gear in equip
+            .gear_slots
+            .iter()
+            .chain(&equip.cash_gear_slots)
+            .flatten()
+        {
+            *slots.entry(gear.item_id).or_default() += 1;
+        }
+        // 같은 ID 가 여럿이면 나중에 착용한 쪽이 남는다.
+        let mut kept = Vec::with_capacity(self.equips.len());
+        let mut returned = Vec::new();
+        for id in self.equips.iter().rev() {
+            match slots.get_mut(id) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    kept.push(*id);
+                }
+                _ => returned.push(*id),
+            }
+        }
+        if returned.is_empty() {
+            return;
+        }
+        kept.reverse();
+        returned.reverse();
+        self.equips = kept;
+        for id in &returned {
+            if self.inventory.len() < INVENTORY_SIZE {
+                self.inventory.push(*id);
+            }
+        }
+        let ids: Vec<String> = returned.iter().map(ToString::to_string).collect();
+        self.message = format!("착용되지 않아 인벤토리로 돌아감: {}", ids.join(", "));
+    }
+
     /// 계산 결과를 기다린다(시험용).
     #[cfg(test)]
     fn wait(&mut self) {
         if let Some(pending) = self.pending.take() {
-            self.result = pending.rx.recv().ok();
+            let requested = Some(pending.equips);
+            match pending.rx.recv() {
+                Ok(result) => self.accept(result, requested),
+                Err(_) => self.result = None,
+            }
         }
     }
 }
@@ -527,19 +597,38 @@ mod tests {
         assert_eq!(equipped_state(sim, 1_000_000), Some("enable"));
         assert_eq!(equipped_state(sim, 1_999_999), None);
         assert_eq!(sim.failures, ["1999999: 장비 이미지를 찾지 못했습니다"]);
+        // 착용하지 못한 장비는 인벤토리로 돌아간다.
+        assert_eq!(panel.equips, vec![1_000_000]);
+        assert_eq!(panel.inventory, vec![1_999_999]);
         let rows = stat_rows(sim);
         let row = |name: &str| rows.iter().find(|(n, _)| *n == name).unwrap().1.clone();
         assert_eq!(row("레벨"), "10");
         assert_eq!(row("STR"), sim.character.status.strength.format_sum());
         assert_eq!(sim.character.status.strength.gear_add, 3);
 
+        // 같은 칸에 두 번 끼우면 앞의 것이 밀려나 인벤토리로 돌아가고, 벗기면 칸이 빈다.
+        panel.add_item(1_000_000).unwrap();
+        panel.equip(1).unwrap();
+        assert_eq!(panel.equips, vec![1_000_000, 1_000_000]);
+        panel.refresh(data.clone(), None);
+        panel.wait();
+        assert_eq!(panel.equips, vec![1_000_000]);
+        assert_eq!(panel.inventory, vec![1_999_999, 1_000_000]);
+
         // 벗으면 다시 계산하고 장비 능력치가 빠진다.
         panel.unequip(0);
-        panel.refresh(data, None);
+        panel.refresh(data.clone(), None);
         panel.wait();
         let sim = panel.result().unwrap().as_ref().unwrap();
         assert_eq!(sim.character.status.strength.gear_add, 0);
-        assert_eq!(panel.inventory, vec![1_000_000]);
+        assert!(panel.equips.is_empty());
+
+        // 데이터 루트가 바뀌면 입력이 같아도 다시 계산한다.
+        panel.refresh(dir.path().join("Other"), None);
+        assert!(panel.busy());
+        assert!(panel.result().is_none(), "이전 데이터의 결과는 버린다");
+        panel.wait();
+        assert!(matches!(panel.result(), Some(Err(_))));
     }
 
     #[test]
