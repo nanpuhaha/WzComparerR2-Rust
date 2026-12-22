@@ -63,8 +63,8 @@
 | 스킬 툴팁 일괄 내보내기 | `FrmSkillTooltipExport` | `wz skill-tooltip-export`, GUI 패널 | 구현됨 | `csharp-coverage.md` |
 | 모든 툴팁 저장 | `MainForm` 메뉴 | `tooltip.image`(경로 1..=50개), `wz tooltip-images --out <폴더>` | 구현됨 | `crates/wz-cli/tests/tooltip_images_cli.rs`. 종류 하나·여러 경로로 받는다(메뉴의 종류별 전체 저장은 경로 목록을 넘기면 된다) |
 | 아바타(부위 선택·위치·합성) | `AvatarCommon/*`, `Avatar/*` | `wz-avatar`, `avatar.render` 연산(#102, MCP `wz_avatar_render`·`wz avatar-render`), GUI 아바타 패널 | 구현됨 | `crates/wz-avatar/tests/chara_loader_parity.rs`(부위 로딩 C# 대조), `crates/wz-app/tests/render_ops.rs` 의 `avatar_render_*`(그리기 순서·프레임·합성). 픽셀은 ADR-0008 |
-| 캐릭터 능력치·장비 규칙 | `CharaSim/Character*`·`CharaEquip` | `wz character`·`chara-equip`·`gear-upgrade` | 구현됨 | `crates/wz-avatar/tests/character_parity.rs` |
-| CharaSim 창(능력치·장비창·인벤토리, 세트 아이템 정리, 말풍선 반지 합치기) | `CharaSim` UI | 없음 | 미구현 | #110 |
+| 캐릭터 능력치·장비 규칙 | `CharaSim/Character*`·`CharaEquip` | `character.stats` 연산(MCP), `wz character`·`chara-equip`·`gear-upgrade` | 구현됨 | `crates/wz-avatar/tests/character_parity.rs`, `character_ops.rs`(연산과 `wz character --json` 이 같은 함수) |
+| CharaSim 창(능력치·장비창·인벤토리, 세트 아이템 정리, 말풍선 반지 합치기) | `CharaSim` UI | 없음 | 미구현 | #110. 계산은 `character.stats` 로 먼저 열었고 GUI 창은 다음 단계 |
 | OpenAPI(캐릭터·아바타 코드) | `Common/OpenAPI/*` | `wz-openapi`, `wz open-api-fetch`·`avatar-unpack` | 부분 | 오류 경로·해제는 C# 대조. 성공 응답(키 필요) #112 |
 
 ## 맵

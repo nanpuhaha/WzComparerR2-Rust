@@ -58,7 +58,7 @@ pub use astra_job_req::{
 pub use chara_equip::{
     AddGearOutcome, CharaEquip, RemovedGear, PENDANT_COUNT, RING_COUNT, SLOT_COUNT,
 };
-pub use chara_load::{load_gear_by_id, load_set_items};
+pub use chara_load::{load_gear_by_id, load_gear_by_id_with, load_set_items, Cancelled};
 pub use chara_loader::{
     astra_sub_weapons_from_image, destiny_weapons_from_image, CharaIndexDigests, CharaSimLoader,
     CollectionDigest,

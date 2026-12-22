@@ -3689,6 +3689,61 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "character.stats"
+          },
+          "description": "장비 ID 들을 차례로 착용한 캐릭터의 능력치·공격력·착용 슬롯·세트 효과(원본 CharaSim `ChangeGear`·`UpdateProps`·`CalcAttack`). 착용하지 못한 장비는 failures 에 이유를 적는다",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`character.stats` 입력.",
+            "properties": {
+              "equips": {
+                "default": [],
+                "description": "차례로 착용할 장비 ID(최대 96개).",
+                "items": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "job": {
+                "default": 0,
+                "description": "직업 코드(기본 0).",
+                "format": "int32",
+                "type": "integer"
+              },
+              "level": {
+                "default": 1,
+                "description": "레벨(기본 1).",
+                "format": "int32",
+                "type": "integer"
+              },
+              "root": {
+                "description": "데이터 루트 폴더(`Character`·`Etc/SetItemInfo.img` 등을 읽는다).",
+                "type": "string"
+              },
+              "version": {
+                "default": null,
+                "description": "공식 버전 `bigbang`(기본) 또는 `chaos`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "root"
+            ],
+            "title": "CharacterStatsInput",
+            "type": "object"
+          },
+          "name": "wz_character_stats"
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

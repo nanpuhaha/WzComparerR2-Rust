@@ -5,6 +5,7 @@
 
 mod archive;
 mod canvas;
+mod character;
 mod diff;
 mod easy;
 mod engine;
@@ -26,6 +27,10 @@ pub use archive::{
 };
 pub use canvas::{
     anim_frames, anim_frames_in, export_png, export_png_in, CanvasExportPng, CanvasPixels, PngImage,
+};
+pub use character::{
+    character_stats_json, parse_formula_version, simulate_character, CharacterRequest,
+    CharacterStats, CharacterStatsInput, CharacterStatsOutput, SimulatedCharacter, MAX_EQUIPS,
 };
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use easy::{
@@ -105,6 +110,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<MapMinimap>(),
     OpEntry::of::<SpineInfo>(),
     OpEntry::of::<SpineRender>(),
+    OpEntry::of::<CharacterStats>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),
     OpEntry::of::<EngineStatsOp>(),

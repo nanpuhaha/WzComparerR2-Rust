@@ -7,20 +7,7 @@
 use std::path::Path;
 
 use serde_json::json;
-use wz_avatar::{
-    chara_prop_json, load_gear_by_id, load_set_items, ChangeGearError, CharaEquip, Character,
-    FormulaVersion,
-};
-
-fn parse_version(text: &str) -> Result<FormulaVersion, String> {
-    match text {
-        "bigbang" | "Bigbang" | "0" => Ok(FormulaVersion::Bigbang),
-        "chaos" | "Chaos" | "1" => Ok(FormulaVersion::Chaos),
-        other => Err(format!(
-            "알 수 없는 공식 버전입니다: {other} (bigbang|chaos|0|1)"
-        )),
-    }
-}
+use wz_avatar::CharaEquip;
 
 pub fn cmd_character(
     data: &Path,
@@ -30,87 +17,27 @@ pub fn cmd_character(
     equips: &[i32],
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let version = parse_version(version).map_err(std::io::Error::other)?;
-    let mut character = Character::new();
-    character.version = version;
-    character.status.job = job;
-    character.status.level = level;
-    let mut sets = load_set_items(data);
-    let mut failures = Vec::new();
-    for (index, item_id) in equips.iter().enumerate() {
-        let Some(gear) = load_gear_by_id(data, *item_id) else {
-            failures.push(format!("{item_id}: 장비 이미지를 찾지 못했습니다"));
-            continue;
-        };
-        character.item_slots[0][index] = Some(gear);
-        if let Err(error) = character.change_gear(index, &mut sets) {
-            failures.push(format!("{item_id}: {}", describe_change_error(error)));
-        }
-    }
-    character.update_props(&mut sets);
-
+    // `character.stats` 연산과 같은 함수(#110).
+    let sim = wz_app::ops::simulate_character(
+        data,
+        &wz_app::ops::CharacterRequest {
+            job,
+            level,
+            version,
+            equips,
+        },
+        &super::ops::local_context(),
+    )?;
     if json {
-        let status = &character.status;
-        let output = json!({
-            "version": character.version.code(),
-            "job": status.job,
-            "level": status.level,
-            "hp": status.hp(),
-            "mp": status.mp(),
-            "exp": status.exp(),
-            "exptnl": status.exptnl(),
-            "pop": status.pop(),
-            "ap": status.ap(),
-            "props": {
-                "max_hp": chara_prop_json(&status.max_hp),
-                "max_mp": chara_prop_json(&status.max_mp),
-                "strength": chara_prop_json(&status.strength),
-                "dexterity": chara_prop_json(&status.dexterity),
-                "intelligence": chara_prop_json(&status.intelligence),
-                "luck": chara_prop_json(&status.luck),
-                "pa_damage": chara_prop_json(&status.pa_damage),
-                "ma_damage": chara_prop_json(&status.ma_damage),
-                "pd_damage": chara_prop_json(&status.pd_damage),
-                "md_damage": chara_prop_json(&status.md_damage),
-                "p_accurate": chara_prop_json(&status.p_accurate),
-                "m_accurate": chara_prop_json(&status.m_accurate),
-                "p_evasion": chara_prop_json(&status.p_evasion),
-                "m_evasion": chara_prop_json(&status.m_evasion),
-                "critical_rate": chara_prop_json(&status.critical_rate),
-                "move_speed": chara_prop_json(&status.move_speed),
-                "jump": chara_prop_json(&status.jump),
-                "critical_damage": chara_prop_json(&status.critical_damage),
-                "mastery": chara_prop_json(&status.mastery),
-                "damage_rate": chara_prop_json(&status.damage_rate),
-                "boss_damage_rate": chara_prop_json(&status.boss_damage_rate),
-                "final_damage_rate": chara_prop_json(&status.final_damage_rate),
-                "ignore_mob_defence_rate": chara_prop_json(&status.ignore_mob_defence_rate),
-                "status_resistance": chara_prop_json(&status.status_resistance),
-                "knockback_resistance": chara_prop_json(&status.knockback_resistance),
-            },
-            "attack": {
-                "max": character.calc_attack().0,
-                "min": character.calc_attack().1,
-            },
-            "equip": equipment_json(&character),
-            "set_items": sets
-                .iter()
-                .filter(|set| set.current_count > 0)
-                .map(|set| json!({
-                    "id": set.set_item_id,
-                    "name": set.set_item_name,
-                    "count": set.current_count,
-                    "effects": set.effects.iter().map(|(count, effect)| json!({
-                        "count": count,
-                        "enabled": effect.enabled,
-                    })).collect::<Vec<_>>(),
-                }))
-                .collect::<Vec<_>>(),
-            "failures": failures,
-        });
-        println!("{}", serde_json::to_string_pretty(&output)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&wz_app::ops::character_stats_json(&sim))?
+        );
         return Ok(());
     }
+    let character = &sim.character;
+    let sets = &sim.sets;
+    let failures = &sim.failures;
 
     println!(
         "직업 {} / 레벨 {} / HP {}/{} / MP {}/{} / EXP {}/{}",
@@ -164,51 +91,10 @@ pub fn cmd_character(
             set.current_count
         );
     }
-    for failure in &failures {
+    for failure in failures {
         eprintln!("경고: {failure}");
     }
     Ok(())
-}
-
-fn describe_change_error(error: ChangeGearError) -> String {
-    error.message().to_string()
-}
-
-fn equipment_json(character: &Character) -> Vec<serde_json::Value> {
-    character
-        .equip
-        .gear_slots
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, gear)| {
-            gear.as_ref().map(|gear| {
-                json!({
-                    "slot": slot,
-                    "item": gear.item_id,
-                    "type": gear.gear_type,
-                    "state": gear.state.name(),
-                })
-            })
-        })
-        .chain(
-            character
-                .equip
-                .cash_gear_slots
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, gear)| {
-                    gear.as_ref().map(|gear| {
-                        json!({
-                            "slot": slot,
-                            "cash": true,
-                            "item": gear.item_id,
-                            "type": gear.gear_type,
-                            "state": gear.state.name(),
-                        })
-                    })
-                }),
-        )
-        .collect()
 }
 
 pub fn cmd_chara_equip(

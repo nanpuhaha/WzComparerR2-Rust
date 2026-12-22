@@ -50,45 +50,38 @@ fn wz_files(dir: &Path) -> Vec<PathBuf> {
 /// 후보 디렉터리는 [`item_id_to_slot`] 로 좁히고, 매핑이 없으면 모든
 /// `Character` 카테고리를 순회한다. 파일/이미지가 없으면 `None`.
 pub fn load_gear_by_id(data_root: &Path, item_id: i32) -> Option<Gear> {
-    let image_name = format!("{item_id:08}.img");
     let deps = GearDeps::load(data_root);
+    load_gear_by_id_with(data_root, item_id, &deps, &|| false).unwrap_or(None)
+}
+
+/// 부르는 쪽이 멈추라고 했다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+/// [`load_gear_by_id`] 와 같지만 `deps` 를 여러 장비에 함께 쓰고, 아카이브를 하나 열 때마다
+/// `cancelled` 를 본다(데몬·MCP 호출을 중간에 멈출 수 있게).
+///
+/// # Errors
+///
+/// `cancelled` 가 참이면 [`Cancelled`].
+pub fn load_gear_by_id_with(
+    data_root: &Path,
+    item_id: i32,
+    deps: &GearDeps,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Gear>, Cancelled> {
+    let image_name = format!("{item_id:08}.img");
     let candidate_dirs: Vec<PathBuf> = item_id_to_slot(item_id)
         .and_then(slot_dir_name)
         .map(|dir| vec![data_root.join("Character").join(dir)])
         .unwrap_or_else(|| character_dirs(data_root));
     let mut visited = HashSet::new();
-    for dir in candidate_dirs {
-        for path in wz_files(&dir) {
-            if !visited.insert(path.clone()) {
-                continue;
-            }
-            let Ok(archive) = WzArchive::open(&path) else {
-                continue;
-            };
-            let Ok(tree) = archive.read_tree() else {
-                continue;
-            };
-            let Some(entry) = tree
-                .root
-                .entries
-                .iter()
-                .find(|entry| entry.name.as_deref() == Some(image_name.as_str()))
-            else {
-                continue;
-            };
-            let Some(offset) = entry.offset else {
-                continue;
-            };
-            let Ok(mut node) = archive.parse_image_at(offset) else {
-                continue;
-            };
-            node.name = std::sync::Arc::from(image_name.as_str());
-            return Gear::create_from_node(&node, &[], &node, &deps);
-        }
-    }
     // 슬롯 추론이 틀린 경우 (예: 135xxxx 보조무기) 전체 카테고리를 다시 본다.
-    for dir in character_dirs(data_root) {
+    for dir in candidate_dirs.into_iter().chain(character_dirs(data_root)) {
         for path in wz_files(&dir) {
+            if cancelled() {
+                return Err(Cancelled);
+            }
             if !visited.insert(path.clone()) {
                 continue;
             }
@@ -113,10 +106,10 @@ pub fn load_gear_by_id(data_root: &Path, item_id: i32) -> Option<Gear> {
                 continue;
             };
             node.name = std::sync::Arc::from(image_name.as_str());
-            return Gear::create_from_node(&node, &[], &node, &deps);
+            return Ok(Gear::create_from_node(&node, &[], &node, deps));
         }
     }
-    None
+    Ok(None)
 }
 
 fn find_image(data_root: &Path, group: &str, image: &str) -> Option<wz_core::image::Node> {
