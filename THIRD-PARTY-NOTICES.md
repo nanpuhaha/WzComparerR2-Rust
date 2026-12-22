@@ -14,6 +14,13 @@
 동작을 Rust 로 재구현한 것입니다. `docs/` 의 여러 문서가 원본 C# 구현의
 파일/라인을 참조합니다.
 
+## FMOD Vorbis setup 헤더 (`crates/wz-unity/data/vorbis_setups.bin`)
+
+- 출처: WzComparerR2 의 `WzComparerR2.UnityLib/Audio/vorbis_setups.bin` 을 그대로 옮김
+- 원 자료: Fmod5Sharp 의 `vorbis_headers_converted.json`(https://github.com/SamboyCoding/Fmod5Sharp, MIT)
+- 용도: FSB5 소리(메이플스토리 월드 Classic World 의 AudioClip)를 Ogg Vorbis 로 다시 쌀 때,
+  FSB5 가 crc32 로만 가리키는 Vorbis setup 헤더 13 벌. 게임 데이터가 아니다.
+
 ## Rust 크레이트
 
 런타임/개발 의존성의 라이선스는 `Cargo.lock` 과 `deny.toml` 의 허용 목록
