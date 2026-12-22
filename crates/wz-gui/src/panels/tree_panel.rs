@@ -50,14 +50,17 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     ui.text_edit_singleline(&mut state.search);
     ui.separator();
 
-    if state.tree.is_none() {
-        ui.label("WZ 파일을 열어 주세요.");
+    if state.tree.is_none() && state.unity_tree.is_none() {
+        ui.label("WZ 파일이나 Unity 폴더를 열어 주세요.");
         return;
     }
-    let tree = state.tree.clone().unwrap();
 
     let mut rows = Vec::new();
-    async_io::build_rows(&mut rows, &tree, state, 0, "");
+    if let Some(tree) = state.tree.clone() {
+        async_io::build_rows(&mut rows, &tree, state, 0, "");
+    }
+    // 원본 메인 창 "Unity 폴더 열기"처럼 WZ 파일 아래에 Classic World 폴더를 붙인다(#172).
+    async_io::build_unity_rows(&mut rows, state);
     if !state.search.is_empty() {
         let q = state.search.to_lowercase();
         rows.retain(|r| r.name.to_lowercase().contains(&q));

@@ -445,6 +445,9 @@ const RULES: &[Rule] = &[
             "wz-app",
             "tempfile",
             "corpus-builder",
+            // 시험 전용(dev-dependency): 메인 트리의 Unity 줄을 합성 Classic World 폴더로 본다(#172).
+            // 본 코드는 Unity 데이터를 `wz-app` 연산으로만 읽는다.
+            "wz-unity",
         ],
         forbidden_source: &[
             "mlua",

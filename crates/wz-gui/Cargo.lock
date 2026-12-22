@@ -4956,6 +4956,7 @@ dependencies = [
  "wz-openapi",
  "wz-pool",
  "wz-render",
+ "wz-unity",
 ]
 
 [[package]]

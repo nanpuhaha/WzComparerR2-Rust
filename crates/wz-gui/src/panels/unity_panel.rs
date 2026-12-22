@@ -76,6 +76,8 @@ pub struct UnityPanelState {
     /// 고른 프리팹 GameObject·컴포넌트의 설명 줄(원본 `UnityPrefabNodeInfo.GetDetails`).
     pub selected_fields: Vec<String>,
     pub status: String,
+    /// 방금 연 폴더의 번들 폴더. 앱이 받아 메인 트리에 붙인다(#172).
+    opened: Option<PathBuf>,
 }
 
 /// `base` 아래 `name`.
@@ -140,6 +142,7 @@ impl UnityPanelState {
         match rx.try_recv() {
             Ok(Ok((source, info))) => {
                 self.pending = None;
+                self.opened = Some(source.catalog().root_path.clone());
                 self.source = Some(source);
                 self.info = info;
                 self.status = "열림".into();
@@ -279,6 +282,53 @@ impl UnityPanelState {
             Ok(None) => self.status = format!("그림이 없다: {path}"),
             Err(e) => self.status = format!("그림을 풀지 못했다: {e}"),
         }
+    }
+
+    /// 지금 목록에서 `path` 항목을 고른다(그림이 있으면 미리보기, 소리면 Ogg 저장, 프리팹이면 설명 줄).
+    fn pick(&mut self, ctx: &egui::Context, path: String) {
+        let item = self
+            .items
+            .iter()
+            .find(|i| child_path(&self.path, &i.name) == path);
+        self.selected_sound = item.is_some_and(|i| i.kind == "sound");
+        self.selected_fields = item.map(|i| i.fields.clone()).unwrap_or_default();
+        if item.is_some_and(|i| has_picture(i) || i.kind == "image") {
+            self.select(ctx, path);
+        } else {
+            self.selected = Some(path);
+            self.preview = None;
+            self.regions.clear();
+        }
+    }
+
+    /// 메인 트리에서 고른 Unity 마디를 연다(#172): 그 부모 목록으로 가서 고른다. 소리 조각 이름에는
+    /// `/` 가 들 수 있어 짧은 부모부터 차례로 맞춰 본다. 찾았으면 true.
+    pub fn reveal(&mut self, ctx: &egui::Context, path: &str) -> bool {
+        if self.source.is_none() {
+            return false;
+        }
+        let mut parents: Vec<&str> = path.match_indices('/').map(|(i, _)| &path[..i]).collect();
+        parents.reverse();
+        parents.push("");
+        for parent in parents {
+            let found = self.source.as_ref().and_then(|source| {
+                unity_list_items(source, parent)
+                    .ok()
+                    .filter(|items| items.iter().any(|i| child_path(parent, &i.name) == path))
+            });
+            if let Some(items) = found {
+                self.items = items;
+                self.path = parent.to_string();
+                self.pick(ctx, path.to_string());
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 새로 연 폴더(메인 트리에 붙일 번들 폴더). 한 번만 돌려준다.
+    pub fn take_opened(&mut self) -> Option<PathBuf> {
+        self.opened.take()
     }
 
     fn save_ogg(&mut self) {
@@ -443,19 +493,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
     if let Some(path) = go {
         state.navigate(path);
     } else if let Some(path) = pick {
-        let item = state
-            .items
-            .iter()
-            .find(|i| child_path(&state.path, &i.name) == path);
-        state.selected_sound = item.is_some_and(|i| i.kind == "sound");
-        state.selected_fields = item.map(|i| i.fields.clone()).unwrap_or_default();
-        if item.is_some_and(|i| has_picture(i) || i.kind == "image") {
-            state.select(ui.ctx(), path);
-        } else {
-            state.selected = Some(path);
-            state.preview = None;
-            state.regions.clear();
-        }
+        state.pick(ui.ctx(), path);
     }
 }
 
@@ -570,5 +608,37 @@ mod tests {
         assert_eq!(state.close_decision(false), CloseDecision::CloseNow);
         assert_eq!(state.close_decision(false), CloseDecision::Proceed);
         assert_eq!(std::fs::read(&out).unwrap(), b"new");
+    }
+
+    #[test]
+    fn opened_folder_goes_to_the_main_tree_and_reveal_picks_items() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let mut state = UnityPanelState::default();
+        state.open(dir.path().to_path_buf());
+        for _ in 0..500 {
+            state.poll(&ctx);
+            if !state.is_loading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let opened = state.take_opened().expect("연 폴더");
+        assert_eq!(
+            std::fs::canonicalize(opened).unwrap(),
+            std::fs::canonicalize(dir.path()).unwrap()
+        );
+        assert!(state.take_opened().is_none(), "한 번만 돌려준다");
+
+        // 이름에 `/` 가 든 소리 조각도 부모 목록을 찾아 고른다.
+        assert!(state.reveal(&ctx, "Sound/Bgm00.img/Field/Wind"));
+        assert_eq!(state.path, "Sound/Bgm00.img");
+        assert!(state.selected_sound);
+        // 캔버스는 미리보기를 만든다.
+        assert!(state.reveal(&ctx, "Character/00002000.img/stand/0"));
+        assert_eq!(state.path, "Character/00002000.img/stand");
+        assert!(state.status.contains("1x2"), "{}", state.status);
+        assert!(!state.reveal(&ctx, "Character/Nope.img"));
     }
 }

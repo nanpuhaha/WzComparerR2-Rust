@@ -222,6 +222,11 @@ pub type TreeSortKey = (usize, String, crate::panels::options::TreeSort);
 pub struct AppState {
     pub archive: Option<Arc<WzArchive>>,
     pub archive_path: Option<std::path::PathBuf>,
+    /// 메인 트리에 붙인 Classic World(Unity) 폴더(#172, 원본 메인 창의 `Base` 노드). 트리 줄은
+    /// [`crate::async_io::UNITY_ROOT`] 아래에 있고, 자식은 가상 경로 연산으로 읽는다.
+    pub unity_tree: Option<std::path::PathBuf>,
+    /// 메인 트리에서 고른 Unity 마디(논리 경로). Unity 패널이 받아 미리보기·저장을 보인다.
+    pub unity_reveal: Option<String>,
     pub shared_archive: Arc<Mutex<Option<Arc<WzArchive>>>>,
     pub tree: Option<DirTree>,
     /// 함께 열려 있는 다른 WZ 파일들(연 순서).
@@ -465,6 +470,8 @@ impl Default for AppState {
         Self {
             archive: None,
             archive_path: None,
+            unity_tree: None,
+            unity_reveal: None,
             shared_archive: Arc::new(Mutex::new(None)),
             tree: None,
             parked: Vec::new(),
@@ -836,6 +843,32 @@ impl AppState {
     }
 
     /// 트리 행과 같은 `/A/B` 꼴로 맞추고, 보이도록 상위 노드를 펼친다.
+    /// Classic World 폴더를 메인 트리에 붙인다(이미 붙어 있던 것은 갈아 끼운다). 읽어 둔 Unity 줄은
+    /// 버리고 맨 위 줄을 펼친다.
+    pub fn open_unity_tree(&mut self, root: std::path::PathBuf) {
+        let prefix = crate::async_io::UNITY_ROOT;
+        let stale = |path: &String| path == prefix || path.starts_with(&format!("{prefix}/"));
+        self.image_children.retain(|path, _| !stale(path));
+        self.pending_children.retain(|path| !stale(path));
+        self.expanded.retain(|path| !stale(path));
+        self.expanded.insert(prefix.to_owned());
+        self.unity_tree = Some(root);
+    }
+
+    /// 메인 트리에서 Classic World 폴더를 뗀다.
+    pub fn close_unity_tree(&mut self) {
+        let prefix = crate::async_io::UNITY_ROOT;
+        let stale = |path: &String| path == prefix || path.starts_with(&format!("{prefix}/"));
+        self.image_children.retain(|path, _| !stale(path));
+        self.pending_children.retain(|path| !stale(path));
+        self.expanded.retain(|path| !stale(path));
+        if self.selected.as_ref().is_some_and(stale) {
+            self.selected = None;
+        }
+        self.unity_tree = None;
+        self.unity_reveal = None;
+    }
+
     pub fn select_path(&mut self, path: String) {
         let path = if path.starts_with('/') {
             path

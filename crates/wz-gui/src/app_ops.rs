@@ -95,8 +95,16 @@ impl AppOps {
         Ok(children
             .into_iter()
             .map(|c| TreeChild {
-                kind: tree_kind(c.value_type.as_deref()).to_owned(),
-                expandable: c.children.is_some_and(|n| n > 0),
+                kind: match c.kind {
+                    // Classic World(Unity) 루트에서는 폴더·이미지도 이 목록으로 온다(#172).
+                    wz_app::NodeKind::Directory => "dir".to_owned(),
+                    wz_app::NodeKind::Image => "img".to_owned(),
+                    _ => tree_kind(c.value_type.as_deref()).to_owned(),
+                },
+                expandable: matches!(
+                    c.kind,
+                    wz_app::NodeKind::Directory | wz_app::NodeKind::Image
+                ) || c.children.is_some_and(|n| n > 0),
                 name: c.name,
             })
             .collect())
@@ -129,10 +137,20 @@ impl AppOps {
 
     /// 워커에서 [`AppOps::children`] 을 부르고 [`OpsDone::Children`] 을 보낸다.
     pub fn request_children(&self, root: PathBuf, path: String) {
+        self.request_children_as(root, path.clone(), path);
+    }
+
+    /// [`Self::request_children`] 이되 결과를 트리 경로 `key` 로 보낸다(가상 경로와 트리 경로가
+    /// 다를 때, 예: 메인 트리의 Unity 줄 `unity:/Character` → `Character`).
+    pub fn request_children_as(&self, root: PathBuf, path: String, key: String) {
         let ops = self.clone();
         std::thread::spawn(move || {
             let result = ops.children(&root, &path).map_err(|err| err.message);
-            ops.publish(OpsDone::Children { root, path, result });
+            ops.publish(OpsDone::Children {
+                root,
+                path: key,
+                result,
+            });
         });
     }
 
