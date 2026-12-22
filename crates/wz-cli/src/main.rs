@@ -706,6 +706,26 @@ enum Command {
         json: bool,
     },
 
+    /// 두 Classic World(Unity) 데이터의 EasyComparer HTML 보고서 (`unity.easy_compare`)
+    UnityEasyCompare {
+        /// 옛 클라이언트 폴더
+        old: PathBuf,
+        /// 새 클라이언트 폴더
+        new: PathBuf,
+        /// 보고서를 쓸 폴더 (index.html·style.css·분류 페이지)
+        #[arg(long)]
+        out: PathBuf,
+        /// 캔버스를 그림 픽셀로 비교 (느리다, 원본 `-PngComparison Pixel`)
+        #[arg(long)]
+        pixels: bool,
+        /// 더해진 이미지도 펼쳐 낸다 (원본 `-OutputAddedImg`)
+        #[arg(long)]
+        output_added_img: bool,
+        /// 빠진 이미지도 펼쳐 낸다 (원본 `-OutputRemovedImg`)
+        #[arg(long)]
+        output_removed_img: bool,
+    },
+
     /// Spine 애니메이션 노드 정보: 아틀라스·스켈레톤 짝, 버전, 페이지 (`spine.info` 연산과 같다)
     SpineInfo {
         /// 데이터 루트 폴더나 WZ 파일
@@ -2296,6 +2316,23 @@ fn run_cli() {
             pixels,
             json,
         } => commands::cmd_unity_compare(&old, &new, pixels, json),
+        Command::UnityEasyCompare {
+            old,
+            new,
+            out,
+            pixels,
+            output_added_img,
+            output_removed_img,
+        } => commands::cmd_unity_easy_compare(
+            &old,
+            &new,
+            &out,
+            &wz_app::ops::UnityEasyOptions {
+                pixels,
+                output_added_img,
+                output_removed_img,
+            },
+        ),
         Command::SpineInfo {
             data_root,
             path,

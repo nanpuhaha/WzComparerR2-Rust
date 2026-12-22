@@ -757,3 +757,100 @@ fn very_deep_unity_paths_are_not_found_without_recursing() {
         assert_eq!(err.code, ErrorCode::NotFound, "{op}");
     }
 }
+
+#[test]
+fn easy_compare_writes_an_html_report_for_classic_folders() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let old = tempfile::tempdir().unwrap();
+    let new = tempfile::tempdir().unwrap();
+    write_sample(old.path(), &SampleSpec::default()).unwrap();
+    write_sample(
+        new.path(),
+        &SampleSpec {
+            info: 8,
+            corner: [9, 9, 9, 255],
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path() }),
+    )
+    .unwrap();
+    let pages: Vec<(String, u64, u64, u64)> = out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["kind"].as_str().unwrap().to_owned(),
+                p["changed"].as_u64().unwrap(),
+                p["added"].as_u64().unwrap(),
+                p["removed"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // `info` 7 → 8 로 캐릭터 이미지 하나가 바뀌고, 새 쪽에만 있는 프리팹 폴더·프리팹이 더해진다
+    // (WZ 처럼 더해진 폴더와 그 안 이미지를 함께 센다).
+    assert_eq!(
+        pages,
+        [
+            ("Character".to_owned(), 1, 0, 0),
+            ("Etc".to_owned(), 0, 0, 0),
+            ("Sound".to_owned(), 0, 0, 0),
+            ("_Prefab".to_owned(), 0, 2, 0),
+        ],
+        "{out}"
+    );
+    let names: Vec<&str> = out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names[..3], ["index.html", "style.css", "Character.html"]);
+    // 같은 보고서를 폴더에 써서 페이지 내용을 본다.
+    let report = tempfile::tempdir().unwrap();
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir().join("wz-app-unity-ops")),
+    );
+    wz_app::ops::unity_easy_compare(
+        &engine,
+        old.path(),
+        new.path(),
+        report.path(),
+        &wz_diff::FixedClock("2026-01-01 00:00:00".into()),
+        &wz_app::ops::UnityEasyOptions::default(),
+        &cx,
+    )
+    .unwrap();
+    let html = std::fs::read_to_string(report.path().join("Character.html")).unwrap();
+    assert!(html.contains("00002000.img"), "{html}");
+    assert!(html.contains("info"), "{html}");
+
+    // 그림만 바뀌면 기본(지역판 목록)으로는 같고, 픽셀 비교에서만 바뀐 이미지로 나온다.
+    let repainted = tempfile::tempdir().unwrap();
+    write_sample(
+        repainted.path(),
+        &SampleSpec {
+            corner: [9, 9, 9, 255],
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let changed = |pixels: bool| {
+        call(
+            &engine,
+            "unity.easy_compare",
+            json!({ "old": old.path(), "new": repainted.path(), "pixels": pixels }),
+        )
+        .unwrap()["pages"][0]["changed"]
+            .as_u64()
+    };
+    assert_eq!((changed(false), changed(true)), (Some(0), Some(1)));
+}

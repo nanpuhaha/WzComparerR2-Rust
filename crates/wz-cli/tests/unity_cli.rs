@@ -211,3 +211,41 @@ fn virtual_path_ops_take_a_classic_folder_over_cli_and_mcp() {
         .collect();
     assert_eq!(names, ["stand", "walk", "info"], "{body}");
 }
+
+#[test]
+fn unity_easy_compare_writes_report_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    wz_unity::sample::write_sample(&old, &wz_unity::sample::SampleSpec::default()).unwrap();
+    wz_unity::sample::write_sample(
+        &new,
+        &wz_unity::sample::SampleSpec {
+            info: 8,
+            ..wz_unity::sample::SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let report = dir.path().join("report");
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .env("WZ_DAEMON", "off")
+        .arg("unity-easy-compare")
+        .args([&old, &new])
+        .arg("--out")
+        .arg(&report)
+        .output()
+        .unwrap();
+    let text = ok(&out);
+    assert!(
+        text.contains("Character: 변경 1 / 추가 0 / 제거 0"),
+        "{text}"
+    );
+    for page in [
+        "index.html",
+        "style.css",
+        "Character.html",
+        "Etc.html",
+        "Sound.html",
+    ] {
+        assert!(report.join(page).is_file(), "{page}");
+    }
+}

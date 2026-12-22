@@ -52,7 +52,7 @@
 |---|---|---|---|---|
 | WZ 비교(트리 차이) | `Comparer/WzFileComparer` | `wz-diff`, `archive.diff`, `wz diff`, GUI 비교 패널 | 구현됨 | `crates/wz-diff/tests/diffdata_parity.rs`(C# 대조) |
 | EasyComparer HTML 보고서 | `Comparer/EasyComparer` | `archive.easy_compare`, `wz easy-compare`(`--output-png`·`--output-added-img`·`--output-removed-img`·`--hash-png-file-name`), GUI 비교 패널 | 부분 | `crates/wz-diff/tests/easy_compare_parity.rs`(C# 참조 구현과 바이트 대조), `crates/wz-app/tests/easy_ops.rs`(PNG·MP3 이름·크기·상한). Base 분할 비교·`ResolvePngLink` 는 아직 없다 |
-| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | `wz-unity` `classic::compare`, 연산 `unity.compare`(CLI `wz unity-compare [--pixels]`, MCP) | 부분 | #152: 값·텍스트·소리 조각 메타데이터(채널·주파수·길이·자원 위치·크기, 오디오 본문은 비교하지 않음)·캔버스 지역판(또는 픽셀) 비교, 이미지당 마디 상한·취소. 바뀐 이미지 수는 끝까지 세지만 목록은 5,000개까지만 담고 넘치면 응답 맨 위 `truncated: true`. HTML 보고서와 툴팁은 #163 |
+| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | `wz-unity` `classic::compare`, 연산 `unity.compare`(CLI `wz unity-compare [--pixels]`, MCP), `unity.easy_compare`(CLI `wz unity-easy-compare --out [--pixels] [--output-added-img] [--output-removed-img]`, MCP) | 부분 | #152: 값·텍스트·소리 조각 메타데이터(채널·주파수·길이·자원 위치·크기, 오디오 본문은 비교하지 않음)·캔버스 지역판(또는 픽셀) 비교, 이미지당 마디 상한·취소. 바뀐 이미지 수는 끝까지 세지만 목록은 5,000개까지만 담고 넘치면 응답 맨 위 `truncated: true`. #174: 분류(`Character`·`Map`…·`_Prefab`)마다 WZ 와 같은 EasyComparer HTML 페이지(`index.html`·`style.css`), 값은 `UnityFileComparer` 처럼(캔버스 지역판 또는 픽셀, 프리팹 설명 줄, TextAsset 본문, 소리 조각 메타데이터, `ResolvePngLink` 끔). 바뀐 캔버스 PNG(`-OutputPng`)와 툴팁 ID 모으기·툴팁 그림은 아직 없다(WZ 쪽 보고서도 툴팁 그림은 없다). 시트·셋·텍스처 마디는 이미지 쪽 캔버스로 비교해 보고서에 따로 넣지 않는다 |
 
 ## CharaSim
 
