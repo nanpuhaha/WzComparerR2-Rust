@@ -122,7 +122,16 @@ impl Session {
         command: &Command,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, String> {
-        let message = match *command {
+        let result = self.step(command, cancelled);
+        // 실패해도 다시 맞춘다: `change_gear` 가 실패하면 원래 장비를 되돌려 놓지만 능력치는 다시
+        // 계산하지 않아, 그대로 두면 낮은 능력치로 다음 착용 조건을 본다.
+        self.character.check_gear_enabled(&mut self.sets);
+        self.character.update_props(&mut self.sets);
+        result
+    }
+
+    fn step(&mut self, command: &Command, cancelled: &dyn Fn() -> bool) -> Result<String, String> {
+        Ok(match *command {
             Command::Status {
                 job,
                 level,
@@ -141,10 +150,7 @@ impl Session {
                 self.bag[index] = None;
                 format!("{id} 버림")
             }
-        };
-        self.character.check_gear_enabled(&mut self.sets);
-        self.character.update_props(&mut self.sets);
-        Ok(message)
+        })
     }
 
     fn inventory_id(&self, index: usize) -> Result<i32, String> {
@@ -194,6 +200,29 @@ impl Session {
         }
         if let Err(error) = result {
             return Err(format!("{id}: {}", error.message()));
+        }
+        // 원본은 한벌옷을 밀어낸 바지처럼 충돌 장비를 장비 칸에서 지우지 않고 `itemList` 로만
+        // 둔다(같은 객체를 인벤토리에도 넣으므로). 창의 인벤토리로 거뒀으니 장비 칸에서는 뺀다.
+        // 그대로 두면 다음 `check_gear_enabled` 가 다시 켜서 두 벌이 된다.
+        for cash in [false, true] {
+            let stale: Vec<usize> = {
+                let list = if cash {
+                    &self.character.equip.cash_gear_slots
+                } else {
+                    &self.character.equip.gear_slots
+                };
+                list.iter()
+                    .enumerate()
+                    .filter(|(_, gear)| {
+                        gear.as_ref()
+                            .is_some_and(|g| g.state == GearState::ItemList)
+                    })
+                    .map(|(slot, _)| slot)
+                    .collect()
+            };
+            for slot in stale {
+                self.character.remove_equip_slot(slot, cash);
+            }
         }
         self.bag[index] = None;
         let mut lost = Vec::new();
@@ -579,6 +608,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState)
         Some(Ok(view)) => view.clone(),
     };
 
+    // 일이 밀려 있으면 칸 번호가 곧 바뀔 수 있으므로(밀려난 장비가 그 칸에 들어온다) 칸을 고르는
+    // 버튼은 답이 다 올 때까지 잠근다.
+    let idle = !panel.busy();
     let mut commands = Vec::new();
     ui.columns(3, |cols| {
         cols[0].strong(format!(
@@ -591,10 +623,16 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState)
             .show(&mut cols[0], |ui| {
                 for gear in &view.inventory {
                     ui.horizontal(|ui| {
-                        if ui.small_button("착용").clicked() {
+                        if ui
+                            .add_enabled(idle, egui::Button::new("착용").small())
+                            .clicked()
+                        {
                             commands.push(Command::Equip(gear.slot));
                         }
-                        if ui.small_button("버리기").clicked() {
+                        if ui
+                            .add_enabled(idle, egui::Button::new("버리기").small())
+                            .clicked()
+                        {
                             commands.push(Command::Drop(gear.slot));
                         }
                         ui.label(item_name(state, gear.item_id));
@@ -609,7 +647,10 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState)
             .show(&mut cols[1], |ui| {
                 for gear in &view.equipped {
                     ui.horizontal(|ui| {
-                        if ui.small_button("벗기").clicked() {
+                        if ui
+                            .add_enabled(idle, egui::Button::new("벗기").small())
+                            .clicked()
+                        {
                             commands.push(Command::Unequip {
                                 slot: gear.slot,
                                 cash: gear.cash,
@@ -831,6 +872,57 @@ mod tests {
         assert_eq!(session.character.status.strength.gear_add, 0);
         session.apply(&status(10), &never).unwrap();
         assert_eq!(session.view().equipped[0].state, GearState::Enable);
+    }
+
+    fn handmade(id: i32, gear_type: i32, props: &[(i32, i32)]) -> wz_avatar::Gear {
+        wz_avatar::Gear {
+            item_id: id,
+            gear_type,
+            state: GearState::ItemList,
+            props: props
+                .iter()
+                .map(|&(prop, value)| (wz_db::gear_prop::GearPropType(prop), value))
+                .collect(),
+            ..wz_avatar::Gear::default()
+        }
+    }
+
+    const INC_STR: i32 = 3;
+    const REQ_STR: i32 = 1001;
+
+    #[test]
+    fn a_failed_swap_keeps_the_old_hats_stats() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::open(dir.path()).unwrap();
+        // 기본 STR 12. 모자 A 는 STR+3, 모자 B 는 STR 15 가 필요하다.
+        session.bag[0] = Some(handmade(1_000_001, 100, &[(INC_STR, 3)]));
+        session.bag[1] = Some(handmade(1_000_002, 100, &[(REQ_STR, 15)]));
+        session.apply(&Command::Equip(0), &never).unwrap();
+        assert_eq!(session.character.status.strength.get_sum(), 15);
+        // A 를 빼면 STR 12 라 B 는 실패하고 A 가 돌아온다. 능력치도 A 가 낀 그대로다.
+        assert!(session.apply(&Command::Equip(1), &never).is_err());
+        assert_eq!(session.character.status.strength.get_sum(), 15);
+        let view = session.view();
+        assert_eq!(view.equipped.len(), 1);
+        assert_eq!(view.equipped[0].item_id, 1_000_001);
+        assert_eq!(view.inventory.len(), 1);
+        assert_eq!(view.inventory[0].item_id, 1_000_002);
+    }
+
+    #[test]
+    fn pants_take_the_longcoat_off_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::open(dir.path()).unwrap();
+        session.bag[0] = Some(handmade(1_050_000, 105, &[(INC_STR, 5)]));
+        session.bag[1] = Some(handmade(1_060_000, 106, &[]));
+        session.apply(&Command::Equip(0), &never).unwrap();
+        session.apply(&Command::Equip(1), &never).unwrap();
+        let view = session.view();
+        let equipped: Vec<i32> = view.equipped.iter().map(|g| g.item_id).collect();
+        assert_eq!(equipped, vec![1_060_000], "한벌옷은 장비 칸에서 빠진다");
+        let inventory: Vec<i32> = view.inventory.iter().map(|g| g.item_id).collect();
+        assert_eq!(inventory, vec![1_050_000]);
+        assert_eq!(session.character.status.strength.gear_add, 0);
     }
 
     #[test]
