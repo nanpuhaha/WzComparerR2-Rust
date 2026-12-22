@@ -6,7 +6,7 @@
 //!
 //! * [`detect`]: 버전 문자열 읽기(JSON `skeleton.spine`, 바이너리 머리). 이 저장소의 코드다.
 //! * [`raster`]: 텍스처 삼각형을 RGBA 버퍼에 그리는 CPU 래스터라이저. 이 저장소의 코드다.
-//! * `runtime`(기능 `runtime`): 공식 런타임(`rusty_spine`, Spine 4.2)으로 포즈를 계산한다.
+//! * `runtime`(기능 `runtime`): 공식 런타임(`rusty_spine` 0.7, Spine 4.1)으로 포즈를 계산한다.
 //!   Spine Runtimes License 를 따르므로 기본으로 꺼져 있다. 2.1 데이터는 아직 그리지 못한다.
 
 pub mod detect;
@@ -22,11 +22,16 @@ pub const fn runtime_available() -> bool {
     cfg!(feature = "runtime")
 }
 
+/// 공식 런타임(`rusty_spine` 0.7)이 읽는 Spine 버전(`major.minor`).
+///
+/// 실데이터(Windows 확인, #139)의 아틀라스 1813개는 4.1 바이너리 989개, 2.1 822개였고 4.2 는 없었다.
+pub const RUNTIME_VERSION: &str = "4.1";
+
 /// 이 빌드의 런타임이 읽는 Spine 버전(`major.minor`). 런타임이 없으면 `None`.
 #[must_use]
 pub const fn runtime_version() -> Option<&'static str> {
     if cfg!(feature = "runtime") {
-        Some("4.2")
+        Some(RUNTIME_VERSION)
     } else {
         None
     }

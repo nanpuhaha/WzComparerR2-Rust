@@ -10,7 +10,7 @@ repository.workspace = true
 
 # 버전 감지(`detect`)와 삼각형 래스터라이저(`raster`)는 이 저장소의 코드다(MIT).
 #
-# `runtime` 기능은 공식 Spine 런타임을 옮긴 `rusty_spine`(Spine 4.2)을 켠다. 그 코드는
+# `runtime` 기능은 공식 Spine 런타임을 옮긴 `rusty_spine` 0.7(Spine 4.1)을 켠다. 그 코드는
 # Spine Runtimes License 를 따르며, 기능을 켠 빌드를 쓰는 사람마다 Spine Editor 라이선스가
 # 필요하다(`docs/spine.md`). 그래서 기본값은 꺼져 있다. 원본 WzComparerR2 가
 # `spine-monogame.dll` 을 쓰는 것과 같은 방식이며, 2.1 데이터는 나중에 직접 구현한다(#111).
@@ -20,7 +20,7 @@ runtime = ["dep:rusty_spine"]
 
 [dependencies]
 serde_json.workspace = true
-rusty_spine = { version = "0.8", optional = true, default-features = false, features = ["draw_functions"] }
+rusty_spine = { version = "0.7", optional = true, default-features = false, features = ["draw_functions"] }
 
 [lints.rust]
 # unsafe 는 `runtime.rs` 의 아틀라스 페이지 표지 읽기 한 곳에만 `#[expect(unsafe_code)]` 로 허용한다.

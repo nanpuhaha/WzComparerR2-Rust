@@ -33,7 +33,7 @@ pub enum SpineVersion {
 }
 
 impl SpineVersion {
-    /// 버전 문자열(`4.2.18`)의 주 버전으로 고른다.
+    /// 버전 문자열(`4.1.19`)의 주 버전으로 고른다.
     #[must_use]
     pub fn from_version(version: &str) -> Option<Self> {
         Some(match major_version(version)? {

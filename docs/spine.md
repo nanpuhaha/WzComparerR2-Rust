@@ -12,7 +12,7 @@ MonoGame 용으로 빌드한 것, 2.1 과 4.x 두 판)을 저장소에 넣어 �
 | --- | --- | --- | --- |
 | 아틀라스·스켈레톤 짝짓기, 버전 읽기 (`SpineLoader.Detect`) | `wz-spine::detect`, `wz_app::ops::spine` | MIT (이 저장소) | 들어 있음 |
 | 텍스처 삼각형 CPU 래스터 | `wz-spine::raster` | MIT (이 저장소) | 들어 있음 |
-| 포즈 계산 (뼈·애니메이션·스킨) | `wz-spine::runtime` → `rusty_spine` 0.8 (Spine 4.2 C 런타임을 Rust 로 옮긴 것) | **Spine Runtimes License** | **꺼짐** (`spine` 기능) |
+| 포즈 계산 (뼈·애니메이션·스킨) | `wz-spine::runtime` → `rusty_spine` 0.7 (Spine 4.1 C 런타임을 Rust 로 옮긴 것) | **Spine Runtimes License** | **꺼짐** (`spine` 기능) |
 
 * `cargo build -p wz-cli --features spine` 로 켠다. `wz-app` 의 `spine` 기능이 `wz-spine/runtime` 을 켠다.
 * `deny.toml` 은 `rusty_spine` 을 `wz-spine` 안에만 두고(bans), 라이선스 예외를 이 크레이트 하나로 적는다.
@@ -24,7 +24,7 @@ MonoGame 용으로 빌드한 것, 2.1 과 4.x 두 판)을 저장소에 넣어 �
 
 * `spine.info`·`wz spine-info`: 버전과 상관없이 짝·버전·페이지를 알린다. 런타임이 있으면 애니메이션과
   스킨 목록도 준다.
-* `spine.render`·`wz spine-render`: 4.x 만 그린다. 바이너리 스켈레톤은 런타임과 같은 **4.2** 만 넘긴다.
+* `spine.render`·`wz spine-render`: 4.x 만 그린다. 바이너리 스켈레톤은 런타임과 같은 **4.1** 만 넘긴다.
   옮긴 C 런타임은 형식이 다른 바이너리에서 null 포인터를 읽고 프로세스를 멈출(abort) 수 있어서다
   (데몬도 함께 멈춘다). JSON 은 serde 로 먼저 읽고 넘긴다.
 * 2.1 데이터: 감지만 한다. 그리기는 나중에 직접 구현한다(공식 코드를 쓰지 않는 구현).
@@ -34,6 +34,21 @@ MonoGame 용으로 빌드한 것, 2.1 과 4.x 두 판)을 저장소에 넣어 �
 
 ## 실데이터 확인 (Windows 세션)
 
-클라우드에는 WZ 실데이터를 두지 않는다. Windows(`C:/Nexon/Maple/Data`)에서
-`wz spine-info` 로 실제 Spine 노드의 버전(2.1 / 4.0 / 4.1 / 4.2)과 형식(json/binary)을 세고,
-4.2 가 아닌 4.x 가 많으면 `rusty_spine` 0.7(4.1)을 함께 쓰는 방안을 정한다.
+클라우드에는 WZ 실데이터를 두지 않는다. 2026-12-22 Windows 세션(#139)이 `Map/Obj`·`Map/Back`·
+`Effect`·`UI`·`Skill`·`Mob`·`Npc` 의 `.atlas` 1813개를 `wz spine-info` 로 셌다
+(`Effect`·`UI`·`Npc` 는 검색 상한에 걸려 일부만).
+
+| 버전·형식 | 수 |
+| --- | --- |
+| 4.1 binary | 989 |
+| 2.1 json | 819 |
+| 2.1 binary | 3 |
+| 판별 못 함 | 2 |
+| 4.2 | 0 |
+
+그래서 런타임을 `rusty_spine` 0.8(4.2)에서 0.7(4.1)로 바꿨다. 4.2 데이터가 나오면 두 런타임을 함께
+쓰는 방안을 다시 본다(같은 C 심볼을 가진 두 판을 한 바이너리에 넣을 수 있는지부터). 2.1 은 데이터의
+절반 가까이라 직접 구현의 우선순위가 높다.
+
+Windows 에서 다시 볼 것: `Map/Obj/2023LeafrePicnic.img/spine/flower/0`(4.1.19 바이너리)을
+`wz spine-render`·`wz overlay` 의 Spine 층으로 그려 원본과 비교.

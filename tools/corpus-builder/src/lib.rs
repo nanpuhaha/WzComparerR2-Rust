@@ -2090,16 +2090,16 @@ pub fn spine_json(version: &str) -> String {
 /// * `nopage`: `box.atlas`·`box.json`(4.2.0), 텍스처 없음.
 pub fn spine_pkg1() -> Vec<u8> {
     let red = solid_texels(4, 4, [255, 0, 0, 255]);
-    // 4.1 머리: 런타임(4.2)에는 넘기지 않는다.
+    // 4.2 머리: 런타임(4.1)에는 넘기지 않는다.
     let mut binary = vec![1, 2, 3, 4, 5, 6, 7, 8, 7];
-    binary.extend_from_slice(b"4.1.24");
+    binary.extend_from_slice(b"4.2.24");
     binary.extend_from_slice(&[0xff; 6]);
     let body = {
         let mut b = WzBuilder::new();
         let root = b.root_property_begin();
         let v4 = b.property_begin("v4");
         b.value_string("box.atlas", SPINE_ATLAS)
-            .value_string("box.json", &spine_json("4.2.0"));
+            .value_string("box.json", &spine_json("4.1.0"));
         b.canvas_plain_with_props("page.png", 4, 4, &red, |_| 0);
         b.property_end(v4, 3);
         let shared = b.property_begin("shared");
@@ -2119,7 +2119,7 @@ pub fn spine_pkg1() -> Vec<u8> {
         b.property_end(link, 3);
         let nopage = b.property_begin("nopage");
         b.value_string("box.atlas", SPINE_ATLAS)
-            .value_string("box.json", &spine_json("4.2.0"));
+            .value_string("box.json", &spine_json("4.1.0"));
         b.property_end(nopage, 2);
         b.root_property_end(root, 5);
         b.into_vec()
