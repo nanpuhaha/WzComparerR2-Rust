@@ -51,10 +51,6 @@ pub fn open_next(state: &mut AppState) {
             state.status = format!("이미 열려 있다: {}", path.display());
             continue;
         }
-        // KMST1125 형식 `Base.wz` 를 열면 `Packs` 의 `.ms`·`.mn` 도 이어서 연다.
-        for pack in packs_for(&path).into_iter().rev() {
-            state.open_queue.push_front(pack);
-        }
         start_open(state, path);
     }
 }
@@ -125,7 +121,12 @@ fn start_open(state: &mut AppState, path: std::path::PathBuf) {
             Ok(tree)
         })();
         let msg = match result {
-            Ok(t) => LoadMsg::Loaded { tree: t },
+            // KMST1125 형식 `Base.wz` 를 열면 `Packs` 의 `.ms`·`.mn` 도 이어서 연다. 느린 디스크에서
+            // 화면이 멈추지 않도록 폴더도 여기(워커)서 읽는다.
+            Ok(t) => LoadMsg::Loaded {
+                tree: t,
+                packs: packs_for(&path),
+            },
             Err(e) => LoadMsg::Failed(e),
         };
         let _ = tx.send(msg);

@@ -141,7 +141,11 @@ pub struct MapImages {
 // ── 로딩 메시지 ───────────────────────────────────────────────────────
 
 pub enum LoadMsg {
-    Loaded { tree: DirTree },
+    /// `packs`: 이어서 열 파일(KMST1125 `Base.wz` 옆 `Packs`). 폴더 읽기도 워커에서 한다.
+    Loaded {
+        tree: DirTree,
+        packs: Vec<std::path::PathBuf>,
+    },
     Failed(String),
 }
 
