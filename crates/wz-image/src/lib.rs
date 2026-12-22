@@ -1,7 +1,12 @@
+pub mod anim_tools;
 pub mod bc7;
 pub mod decoder;
 pub mod export;
 pub mod format;
+pub use anim_tools::{
+    anim_bounds, clip_anim, encode_index_gif_rgba8, frame_at, resample_fixed, resize_rgba8,
+    total_duration_ms, AnimBackground, AnimClip, AnimRect, ClippedAnim, MAX_ANIM_SIDE,
+};
 pub use decoder::{
     decode_page_to_rgba8, decode_png_ref_to_rgba, decode_raw_page_to_rgba8, decode_to_rgba8,
     decompress_zlib, decompress_zlib_compat, encode_png_rgba8, scale_pixels_rgba8,

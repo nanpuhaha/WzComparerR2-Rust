@@ -203,3 +203,136 @@ fn standalone_img_opens_like_the_packed_image() {
     };
     assert_eq!(png(&img, "a.png"), png(&pack, "b.png"));
 }
+
+/// PNG 헤더(IHDR)의 크기.
+fn png_size(bytes: &[u8]) -> (u32, u32) {
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    let be = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+    (be(16), be(20))
+}
+
+/// #106: 잘라내기(시각·사각형)·출력 크기·배경·한 시점 캡처·팔레트 GIF.
+#[test]
+fn export_anim_clips_scales_captures_and_writes_index_gif() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = outlink_data_root(dir.path());
+    let anim = |extra: &[&str], out: &std::path::Path| {
+        run(wz()
+            .arg("export-anim")
+            .arg(&data)
+            .arg("Mob/0100100.img/move")
+            .args(extra)
+            .arg("--out")
+            .arg(out))
+    };
+
+    // 두 프레임(180ms 씩)에서 200ms 부터면 둘째 프레임만, 2x2 를 잘라 4x4 로 늘린다.
+    let frames = dir.path().join("clipped");
+    let stdout = anim(
+        &[
+            "--format",
+            "frames",
+            "--start-ms",
+            "200",
+            "--clip=-18,-26,-16,-24",
+            "--size",
+            "4x4",
+            "--background",
+            "#00ff00",
+        ],
+        &frames,
+    );
+    assert!(stdout.contains("프레임 1개"), "{stdout}");
+    let png = std::fs::read(frames.join("frame_0000.png")).unwrap();
+    assert_eq!(png_size(&png), (4, 4));
+
+    // 캡처: 190ms 의 한 장은 전체 범위(3x3)에 둘째 프레임을 그린 것이고, 같은 범위로 잘라낸
+    // 프레임 폴더의 둘째 장과 같다.
+    let all = dir.path().join("all");
+    anim(&["--format", "frames", "--clip=-18,-26,-15,-23"], &all);
+    let cap = dir.path().join("cap.png");
+    let stdout = anim(&["--capture-ms", "190"], &cap);
+    assert!(stdout.contains("프레임 1, 3x3"), "{stdout}");
+    assert_eq!(png_size(&std::fs::read(&cap).unwrap()), (3, 3));
+    assert_eq!(
+        std::fs::read(&cap).unwrap(),
+        std::fs::read(all.join("frame_0001.png")).unwrap()
+    );
+
+    let gif = dir.path().join("move.gif");
+    let stdout = anim(&["--format", "index-gif"], &gif);
+    assert!(stdout.contains("(3x3, 2프레임"), "{stdout}");
+    assert!(std::fs::read(&gif).unwrap().starts_with(b"GIF89a"));
+
+    // 잘못된 옵션은 0 이 아닌 코드로 끝난다.
+    for bad in [
+        &["--clip", "1,2,3"][..],
+        &["--size", "4"],
+        &["--background", "#12"],
+        &["--start-ms", "500", "--stop-ms", "400"],
+        &["--format", "webm"],
+    ] {
+        let out = wz()
+            .arg("export-anim")
+            .arg(&data)
+            .arg("Mob/0100100.img/move")
+            .args(bad)
+            .arg("--out")
+            .arg(dir.path().join("bad.gif"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{bad:?}");
+    }
+}
+
+/// #106: ffmpeg 에 고정 간격 BGRA 프레임을 표준 입력으로 보낸다. 진짜 ffmpeg 대신 받은 인자와
+/// 입력을 적는 스크립트를 쓴다.
+#[cfg(unix)]
+#[test]
+fn export_anim_feeds_ffmpeg_fixed_rate_bgra() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let data = outlink_data_root(dir.path());
+    let fake = dir.path().join("fake-ffmpeg");
+    let args_log = dir.path().join("args.txt");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor last; do :; done\ncat > \"$last\"\n",
+            args_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = dir.path().join("move.mp4");
+    let stdout = run(wz()
+        .arg("export-anim")
+        .arg(&data)
+        .arg("Mob/0100100.img/move")
+        .args(["--format", "ffmpeg", "--ffmpeg"])
+        .arg(&fake)
+        .arg("--out")
+        .arg(&out));
+    // 360ms 를 30ms 간격으로: 12장, 3x3x4 바이트씩.
+    assert!(stdout.contains("12프레임, 30ms 간격"), "{stdout}");
+    assert_eq!(std::fs::read(&out).unwrap().len(), 12 * 3 * 3 * 4);
+    let args = std::fs::read_to_string(&args_log).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    for want in ["rawvideo", "bgra", "3*3", "1000/30", "pipe:0", "libx264"] {
+        assert!(args.contains(&want), "{want}: {args:?}");
+    }
+    assert_eq!(args.last().copied(), Some(out.to_str().unwrap()));
+
+    // 없는 실행 파일은 오류다.
+    let missing = wz()
+        .arg("export-anim")
+        .arg(&data)
+        .arg("Mob/0100100.img/move")
+        .args(["--format", "ffmpeg", "--ffmpeg"])
+        .arg(dir.path().join("no-such-ffmpeg"))
+        .arg("--out")
+        .arg(dir.path().join("x.mp4"))
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+}
