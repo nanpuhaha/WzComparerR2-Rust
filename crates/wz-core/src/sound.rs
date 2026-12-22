@@ -31,6 +31,8 @@ pub enum SoundCodec {
     Pcm,
     Mp3,
     Binary,
+    /// Classic World(Unity) FSB5 를 다시 싼 Ogg Vorbis(WZ `Sound_DX8` 에는 없다).
+    Ogg,
 }
 
 /// 추출된 재생 가능한 바이트.
@@ -166,7 +168,8 @@ pub fn extract_sound(src: &Arc<dyn ByteSource>, sound: &SoundRef) -> Result<Extr
             (pcm_to_wav(&data, &fmt), "wav")
         }
         SoundCodec::Mp3 => (data, "mp3"),
-        SoundCodec::Binary => (data, "bin"),
+        // WZ 에서는 고르지 않는다(위 분류에 없다).
+        SoundCodec::Binary | SoundCodec::Ogg => (data, "bin"),
     };
     Ok(ExtractedSound {
         codec,

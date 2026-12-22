@@ -288,6 +288,7 @@ pub fn chat_balloon_ring(
     cx: &OpContext,
 ) -> Result<Vec<ExportFrame>, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("말풍선")?;
     let located = locate(engine, &ws, path, cx)?;
     let (target, target_path) = walk(&located.root, &located.inner)
         .ok_or_else(|| AppError::not_found(format!("노드를 찾지 못했다: {path}")))?;

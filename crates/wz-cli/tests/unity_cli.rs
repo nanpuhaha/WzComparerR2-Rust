@@ -140,3 +140,74 @@ fn unity_compare_pixels_flag_sees_pixel_only_changes() {
         "{text}"
     );
 }
+
+/// 가상 경로 연산(#171)이 CLI `wz call` 과 MCP 에서 Classic World 폴더를 데이터 루트로 받는다.
+#[test]
+fn virtual_path_ops_take_a_classic_folder_over_cli_and_mcp() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("bundles");
+    wz_unity::sample::write_classic_dir(&root).unwrap();
+    let input = serde_json::json!({ "root": root, "path": "Character/00002000.img/info" });
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .env("WZ_DAEMON", "off")
+        .args(["call", "node.get", "--input", &input.to_string()])
+        .output()
+        .unwrap();
+    let got: serde_json::Value = serde_json::from_str(&ok(&out)).unwrap();
+    assert_eq!(got["node"]["value"], 7, "{got}");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .env("WZ_DAEMON", "off")
+        .args(["mcp", "--artifact-dir", "artifacts"])
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let requests = [
+        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "wz-test", "version": "0" } } }),
+        serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "wz_node_list",
+            "arguments": { "root": root, "path": "Character/00002000.img" } } }),
+    ];
+    let mut listed = None;
+    for request in &requests {
+        writeln!(stdin, "{request}").unwrap();
+        stdin.flush().unwrap();
+        let Some(id) = request.get("id") else {
+            continue;
+        };
+        loop {
+            let message: serde_json::Value =
+                serde_json::from_str(&lines.next().expect("응답 없이 끝났다").unwrap()).unwrap();
+            if message.get("id") == Some(id) {
+                if id == 2 {
+                    listed = Some(message);
+                }
+                break;
+            }
+        }
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    let listed = listed.unwrap();
+    assert_ne!(listed["result"]["isError"], true, "{listed}");
+    let text = listed["result"]["content"][0]["text"].as_str().unwrap();
+    let body: serde_json::Value = serde_json::from_str(text).unwrap();
+    let names: Vec<&str> = body["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["stand", "walk", "info"], "{body}");
+}

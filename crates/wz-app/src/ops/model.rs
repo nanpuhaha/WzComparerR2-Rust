@@ -183,6 +183,7 @@ pub(crate) fn load_image(
     cx: &OpContext,
 ) -> Result<(Node, Option<PathBuf>), AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("이 이미지 연산")?;
     let Located::Image(image) = ws.resolve(engine, path, cx)? else {
         return Err(AppError::invalid_input(format!(
             "이미지(`<id>.img`) 경로가 아니다: {path}"

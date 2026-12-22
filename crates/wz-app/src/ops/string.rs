@@ -147,6 +147,7 @@ impl Operation for StringLookup {
             return Err(AppError::invalid_input("id 나 name_contains 가 필요하다"));
         }
         let ws = Workspace::open(input.root.as_ref())?;
+        ws.require_wz("string.lookup")?;
         let linker = string_table(engine, &ws, &input.path, cx)?;
 
         let kinds: Vec<StringKind> = input.kind.map_or(StringKind::ALL.to_vec(), |k| vec![k]);

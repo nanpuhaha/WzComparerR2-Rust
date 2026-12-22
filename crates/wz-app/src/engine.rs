@@ -193,6 +193,36 @@ impl Engine {
         &self,
         root: &Path,
     ) -> Result<Arc<wz_unity::classic::ClassicSource>, AppError> {
+        self.unity_source_inner(root, &|| false)
+    }
+
+    /// [`Self::unity_source`] 를 하되 처음 색인하는 동안에도 `cx` 의 취소를 본다. 취소되면
+    /// [`crate::ErrorCode::Cancelled`] 이고 캐시에 넣지 않는다.
+    ///
+    /// # Errors
+    ///
+    /// 취소되거나, 번들 폴더를 찾지 못하거나 번들을 읽지 못하면 [`AppError`].
+    pub fn unity_source_with(
+        &self,
+        root: &Path,
+        cx: &crate::OpContext,
+    ) -> Result<Arc<wz_unity::classic::ClassicSource>, AppError> {
+        cx.check_cancelled()?;
+        self.unity_source_inner(root, &|| cx.is_cancelled())
+            .map_err(|err| {
+                if cx.is_cancelled() {
+                    AppError::cancelled()
+                } else {
+                    err
+                }
+            })
+    }
+
+    fn unity_source_inner(
+        &self,
+        root: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<wz_unity::classic::ClassicSource>, AppError> {
         use wz_unity::classic::{Catalog, ClassicSource};
         let dir = Catalog::resolve_bundle_directory(root)
             .map_err(|err| AppError::not_found(err.to_string()))?;
@@ -208,7 +238,8 @@ impl Engine {
         }
         let generation = self.generation.load(Ordering::Acquire);
         let source = Arc::new(
-            ClassicSource::open(&dir).map_err(|err| AppError::invalid_input(err.to_string()))?,
+            ClassicSource::open_with(&dir, cancelled)
+                .map_err(|err| AppError::invalid_input(err.to_string()))?,
         );
         let mut slots = self.lock_unity();
         if self.generation.load(Ordering::Acquire) == generation {

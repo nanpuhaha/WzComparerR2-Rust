@@ -200,6 +200,7 @@ pub(super) fn locate(
     let image = match ws.resolve(engine, &image_path, cx)? {
         Located::Image(image) => image,
         Located::Node { image, .. } => image,
+        Located::Unity(_) => return Err(super::unity_ws::unsupported("Spine", &image_path)),
         Located::Dir(_) => {
             return Err(AppError::invalid_input(format!(
                 "이미지가 아니라 디렉터리다: {image_path}"
@@ -403,6 +404,7 @@ pub fn spine_info(
     cx: &OpContext,
 ) -> Result<SpineInfoOutput, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("Spine")?;
     let located = locate(engine, &ws, path, cx)?;
     let source = detect(&located.image, &located.root, &located.inner)?;
     let pages = atlas_pages(&source.atlas_text)
@@ -480,6 +482,7 @@ pub fn render_spine(
     cx: &OpContext,
 ) -> Result<RenderedSpine, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("Spine")?;
     let located = locate(engine, &ws, &input.path, cx)?;
     let source = detect(&located.image, &located.root, &located.inner)?;
     if !wz_spine::runtime_available() {

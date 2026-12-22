@@ -72,6 +72,7 @@ impl Operation for ItemTooltip {
         cx: &OpContext,
     ) -> Result<ItemTooltipOutput, AppError> {
         let ws = Workspace::open(input.root.as_ref())?;
+        ws.require_wz("item.tooltip")?;
         let segments = workspace::split_path(&input.path)?;
         let id = segments.last().copied().unwrap_or("").to_owned();
         let Located::Node { node, .. } = ws.resolve(engine, &input.path, cx)? else {
@@ -390,6 +391,7 @@ impl Operation for SkillTooltip {
         cx: &OpContext,
     ) -> Result<ImageTooltipOutput, AppError> {
         let ws = Workspace::open(input.root.as_ref())?;
+        ws.require_wz("skill.tooltip")?;
         let segments = workspace::split_path(&input.path)?;
         let not_skill = || {
             AppError::invalid_input(format!(

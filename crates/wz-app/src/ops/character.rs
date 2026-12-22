@@ -83,6 +83,7 @@ pub fn simulate_character(
     cx: &OpContext,
 ) -> Result<SimulatedCharacter, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("캐릭터 시뮬레이션")?;
     let root = ws.root();
     let version = parse_formula_version(request.version)?;
     if request.equips.len() > MAX_EQUIPS {

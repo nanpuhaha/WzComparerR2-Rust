@@ -152,7 +152,7 @@ pub struct UnityListInput {
 }
 
 /// 목록 한 줄.
-#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityListItem {
     pub name: String,
     /// `dir`(폴더), `image`(이미지), `sound`(소리 조각), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).
@@ -353,7 +353,7 @@ fn kind_name(value: &WzjsValue) -> &'static str {
     }
 }
 
-fn value_json(value: &WzjsValue) -> Option<serde_json::Value> {
+pub(crate) fn value_json(value: &WzjsValue) -> Option<serde_json::Value> {
     use serde_json::json;
     Some(match value {
         WzjsValue::SubTree | WzjsValue::Canvas => return None,
@@ -677,7 +677,7 @@ impl Operation for UnitySound {
         input: UnitySoundInput,
         cx: &OpContext,
     ) -> Result<UnitySoundOutput, AppError> {
-        let source = engine.unity_source(Path::new(&input.root))?;
+        let source = engine.unity_source_with(Path::new(&input.root), cx)?;
         let path = norm(&input.path);
         let sound = unity_ogg(&source, &path)?;
         cx.check_cancelled()?;
@@ -704,7 +704,10 @@ pub struct UnityOgg {
 
 /// `묶음/조각` 을 나눈다. 조각 이름에 `/` 가 들어갈 수 있으므로(`Sound/Reactor.img/1000/0`)
 /// 앞에서부터 그 조각을 가진 처음 묶음을 쓰고 나머지를 통째로 조각 이름으로 둔다.
-fn split_sound_path<'p>(source: &ClassicSource, path: &'p str) -> Option<(&'p str, &'p str)> {
+pub(crate) fn split_sound_path<'p>(
+    source: &ClassicSource,
+    path: &'p str,
+) -> Option<(&'p str, &'p str)> {
     path.match_indices('/').find_map(|(i, _)| {
         let (key, clip) = (&path[..i], &path[i + 1..]);
         let found = source
@@ -855,8 +858,8 @@ pub fn unity_compare(
 ) -> Result<UnityCompareOutput, AppError> {
     use wz_unity::classic::compare::{compare_summary, ChangeKind};
     cx.check_cancelled()?;
-    let a = engine.unity_source(old)?;
-    let b = engine.unity_source(new)?;
+    let a = engine.unity_source_with(old, cx)?;
+    let b = engine.unity_source_with(new, cx)?;
     cx.check_cancelled()?;
     // 이미지 변화는 상한까지만 메모리에 둔다(수는 끝까지 센다).
     let summary = compare_summary(&a, &b, options, MAX_COMPARE_IMAGES, &|| cx.is_cancelled())

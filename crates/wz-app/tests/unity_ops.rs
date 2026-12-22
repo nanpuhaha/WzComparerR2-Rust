@@ -363,3 +363,397 @@ fn prefab_and_sheet_nodes_list_and_render() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
 }
+
+/// #171: 가상 경로 연산(`node.*`·`canvas.export_png`)이 Classic World 폴더를 데이터 루트로 받는다.
+#[test]
+fn workspace_ops_walk_unity_data_like_wz() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+    let list = |path: &str| {
+        let out = call(&engine, "node.list", json!({ "root": root, "path": path })).unwrap();
+        out["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}:{}:{}",
+                    c["name"].as_str().unwrap(),
+                    c["kind"].as_str().unwrap(),
+                    c["value_type"].as_str().unwrap_or("-")
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        list(""),
+        [
+            "Character:directory:-",
+            "Etc:directory:-",
+            "Sound:directory:-",
+            "_Prefab:directory:-",
+        ]
+    );
+    assert_eq!(
+        list("Character"),
+        ["_SpriteSheet:directory:-", "00002000.img:image:-"]
+    );
+    assert_eq!(
+        list("Character/00002000.img"),
+        [
+            "stand:property:Property",
+            "walk:property:Property",
+            "info:property:Int",
+        ]
+    );
+    assert_eq!(list("Character/00002000.img/info"), Vec::<String>::new());
+
+    let info = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character/00002000.img/info" }),
+    )
+    .unwrap();
+    assert_eq!(info["node"]["value"], 7);
+    assert_eq!(info["node"]["value_type"], "Int");
+    let image = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character/00002000.img", "depth": 2 }),
+    )
+    .unwrap();
+    assert_eq!(image["node"]["kind"], "image");
+    assert_eq!(
+        image["node"]["children"][0]["children"][0]["value_type"],
+        "Canvas"
+    );
+    let go = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "_Prefab/UI/UIMiniMap.prefab/UIMiniMap", "depth": 0 }),
+    )
+    .unwrap();
+    assert_eq!(go["node"]["value"][0], "Type: GameObject");
+
+    for path in [
+        "Character/00002000.img/stand/0",
+        "_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1/mark",
+    ] {
+        let png = call(
+            &engine,
+            "canvas.export_png",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap();
+        assert_eq!(
+            (png["width"].as_u64(), png["height"].as_u64()),
+            (Some(1), Some(2)),
+            "{path}"
+        );
+    }
+
+    let missing = call(
+        &engine,
+        "node.list",
+        json!({ "root": root, "path": "Character/Nope.img" }),
+    )
+    .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    // WZ 에서만 되는 연산은 경로를 풀기 전에 unsupported_format(없는 경로여도).
+    for (op, input) in [
+        (
+            "spine.info",
+            json!({ "root": root, "path": "_Prefab/UI/UIMiniMap.prefab" }),
+        ),
+        (
+            "spine.info",
+            json!({ "root": root, "path": "Nope/x.img/y" }),
+        ),
+        (
+            "item.tooltip",
+            json!({ "root": root, "path": "Character/00002000.img" }),
+        ),
+    ] {
+        let err = call(&engine, op, input).unwrap_err();
+        assert_eq!(err.code, ErrorCode::UnsupportedFormat, "{op}: {err:?}");
+    }
+}
+
+#[test]
+fn unity_root_paths_follow_the_listing() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            duplicate_info: true,
+            fractional_vector: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    // 이름만 `.img` 인 폴더가 있어도 Unity 루트로 본다.
+    std::fs::create_dir(dir.path().join("backup.img")).unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+    let get = |path: &str| {
+        call(
+            &engine,
+            "node.get",
+            json!({ "root": root, "path": path, "depth": 1 }),
+        )
+    };
+
+    // 이름에 `/` 가 든 소리 조각도 목록에 나온 경로 그대로 연다.
+    let wind = get("Sound/Bgm00.img/Field/Wind").unwrap();
+    assert_eq!(wind["node"]["value_type"], "Sound");
+    assert_eq!(wind["node"]["value"]["channels"], 1);
+
+    // TextAsset 이미지는 펼치지 않는 잎이다.
+    let data = get("Etc/Data").unwrap();
+    assert_eq!(data["node"]["kind"], "image");
+    assert_eq!(data["node"]["child_count"], 0);
+    assert_eq!(get("Etc/Data/x").unwrap_err().code, ErrorCode::NotFound);
+
+    // 같은 이름의 형제는 첫 것으로(타입·값·자식이 같은 마디).
+    let image = get("Character/00002000.img").unwrap();
+    let names: Vec<&str> = image["node"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["stand", "walk", "info", "pos"]);
+    // 벡터는 원본 `WzjsParser` 처럼 가운데를 짝수 쪽으로 반올림한 정수(검색·XML 과 같다).
+    let pos = get("Character/00002000.img/pos").unwrap();
+    assert_eq!(pos["node"]["value"], json!({ "x": 4, "y": -2 }));
+    let found = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "Character", "name": "pos" }),
+    )
+    .unwrap();
+    assert_eq!(
+        found["hits"][0]["value"],
+        json!({ "x": 4, "y": -2 }),
+        "{found}"
+    );
+    // 검색도 경로로 닿는 첫 `info` 만 본다(가려진 문자열 `dup` 과 그 자식 `x` 는 나오지 않는다).
+    for (name, value) in [("info", Some("dup")), ("x", None)] {
+        let mut input = json!({ "root": root, "path": "Character", "name": name });
+        if let Some(value) = value {
+            input["value_contains"] = json!(value);
+        }
+        let hidden = call(&engine, "node.search", input).unwrap();
+        assert_eq!(hidden["hits"], json!([]), "{name}: {hidden}");
+    }
+    // 질의도 같은 이름이면 첫 것(정수 7)으로 본다.
+    let query = call(
+        &engine,
+        "node.query",
+        json!({ "root": root, "path": "Character", "name": "00002000", "props": ["info=7"] }),
+    )
+    .unwrap();
+    assert_eq!(query["results"].as_array().unwrap().len(), 1, "{query}");
+    // 검색은 상한에 닿으면 남은 WZJS 이미지(여기서는 `Sound/Bgm00.img`)를 읽지 않는다.
+    let two = tempfile::tempdir().unwrap();
+    write_sample(
+        two.path(),
+        &SampleSpec {
+            sound_json: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let capped = call(
+        &engine,
+        "node.search",
+        json!({ "root": two.path(), "name": "zzz", "max_images": 1 }),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            capped["images_scanned"].as_u64(),
+            capped["truncated"].as_bool()
+        ),
+        (Some(1), Some(true)),
+        "{capped}"
+    );
+    let info = get("Character/00002000.img/info").unwrap();
+    assert_eq!(
+        (
+            &info["node"]["value_type"],
+            &info["node"]["value"],
+            &info["node"]["child_count"]
+        ),
+        (&json!("Int"), &json!(7), &json!(0))
+    );
+
+    // 깊이 끝의 이미지는 열지 않고(자식 수 없음), 한 단계 더 펼치면 안이 보인다.
+    let shallow = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character", "depth": 1 }),
+    )
+    .unwrap();
+    let img = &shallow["node"]["children"][1];
+    assert_eq!(img["name"], "00002000.img", "{shallow}");
+    assert!(img.get("child_count").is_none(), "{shallow}");
+    assert!(img.get("children").is_none(), "{shallow}");
+    let deeper = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character", "depth": 2 }),
+    )
+    .unwrap();
+    assert_eq!(
+        deeper["node"]["children"][1]["children"][0]["name"], "stand",
+        "{deeper}"
+    );
+
+    // 이미지·묶음 마디의 PNG 는 깊이 우선 첫 캔버스(시트 전체가 아니다).
+    for path in ["Character/00002000.img", "Character/00002000.img/stand"] {
+        let png = call(
+            &engine,
+            "canvas.export_png",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap();
+        assert_eq!(
+            (png["width"].as_u64(), png["height"].as_u64()),
+            (Some(1), Some(2)),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn search_query_and_exports_read_unity_data() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+
+    let search = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "name": "stand" }),
+    )
+    .unwrap();
+    assert_eq!(
+        search["hits"][0]["path"], "Character/00002000.img/stand",
+        "{search}"
+    );
+    assert_eq!(search["images_scanned"], 1, "{search}");
+    let by_value = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "Character", "name": "info", "value_contains": "7" }),
+    )
+    .unwrap();
+    assert_eq!(by_value["hits"][0]["value"], 7, "{by_value}");
+    // 프리팹 마디도 이름으로 찾는다.
+    let mark = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "_Prefab", "name": "mark" }),
+    )
+    .unwrap();
+    assert_eq!(
+        mark["hits"][0]["path"], "_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1/mark",
+        "{mark}"
+    );
+
+    let query = call(
+        &engine,
+        "node.query",
+        json!({ "root": root, "path": "Character", "name": "00002000", "props": ["info=7"] }),
+    )
+    .unwrap();
+    assert_eq!(query["results"].as_array().unwrap().len(), 1, "{query}");
+
+    let xml = call(
+        &engine,
+        "node.export_xml",
+        json!({ "root": root, "path": "Character/00002000.img" }),
+    )
+    .unwrap();
+    let text = xml["xml"]["location"]["text"]
+        .as_str()
+        .or_else(|| xml["xml"]["location"]["base64"].as_str())
+        .unwrap()
+        .to_owned();
+    assert!(xml["bytes"].as_u64().unwrap() > 0, "{xml}");
+    let _ = text;
+    let png = call(
+        &engine,
+        "node.export_xml",
+        json!({ "root": root, "path": "Character/00002000.img", "include_png": true }),
+    )
+    .unwrap_err();
+    assert_eq!(png.code, ErrorCode::UnsupportedFormat);
+
+    let sound = call(
+        &engine,
+        "sound.export",
+        json!({ "root": root, "path": "Sound/Bgm00.img/GoPicnic" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (sound["codec"].as_str(), sound["extension"].as_str()),
+        (Some("ogg"), Some("ogg"))
+    );
+    assert_eq!(sound["sound"]["mime"], "audio/ogg");
+}
+
+#[test]
+fn cancelled_requests_stop_before_indexing_and_are_not_cached() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(true)),
+        ArtifactPolicy::new(std::env::temp_dir().join("wz-app-unity-ops")),
+    );
+    let err = Registry::builtin()
+        .dispatch(
+            &engine,
+            "node.list",
+            json!({ "root": root, "path": "" }),
+            &cx,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Cancelled);
+    // 같은 엔진으로 다시 부르면 처음부터 연다.
+    let out = call(&engine, "node.list", json!({ "root": root, "path": "" })).unwrap();
+    assert_eq!(out["total"], 3, "{out}");
+}
+
+#[test]
+fn very_deep_unity_paths_are_not_found_without_recursing() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    // 마디마다 재귀하던 풀이는 이런 요청에서 스택을 다 썼다. 들어가기 전에 막는다.
+    let path = format!("Character/{}", "a/".repeat(100_000));
+    for op in ["node.get", "node.list"] {
+        let err = call(&engine, op, json!({ "root": root, "path": path })).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound, "{op}");
+    }
+}
