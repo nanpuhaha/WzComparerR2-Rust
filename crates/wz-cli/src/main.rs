@@ -609,6 +609,26 @@ enum Command {
         json: bool,
     },
 
+    /// 맵 미니맵 창(프레임·캔버스·아이콘·마크·제목)을 PNG 로 저장 (`map.minimap` 연산과 같다, GPU 불필요)
+    MapMinimap {
+        /// 데이터 루트 폴더 (`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다)
+        data_root: PathBuf,
+        /// 맵 이미지 가상 경로 (예: Map/Map/Map1/100000000.img)
+        path: String,
+        /// `MaxMapMirror` 프레임을 쓴다
+        #[arg(long)]
+        mirror: bool,
+        /// 카메라 중심 월드 좌표 `x,y` (캔버스가 창보다 클 때). 생략하면 미니맵 가운데
+        #[arg(long, allow_hyphen_values = true)]
+        center: Option<String>,
+        /// 출력 PNG 경로
+        #[arg(long)]
+        out: PathBuf,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// 맵 장면(배경·오브젝트·타일)을 PNG 로 저장 (`map.render` 연산과 같다, GPU 불필요)
     MapRender {
         /// 데이터 루트 폴더 (`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다)
@@ -2064,6 +2084,14 @@ fn run_cli() {
             out,
             json,
         } => commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json),
+        Command::MapMinimap {
+            data_root,
+            path,
+            mirror,
+            center,
+            out,
+            json,
+        } => commands::cmd_map_minimap(&data_root, &path, mirror, center.as_deref(), &out, json),
         Command::MapRender {
             data_root,
             path,

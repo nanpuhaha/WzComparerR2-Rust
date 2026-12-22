@@ -110,15 +110,15 @@ pub struct RenderedMap {
 }
 
 /// 찾은 스프라이트(첫 프레임).
-struct Sprite {
-    info: SceneSprite,
-    rgba: Vec<u8>,
+pub(super) struct Sprite {
+    pub(super) info: SceneSprite,
+    pub(super) rgba: Vec<u8>,
 }
 
 /// 파싱한 이미지 하나.
-struct LoadedImage {
+pub(super) struct LoadedImage {
     archive: Arc<WzArchive>,
-    root: Node,
+    pub(super) root: Node,
 }
 
 fn too_large(err: map_scene::SceneTooLarge) -> AppError {
@@ -129,7 +129,7 @@ fn too_large(err: map_scene::SceneTooLarge) -> AppError {
 type SpriteCache = HashMap<(String, Vec<String>), Option<Arc<Sprite>>>;
 
 /// 데이터 루트의 `Map/<kind>/<set>.img` 를 열어 둔다.
-struct Resources<'a> {
+pub(super) struct Resources<'a> {
     engine: &'a Engine,
     cx: &'a OpContext,
     ws: &'a Workspace,
@@ -139,7 +139,17 @@ struct Resources<'a> {
 }
 
 impl<'a> Resources<'a> {
-    fn image(&self, path: &str) -> Result<Option<Arc<LoadedImage>>, AppError> {
+    pub(super) fn new(engine: &'a Engine, cx: &'a OpContext, ws: &'a Workspace) -> Self {
+        Self {
+            engine,
+            cx,
+            ws,
+            images: RefCell::default(),
+            sprites: RefCell::default(),
+        }
+    }
+
+    pub(super) fn image(&self, path: &str) -> Result<Option<Arc<LoadedImage>>, AppError> {
         if let Some(found) = self.images.borrow().get(path) {
             return Ok(found.clone());
         }
@@ -159,7 +169,11 @@ impl<'a> Resources<'a> {
     }
 
     /// [`Self::decode_sprite`] 를 (이미지, 안 경로)별로 한 번만 한다.
-    fn sprite(&self, image: &str, inner: &[String]) -> Result<Option<Arc<Sprite>>, AppError> {
+    pub(super) fn sprite(
+        &self,
+        image: &str,
+        inner: &[String],
+    ) -> Result<Option<Arc<Sprite>>, AppError> {
         let key = (image.to_owned(), inner.to_vec());
         if let Some(found) = self.sprites.borrow().get(&key) {
             return Ok(found.clone());
@@ -210,7 +224,7 @@ impl<'a> Resources<'a> {
     }
 }
 
-fn int_value(value: &ImageValue) -> Option<i32> {
+pub(super) fn int_value(value: &ImageValue) -> Option<i32> {
     match value {
         ImageValue::Short(v) => Some(i32::from(*v)),
         ImageValue::Int(v) => Some(*v),
@@ -348,25 +362,11 @@ fn blit(
             ) else {
                 continue;
             };
-            let (Some(sp), Some(dp)) = (src.get(s..s + 4), dst.get(d..d + 4)) else {
+            let (Some(sp), true) = (src.get(s..s + 4), d + 4 <= dst.len()) else {
                 continue;
             };
-            let sa = u32::from(sp[3]) * u32::from(alpha) / 255;
-            if sa == 0 {
-                continue;
-            }
-            let da = u32::from(dp[3]);
-            // out_a = sa + da * (1 - sa), 255 배율.
-            let out_a = sa * 255 + da * (255 - sa);
-            let mut out = [0u8; 4];
-            for c in 0..3 {
-                let v =
-                    (u32::from(sp[c]) * sa * 255 + u32::from(dp[c]) * da * (255 - sa) + out_a / 2)
-                        / out_a;
-                out[c] = v.min(255) as u8;
-            }
-            out[3] = ((out_a + 127) / 255).min(255) as u8;
-            dst[d..d + 4].copy_from_slice(&out);
+            let px = [sp[0], sp[1], sp[2], sp[3]];
+            wz_image::blend_over(&mut dst[d..d + 4], px, alpha);
         }
     }
     true
@@ -386,13 +386,7 @@ pub fn render_map(
     let (node, _) = load_image(engine, root, &input.path, cx)?;
     let map = MapData::parse_from_node(&node);
     let ws = Workspace::open(root)?;
-    let res = Resources {
-        engine,
-        cx,
-        ws: &ws,
-        images: RefCell::default(),
-        sprites: RefCell::default(),
-    };
+    let res = Resources::new(engine, cx, &ws);
 
     let sprites: RefCell<HashMap<SceneRef, Option<Arc<Sprite>>>> = RefCell::default();
     let failure: RefCell<Option<AppError>> = RefCell::default();

@@ -109,6 +109,211 @@ impl RectI {
     }
 }
 
+// ── 9-patch 프레임 (`UIGraphics.LayoutNinePatch`) ─────────────────────
+
+/// 9-patch 조각 (`INinePatchResource` 의 `NW`..`SE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NinePart {
+    Nw,
+    N,
+    Ne,
+    W,
+    C,
+    E,
+    Sw,
+    S,
+    Se,
+}
+
+impl NinePart {
+    /// WZ UI 이미지에서 쓰는 이름(`nw`, `n`, … `se`).
+    pub fn wz_name(self) -> &'static str {
+        match self {
+            Self::Nw => "nw",
+            Self::N => "n",
+            Self::Ne => "ne",
+            Self::W => "w",
+            Self::C => "c",
+            Self::E => "e",
+            Self::Sw => "sw",
+            Self::S => "s",
+            Self::Se => "se",
+        }
+    }
+
+    pub const ALL: [Self; 9] = [
+        Self::Nw,
+        Self::N,
+        Self::Ne,
+        Self::W,
+        Self::C,
+        Self::E,
+        Self::Sw,
+        Self::S,
+        Self::Se,
+    ];
+}
+
+/// 조각별 텍스처 크기(너비, 높이). 없는 조각은 `(0, 0)`(C# `GetSize(null)` = `Point.Zero`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NinePatchSizes {
+    pub nw: (i32, i32),
+    pub n: (i32, i32),
+    pub ne: (i32, i32),
+    pub w: (i32, i32),
+    pub c: (i32, i32),
+    pub e: (i32, i32),
+    pub sw: (i32, i32),
+    pub s: (i32, i32),
+    pub se: (i32, i32),
+}
+
+impl NinePatchSizes {
+    pub fn get(&self, part: NinePart) -> (i32, i32) {
+        match part {
+            NinePart::Nw => self.nw,
+            NinePart::N => self.n,
+            NinePart::Ne => self.ne,
+            NinePart::W => self.w,
+            NinePart::C => self.c,
+            NinePart::E => self.e,
+            NinePart::Sw => self.sw,
+            NinePart::S => self.s,
+            NinePart::Se => self.se,
+        }
+    }
+
+    pub fn set(&mut self, part: NinePart, size: (i32, i32)) {
+        let slot = match part {
+            NinePart::Nw => &mut self.nw,
+            NinePart::N => &mut self.n,
+            NinePart::Ne => &mut self.ne,
+            NinePart::W => &mut self.w,
+            NinePart::C => &mut self.c,
+            NinePart::E => &mut self.e,
+            NinePart::Sw => &mut self.sw,
+            NinePart::S => &mut self.s,
+            NinePart::Se => &mut self.se,
+        };
+        *slot = size;
+    }
+
+    /// 미니맵 프레임 여백(`UIMinimap2.CalcControlSize`: `N.Height`, `S.Height`, `W.Width`, `E.Width`).
+    pub fn insets(&self) -> FrameInsets {
+        FrameInsets {
+            top: self.n.1,
+            bottom: self.s.1,
+            left: self.w.0,
+            right: self.e.0,
+        }
+    }
+
+    /// 미니맵 최소 크기(`NW.Width + NE.Width`, `NW.Height + SW.Height`).
+    pub fn min_size(&self) -> (f32, f32) {
+        (
+            (self.nw.0 + self.ne.0) as f32,
+            (self.nw.1 + self.sw.1) as f32,
+        )
+    }
+}
+
+/// `UIGraphics.LayoutNinePatch`: 크기 `size` 인 창을 덮는 조각과 사각형(그리는 순서).
+///
+/// 사각형은 창 좌상단 기준이고, 조각 텍스처를 그 사각형에 늘려 그린다. 원본처럼 위·왼쪽·
+/// 오른쪽·아래 변이 모서리보다 얇으면 남는 띠를 `C` 로 채운다(변이 더 두꺼우면 그 변은
+/// 그리지 않는다). 너비·높이가 0 이하인 사각형과 텍스처가 없는 조각은 그리는 쪽이 건너뛴다.
+pub fn layout_nine_patch(
+    sizes: &NinePatchSizes,
+    size: (i32, i32),
+    preserve_bottom_corner_widths: bool,
+) -> Vec<(NinePart, RectI)> {
+    let (nw, n, ne) = (sizes.nw, sizes.n, sizes.ne);
+    let (w, e) = (sizes.w, sizes.e);
+    let (sw, s, se) = (sizes.sw, sizes.s, sizes.se);
+    let mut x = [0, nw.0, size.0 - ne.0, size.0];
+    let y = [0, nw.1, size.1 - sw.1, size.1];
+    let mut blocks = Vec::with_capacity(13);
+    let rect = |x0: i32, y0: i32, x1: i32, y1: i32| RectI::new(x0, y0, x1 - x0, y1 - y0);
+
+    blocks.push((NinePart::Nw, rect(x[0], y[0], x[1], y[1])));
+    if nw.1 == n.1 {
+        blocks.push((NinePart::N, rect(x[1], y[0], x[2], y[1])));
+    } else if nw.1 > n.1 {
+        blocks.push((NinePart::N, RectI::new(x[1], y[0], x[2] - x[1], n.1)));
+        blocks.push((NinePart::C, RectI::new(x[1], n.1, x[2] - x[1], y[1] - n.1)));
+    }
+    blocks.push((NinePart::Ne, rect(x[2], y[0], x[3], y[1])));
+
+    if nw.0 == w.0 {
+        blocks.push((NinePart::W, rect(x[0], y[1], x[1], y[2])));
+    } else if nw.0 > w.0 {
+        blocks.push((NinePart::W, RectI::new(x[0], y[1], w.0, y[2] - y[1])));
+        blocks.push((NinePart::C, RectI::new(w.0, y[1], x[1] - w.0, y[2] - y[1])));
+    }
+    blocks.push((NinePart::C, rect(x[1], y[1], x[2], y[2])));
+    if ne.0 == e.0 {
+        blocks.push((NinePart::E, rect(x[2], y[1], x[3], y[2])));
+    } else if ne.0 > e.0 {
+        blocks.push((NinePart::E, RectI::new(x[3] - e.0, y[1], e.0, y[2] - y[1])));
+        blocks.push((
+            NinePart::C,
+            RectI::new(x[2], y[1], x[3] - x[2] - e.0, y[2] - y[1]),
+        ));
+    }
+
+    if preserve_bottom_corner_widths {
+        x[1] = sw.0;
+        x[2] = size.0 - se.0;
+    }
+    blocks.push((NinePart::Sw, rect(x[0], y[2], x[1], y[3])));
+    if sw.1 == s.1 {
+        blocks.push((NinePart::S, rect(x[1], y[2], x[2], y[3])));
+    } else if sw.1 > s.1 {
+        blocks.push((NinePart::S, RectI::new(x[1], y[3] - s.1, x[2] - x[1], s.1)));
+        blocks.push((
+            NinePart::C,
+            RectI::new(x[1], y[2], x[2] - x[1], y[3] - y[2] - s.1),
+        ));
+    }
+    blocks.push((NinePart::Se, rect(x[2], y[2], x[3], y[3])));
+    blocks
+}
+
+/// `UIGraphics.LayoutLCR`: 왼쪽(`W`)·가운데(`C`)·오른쪽(`E`)을 창 높이만큼 늘린다.
+pub fn layout_lcr(sizes: &NinePatchSizes, size: (i32, i32)) -> Vec<(NinePart, RectI)> {
+    let x = [0, sizes.w.0, size.0 - sizes.e.0, size.0];
+    vec![
+        (NinePart::W, RectI::new(x[0], 0, x[1] - x[0], size.1)),
+        (NinePart::C, RectI::new(x[1], 0, x[2] - x[1], size.1)),
+        (NinePart::E, RectI::new(x[2], 0, x[3] - x[2], size.1)),
+    ]
+}
+
+/// `UIGraphics.LayoutTCB`: 위(`N`)·가운데(`C`)·아래(`S`)를 창 너비만큼 늘린다.
+pub fn layout_tcb(sizes: &NinePatchSizes, size: (i32, i32)) -> Vec<(NinePart, RectI)> {
+    let y = [0, sizes.n.1, size.1 - sizes.s.1, size.1];
+    vec![
+        (NinePart::N, RectI::new(0, y[0], size.0, y[1] - y[0])),
+        (NinePart::C, RectI::new(0, y[1], size.0, y[2] - y[1])),
+        (NinePart::S, RectI::new(0, y[2], size.0, y[3] - y[2])),
+    ]
+}
+
+/// 미니맵 창 안 맵 영역 배경(`SolidColorBrush(0, 0, 0, 0.6)`)의 알파(0..=255).
+pub const MINIMAP_AREA_ALPHA: u8 = 153;
+
+/// 미니맵 제목 라벨 위치(`Canvas.SetLeft/SetTop`): 거리 이름, 지도 이름.
+pub const MINIMAP_LABEL_POS: [(i32, i32); 2] = [(48, 20), (48, 34)];
+
+/// 미니맵 제목 라벨 오른쪽 여백(`Padding(0, 0, 6, 0)`).
+pub const MINIMAP_LABEL_PADDING_RIGHT: f32 = 6.0;
+
+/// 지도 마크 위치(`imgMapMark`).
+pub const MINIMAP_MARK_POS: (i32, i32) = (7, 17);
+
+/// 원본 맵 UI 글꼴 크기(`MapRenderResourceKey.DefaultFontSize`).
+pub const MAP_UI_FONT_SIZE: f32 = 12.0;
+
 // ── 미니맵 ────────────────────────────────────────────────────────────
 
 /// 미니맵 프레임(9-patch) 안쪽 여백.
@@ -668,6 +873,126 @@ impl WorldMapViewState {
 
 #[cfg(test)]
 mod tests {
+
+    fn nine(edges: [(i32, i32); 4]) -> NinePatchSizes {
+        // 모서리: nw 4x5, ne 6x5, sw 4x7, se 6x7. 변: n, w, e, s.
+        NinePatchSizes {
+            nw: (4, 5),
+            n: edges[0],
+            ne: (6, 5),
+            w: edges[1],
+            c: (1, 1),
+            e: edges[2],
+            sw: (4, 7),
+            s: edges[3],
+            se: (6, 7),
+        }
+    }
+
+    #[test]
+    fn nine_patch_matches_layout_nine_patch_when_edges_fit_corners() {
+        use NinePart::*;
+        let sizes = nine([(1, 5), (4, 1), (6, 1), (1, 7)]);
+        assert_eq!(
+            layout_nine_patch(&sizes, (20, 30), false),
+            vec![
+                (Nw, RectI::new(0, 0, 4, 5)),
+                (N, RectI::new(4, 0, 10, 5)),
+                (Ne, RectI::new(14, 0, 6, 5)),
+                (W, RectI::new(0, 5, 4, 18)),
+                (C, RectI::new(4, 5, 10, 18)),
+                (E, RectI::new(14, 5, 6, 18)),
+                (Sw, RectI::new(0, 23, 4, 7)),
+                (S, RectI::new(4, 23, 10, 7)),
+                (Se, RectI::new(14, 23, 6, 7)),
+            ]
+        );
+        assert_eq!(
+            sizes.insets(),
+            FrameInsets {
+                top: 5,
+                bottom: 7,
+                left: 4,
+                right: 6
+            }
+        );
+        assert_eq!(sizes.min_size(), (10.0, 12.0));
+    }
+
+    #[test]
+    fn nine_patch_fills_thin_edges_with_center_and_skips_thick_ones() {
+        use NinePart::*;
+        // 변이 모서리보다 얇으면 남는 띠를 C 로 채운다.
+        let thin = nine([(1, 3), (2, 1), (4, 1), (1, 5)]);
+        assert_eq!(
+            layout_nine_patch(&thin, (20, 30), false),
+            vec![
+                (Nw, RectI::new(0, 0, 4, 5)),
+                (N, RectI::new(4, 0, 10, 3)),
+                (C, RectI::new(4, 3, 10, 2)),
+                (Ne, RectI::new(14, 0, 6, 5)),
+                (W, RectI::new(0, 5, 2, 18)),
+                (C, RectI::new(2, 5, 2, 18)),
+                (C, RectI::new(4, 5, 10, 18)),
+                (E, RectI::new(16, 5, 4, 18)),
+                (C, RectI::new(14, 5, 2, 18)),
+                (Sw, RectI::new(0, 23, 4, 7)),
+                (S, RectI::new(4, 25, 10, 5)),
+                (C, RectI::new(4, 23, 10, 2)),
+                (Se, RectI::new(14, 23, 6, 7)),
+            ]
+        );
+        // 변이 더 두꺼우면 원본처럼 그 변은 그리지 않는다.
+        let thick = nine([(1, 9), (4, 1), (6, 1), (1, 7)]);
+        let parts: Vec<NinePart> = layout_nine_patch(&thick, (20, 30), false)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(parts, vec![Nw, Ne, W, C, E, Sw, S, Se]);
+    }
+
+    #[test]
+    fn nine_patch_can_keep_bottom_corner_widths() {
+        use NinePart::*;
+        let mut sizes = nine([(1, 5), (4, 1), (6, 1), (1, 7)]);
+        sizes.sw = (8, 7);
+        sizes.se = (2, 7);
+        let blocks = layout_nine_patch(&sizes, (20, 30), true);
+        assert_eq!(
+            &blocks[6..],
+            &[
+                (Sw, RectI::new(0, 23, 8, 7)),
+                (S, RectI::new(8, 23, 10, 7)),
+                (Se, RectI::new(18, 23, 2, 7)),
+            ]
+        );
+        // 끄면 위 모서리 너비를 쓴다.
+        let blocks = layout_nine_patch(&sizes, (20, 30), false);
+        assert_eq!(blocks[6], (Sw, RectI::new(0, 23, 4, 7)));
+    }
+
+    #[test]
+    fn lcr_and_tcb_stretch_across_the_other_axis() {
+        use NinePart::*;
+        let sizes = nine([(1, 5), (4, 1), (6, 1), (1, 7)]);
+        assert_eq!(
+            layout_lcr(&sizes, (20, 9)),
+            vec![
+                (W, RectI::new(0, 0, 4, 9)),
+                (C, RectI::new(4, 0, 10, 9)),
+                (E, RectI::new(14, 0, 6, 9)),
+            ]
+        );
+        assert_eq!(
+            layout_tcb(&sizes, (9, 30)),
+            vec![
+                (N, RectI::new(0, 0, 9, 5)),
+                (C, RectI::new(0, 5, 9, 18)),
+                (S, RectI::new(0, 23, 9, 7)),
+            ]
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -1,20 +1,23 @@
 //! 미니맵 패널 (`UIMinimap2.cs`).
 //!
-//! 원본은 9-patch 프레임 + 제목 라벨 + 맵 영역을 그린다. 여기서는 프레임 아트를
-//! 재현하지 않고 **맵 영역**만 그리되, 크기/스크롤/아이콘 좌표는 원본 계산을
+//! 원본은 9-patch 프레임 + 제목 라벨 + 맵 영역을 그린다. 데이터에 프레임
+//! (`UI/UIWindow2.img/MiniMap/MaxMap`)이 있으면 같은 배치
+//! ([`wz_db::map_ui::layout_nine_patch`])로 늘려 그리고 지도 마크·제목도 원본 자리에
+//! 둔다(#114). 없으면 **맵 영역**만 그린다. 크기/스크롤/아이콘 좌표는 원본 계산을
 //! [`wz_db::map_ui`] 로 그대로 쓴다.
 //!
 //! 원본과 다른 점(문서화):
-//! - 프레임 PNG(9-patch)와 비트맵 폰트는 그리지 않는다 → 제목은 인스펙터의
-//!   egui 라벨을 쓰고, 여기서는 폭 계산에만 반영한다.
+//! - 제목은 egui 글꼴(12px)로 쓴다. 원본 굵은 GDI+ 글씨와 같은 픽셀은 목표로 하지 않는다
+//!   (ADR-0008).
 //! - `MiniMap.mag`, `ExtraCanvas`(`canvas1..n`)는 UI 코드가 쓰지 않으므로 무시.
 //! - 플레이어 마커는 원본 MapRender 에 없다 → 카메라 영역 사각형이 그 역할.
 
-use crate::state::{AppState, MinimapIconTextures};
+use crate::state::{AppState, MinimapFrame, MinimapFrameTextures, MinimapIconTextures};
 use wz_db::map_ui::{
-    minimap_camera_rect, minimap_canvas_offset, minimap_icon_rect, minimap_layout,
-    minimap_map_region, world_to_canvas, RectF, RectI, MINIMAP_FRAME_INSETS, MINIMAP_MAX_SIZE,
-    MINIMAP_MIN_SIZE,
+    layout_nine_patch, minimap_camera_rect, minimap_canvas_offset, minimap_icon_rect,
+    minimap_layout, minimap_map_region, world_to_canvas, NinePatchSizes, RectF, RectI,
+    MAP_UI_FONT_SIZE, MINIMAP_AREA_ALPHA, MINIMAP_FRAME_INSETS, MINIMAP_LABEL_PADDING_RIGHT,
+    MINIMAP_LABEL_POS, MINIMAP_MARK_POS, MINIMAP_MAX_SIZE, MINIMAP_MIN_SIZE,
 };
 
 /// 미니맵 제목(거리/지도 이름).
@@ -81,40 +84,73 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
 
-    let label_width = |ui: &egui::Ui, text: &Option<String>| -> f32 {
-        let Some(text) = text else { return 0.0 };
+    let label_width = |ui: &egui::Ui, text: &str| -> f32 {
         ui.ctx().fonts_mut(|fonts| {
             fonts
                 .layout_no_wrap(
-                    text.clone(),
-                    egui::FontId::proportional(12.0),
+                    text.to_owned(),
+                    egui::FontId::proportional(MAP_UI_FONT_SIZE),
                     egui::Color32::WHITE,
                 )
                 .size()
                 .x
-        })
+        }) + MINIMAP_LABEL_PADDING_RIGHT
     };
-    let labels = [label_width(ui, &street), label_width(ui, &name)];
+    // 원본은 글씨가 있는 라벨만 잰다.
+    let labels: Vec<f32> = [&street, &name]
+        .into_iter()
+        .flatten()
+        .map(|text| label_width(ui, text))
+        .collect();
+
+    // 프레임 텍스처(#114). 없으면 원본 실측 여백으로 맵 영역만 그린다.
+    if state.map_minimap_frame_textures.is_none() {
+        if let Some(frame) = &state.map_minimap_frame {
+            state.map_minimap_frame_textures = Some(load_frame_textures(ui.ctx(), frame));
+        }
+    }
+    let frame = state.map_minimap_frame_textures.clone();
+    let (insets, min_size) = frame
+        .as_ref()
+        .map_or((MINIMAP_FRAME_INSETS, MINIMAP_MIN_SIZE), |f| {
+            (f.sizes.insets(), f.sizes.min_size())
+        });
+
     // C# MaxWidth/MaxHeight=1000. GUI 패널 폭이 더 좁으면 그만큼만 쓴다.
-    let max_w = ui
-        .available_width()
-        .max(MINIMAP_MIN_SIZE.0)
-        .min(MINIMAP_MAX_SIZE.0);
+    let max_w = ui.available_width().max(min_size.0).min(MINIMAP_MAX_SIZE.0);
     ui.checkbox(&mut state.minimap_camera_region, "카메라 영역");
     let layout = minimap_layout(
         canvas,
         &labels,
-        MINIMAP_FRAME_INSETS,
-        MINIMAP_MIN_SIZE,
+        insets,
+        min_size,
         (max_w, GUI_MINIMAP_MAX_HEIGHT),
     );
     state.map_minimap_area = layout.area;
     let area_size = egui::vec2(layout.area.0.max(1.0), layout.area.1.max(1.0));
-    let (area_rect, response) = ui.allocate_exact_size(area_size, egui::Sense::hover());
+    let (area_rect, response, window) = match &frame {
+        Some(frame) => {
+            let size = egui::vec2(layout.size.0.round(), layout.size.1.round());
+            let (window_rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+            draw_frame(&ui.painter_at(window_rect), window_rect, frame);
+            let area_rect = egui::Rect::from_min_size(
+                window_rect.min + egui::vec2(insets.left as f32, insets.top as f32),
+                area_size,
+            );
+            (area_rect, response, Some(window_rect))
+        }
+        None => {
+            let (area_rect, response) = ui.allocate_exact_size(area_size, egui::Sense::hover());
+            (area_rect, response, None)
+        }
+    };
     let painter = ui.painter_at(area_rect);
-    painter.rect_filled(area_rect, 0.0, egui::Color32::from_black_alpha(160));
+    painter.rect_filled(
+        area_rect,
+        0.0,
+        egui::Color32::from_black_alpha(MINIMAP_AREA_ALPHA),
+    );
 
-    // 카메라 월드 사각형 (`Camera.ScaledClipRect`).
     // 카메라 월드 사각형 (`Camera.ScaledClipRect`).
     let visible = state.camera.visible_world_rect();
     let camera_world = RectF::new(visible[0], visible[1], visible[2], visible[3]);
@@ -197,6 +233,42 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         }
     }
 
+    // 지도 마크와 제목은 맵 영역 위, 프레임 자리에 둔다.
+    if let (Some(window), Some(frame)) = (window, &frame) {
+        let painter = ui.painter_at(window);
+        if let Some(mark) = &frame.mark {
+            painter.image(
+                mark.id(),
+                egui::Rect::from_min_size(
+                    window.min + egui::vec2(MINIMAP_MARK_POS.0 as f32, MINIMAP_MARK_POS.1 as f32),
+                    mark.size_vec2(),
+                ),
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+        for (text, pos) in [&street, &name].into_iter().zip(MINIMAP_LABEL_POS) {
+            if let Some(text) = text {
+                painter.text(
+                    window.min + egui::vec2(pos.0 as f32, pos.1 as f32),
+                    egui::Align2::LEFT_TOP,
+                    text,
+                    egui::FontId::proportional(MAP_UI_FONT_SIZE),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+    } else if street.is_some() || name.is_some() {
+        // 프레임이 없으면 제목을 영역 아래 라벨로 보인다.
+        ui.label(
+            [street.as_deref(), name.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+        );
+    }
+
     ui.label(
         egui::RichText::new(format!(
             "canvas {}x{} / area {:.0}x{:.0} / offset {:.0},{:.0} / 카메라 {:.0},{:.0} {:.0}x{:.0} / 아이콘 {}",
@@ -215,6 +287,55 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         .small()
         .color(egui::Color32::DARK_GRAY),
     );
+}
+
+/// 프레임 조각을 `layout_nine_patch` 사각형에 늘려 그린다(`NinePatchBrush.Draw`).
+fn draw_frame(painter: &egui::Painter, window: egui::Rect, frame: &MinimapFrameTextures) {
+    let size = (
+        window.width().round() as i32,
+        window.height().round() as i32,
+    );
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    for (part, rect) in layout_nine_patch(&frame.sizes, size, false) {
+        if rect.width <= 0 || rect.height <= 0 {
+            continue;
+        }
+        let Some((_, texture)) = frame.parts.iter().find(|(p, _)| *p == part) else {
+            continue;
+        };
+        painter.image(
+            texture.id(),
+            egui::Rect::from_min_size(
+                window.min + egui::vec2(rect.x as f32, rect.y as f32),
+                egui::vec2(rect.width as f32, rect.height as f32),
+            ),
+            uv,
+            egui::Color32::WHITE,
+        );
+    }
+}
+
+fn load_frame_textures(ctx: &egui::Context, frame: &MinimapFrame) -> MinimapFrameTextures {
+    let mut sizes = NinePatchSizes::default();
+    let parts = frame
+        .parts
+        .iter()
+        .map(|(part, raw)| {
+            sizes.set(*part, (raw.0 as i32, raw.1 as i32));
+            (
+                *part,
+                make_texture(ctx, raw, &format!("minimap_frame_{}", part.wz_name())),
+            )
+        })
+        .collect();
+    MinimapFrameTextures {
+        parts,
+        sizes,
+        mark: frame
+            .mark
+            .as_ref()
+            .map(|raw| make_texture(ctx, raw, "minimap_mark")),
+    }
 }
 
 fn make_texture(ctx: &egui::Context, raw: &(u32, u32, Vec<u8>), name: &str) -> egui::TextureHandle {

@@ -82,8 +82,8 @@ base_origin=(320,240)`, 스팟 7개, `mapImage` 50종, `curPos` 존재를 확인
 
 | 항목 | 차이 | 이유 |
 |---|---|---|
-| 9-patch 프레임/제목 라벨 | 미니맵 프레임 PNG 를 그리지 않음 | egui 위젯. 크기 계산에는 인셋을 그대로 사용 |
-| 폰트 | 비트맵 폰트 대신 egui 폰트 | 폰트 리소스/래스터가 Windows GDI+ 기반 |
+| 9-patch 프레임/제목 라벨 | 데이터의 `UI/UIWindow2.img/MiniMap/MaxMap` 을 `layout_nine_patch` 로 늘려 그린다(#114). 원본은 실행 파일 리소스의 같은 그림을 쓴다. 프레임이 없는 데이터면 맵 영역만 그린다 | 원본 리소스를 배포하지 않는다 |
+| 폰트 | GUI 는 egui 폰트, 헤드리스 `map.minimap` 은 게임 폰트(`Etc/Font.img`), 굵게 아님 | 폰트 리소스/래스터가 Windows GDI+ 기반(ADR-0008) |
 | 미니맵 표시 최대 크기 | 폭은 패널 폭, 높이는 420px (원본 1000) | egui 인스펙터 세로 공간. 스크롤/클램프 계산은 동일 |
 | 월드맵 표시 크기 | 논리 640x480 고정, 패널 폭에 맞춰 **표시만** 축소 | 좌표/히트테스트는 640x480 그대로 |
 | 링크/스팟 클릭 이동 | 현재 연 아카이브 안의 맵만 로드 | GUI 는 한 WZ 아카이브 뷰어 (다른 Map*.wz 자동 탐색 없음) |
@@ -102,3 +102,21 @@ base_origin=(320,240)`, 스팟 7개, `mapImage` 50종, `curPos` 존재를 확인
   합성 fixture + C# 하네스로만 검증한다.
 - **월드맵 전체 목록 표시 이름**: 85개 월드맵의 `DisplayName` 을 사전에서
   미리 읽지 않고, 선택해 로드했을 때만 표시한다 (콤보박스는 이미지 이름).
+
+## 5. 미니맵 창 그리기 (#114)
+
+- 9-patch 배치: `wz_db::map_ui::layout_nine_patch`(`UIGraphics.LayoutNinePatch`), `layout_lcr`,
+  `layout_tcb`. 변이 모서리보다 얇으면 남는 띠를 `C` 로 채우고, 두꺼우면 그 변을 건너뛰는 원본
+  분기와 `PreserveBottomCornerWidths` 를 그대로 옮겼다(`map_ui` 단위 시험). 여백·최소 크기는
+  조각 크기에서 구한다(`NinePatchSizes::insets`, `min_size`).
+- 미니맵 프레임 조각은 `UIMinimapResource` 처럼 `nw`(지도 마크가 있을 때)·`nw2`, `n`, `ne`, `w`,
+  `e`, `sw`, `s`, `se` 이고 `c` 는 원본도 읽지 않는다. `Mirror` 면 `MaxMapMirror`.
+- 맵 영역 배경 `SolidColorBrush(0,0,0,0.6)` 은 알파 153, 지도 마크는 `(7,17)`, 제목은 `(48,20)`·
+  `(48,34)`, 라벨 오른쪽 여백 6(`Padding`), 글꼴 크기 12(`DefaultFontSize`).
+- 헤드리스: `map.minimap` 연산과 `wz map-minimap` 이 같은 `wz_app::ops::render_minimap` 으로 프레임 →
+  맵 영역(캔버스·아이콘) → 마크·제목 순으로 CPU 합성한다(`wz_image::{stretch_over, fill_over}`, 최근접
+  늘이기). 아이콘 분류는 GUI 와 같은 `wz_db::minimap_icons`(GUI `minimap.rs` 에서 옮김)다. 카메라가 없으므로
+  캔버스가 맵 영역보다 크면 `center`(생략하면 미니맵 가운데)가 보이게 민다.
+- GUI: 프레임이 있으면 창 전체를 그리고 그 안에 기존 맵 영역을 둔다.
+- 월드맵 창 프레임(`UIWorldMap`)은 아직 그리지 않는다. 같은 `layout_nine_patch` 로 붙일 수 있다.
+- 실데이터(`UI_000.wz` 의 `MaxMap` 조각 크기·위치, 제목 자리)는 Windows 세션에서 확인한다.

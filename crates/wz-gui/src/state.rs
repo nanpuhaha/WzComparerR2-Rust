@@ -81,6 +81,26 @@ pub struct MinimapIcons {
     pub mob: Vec<Option<(u32, u32, Vec<u8>)>>,
 }
 
+/// 원본 캔버스(너비, 높이, straight alpha RGBA8).
+pub type RawCanvas = (u32, u32, Vec<u8>);
+
+/// 미니맵 창 프레임(`UI/UIWindow2.img/MiniMap/MaxMap`)과 지도 마크 원본 캔버스(#114).
+///
+/// `nw` 는 원본처럼 지도 마크가 있으면 `nw`, 없으면 `nw2` 를 담는다. `c` 는 원본도 읽지 않는다.
+#[derive(Debug, Clone, Default)]
+pub struct MinimapFrame {
+    pub parts: Vec<(wz_db::map_ui::NinePart, RawCanvas)>,
+    pub mark: Option<RawCanvas>,
+}
+
+/// [`MinimapFrame`] 의 egui 텍스처.
+#[derive(Clone)]
+pub struct MinimapFrameTextures {
+    pub parts: Vec<(wz_db::map_ui::NinePart, egui::TextureHandle)>,
+    pub sizes: wz_db::map_ui::NinePatchSizes,
+    pub mark: Option<egui::TextureHandle>,
+}
+
 /// 월드맵 표시용 egui 텍스처 캐시.
 #[derive(Default)]
 pub struct WorldMapTextures {
@@ -216,6 +236,9 @@ pub struct AppState {
     pub map_portal_time: f64,
     pub map_portal_last: f64,
     pub map_minimap_icons: Option<MinimapIcons>,
+    /// 미니맵 창 프레임·지도 마크(#114). 없으면 맵 영역만 그린다.
+    pub map_minimap_frame: Option<MinimapFrame>,
+    pub map_minimap_frame_textures: Option<MinimapFrameTextures>,
     /// 맵 데이터에서 분류한 미니맵 아이콘 (포탈/조명/NPC/몹).
     pub map_minimap_markers: Vec<crate::minimap::MinimapIcon>,
     /// 미니맵 캔버스 스크롤 오프셋 캐시 (`canvasPosCache`, 히스테리시스).
@@ -421,6 +444,8 @@ impl Default for AppState {
             map_portal_time: 0.0,
             map_portal_last: 0.0,
             map_minimap_icons: None,
+            map_minimap_frame: None,
+            map_minimap_frame_textures: None,
             map_minimap_markers: Vec::new(),
             map_minimap_canvas_offset: (0.0, 0.0),
             map_minimap_area: (0.0, 0.0),

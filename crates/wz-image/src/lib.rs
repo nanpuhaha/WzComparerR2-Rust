@@ -1,7 +1,9 @@
 pub mod bc7;
+pub mod blend;
 pub mod decoder;
 pub mod export;
 pub mod format;
+pub use blend::{blend_over, fill_over, stretch_over};
 pub use decoder::{
     decode_page_to_rgba8, decode_png_ref_to_rgba, decode_raw_page_to_rgba8, decode_to_rgba8,
     decompress_zlib, decompress_zlib_compat, encode_png_rgba8, scale_pixels_rgba8,

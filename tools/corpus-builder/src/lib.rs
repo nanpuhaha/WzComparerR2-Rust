@@ -1901,6 +1901,142 @@ pub fn map_scene_pkg1() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     )
 }
 
+/// 미니맵 창(#114) 시험용 팩: [`MinimapPacks`].
+pub struct MinimapPacks {
+    /// `Map/Map/Map1`: `100000000.img`.
+    pub map: Vec<u8>,
+    /// `UI`: `UIWindow2.img/MiniMap/MaxMap`·`MaxMapMirror`.
+    pub ui: Vec<u8>,
+    /// `Map`: `MapHelper.img`(`mark/Henesys`, `minimap/portal`·`npc`·`mob/1`).
+    pub helper: Vec<u8>,
+    /// `Npc`: `1002000.img`(일반), `1002001.img`(`info/shop` 1).
+    pub npc: Vec<u8>,
+    /// `Mob`: `9300000.img`(`info/minimap` 1).
+    pub mob: Vec<u8>,
+}
+
+/// 미니맵 창(#114) 시험용 팩.
+///
+/// * 맵 `100000000.img`: `info/mapMark` `Henesys`, `miniMap`(회색 20x20 캔버스, 200x100,
+///   `centerX` 100, `centerY` 50) → 영역 `(-100,-50)-(100,50)`, 축척 가로 0.1·세로 0.2.
+///   포탈 `0`(`pt` 2, `(0,0)`), 생명체 NPC `1002000`(`(50,0)`)·상점 NPC `1002001`(`(-50,0)`)·
+///   몹 `9300000`(`(0,30)`)·없는 몹 `9999999`.
+/// * 프레임 `MaxMap`: `nw` 빨강 6x4, `nw2` 어두운 빨강 6x4, `n` 흰 1x4, `ne` 빨강 6x4,
+///   `w`·`e` 초록 2x1, `sw`·`se` 파랑 6x3, `s` 파랑 1x3. `MaxMapMirror` 는 `nw` 만 노랑.
+/// * 아이콘: `portal` 자홍 3x3, `npc` 노랑 2x2, `mob/1` 주황 2x2(`shop` 없음). 마크: 청록 3x3.
+pub fn minimap_pkg1() -> MinimapPacks {
+    fn canvas(b: &mut WzBuilder, name: &str, size: (u32, u32), color: [u8; 4]) {
+        let texels = solid_texels(size.0, size.1, color);
+        b.canvas_plain_with_props(name, size.0 as i32, size.1 as i32, &texels, |_| 0);
+    }
+    let map = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_string("mapMark", "Henesys");
+        b.property_end(info, 1);
+        let mini = b.property_begin("miniMap");
+        canvas(&mut b, "canvas", (20, 20), [128, 128, 128, 255]);
+        b.value_int("width", 200)
+            .value_int("height", 100)
+            .value_int("centerX", 100)
+            .value_int("centerY", 50)
+            .value_int("mag", 4);
+        b.property_end(mini, 6);
+        let portals = b.property_begin("portal");
+        let one = b.property_begin("0");
+        b.value_string("pn", "out00")
+            .value_int("pt", 2)
+            .value_int("x", 0)
+            .value_int("y", 0)
+            .value_int("tm", 100000001);
+        b.property_end(one, 5);
+        b.property_end(portals, 1);
+        let life = b.property_begin("life");
+        for (name, kind, id, x, y) in [
+            ("0", "n", "1002000", 50, 0),
+            ("1", "n", "1002001", -50, 0),
+            ("2", "m", "9300000", 0, 30),
+            ("3", "m", "9999999", 10, 10),
+        ] {
+            let one = b.property_begin(name);
+            b.value_string("type", kind)
+                .value_string("id", id)
+                .value_int("x", x)
+                .value_int("y", y);
+            b.property_end(one, 4);
+        }
+        b.property_end(life, 4);
+        b.root_property_end(root, 4);
+        b.into_vec()
+    };
+    let ui = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let mini = b.property_begin("MiniMap");
+        for (base, nw) in [
+            ("MaxMap", [255, 0, 0, 255]),
+            ("MaxMapMirror", [255, 255, 0, 255]),
+        ] {
+            let frame = b.property_begin(base);
+            canvas(&mut b, "nw", (6, 4), nw);
+            canvas(&mut b, "nw2", (6, 4), [128, 0, 0, 255]);
+            canvas(&mut b, "n", (1, 4), [255, 255, 255, 255]);
+            canvas(&mut b, "ne", (6, 4), [255, 0, 0, 255]);
+            canvas(&mut b, "w", (2, 1), [0, 255, 0, 255]);
+            canvas(&mut b, "e", (2, 1), [0, 255, 0, 255]);
+            canvas(&mut b, "sw", (6, 3), [0, 0, 255, 255]);
+            canvas(&mut b, "s", (1, 3), [0, 0, 255, 255]);
+            canvas(&mut b, "se", (6, 3), [0, 0, 255, 255]);
+            b.property_end(frame, 9);
+        }
+        b.property_end(mini, 2);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let helper = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let mark = b.property_begin("mark");
+        canvas(&mut b, "Henesys", (3, 3), [0, 255, 255, 255]);
+        b.property_end(mark, 1);
+        let mini = b.property_begin("minimap");
+        canvas(&mut b, "portal", (3, 3), [255, 0, 255, 255]);
+        canvas(&mut b, "npc", (2, 2), [255, 255, 0, 255]);
+        let mob = b.property_begin("mob");
+        canvas(&mut b, "1", (2, 2), [255, 128, 0, 255]);
+        b.property_end(mob, 1);
+        b.property_end(mini, 3);
+        b.root_property_end(root, 2);
+        b.into_vec()
+    };
+    let info_image = |key: Option<(&str, i32)>| {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        let count = match key {
+            Some((k, v)) => {
+                b.value_int(k, v);
+                1
+            }
+            None => 0,
+        };
+        b.property_end(info, count);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let plain_npc = info_image(None);
+    let shop_npc = info_image(Some(("shop", 1)));
+    let mob = info_image(Some(("minimap", 1)));
+    MinimapPacks {
+        map: pkg1_with_images(&[("100000000.img", &map)]),
+        ui: pkg1_with_images(&[("UIWindow2.img", &ui)]),
+        helper: pkg1_with_images(&[("MapHelper.img", &helper)]),
+        npc: pkg1_with_images(&[("1002000.img", &plain_npc), ("1002001.img", &shop_npc)]),
+        mob: pkg1_with_images(&[("9300000.img", &mob)]),
+    }
+}
+
 /// 게임 폰트를 가진 `Etc` 팩: `Font.img/NotoSansMP-Medium` `RawData` 에 `font` 바이트를 담는다.
 pub fn font_etc_pkg1(font: &[u8]) -> Vec<u8> {
     let body = {

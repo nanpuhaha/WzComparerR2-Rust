@@ -3089,6 +3089,242 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "map.minimap"
+          },
+          "description": "맵 미니맵 창 한 장(PNG). UIWindow2 9-patch 프레임·미니맵 캔버스·포탈/NPC/몹 아이콘·지도 마크·제목을 원본 UIMinimap2 배치로 CPU 합성한다",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`map.minimap` 입력.",
+            "properties": {
+              "center": {
+                "default": null,
+                "description": "카메라 중심 월드 좌표 `[x, y]`. 캔버스가 맵 영역보다 클 때 이 자리가 보이게 민다.\n생략하면 미니맵 영역의 가운데.",
+                "items": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "mirror": {
+                "default": false,
+                "description": "원본 `Mirror`: `MaxMapMirror` 프레임을 쓴다.",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "맵 이미지 가상 경로(`Map/Map/Map1/100000000.img`).",
+                "type": "string"
+              },
+              "root": {
+                "description": "데이터 루트 폴더(`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "MinimapRenderInput",
+            "type": "object"
+          },
+          "name": "wz_map_minimap",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "MinimapArea": {
+                "description": "창 안 맵 영역(창 좌상단 기준).",
+                "properties": {
+                  "height": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "left": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "top": {
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "width": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "left",
+                  "top",
+                  "width",
+                  "height"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`map.minimap` 출력.",
+            "properties": {
+              "area": {
+                "$ref": "#/$defs/MinimapArea",
+                "description": "프레임 안 맵 영역."
+              },
+              "canvas": {
+                "description": "미니맵 캔버스 크기 `[너비, 높이]`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "height": {
+                "description": "창 높이(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "icons": {
+                "description": "그린 아이콘 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "map_name": {
+                "description": "지도 이름(`mapName`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mark": {
+                "description": "지도 마크(`info/mapMark`)를 그렸는지.",
+                "type": "boolean"
+              },
+              "missing_icons": {
+                "description": "텍스처를 찾지 못해 건너뛴 아이콘 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "names_drawn": {
+                "description": "게임 폰트를 찾아 제목을 그렸는지.",
+                "type": "boolean"
+              },
+              "png": {
+                "$ref": "#/$defs/Artifact",
+                "description": "PNG."
+              },
+              "street_name": {
+                "description": "거리 이름(`String/Map.img` 의 `streetName`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "width": {
+                "description": "창 너비(픽셀).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "width",
+              "height",
+              "area",
+              "canvas",
+              "icons",
+              "missing_icons",
+              "names_drawn",
+              "mark",
+              "png"
+            ],
+            "title": "MinimapRenderOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "archive.diff"
           },
           "description": "두 WZ 파일(또는 오프셋으로 고른 이미지 하나씩)의 추가·삭제·변경 목록",

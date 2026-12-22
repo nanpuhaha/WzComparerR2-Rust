@@ -1479,6 +1479,34 @@ pub fn load_game_font(data_root: &std::path::Path) -> Option<Arc<fontdue::Font>>
     Some(font)
 }
 
+/// 게임 TTF 로 쓴 한 줄 글씨(흰색). [`render_game_label`] 결과.
+#[derive(Debug, Clone)]
+pub struct GameLabel {
+    /// 글자 진행 폭의 합(배치용 너비).
+    pub advance: f32,
+    /// 그린 비트맵 너비(둘레 2px 여백 포함).
+    pub width: u32,
+    pub height: u32,
+    /// straight alpha RGBA8.
+    pub rgba: Vec<u8>,
+}
+
+/// 데이터 루트의 게임 폰트로 `text` 를 그린다. 폰트가 없거나 글자가 비면 `None`.
+pub fn render_game_label(data_root: &std::path::Path, text: &str, px: f32) -> Option<GameLabel> {
+    let font = load_game_font(data_root)?;
+    let advance = text
+        .chars()
+        .map(|ch| font.metrics(ch, px).advance_width)
+        .sum();
+    let (width, height, rgba) = draw_game_text(&font, text, px)?;
+    Some(GameLabel {
+        advance,
+        width,
+        height,
+        rgba,
+    })
+}
+
 /// 게임 TTF 로 문자열을 RGBA 에 그린다.
 pub fn draw_game_text(font: &fontdue::Font, text: &str, px: f32) -> Option<(u32, u32, Vec<u8>)> {
     if text.is_empty() {

@@ -829,6 +829,36 @@ fn load_minimap_icons(
     })
 }
 
+/// 미니맵 창 프레임(`UIWindow2.img/MiniMap/MaxMap`)과 지도 마크(`MapHelper.img/mark/<mapMark>`).
+///
+/// 원본 `UIMinimapResource` 는 실행 파일 리소스의 같은 그림을 쓴다. 여기서는 데이터에서 읽는다.
+/// 조각 하나라도 없으면 프레임 없이(맵 영역만) 그린다.
+fn load_minimap_frame(
+    root: &std::path::Path,
+    map_mark: Option<&str>,
+) -> Option<crate::state::MinimapFrame> {
+    use wz_db::map_ui::NinePart;
+    let mark = map_mark.filter(|m| !m.is_empty()).and_then(|name| {
+        let (helper, source) = find_map_helper(root)?;
+        helper_path(&helper, &["mark", name])
+            .and_then(|node| decode_canvas_node(root, node, &source))
+    });
+    let (ui, source) = find_image_in_dir(&root.join("UI"), "UIWindow2.img")?;
+    let mut parts = Vec::new();
+    for part in NinePart::ALL {
+        if part == NinePart::C {
+            continue;
+        }
+        let name = match part {
+            NinePart::Nw if mark.is_none() => "nw2",
+            other => other.wz_name(),
+        };
+        let node = helper_path(&ui, &["MiniMap", "MaxMap", name])?;
+        parts.push((part, decode_canvas_node(root, node, &source)?));
+    }
+    Some(crate::state::MinimapFrame { parts, mark })
+}
+
 /// `Npc/<id>.img/info` 의 미니맵 아이콘 분류 필드.
 fn load_npc_icon_info(root: &std::path::Path, id: i32) -> Option<crate::minimap::NpcIconInfo> {
     let (node, _) = find_life_image(root, true, id)?;
@@ -1906,6 +1936,10 @@ pub fn load_map_by_path(state: &mut AppState) {
         load_minimap_icons(root, &helper, &source)
     });
     state.map_minimap_icon_textures = None;
+    state.map_minimap_frame = data_root
+        .as_deref()
+        .and_then(|root| load_minimap_frame(root, map.info.map_mark.as_deref()));
+    state.map_minimap_frame_textures = None;
     state.map_minimap_markers = data_root
         .as_deref()
         .map(|root| build_minimap_markers(root, &map))
