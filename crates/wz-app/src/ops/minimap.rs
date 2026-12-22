@@ -11,10 +11,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use wz_core::image::Node;
 use wz_db::map_ui::{
-    layout_nine_patch, minimap_camera_rect, minimap_canvas_offset, minimap_icon_rect,
-    minimap_layout, minimap_map_region, world_to_canvas, NinePart, NinePatchSizes, RectF,
-    MAP_UI_FONT_SIZE, MINIMAP_AREA_ALPHA, MINIMAP_LABEL_PADDING_RIGHT, MINIMAP_LABEL_POS,
-    MINIMAP_MARK_POS, MINIMAP_MAX_SIZE,
+    layout_nine_patch, minimap_icon_rect, minimap_layout, minimap_map_region, world_to_canvas,
+    NinePart, NinePatchSizes, MAP_UI_FONT_SIZE, MINIMAP_AREA_ALPHA, MINIMAP_LABEL_PADDING_RIGHT,
+    MINIMAP_LABEL_POS, MINIMAP_MARK_POS, MINIMAP_MAX_SIZE,
 };
 use wz_db::minimap_icons::{build_icons, MinimapIconKind, NpcIconInfo};
 use wz_db::MapData;
@@ -43,7 +42,7 @@ pub struct MinimapRenderInput {
     /// 원본 `Mirror`: `MaxMapMirror` 프레임을 쓴다.
     #[serde(default)]
     pub mirror: bool,
-    /// 카메라 중심 월드 좌표 `[x, y]`. 캔버스가 맵 영역보다 클 때 이 자리가 보이게 민다.
+    /// 카메라 중심 월드 좌표 `[x, y]`. 캔버스가 맵 영역보다 크면 이 자리를 영역 가운데에 둔다(캔버스 끝은 넘지 않는다).
     /// 생략하면 미니맵 영역의 가운데.
     #[serde(default)]
     pub center: Option<[i32; 2]>,
@@ -208,6 +207,22 @@ fn sprite_size(sprite: &Sprite) -> (u32, u32) {
     )
 }
 
+/// 캔버스를 그릴 자리(영역 좌상단 기준). 영역이 캔버스보다 크거나 같으면 원본처럼 가운데 정렬하고,
+/// 작으면 `center`(캔버스 좌표)가 영역 가운데에 오게 하되 캔버스 밖이 보이지 않게 민다.
+fn centered_offset(area: (f32, f32), canvas: (u32, u32), center: (f32, f32)) -> (f32, f32) {
+    let axis = |view: f32, size: f32, c: f32| {
+        if view >= size {
+            (view - size) * 0.5
+        } else {
+            -(c - view * 0.5).clamp(0.0, size - view)
+        }
+    };
+    (
+        axis(area.0, canvas.0 as f32, center.0),
+        axis(area.1, canvas.1 as f32, center.1),
+    )
+}
+
 /// `map.minimap` 과 `wz map-minimap` 이 함께 쓰는 렌더.
 ///
 /// # Errors
@@ -334,12 +349,9 @@ pub fn render_minimap(
     let center = input
         .center
         .map_or_else(|| region.center(), |[x, y]| (x as f32, y as f32));
-    let camera = minimap_camera_rect(
-        RectF::new(center.0, center.1, 0.0, 0.0),
-        region,
-        canvas_size,
-    );
-    let offset = minimap_canvas_offset(layout.area, canvas_size, camera, (0.0, 0.0));
+    // 헤드리스에는 카메라가 없으므로, 캔버스가 영역보다 크면 고른 자리를 영역 가운데에 둔다.
+    let center_canvas = world_to_canvas(center, region, canvas_size);
+    let offset = centered_offset(layout.area, canvas_size, center_canvas);
     draw(
         &mut area_rgba,
         area.width,
@@ -496,5 +508,28 @@ impl Operation for MapMinimap {
             mark: map.mark,
             png,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::centered_offset;
+
+    #[test]
+    fn large_canvas_puts_the_center_in_the_middle_of_the_area() {
+        // 영역이 크면 가운데 정렬.
+        assert_eq!(
+            centered_offset((30.0, 20.0), (20, 10), (0.0, 0.0)),
+            (5.0, 5.0)
+        );
+        // 2000x2000 캔버스, 986x945 영역, 가운데 (1000,1000) → 그 자리가 영역 가운데.
+        let (x, y) = centered_offset((986.0, 945.0), (2000, 2000), (1000.0, 1000.0));
+        assert_eq!((x, y), (-507.0, -527.5));
+        assert_eq!((1000.0 + x, 1000.0 + y), (493.0, 472.5));
+        // 끝을 넘지 않는다.
+        assert_eq!(
+            centered_offset((100.0, 100.0), (200, 200), (0.0, 199.0)),
+            (0.0, -100.0)
+        );
     }
 }

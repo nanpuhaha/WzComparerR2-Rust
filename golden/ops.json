@@ -3285,7 +3285,7 @@
       "properties": {
         "center": {
           "default": null,
-          "description": "카메라 중심 월드 좌표 `[x, y]`. 캔버스가 맵 영역보다 클 때 이 자리가 보이게 민다.\n생략하면 미니맵 영역의 가운데.",
+          "description": "카메라 중심 월드 좌표 `[x, y]`. 캔버스가 맵 영역보다 크면 이 자리를 영역 가운데에 둔다(캔버스 끝은 넘지 않는다).\n생략하면 미니맵 영역의 가운데.",
           "items": {
             "format": "int32",
             "type": "integer"

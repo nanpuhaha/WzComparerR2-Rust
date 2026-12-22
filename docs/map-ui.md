@@ -116,7 +116,7 @@ base_origin=(320,240)`, 스팟 7개, `mapImage` 50종, `curPos` 존재를 확인
 - 헤드리스: `map.minimap` 연산과 `wz map-minimap` 이 같은 `wz_app::ops::render_minimap` 으로 프레임 →
   맵 영역(캔버스·아이콘) → 마크·제목 순으로 CPU 합성한다(`wz_image::{stretch_over, fill_over}`, 최근접
   늘이기). 아이콘 분류는 GUI 와 같은 `wz_db::minimap_icons`(GUI `minimap.rs` 에서 옮김)다. 카메라가 없으므로
-  캔버스가 맵 영역보다 크면 `center`(생략하면 미니맵 가운데)가 보이게 민다.
+  캔버스가 맵 영역보다 크면 `center`(생략하면 미니맵 가운데)를 맵 영역 가운데에 둔다(캔버스 끝은 넘지 않는다).
 - GUI: 프레임이 있으면 창 전체를 그리고 그 안에 기존 맵 영역을 둔다.
 - 월드맵 창: 원본은 9-patch 가 아니라 `UIWindow2.img/WorldMap/Border/0` 한 장을 늘리지 않고 깔고 맵 영역을
   `(7, 44)` 에 둔다(`WORLDMAP_AREA_POS`). GUI 월드맵도 데이터에 이 그림이 있으면 같은 자리로 그린다. 콤보박스·버튼은 egui 위젯이다.
