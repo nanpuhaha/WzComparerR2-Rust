@@ -24,7 +24,7 @@ fn located_node(at: Located, path: &str) -> Result<(ImageRef, Node), AppError> {
             Ok((image, node))
         }
         Located::Node { image, node } => Ok((image, node)),
-        Located::Unity(_) => Err(super::unity_ws::unsupported("XML 내보내기", path)),
+        Located::Unity(_) => Err(super::unity_ws::unsupported("이 마디의 내보내기", path)),
     }
 }
 
@@ -34,7 +34,8 @@ fn located_node(at: Located, path: &str) -> Result<(ImageRef, Node), AppError> {
 pub struct ExportXmlInput {
     /// 데이터 루트 폴더 또는 WZ 파일.
     pub root: String,
-    /// 이미지나 그 안 노드의 가상 경로(`Mob/0100000.img`, `Mob/0100000.img/stand`).
+    /// 이미지나 그 안 노드의 가상 경로(`Mob/0100000.img`, `Mob/0100000.img/stand`). Classic World
+    /// (Unity) 폴더면 WZJS 이미지나 그 안 마디(캔버스 픽셀은 넣지 못한다).
     pub path: String,
     /// 캔버스 픽셀을 PNG Base64 로 넣는다(기본 false).
     #[serde(default)]
@@ -69,6 +70,21 @@ pub fn export_xml(
     cx: &OpContext,
 ) -> Result<String, AppError> {
     let at = Workspace::open(root)?.resolve(engine, path, cx)?;
+    // Classic World(Unity): WZJS 이미지·마디를 WZ 노드로 옮겨 같은 XML 로. 그림은 스프라이트시트에
+    // 있어 캔버스 픽셀(`include_png`)은 넣지 못한다.
+    if let Located::Unity(unity) = &at {
+        if include_png {
+            return Err(super::unity_ws::unsupported(
+                "PNG 를 넣은 XML 내보내기",
+                path,
+            ));
+        }
+        let Some((node, _)) = super::unity_ws::wzjs_subtree(unity)? else {
+            return Err(super::unity_ws::unsupported("이 마디의 XML 내보내기", path));
+        };
+        cx.check_cancelled()?;
+        return Ok(wz_image::export_node_to_xml(&node, None));
+    }
     let (image, node) = located_node(at, path)?;
     cx.check_cancelled()?;
     let xml = wz_image::export_node_to_xml(&node, include_png.then_some(image.archive.source()));
@@ -121,7 +137,8 @@ impl Operation for NodeExportXml {
 pub struct ExportSoundInput {
     /// 데이터 루트 폴더 또는 WZ 파일.
     pub root: String,
-    /// `Sound_DX8` 노드의 가상 경로(`Sound/Bgm00.img/DragonDream`).
+    /// `Sound_DX8` 노드의 가상 경로(`Sound/Bgm00.img/DragonDream`). Classic World(Unity) 폴더면
+    /// 소리 조각 경로(Ogg Vorbis 로 내보낸다).
     pub path: String,
 }
 
@@ -130,9 +147,9 @@ pub struct ExportSoundInput {
 pub struct ExportSoundOutput {
     /// 정규화된 경로.
     pub path: String,
-    /// 코덱: `pcm`(WAV 로 감싼다), `mp3`, `binary`(알 수 없는 원본 바이트).
+    /// 코덱: `pcm`(WAV 로 감싼다), `mp3`, `binary`(알 수 없는 원본 바이트), `ogg`(Classic World).
     pub codec: String,
-    /// 파일 확장자(`wav`, `mp3`, `bin`).
+    /// 파일 확장자(`wav`, `mp3`, `bin`, `ogg`).
     pub extension: String,
     /// 길이(밀리초, WZ 에 적힌 값).
     pub duration_ms: i32,
@@ -169,6 +186,25 @@ pub fn export_sound(
     cx: &OpContext,
 ) -> Result<SoundFile, AppError> {
     let at = Workspace::open(root)?.resolve(engine, path, cx)?;
+    // Classic World(Unity) 소리 조각은 FSB5 를 Ogg Vorbis 로 다시 싼다(`unity.sound` 와 같다).
+    if let Located::Unity(unity) = &at {
+        if unity.item.as_ref().map(|i| i.kind.as_str()) != Some("sound") {
+            return Err(AppError::invalid_input(format!(
+                "소리 조각이 아니다: {path}"
+            )));
+        }
+        cx.check_cancelled()?;
+        let ogg = super::unity_ogg(&unity.source, &unity.path)?;
+        cx.check_cancelled()?;
+        return Ok(SoundFile {
+            codec: wz_core::SoundCodec::Ogg,
+            format: None,
+            extension: "ogg",
+            duration_ms: ogg.duration_ms,
+            data_len: u32::try_from(ogg.bytes.len()).unwrap_or(u32::MAX),
+            bytes: ogg.bytes,
+        });
+    }
     let (image, node) = located_node(at, path)?;
     let Some(ImageValue::Sound(sound)) = &node.value else {
         return Err(AppError::invalid_input(format!(
@@ -196,6 +232,7 @@ impl SoundFile {
             wz_core::SoundCodec::Pcm => "pcm",
             wz_core::SoundCodec::Mp3 => "mp3",
             wz_core::SoundCodec::Binary => "binary",
+            wz_core::SoundCodec::Ogg => "ogg",
         }
     }
 }
@@ -204,6 +241,7 @@ fn sound_mime(extension: &str) -> &'static str {
     match extension {
         "wav" => "audio/wav",
         "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
         _ => "application/octet-stream",
     }
 }
@@ -219,7 +257,7 @@ impl Operation for SoundExport {
 
     fn meta() -> OpMeta {
         OpMeta {
-            summary: "Sound_DX8 노드를 WAV·MP3 파일로(작으면 Base64, 크면 산출물 파일)",
+            summary: "Sound_DX8 노드(Classic World 는 소리 조각)를 WAV·MP3·Ogg 파일로(작으면 Base64, 크면 산출물 파일)",
             effect: Effect::ReadOnly,
             cost: Cost::Seconds,
             surfaces: Surfaces::ALL,

@@ -677,7 +677,7 @@ impl Operation for UnitySound {
         input: UnitySoundInput,
         cx: &OpContext,
     ) -> Result<UnitySoundOutput, AppError> {
-        let source = engine.unity_source(Path::new(&input.root))?;
+        let source = engine.unity_source_with(Path::new(&input.root), cx)?;
         let path = norm(&input.path);
         let sound = unity_ogg(&source, &path)?;
         cx.check_cancelled()?;
@@ -858,8 +858,8 @@ pub fn unity_compare(
 ) -> Result<UnityCompareOutput, AppError> {
     use wz_unity::classic::compare::{compare_summary, ChangeKind};
     cx.check_cancelled()?;
-    let a = engine.unity_source(old)?;
-    let b = engine.unity_source(new)?;
+    let a = engine.unity_source_with(old, cx)?;
+    let b = engine.unity_source_with(new, cx)?;
     cx.check_cancelled()?;
     // 이미지 변화는 상한까지만 메모리에 둔다(수는 끝까지 센다).
     let summary = compare_summary(&a, &b, options, MAX_COMPARE_IMAGES, &|| cx.is_cancelled())

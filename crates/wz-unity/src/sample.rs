@@ -61,6 +61,8 @@ pub struct SampleSpec {
     /// `Assets/Prefabs/UI/UIMiniMap.prefab` 프리팹(뿌리 GameObject → Transform·MonoBehaviour,
     /// 자식 GameObject 하나, MonoBehaviour 는 Sprite 를 가리킨다).
     pub prefab: bool,
+    /// `Character/00002000.img` 에 같은 이름의 `info`(문자열 `dup`, 자식 하나)를 하나 더 둔다.
+    pub duplicate_info: bool,
 }
 
 impl Default for SampleSpec {
@@ -78,6 +80,7 @@ impl Default for SampleSpec {
             extra_region: None,
             clip_length: 1.5,
             prefab: false,
+            duplicate_info: false,
         }
     }
 }
@@ -107,14 +110,17 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
             .bytes(payload);
         w.0
     }
-    let tree = wzjs(&wzdir(
-        "00002000.img",
-        vec![
-            wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
-            wzdir("walk", vec![leaf("0", WzjsValue::Canvas)]),
-            leaf("info", WzjsValue::Int(spec.info)),
-        ],
-    ));
+    let mut character = vec![
+        wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
+        wzdir("walk", vec![leaf("0", WzjsValue::Canvas)]),
+        leaf("info", WzjsValue::Int(spec.info)),
+    ];
+    if spec.duplicate_info {
+        let mut dup = leaf("info", WzjsValue::String("dup".into()));
+        dup.children.push(leaf("x", WzjsValue::Int(1)));
+        character.push(dup);
+    }
+    let tree = wzjs(&wzdir("00002000.img", character));
     let r = |x, y| WzssRect {
         x,
         y,

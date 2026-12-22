@@ -235,6 +235,7 @@ pub fn render_minimap(
 ) -> Result<RenderedMinimap, AppError> {
     let root = std::path::Path::new(&input.root);
     let ws = Workspace::open(root)?;
+    ws.require_wz("map.minimap")?;
     let res = Resources::new(engine, cx, &ws);
     let Some(image) = res.image(&input.path)? else {
         return Err(AppError::not_found(format!(

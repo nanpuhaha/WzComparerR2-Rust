@@ -8,9 +8,11 @@
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use wz_core::image::{ImageValue, Node, PngRef, Vec2};
 use wz_unity::classic::ClassicSource;
+use wz_unity::{WzjsNode, WzjsValue};
 
-use super::unity::value_json;
+use super::unity::{split_sound_path, value_json};
 use super::{unity_list_items, UnityListItem};
 use crate::workspace::{Child, Located, NodeKind, UnityAt};
 use crate::{AppError, ErrorCode};
@@ -24,6 +26,7 @@ pub(crate) fn unsupported(op: &str, path: &str) -> AppError {
 }
 
 /// `path`(앞뒤 `/` 없음)를 연다. 부모 목록에 그 이름이 없으면 `not_found`.
+/// 목록을 읽다 난 오류(WZJS 트리를 풀지 못함 등)는 그대로 돌려준다.
 pub(crate) fn resolve(source: Arc<ClassicSource>, path: &str) -> Result<UnityAt, AppError> {
     if path.is_empty() {
         return Ok(UnityAt {
@@ -32,12 +35,29 @@ pub(crate) fn resolve(source: Arc<ClassicSource>, path: &str) -> Result<UnityAt,
             item: None,
         });
     }
+    // 소리 조각 이름에는 `/` 가 들 수 있다(`Sound/Bgm00.img/Field/Wind`). `unity.list` 처럼
+    // 묶음이 WZJS 항목이 아닐 때만 조각 목록이다.
+    if let Some((key, clip)) = split_sound_path(&source, path) {
+        if !source.catalog().entries.contains_key(key) {
+            let item = sound_item(clip.to_string());
+            return Ok(UnityAt {
+                source,
+                path: path.to_string(),
+                item: Some(item),
+            });
+        }
+    }
     let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let item = unity_list_items(&source, parent)
-        .map_err(|_| AppError::not_found(format!("경로가 없다: {path}")))?
+    let parent_at = resolve(Arc::clone(&source), parent)?;
+    let not_found = || AppError::not_found(format!("경로가 없다: {path}"));
+    if parent_at.item.as_ref().is_some_and(is_leaf) {
+        return Err(not_found());
+    }
+    // 같은 이름이면 첫 것(WZJS `find`·WZ `Node::child` 와 같다).
+    let item = unity_list_items(&source, parent)?
         .into_iter()
-        .rfind(|i| i.name == name)
-        .ok_or_else(|| AppError::not_found(format!("경로가 없다: {path}")))?;
+        .find(|i| i.name == name)
+        .ok_or_else(not_found)?;
     Ok(UnityAt {
         source,
         path: path.to_string(),
@@ -45,34 +65,57 @@ pub(crate) fn resolve(source: Arc<ClassicSource>, path: &str) -> Result<UnityAt,
     })
 }
 
-/// 자식 목록. 잎(값·캔버스·소리 조각)은 빈 목록.
-pub(crate) fn children(at: &UnityAt) -> Result<Vec<Child>, AppError> {
+fn sound_item(name: String) -> UnityListItem {
+    UnityListItem {
+        name,
+        kind: "sound".into(),
+        class_id: Some(wz_unity::objects::class_id::AUDIO_CLIP),
+        children: None,
+        fields: Vec::new(),
+    }
+}
+
+/// 자식 마디들(경로·목록 항목까지). 목록은 한 번만 읽는다. 같은 이름의 형제는 [`resolve`] 가
+/// 첫 것으로 풀므로 여기서도 첫 것만 남긴다. 잎(값·캔버스·소리 조각)은 빈 목록.
+pub(crate) fn child_ats(at: &UnityAt) -> Result<Vec<UnityAt>, AppError> {
     if at.item.as_ref().is_some_and(is_leaf) {
         return Ok(Vec::new());
     }
+    let mut seen = std::collections::HashSet::new();
     Ok(unity_list_items(&at.source, &at.path)?
         .into_iter()
-        .map(|item| {
-            let at = UnityAt {
-                source: Arc::clone(&at.source),
-                path: String::new(),
-                item: Some(item),
-            };
-            let kind = at.kind();
-            let Some(item) = at.item else {
-                unreachable!("방금 넣었다")
-            };
-            Child {
-                value_type: (kind == NodeKind::Property).then(|| value_type(&item).to_string()),
-                children: (kind == NodeKind::Property).then(|| item.children.unwrap_or(0)),
-                name: item.name,
-                kind,
-            }
+        .filter(|item| seen.insert(item.name.clone()))
+        .map(|item| UnityAt {
+            source: Arc::clone(&at.source),
+            path: if at.path.is_empty() {
+                item.name.clone()
+            } else {
+                format!("{}/{}", at.path, item.name)
+            },
+            item: Some(item),
         })
         .collect())
 }
 
-/// 이름 하나 아래(같은 이름이면 마지막 것).
+/// 자식 목록. 잎(값·캔버스·소리 조각)은 빈 목록.
+pub(crate) fn children(at: &UnityAt) -> Result<Vec<Child>, AppError> {
+    Ok(child_ats(at)?.into_iter().map(as_child).collect())
+}
+
+pub(crate) fn as_child(at: UnityAt) -> Child {
+    let kind = at.kind();
+    let Some(item) = at.item else {
+        unreachable!("자식 마디는 항목이 있다")
+    };
+    Child {
+        value_type: (kind == NodeKind::Property).then(|| value_type(&item).to_string()),
+        children: (kind == NodeKind::Property).then(|| item.children.unwrap_or(0)),
+        name: item.name,
+        kind,
+    }
+}
+
+/// 이름 하나 아래.
 pub(crate) fn child(at: &UnityAt, name: &str) -> Result<Option<Located>, AppError> {
     let path = if at.path.is_empty() {
         name.to_string()
@@ -89,10 +132,13 @@ pub(crate) fn child(at: &UnityAt, name: &str) -> Result<Option<Located>, AppErro
 /// 자식이 없는 마디(목록을 다시 읽지 않는다).
 fn is_leaf(item: &UnityListItem) -> bool {
     match item.kind.as_str() {
-        "dir" | "image" | "prefab" | "sub" | "info" => false,
-        // 캔버스 아래에도 마디가 있을 수 있다(WZJS 캔버스의 origin 등, 프리팹 Sprite 의 텍스처).
-        "canvas" | "uol" => item.children.unwrap_or(0) == 0,
-        _ => true,
+        // TextAsset(49) 이미지는 WZJS 가 아니라 펼칠 수 없다.
+        "image" => item.class_id == Some(wz_unity::objects::class_id::TEXT_ASSET),
+        "dir" | "prefab" | "info" => false,
+        "sound" => true,
+        // WZJS 마디는 기록된 자식 수로 정한다(값이 있는 마디에도 자식이 있을 수 있다).
+        // 개수를 모르는 마디(프리팹 안 Sprite 등)는 펼쳐 본다.
+        _ => item.children == Some(0),
     }
 }
 
@@ -131,5 +177,124 @@ pub(crate) fn value(at: &UnityAt) -> Option<Value> {
             let tree = at.source.tree(image_key).ok()?;
             value_json(&tree.find(inner)?.value)
         }
+    }
+}
+
+/// WZJS 이미지(MonoBehaviour)거나 그 안 마디면 (이미지 열쇠, 안 경로). 폴더·소리·프리팹·
+/// 시트 마디와 TextAsset 은 `None`.
+fn wzjs_location(at: &UnityAt) -> Option<(&str, &str)> {
+    let item = at.item.as_ref()?;
+    match item.kind.as_str() {
+        "dir" | "sound" | "prefab" | "info" => return None,
+        "image" if item.class_id != Some(wz_unity::objects::class_id::MONO_BEHAVIOUR) => {
+            return None
+        }
+        _ => {}
+    }
+    if wz_unity::classic::assets::is_asset_path(&at.path) {
+        return None;
+    }
+    at.source.catalog().split_image_prefix(&at.path)
+}
+
+/// WZJS 이미지나 그 안 마디를 WZ 노드로 옮긴다(이름은 마디 이름). 그런 마디가 아니면 `None`.
+/// 두 번째 값은 이미지 자체인지.
+///
+/// # Errors
+///
+/// 트리를 읽지 못하면 [`AppError`].
+pub(crate) fn wzjs_subtree(at: &UnityAt) -> Result<Option<(Node, bool)>, AppError> {
+    let Some((key, inner)) = wzjs_location(at) else {
+        return Ok(None);
+    };
+    let tree = at
+        .source
+        .tree(key)
+        .map_err(|err| AppError::invalid_input(err.to_string()))?;
+    let node = if inner.is_empty() {
+        &*tree
+    } else {
+        tree.find(inner)
+            .ok_or_else(|| AppError::not_found(format!("경로가 없다: {}", at.path)))?
+    };
+    let mut converted = wzjs_to_node(node);
+    if let Some(item) = &at.item {
+        converted.name = item.name.as_str().into();
+    }
+    Ok(Some((converted, inner.is_empty())))
+}
+
+/// 그림을 찾을 경로: 캔버스·UOL·열쇠 밖 그림 마디는 그 자신, WZJS 이미지나 묶음 마디는
+/// 원본 `canvas.export_png` 처럼 깊이 우선 첫 캔버스.
+///
+/// # Errors
+///
+/// 트리를 읽지 못하면 [`AppError`].
+pub(crate) fn canvas_path(at: &UnityAt) -> Result<Option<String>, AppError> {
+    let Some((key, inner)) = wzjs_location(at) else {
+        return Ok(Some(at.path.clone()));
+    };
+    let tree = at
+        .source
+        .tree(key)
+        .map_err(|err| AppError::invalid_input(err.to_string()))?;
+    let node = if inner.is_empty() {
+        &*tree
+    } else {
+        let Some(node) = tree.find(inner) else {
+            return Ok(None);
+        };
+        node
+    };
+    if node.is_image_capable() {
+        return Ok(Some(at.path.clone()));
+    }
+    fn first(node: &WzjsNode, path: &mut Vec<String>) -> bool {
+        for child in &node.children {
+            path.push(child.name.clone());
+            if child.is_canvas() || first(child, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut rel = Vec::new();
+    Ok(first(node, &mut rel).then(|| format!("{}/{}", at.path, rel.join("/"))))
+}
+
+/// WZJS 마디 → WZ 노드. 캔버스는 픽셀 없는 [`PngRef`] 표지다(그림은 경로로 따로 찾는다).
+/// 깊이는 WZJS 파서가 이미 [`wz_unity::wzjs::MAX_DEPTH`] 로 막는다.
+pub(crate) fn wzjs_to_node(node: &WzjsNode) -> Node {
+    let value = match &node.value {
+        WzjsValue::SubTree => None,
+        WzjsValue::Canvas => Some(ImageValue::Png(PngRef {
+            width: 0,
+            height: 0,
+            format: 0,
+            scale: 0,
+            pages: 0,
+            unknown1: 0,
+            data_len: 0,
+            offset: 0,
+            sub_property: None,
+        })),
+        WzjsValue::U8(v) => Some(ImageValue::Int(i32::from(*v))),
+        WzjsValue::U16(v) => Some(ImageValue::Int(i32::from(*v))),
+        WzjsValue::Int(v) => Some(ImageValue::Int(*v)),
+        WzjsValue::Long(v) => Some(ImageValue::Long(*v)),
+        WzjsValue::Float(v) => Some(ImageValue::Float(*v)),
+        WzjsValue::Double(v) => Some(ImageValue::Double(*v)),
+        WzjsValue::String(v) => Some(ImageValue::Str(v.as_str().into())),
+        WzjsValue::Uol(v) => Some(ImageValue::Uol(v.as_str().into())),
+        WzjsValue::Vector(x, y) => Some(ImageValue::Vector(Vec2 {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        })),
+    };
+    Node {
+        name: node.name.as_str().into(),
+        value,
+        children: node.children.iter().map(wzjs_to_node).collect(),
     }
 }

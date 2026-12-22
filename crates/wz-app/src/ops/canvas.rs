@@ -126,9 +126,11 @@ pub fn export_png(
             let (canvas, png) = first_canvas(node).ok_or_else(no_canvas)?;
             CanvasPixels::for_image(engine, image, Some(ws.root()), cx).decode(canvas, png)?
         }
-        // 원본 `UnityCanvas`: 지역판 우선순위대로(열쇠 밖 그림은 첫 페이지).
+        // 원본 `UnityCanvas`: 지역판 우선순위대로(열쇠 밖 그림은 첫 페이지). WZJS 이미지나 묶음
+        // 마디는 WZ 와 같이 깊이 우선 첫 캔버스.
         Located::Unity(at) => {
-            let image = super::unity_rgba(&at.source, &at.path, None)?.ok_or_else(no_canvas)?;
+            let target = super::unity_ws::canvas_path(at)?.ok_or_else(no_canvas)?;
+            let image = super::unity_rgba(&at.source, &target, None)?.ok_or_else(no_canvas)?;
             (image.width, image.height, image.rgba.clone())
         }
     };
@@ -179,6 +181,7 @@ pub fn anim_frames(
     cx: &OpContext,
 ) -> Result<Vec<ExportFrame>, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("애니메이션 내보내기")?;
     match ws.resolve(engine, path, cx)? {
         Located::Dir(_) => Err(AppError::invalid_input(format!(
             "디렉터리에는 애니메이션이 없다: {path}"

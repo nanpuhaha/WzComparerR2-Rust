@@ -295,6 +295,7 @@ pub fn tooltip_images(
         )));
     }
     let ws = Workspace::open(input.root.as_ref())?;
+    ws.require_wz("툴팁 그림")?;
     let font_missing = || {
         AppError::not_found(
             "게임 폰트(`Etc/*.wz` 의 `Font.img/NotoSansMP-Medium`)를 데이터 루트에서 찾지 못했다",

@@ -8,7 +8,10 @@ use super::image_index::{ExternalResolver, ImageIndex, NodeContext};
 use super::sound::SoundIndex;
 use super::EntryLocation;
 use crate::bundle::UnityFsBundle;
-use crate::error::{unity_err, Result};
+use crate::error::{unity_err, Result, UnityError};
+
+/// [`Catalog::build_with`] 가 취소로 멈췄을 때의 오류 설명.
+pub const CANCELLED: &str = "취소됨";
 use crate::objects::{class_id, parse_asset_bundle, PPtr};
 use crate::serialized::{ObjectInfo, SerializedFile, HEADER_SIZE};
 
@@ -136,6 +139,23 @@ impl Catalog {
 
     /// 원본 `Build`: 폴더의 `.bundle` 을 이름 순으로 열고 색인을 만든다.
     pub fn build(root: &Path) -> Result<(Self, Vec<UnityFsBundle>)> {
+        Self::build_with(root, &|| false)
+    }
+
+    /// [`Self::build`] 를 하되, 번들을 열고 색인하는 사이마다 `cancelled` 를 보고 참이면
+    /// [`CANCELLED`] 오류로 멈춘다.
+    pub fn build_with(
+        root: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Self, Vec<UnityFsBundle>)> {
+        let check = || {
+            if cancelled() {
+                Err(UnityError::new(CANCELLED))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
         if !root.is_dir() {
             return Err(unity_err!("데이터 폴더가 없다: {}", root.display()));
         }
@@ -163,6 +183,7 @@ impl Catalog {
                     .unwrap_or_default(),
                 size,
             });
+            check()?;
             bundles.push(UnityFsBundle::open(path)?);
         }
         let mut indexer = Indexer {
@@ -171,6 +192,7 @@ impl Catalog {
             external: HashMap::new(),
         };
         for index in 0..bundles.len() {
+            check()?;
             let stem = catalog.bundles[index].name.clone();
             catalog.index_bundle(&mut indexer, index, &stem)?;
             bundles[index].clear_block_cache();

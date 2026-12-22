@@ -469,11 +469,201 @@ fn workspace_ops_walk_unity_data_like_wz() {
     )
     .unwrap_err();
     assert_eq!(missing.code, ErrorCode::NotFound);
+    // WZ 에서만 되는 연산은 경로를 풀기 전에 unsupported_format(없는 경로여도).
+    for (op, input) in [
+        (
+            "spine.info",
+            json!({ "root": root, "path": "_Prefab/UI/UIMiniMap.prefab" }),
+        ),
+        (
+            "spine.info",
+            json!({ "root": root, "path": "Nope/x.img/y" }),
+        ),
+        (
+            "item.tooltip",
+            json!({ "root": root, "path": "Character/00002000.img" }),
+        ),
+    ] {
+        let err = call(&engine, op, input).unwrap_err();
+        assert_eq!(err.code, ErrorCode::UnsupportedFormat, "{op}: {err:?}");
+    }
+}
+
+#[test]
+fn unity_root_paths_follow_the_listing() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            duplicate_info: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    // 이름만 `.img` 인 폴더가 있어도 Unity 루트로 본다.
+    std::fs::create_dir(dir.path().join("backup.img")).unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+    let get = |path: &str| {
+        call(
+            &engine,
+            "node.get",
+            json!({ "root": root, "path": path, "depth": 1 }),
+        )
+    };
+
+    // 이름에 `/` 가 든 소리 조각도 목록에 나온 경로 그대로 연다.
+    let wind = get("Sound/Bgm00.img/Field/Wind").unwrap();
+    assert_eq!(wind["node"]["value_type"], "Sound");
+    assert_eq!(wind["node"]["value"]["channels"], 1);
+
+    // TextAsset 이미지는 펼치지 않는 잎이다.
+    let data = get("Etc/Data").unwrap();
+    assert_eq!(data["node"]["kind"], "image");
+    assert_eq!(data["node"]["child_count"], 0);
+    assert_eq!(get("Etc/Data/x").unwrap_err().code, ErrorCode::NotFound);
+
+    // 같은 이름의 형제는 첫 것으로(타입·값·자식이 같은 마디).
+    let image = get("Character/00002000.img").unwrap();
+    let names: Vec<&str> = image["node"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["stand", "walk", "info"]);
+    let info = get("Character/00002000.img/info").unwrap();
+    assert_eq!(
+        (
+            &info["node"]["value_type"],
+            &info["node"]["value"],
+            &info["node"]["child_count"]
+        ),
+        (&json!("Int"), &json!(7), &json!(0))
+    );
+
+    // 이미지·묶음 마디의 PNG 는 깊이 우선 첫 캔버스(시트 전체가 아니다).
+    for path in ["Character/00002000.img", "Character/00002000.img/stand"] {
+        let png = call(
+            &engine,
+            "canvas.export_png",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap();
+        assert_eq!(
+            (png["width"].as_u64(), png["height"].as_u64()),
+            (Some(1), Some(2)),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn search_query_and_exports_read_unity_data() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+
     let search = call(
         &engine,
         "node.search",
         json!({ "root": root, "name": "stand" }),
     )
+    .unwrap();
+    assert_eq!(
+        search["hits"][0]["path"], "Character/00002000.img/stand",
+        "{search}"
+    );
+    assert_eq!(search["images_scanned"], 1, "{search}");
+    let by_value = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "Character", "name": "info", "value_contains": "7" }),
+    )
+    .unwrap();
+    assert_eq!(by_value["hits"][0]["value"], 7, "{by_value}");
+    // 프리팹 마디도 이름으로 찾는다.
+    let mark = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "_Prefab", "name": "mark" }),
+    )
+    .unwrap();
+    assert_eq!(
+        mark["hits"][0]["path"], "_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1/mark",
+        "{mark}"
+    );
+
+    let query = call(
+        &engine,
+        "node.query",
+        json!({ "root": root, "path": "Character", "name": "00002000", "props": ["info=7"] }),
+    )
+    .unwrap();
+    assert_eq!(query["results"].as_array().unwrap().len(), 1, "{query}");
+
+    let xml = call(
+        &engine,
+        "node.export_xml",
+        json!({ "root": root, "path": "Character/00002000.img" }),
+    )
+    .unwrap();
+    let text = xml["xml"]["location"]["text"]
+        .as_str()
+        .or_else(|| xml["xml"]["location"]["base64"].as_str())
+        .unwrap()
+        .to_owned();
+    assert!(xml["bytes"].as_u64().unwrap() > 0, "{xml}");
+    let _ = text;
+    let png = call(
+        &engine,
+        "node.export_xml",
+        json!({ "root": root, "path": "Character/00002000.img", "include_png": true }),
+    )
     .unwrap_err();
-    assert_eq!(search.code, ErrorCode::UnsupportedFormat);
+    assert_eq!(png.code, ErrorCode::UnsupportedFormat);
+
+    let sound = call(
+        &engine,
+        "sound.export",
+        json!({ "root": root, "path": "Sound/Bgm00.img/GoPicnic" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (sound["codec"].as_str(), sound["extension"].as_str()),
+        (Some("ogg"), Some("ogg"))
+    );
+    assert_eq!(sound["sound"]["mime"], "audio/ogg");
+}
+
+#[test]
+fn cancelled_requests_stop_before_indexing_and_are_not_cached() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(true)),
+        ArtifactPolicy::new(std::env::temp_dir().join("wz-app-unity-ops")),
+    );
+    let err = Registry::builtin()
+        .dispatch(
+            &engine,
+            "node.list",
+            json!({ "root": root, "path": "" }),
+            &cx,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Cancelled);
+    // 같은 엔진으로 다시 부르면 처음부터 연다.
+    let out = call(&engine, "node.list", json!({ "root": root, "path": "" })).unwrap();
+    assert_eq!(out["total"], 3, "{out}");
 }

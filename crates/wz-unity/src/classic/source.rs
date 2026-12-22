@@ -153,8 +153,13 @@ impl std::fmt::Debug for ClassicSource {
 impl ClassicSource {
     /// 원본 `Open`: 폴더(클라이언트 루트·`_Data`·번들 폴더 어느 것이든)를 열어 카탈로그를 만든다.
     pub fn open(root: &Path) -> Result<Self> {
+        Self::open_with(root, &|| false)
+    }
+
+    /// [`Self::open`] 을 하되 번들 사이마다 `cancelled` 를 본다([`Catalog::build_with`]).
+    pub fn open_with(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Self> {
         let dir = Catalog::resolve_bundle_directory(root)?;
-        let (catalog, bundles) = Catalog::build(&dir)?;
+        let (catalog, bundles) = Catalog::build_with(&dir, cancelled)?;
         Ok(Self::from_parts(catalog, bundles))
     }
 
@@ -408,6 +413,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wz-unity-src-{tag}-{}", std::process::id()));
         crate::sample::write_classic_dir_with(&dir, text_sheet).unwrap();
         (ClassicSource::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn open_with_stops_between_bundles_when_cancelled() {
+        let (_, dir) = sample_source("cancel");
+        let calls = std::cell::Cell::new(0);
+        // 첫 확인은 통과하고 그 뒤(번들을 열기 전)에 취소된다.
+        let err = ClassicSource::open_with(&dir, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        })
+        .unwrap_err();
+        assert_eq!(err.message(), super::super::catalog::CANCELLED);
+        assert!(ClassicSource::open_with(&dir, &|| false).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

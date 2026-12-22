@@ -1205,7 +1205,7 @@
                 "type": "boolean"
               },
               "path": {
-                "description": "이미지나 그 안 노드의 가상 경로(`Mob/0100000.img`, `Mob/0100000.img/stand`).",
+                "description": "이미지나 그 안 노드의 가상 경로(`Mob/0100000.img`, `Mob/0100000.img/stand`). Classic World\n(Unity) 폴더면 WZJS 이미지나 그 안 마디(캔버스 픽셀은 넣지 못한다).",
                 "type": "string"
               },
               "root": {
@@ -1329,13 +1329,13 @@
             "readOnlyHint": true,
             "title": "sound.export"
           },
-          "description": "Sound_DX8 노드를 WAV·MP3 파일로(작으면 Base64, 크면 산출물 파일)",
+          "description": "Sound_DX8 노드(Classic World 는 소리 조각)를 WAV·MP3·Ogg 파일로(작으면 Base64, 크면 산출물 파일)",
           "inputSchema": {
             "additionalProperties": false,
             "description": "`sound.export` 입력.",
             "properties": {
               "path": {
-                "description": "`Sound_DX8` 노드의 가상 경로(`Sound/Bgm00.img/DragonDream`).",
+                "description": "`Sound_DX8` 노드의 가상 경로(`Sound/Bgm00.img/DragonDream`). Classic World(Unity) 폴더면\n소리 조각 경로(Ogg Vorbis 로 내보낸다).",
                 "type": "string"
               },
               "root": {
@@ -1428,7 +1428,7 @@
             "description": "`sound.export` 출력.",
             "properties": {
               "codec": {
-                "description": "코덱: `pcm`(WAV 로 감싼다), `mp3`, `binary`(알 수 없는 원본 바이트).",
+                "description": "코덱: `pcm`(WAV 로 감싼다), `mp3`, `binary`(알 수 없는 원본 바이트), `ogg`(Classic World).",
                 "type": "string"
               },
               "duration_ms": {
@@ -1437,7 +1437,7 @@
                 "type": "integer"
               },
               "extension": {
-                "description": "파일 확장자(`wav`, `mp3`, `bin`).",
+                "description": "파일 확장자(`wav`, `mp3`, `bin`, `ogg`).",
                 "type": "string"
               },
               "path": {

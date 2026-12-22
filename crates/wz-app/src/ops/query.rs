@@ -89,6 +89,43 @@ impl ArenaBuilder {
         }
     }
 
+    /// Classic World(Unity): WZJS 이미지·마디는 WZ 노드로 옮겨 넣고, 폴더·소리 묶음·프리팹·시트
+    /// 마디는 이름만 넣고 내려간다.
+    fn unity(
+        &mut self,
+        parent: NodeId,
+        at: &crate::workspace::UnityAt,
+        cx: &OpContext,
+    ) -> Result<(), AppError> {
+        cx.check_cancelled()?;
+        let image = at.item.as_ref().is_some_and(|i| i.kind == "image");
+        if image {
+            if self.images >= self.max_images {
+                self.truncated = true;
+                return Ok(());
+            }
+            self.images += 1;
+        }
+        if let Some((node, _)) = super::unity_ws::wzjs_subtree(at)? {
+            self.arena.ingest_image_with_metadata(parent, &node);
+            return Ok(());
+        }
+        for next in super::unity_ws::child_ats(at)? {
+            if self.truncated {
+                return Ok(());
+            }
+            // WZ 디렉터리처럼 항목 이름 마디 아래에 이미지 루트를 넣는다(`Arena::descend_image`).
+            let name = next
+                .item
+                .as_ref()
+                .map(|i| i.name.clone())
+                .unwrap_or_default();
+            let id = self.arena.add_node(parent, name.as_str(), None);
+            self.unity(id, &next, cx)?;
+        }
+        Ok(())
+    }
+
     fn dir(
         &mut self,
         engine: &Engine,
@@ -167,7 +204,7 @@ pub fn query_nodes(
         Located::Node { node, .. } => {
             builder.arena.ingest_image_with_metadata(root, node);
         }
-        Located::Unity(_) => return Err(super::unity_ws::unsupported("node.query", path)),
+        Located::Unity(unity) => builder.unity(root, unity, cx)?,
     }
     cx.check_cancelled()?;
     let mut rule = QueryRule::target(StringComparisonMode::Contains, name);

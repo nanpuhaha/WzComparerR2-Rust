@@ -138,6 +138,7 @@ pub fn item_tooltip_image(
     cx: &OpContext,
 ) -> Result<RenderedItemTooltip, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("툴팁 그림")?;
     let segments = workspace::split_path(path)?;
     let not_item = || {
         AppError::invalid_input(format!(

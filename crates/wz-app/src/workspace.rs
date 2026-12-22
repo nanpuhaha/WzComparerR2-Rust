@@ -175,6 +175,22 @@ impl Workspace {
         self.unity
     }
 
+    /// WZ 데이터에서만 되는 연산이 Classic World(Unity) 루트를 받으면 경로를 풀기 전에
+    /// [`crate::ErrorCode::UnsupportedFormat`] 로 멈춘다(잘못된 경로·없는 경로와 구분한다).
+    ///
+    /// # Errors
+    ///
+    /// 루트가 Unity 데이터면.
+    pub fn require_wz(&self, op: &str) -> Result<(), AppError> {
+        if self.unity {
+            return Err(crate::ops::unity_ws::unsupported(
+                op,
+                &self.root.display().to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// 루트 경로(절대).
     #[must_use]
     pub fn root(&self) -> &Path {
@@ -189,8 +205,7 @@ impl Workspace {
     ) -> Result<Located, AppError> {
         let segments = split_path(path)?;
         if self.unity {
-            let source = engine.unity_source(&self.root)?;
-            cx.check_cancelled()?;
+            let source = engine.unity_source_with(&self.root, cx)?;
             return crate::ops::unity_ws::resolve(source, &segments.join("/"))
                 .map(|at| Located::Unity(Box::new(at)));
         }
@@ -224,12 +239,14 @@ impl Workspace {
 }
 
 /// 폴더 바로 아래에 `.wz`·`.img` 파일이 있는지(있으면 WZ 데이터 루트로 본다).
+/// 이름만 `.wz`·`.img` 인 폴더는 세지 않는다(Unity 폴더 안 `backup.img/` 같은 폴더).
 fn has_wz_files(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| {
         rd.flatten().any(|e| {
-            e.path()
-                .extension()
+            let path = e.path();
+            path.extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("wz") || x.eq_ignore_ascii_case("img"))
+                && path.is_file()
         })
     })
 }

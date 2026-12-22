@@ -347,25 +347,28 @@ fn view_at(
         }
         Located::Node { node, .. } => view(node, depth, ex),
         Located::Unity(unity) => {
-            let children = workspace::children(at)?;
+            ex.cx.check_cancelled()?;
+            // 자식 목록은 한 번만 읽고, 그 항목으로 바로 내려간다(형제마다 목록을 다시 만들지 않는다).
+            let children = super::unity_ws::child_ats(unity)?;
             let child_count = children.len();
             let shown = if depth > 0 && child_count > 0 {
                 let mut out = Vec::new();
-                for c in children {
+                for next in children {
                     if !ex.take() {
                         break;
                     }
-                    out.push(match workspace::child(engine, at, &c.name, ex.cx)? {
-                        Some(next) => view_at(engine, &next, c.name, depth - 1, ex)?,
-                        None => NodeView {
-                            name: c.name,
-                            kind: c.kind,
-                            value_type: c.value_type,
-                            value: None,
-                            child_count: c.children,
-                            children: None,
-                        },
-                    });
+                    let child_name = next
+                        .item
+                        .as_ref()
+                        .map(|i| i.name.clone())
+                        .unwrap_or_default();
+                    out.push(view_at(
+                        engine,
+                        &Located::Unity(Box::new(next)),
+                        child_name,
+                        depth - 1,
+                        ex,
+                    )?);
                 }
                 Some(out)
             } else {
@@ -658,7 +661,51 @@ impl Search {
                 self.walk_node(&root, &path, cx)?;
             }
             Located::Node { node, .. } => self.walk_node(node, &path, cx)?,
-            Located::Unity(_) => return Err(super::unity_ws::unsupported("node.search", &path)),
+            Located::Unity(unity) => self.walk_unity(unity, &path, cx)?,
+        }
+        Ok(())
+    }
+
+    /// Classic World(Unity): WZJS 이미지·마디는 WZ 노드로 옮겨 [`Self::walk_node`] 로, 폴더·소리 묶음·
+    /// 프리팹·시트 마디는 목록으로 내려간다.
+    fn walk_unity(
+        &mut self,
+        at: &crate::workspace::UnityAt,
+        path: &str,
+        cx: &OpContext,
+    ) -> Result<(), AppError> {
+        cx.check_cancelled()?;
+        if let Some((node, is_image)) = super::unity_ws::wzjs_subtree(at)? {
+            if is_image {
+                if self.images_scanned >= self.max_images {
+                    self.truncated = true;
+                    return Ok(());
+                }
+                self.images_scanned += 1;
+            }
+            return self.walk_node(&node, path, cx);
+        }
+        for next in super::unity_ws::child_ats(at)? {
+            if self.done() || !self.visit() {
+                return Ok(());
+            }
+            let child = super::unity_ws::as_child(next.clone());
+            let child_path = join(path, &child.name);
+            let value = (child.kind == NodeKind::Property)
+                .then(|| super::unity_ws::value(&next))
+                .flatten();
+            if self.name_matches(&child.name)
+                && self.value_matches(value.as_ref())
+                && !self.push(SearchHit {
+                    path: child_path.clone(),
+                    kind: child.kind,
+                    value_type: child.value_type,
+                    value,
+                })
+            {
+                return Ok(());
+            }
+            self.walk_unity(&next, &child_path, cx)?;
         }
         Ok(())
     }

@@ -404,6 +404,7 @@ pub fn spine_info(
     cx: &OpContext,
 ) -> Result<SpineInfoOutput, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("Spine")?;
     let located = locate(engine, &ws, path, cx)?;
     let source = detect(&located.image, &located.root, &located.inner)?;
     let pages = atlas_pages(&source.atlas_text)
@@ -481,6 +482,7 @@ pub fn render_spine(
     cx: &OpContext,
 ) -> Result<RenderedSpine, AppError> {
     let ws = Workspace::open(root)?;
+    ws.require_wz("Spine")?;
     let located = locate(engine, &ws, &input.path, cx)?;
     let source = detect(&located.image, &located.root, &located.inner)?;
     if !wz_spine::runtime_available() {
