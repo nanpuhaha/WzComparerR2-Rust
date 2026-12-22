@@ -97,11 +97,13 @@ pub use tooltip_image::{
 };
 
 pub use unity::{
-    list_items as unity_list_items, unity_client_info, unity_info, unity_list, unity_ogg,
-    unity_png, UnityDump, UnityDumpInput, UnityDumpOutput, UnityImage, UnityImageInput,
+    list_items as unity_list_items, unity_client_info, unity_compare, unity_info, unity_list,
+    unity_ogg, unity_png, UnityCompare, UnityCompareInput, UnityCompareOptions, UnityCompareOutput,
+    UnityDump, UnityDumpInput, UnityDumpOutput, UnityImage, UnityImageChange, UnityImageInput,
     UnityImageOutput, UnityInfo, UnityInfoOutput, UnityList, UnityListInput, UnityListItem,
-    UnityListOutput, UnityNode, UnityOgg, UnityRootInput, UnitySound, UnitySoundInput,
-    UnitySoundOutput, UnitySource, MAX_DUMP_DEPTH, MAX_DUMP_NODES,
+    UnityListOutput, UnityNode, UnityNodeChange, UnityOgg, UnityRootInput, UnitySound,
+    UnitySoundInput, UnitySoundOutput, UnitySource, MAX_COMPARE_IMAGES, MAX_DUMP_DEPTH,
+    MAX_DUMP_NODES,
 };
 
 use crate::OpEntry;
@@ -145,6 +147,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<UnityList>(),
     OpEntry::of::<UnityDump>(),
     OpEntry::of::<UnityImage>(),
+    OpEntry::of::<UnityCompare>(),
     OpEntry::of::<UnitySound>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

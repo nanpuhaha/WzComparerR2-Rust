@@ -692,6 +692,20 @@ enum Command {
         out: PathBuf,
     },
 
+    /// 두 Classic World(Unity) 데이터의 이미지별 차이 (`unity.compare`)
+    UnityCompare {
+        /// 옛 클라이언트 폴더
+        old: PathBuf,
+        /// 새 클라이언트 폴더
+        new: PathBuf,
+        /// 캔버스를 그림 픽셀로 비교 (느리다)
+        #[arg(long)]
+        pixels: bool,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Spine 애니메이션 노드 정보: 아틀라스·스켈레톤 짝, 버전, 페이지 (`spine.info` 연산과 같다)
     SpineInfo {
         /// 데이터 루트 폴더나 WZ 파일
@@ -2276,6 +2290,12 @@ fn run_cli() {
             out,
         } => commands::cmd_unity_image(&root, &path, region.as_deref(), &out),
         Command::UnitySound { root, path, out } => commands::cmd_unity_sound(&root, &path, &out),
+        Command::UnityCompare {
+            old,
+            new,
+            pixels,
+            json,
+        } => commands::cmd_unity_compare(&old, &new, pixels, json),
         Command::SpineInfo {
             data_root,
             path,
