@@ -60,8 +60,9 @@ pub use model::{
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use overlay::{
-    build_scene, encode_overlay, render_overlay, AnimOverlay, AnimOverlayInput, AnimOverlayOutput,
-    HitboxInput, OverlayLayerInput, OverlayLayerSummary, OverlayResult, OverlaySpec,
+    build_scene, build_scene_rooted, encode_overlay, render_overlay, render_overlay_rooted,
+    AnimOverlay, AnimOverlayInput, AnimOverlayOutput, HitboxInput, OverlayLayerInput,
+    OverlayLayerSummary, OverlayResult, OverlaySpec,
     APNG_MAX_DELAY_MS as OVERLAY_APNG_MAX_DELAY_MS,
     DEFAULT_FRAME_DELAY as OVERLAY_DEFAULT_FRAME_DELAY,
     DEFAULT_HITBOX_ALPHA as OVERLAY_DEFAULT_HITBOX_ALPHA,
