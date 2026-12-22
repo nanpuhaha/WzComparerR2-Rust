@@ -42,17 +42,23 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
             {
                 load_map_by_path(state);
             }
+            super::open_next(state);
             ctx.request_repaint();
         }
         Ok(LoadMsg::Failed(e)) => {
-            state.status = format!("로드 실패: {e}");
             state.loading = false;
             state.load_rx = None;
+            // 읽지 못한 파일을 치우고 옆에 둔 파일을 다시 보인다.
+            state.close_active();
+            state.status = format!("로드 실패: {e}");
+            super::open_next(state);
         }
         Err(crossbeam_channel::TryRecvError::Empty) => {}
         Err(crossbeam_channel::TryRecvError::Disconnected) => {
             state.loading = false;
             state.load_rx = None;
+            state.close_active();
+            super::open_next(state);
         }
     }
 }

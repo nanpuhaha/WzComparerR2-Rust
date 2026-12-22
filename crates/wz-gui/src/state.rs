@@ -169,11 +169,30 @@ pub struct PetAnimationState {
     pub rng: u64,
 }
 
+/// 열려 있지만 지금 트리에 보이지 않는 WZ 파일 하나(원본 `MainForm` 트리의 다른 루트).
+/// 고른 노드·펼친 노드·탐색 기록을 함께 둬서 다시 고르면 보던 그대로 돌아온다.
+pub struct ParkedArchive {
+    pub path: std::path::PathBuf,
+    pub archive: Arc<WzArchive>,
+    pub tree: DirTree,
+    pub dir_blocks: HashMap<String, usize>,
+    pub image_children: HashMap<String, Vec<crate::app_ops::TreeChild>>,
+    pub expanded: HashSet<String>,
+    pub selected: Option<String>,
+    pub history: wz_db::tree_nav::HistoryList<String>,
+}
+
 pub struct AppState {
     pub archive: Option<Arc<WzArchive>>,
     pub archive_path: Option<std::path::PathBuf>,
     pub shared_archive: Arc<Mutex<Option<Arc<WzArchive>>>>,
     pub tree: Option<DirTree>,
+    /// 함께 열려 있는 다른 WZ 파일들(연 순서).
+    pub parked: Vec<ParkedArchive>,
+    /// 다 읽으면 이어서 열 파일들(여러 파일을 한꺼번에 골랐을 때).
+    pub open_queue: std::collections::VecDeque<std::path::PathBuf>,
+    /// 보이는 파일의 연 순서 자리(`parked` 사이).
+    pub active_slot: usize,
     /// 이미지·속성 노드 경로 → 읽은 자식들.
     pub image_children: HashMap<String, Vec<crate::app_ops::TreeChild>>,
     /// 디렉터리 경로 → `tree.blocks` 인덱스(전위 순회 순서). 트리를 받을 때 만든다.
@@ -388,6 +407,9 @@ impl Default for AppState {
             archive_path: None,
             shared_archive: Arc::new(Mutex::new(None)),
             tree: None,
+            parked: Vec::new(),
+            open_queue: std::collections::VecDeque::new(),
+            active_slot: 0,
             image_children: HashMap::new(),
             dir_blocks: HashMap::new(),
             history: wz_db::tree_nav::HistoryList::new(),
@@ -581,6 +603,122 @@ impl AppState {
     }
 
     /// 노드를 고르고 탐색 기록에 넣는다(`advTree3_AfterNodeSelect`).
+    /// 지금 보이는 파일을 `parked` 로 옮기고 화면 상태를 비운다. 보이는 파일이 없으면 아무것도
+    /// 하지 않는다. 옮긴 파일의 자리(연 순서)는 `at` 이다.
+    fn park_active(&mut self, at: usize) {
+        let (Some(path), Some(archive), Some(tree)) = (
+            self.archive_path.take(),
+            self.archive.take(),
+            self.tree.take(),
+        ) else {
+            self.clear_active();
+            return;
+        };
+        let parked = ParkedArchive {
+            path,
+            archive,
+            tree,
+            dir_blocks: std::mem::take(&mut self.dir_blocks),
+            image_children: std::mem::take(&mut self.image_children),
+            expanded: std::mem::take(&mut self.expanded),
+            selected: self.selected.take(),
+            history: std::mem::take(&mut self.history),
+        };
+        self.parked.insert(at.min(self.parked.len()), parked);
+        self.clear_active();
+    }
+
+    /// 보이는 파일과 그 화면 상태를 비운다(`parked` 는 그대로).
+    fn clear_active(&mut self) {
+        self.tree = None;
+        self.archive = None;
+        self.archive_path = None;
+        *self.shared_archive.lock().unwrap() = None;
+        self.reset_tree_view();
+        self.image_textures.clear();
+        self.current_image_path = None;
+        self.current_image_info = None;
+    }
+
+    /// 열린 파일들(연 순서). 보이는 파일은 `true`.
+    pub fn open_files(&self) -> Vec<(std::path::PathBuf, bool)> {
+        let mut files: Vec<(std::path::PathBuf, bool)> = self
+            .parked
+            .iter()
+            .map(|p| (p.path.clone(), false))
+            .collect();
+        if let Some(path) = &self.archive_path {
+            if self.tree.is_some() {
+                files.insert(self.active_slot.min(files.len()), (path.clone(), true));
+            }
+        }
+        files
+    }
+
+    /// 이미 열린 파일이면 그 파일을 보이게 하고 `true`.
+    pub fn activate_path(&mut self, path: &std::path::Path) -> bool {
+        if self.archive_path.as_deref() == Some(path) && self.tree.is_some() {
+            return true;
+        }
+        let Some(i) = self.parked.iter().position(|p| p.path == path) else {
+            return false;
+        };
+        if self.tree.is_none() {
+            let target = self.parked.remove(i);
+            self.clear_active();
+            self.restore(target, i);
+            return true;
+        }
+        // 연 순서 목록에서 고른 파일의 자리. 보이던 파일은 제 자리로 돌아간다.
+        let slot = self.active_slot;
+        let at = if i < slot { i } else { i + 1 };
+        let target = self.parked.remove(i);
+        self.park_active(if at < slot { slot - 1 } else { slot });
+        self.restore(target, at);
+        true
+    }
+
+    fn restore(&mut self, p: ParkedArchive, slot: usize) {
+        *self.shared_archive.lock().unwrap() = Some(Arc::clone(&p.archive));
+        self.archive = Some(p.archive);
+        self.archive_path = Some(p.path);
+        self.tree = Some(p.tree);
+        self.dir_blocks = p.dir_blocks;
+        self.image_children = p.image_children;
+        self.expanded = p.expanded;
+        self.selected = p.selected;
+        self.history = p.history;
+        self.active_slot = slot;
+    }
+
+    /// 새 파일을 열기 전에 보이던 파일을 옆으로 둔다. 새 파일은 맨 뒤 자리다.
+    pub fn park_for_new_file(&mut self) {
+        let slot = self.active_slot;
+        self.park_active(slot);
+        self.active_slot = self.parked.len();
+    }
+
+    /// 보이는 파일을 닫고, 남은 파일이 있으면 그 자리의 파일을 보인다.
+    pub fn close_active(&mut self) {
+        let slot = self.active_slot;
+        self.clear_active();
+        if !self.parked.is_empty() {
+            let i = slot.min(self.parked.len() - 1);
+            let next = self.parked.remove(i);
+            self.restore(next, i);
+        } else {
+            self.active_slot = 0;
+        }
+    }
+
+    /// 열린 파일을 모두 닫는다(원본 `모두 닫기`).
+    pub fn close_all(&mut self) {
+        self.parked.clear();
+        self.open_queue.clear();
+        self.clear_active();
+        self.active_slot = 0;
+    }
+
     /// 트리 행과 같은 `/A/B` 꼴로 맞추고, 보이도록 상위 노드를 펼친다.
     pub fn select_path(&mut self, path: String) {
         let path = if path.starts_with('/') {
@@ -593,5 +731,90 @@ impl AppState {
         }
         self.history.record(path.clone());
         self.selected = Some(path);
+    }
+}
+
+#[cfg(test)]
+mod open_files_tests {
+    use super::*;
+
+    /// `park_for_new_file` → 워커 → `poll_load_result` 를 흉내 낸다.
+    fn load(state: &mut AppState, path: &std::path::Path) {
+        let archive = Arc::new(WzArchive::open(path).unwrap());
+        state.park_for_new_file();
+        state.tree = Some(archive.read_tree().unwrap());
+        *state.shared_archive.lock().unwrap() = Some(Arc::clone(&archive));
+        state.archive = Some(archive);
+        state.archive_path = Some(path.to_path_buf());
+    }
+
+    fn names(state: &AppState) -> Vec<(String, bool)> {
+        state
+            .open_files()
+            .into_iter()
+            .map(|(p, active)| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    active,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn switching_keeps_order_and_each_files_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = corpus_builder::canvas_img_body();
+        let paths: Vec<_> = ["a.wz", "b.wz", "c.wz"]
+            .iter()
+            .map(|n| {
+                let p = dir.path().join(n);
+                std::fs::write(&p, corpus_builder::pkg1_with_images(&[("x.img", &body)])).unwrap();
+                p
+            })
+            .collect();
+        let mut state = AppState::default();
+        for p in &paths {
+            load(&mut state, p);
+            state.select_path(format!(
+                "/x.img/{}",
+                p.file_name().unwrap().to_string_lossy()
+            ));
+        }
+        let all = |active: usize| -> Vec<(String, bool)> {
+            ["a.wz", "b.wz", "c.wz"]
+                .iter()
+                .enumerate()
+                .map(|(i, n)| ((*n).to_owned(), i == active))
+                .collect()
+        };
+        assert_eq!(names(&state), all(2));
+
+        // 앞 파일을 고르면 보던 노드와 기록이 그대로 돌아온다.
+        assert!(state.activate_path(&paths[0]));
+        assert_eq!(names(&state), all(0));
+        assert_eq!(state.selected.as_deref(), Some("/x.img/a.wz"));
+        assert!(state.expanded.contains("/x.img"));
+        assert_eq!(state.archive_path.as_deref(), Some(paths[0].as_path()));
+        assert!(Arc::ptr_eq(
+            state.archive.as_ref().unwrap(),
+            state.shared_archive.lock().unwrap().as_ref().unwrap()
+        ));
+        assert!(state.activate_path(&paths[1]));
+        assert_eq!(names(&state), all(1));
+        assert_eq!(state.selected.as_deref(), Some("/x.img/b.wz"));
+        assert!(state.activate_path(&paths[1]));
+        assert!(!state.activate_path(&dir.path().join("none.wz")));
+
+        // 닫으면 그 자리의 파일이 보인다.
+        state.close_active();
+        assert_eq!(
+            names(&state),
+            vec![("a.wz".into(), false), ("c.wz".into(), true)]
+        );
+        assert_eq!(state.selected.as_deref(), Some("/x.img/c.wz"));
+        state.close_all();
+        assert!(state.open_files().is_empty());
+        assert!(state.tree.is_none() && state.shared_archive.lock().unwrap().is_none());
     }
 }

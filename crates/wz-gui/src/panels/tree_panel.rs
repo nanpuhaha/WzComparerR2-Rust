@@ -25,6 +25,28 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             async_io::navigate_history(state, false);
         }
     });
+    // 함께 연 WZ 파일들(원본 트리의 파일 루트). 고르면 그 파일의 트리를 보인다.
+    let files = state.open_files();
+    if files.len() > 1 {
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            for (path, active) in &files {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let label = ui
+                    .add_enabled(!state.loading, egui::Button::selectable(*active, name))
+                    .on_hover_text(path.display().to_string());
+                if label.clicked() && !active {
+                    pick = Some(path.clone());
+                }
+            }
+        });
+        if let Some(path) = pick {
+            state.activate_path(&path);
+        }
+    }
     ui.text_edit_singleline(&mut state.search);
     ui.separator();
 
