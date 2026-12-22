@@ -348,8 +348,12 @@ mod tests {
     use super::*;
 
     fn sample_source(tag: &str) -> (ClassicSource, std::path::PathBuf) {
+        sample_source_with(tag, false)
+    }
+
+    fn sample_source_with(tag: &str, text_sheet: bool) -> (ClassicSource, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("wz-unity-src-{tag}-{}", std::process::id()));
-        crate::sample::write_classic_dir(&dir).unwrap();
+        crate::sample::write_classic_dir_with(&dir, text_sheet).unwrap();
         (ClassicSource::open(&dir).unwrap(), dir)
     }
 
@@ -405,6 +409,14 @@ mod tests {
     #[test]
     fn source_cuts_frames_from_the_sprite_sheet() {
         let (src, dir) = sample_source("img");
+        check_frames(&src);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (src, dir) = sample_source_with("img-text", true);
+        check_frames(&src);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn check_frames(src: &ClassicSource) {
         let stand = src
             .image("Character/00002000.img/stand/0", None)
             .unwrap()
@@ -442,7 +454,6 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(src.image("Nope/x.img", None).unwrap().is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

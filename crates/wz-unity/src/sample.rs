@@ -14,6 +14,15 @@ use std::path::Path;
 ///
 /// 폴더나 파일을 쓰지 못하면.
 pub fn write_classic_dir(dir: &Path) -> std::io::Result<()> {
+    write_classic_dir_with(dir, false)
+}
+
+/// [`write_classic_dir`] 과 같되, `text_sheet` 이면 WZSS 색인을 TextAsset(49)로 담는다.
+///
+/// # Errors
+///
+/// 폴더나 파일을 쓰지 못하면.
+pub fn write_classic_dir_with(dir: &Path, text_sheet: bool) -> std::io::Result<()> {
     use crate::bundle::testing::{build as bundle, NodeSpec};
     use crate::objects::testing::{texture, W};
     use crate::serialized::testing::{build as serialized, ObjSpec};
@@ -113,8 +122,14 @@ pub fn write_classic_dir(dir: &Path) -> std::io::Result<()> {
             },
             ObjSpec {
                 path_id: 3,
-                class_id: 114,
-                data: mono(&sheet),
+                class_id: if text_sheet { 49 } else { 114 },
+                data: if text_sheet {
+                    let mut t = W::default();
+                    t.string("sheet").u32(sheet.len() as u32).bytes(&sheet);
+                    t.0
+                } else {
+                    mono(&sheet)
+                },
             },
             ObjSpec {
                 path_id: 4,

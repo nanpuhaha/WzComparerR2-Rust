@@ -13,7 +13,7 @@ use super::source::{lock, ClassicSource, IMAGE_CACHE_BYTES, IMAGE_CACHE_CAPACITY
 use super::wzss::{cut_sprite, AtlasPage, WzssIndex, WzssUolLink};
 use super::{region_priority, Catalog, EntryLocation};
 use crate::error::{unity_err, Result};
-use crate::objects::{parse_sprite, parse_texture_2d, RectF};
+use crate::objects::{class_id, parse_sprite, parse_text_asset, parse_texture_2d, RectF};
 use crate::spritesheet::SpriteSheetAsset;
 use crate::texture::{crop_rgba, fetch_pixels, flip_vertical, RgbaImage};
 use crate::wzjs::{WzjsNode, WzjsValue};
@@ -123,7 +123,12 @@ impl ClassicSource {
         let index = entry
             .index_location
             .ok_or_else(|| unity_err!("SpriteSheet 이미지 색인이 없다: {sheet_key}"))?;
-        let payload = self.mono_payload(&index, sheet_key)?;
+        // 원본은 WZSS 색인을 MonoBehaviour 로 읽는다. TextAsset(49)로 담긴 색인도 받는다.
+        let payload = if index.class_id == class_id::TEXT_ASSET {
+            parse_text_asset(&self.read_entry(&index)?, true)?.script
+        } else {
+            self.mono_payload(&index, sheet_key)?
+        };
         let sprite = if entry.index_is_asset {
             let asset = SpriteSheetAsset::parse(&payload)?;
             if asset.path != sheet_key {
