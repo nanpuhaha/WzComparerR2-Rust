@@ -10,6 +10,7 @@ mod easy;
 mod engine;
 mod export;
 mod map;
+mod minimap;
 mod model;
 mod node;
 mod query;
@@ -35,6 +36,10 @@ pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
 pub use map::{
     render_map, MapRect, MapRender, MapRenderCounts, MapRenderInput, MapRenderOutput, RenderedMap,
+};
+pub use minimap::{
+    render_minimap, MapMinimap, MinimapArea, MinimapRenderInput, MinimapRenderOutput,
+    RenderedMinimap,
 };
 pub use model::{
     chara_data_root, gear_model, image_model, item_data_root, item_models, skill_models,
@@ -91,6 +96,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<TooltipImage>(),
     OpEntry::of::<AvatarRender>(),
     OpEntry::of::<MapRender>(),
+    OpEntry::of::<MapMinimap>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),
     OpEntry::of::<EngineStatsOp>(),

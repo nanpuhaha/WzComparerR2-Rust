@@ -186,5 +186,18 @@
       ],
       "isError": true
     }
+  },
+  {
+    "id": 10,
+    "jsonrpc": "2.0",
+    "result": {
+      "content": [
+        {
+          "text": "{\"error\":{\"code\":\"not_found\",\"message\":\"`Map/Map/Map1/100000000.img` 에 미니맵 캔버스(`miniMap/canvas`)가 없다\"}}",
+          "type": "text"
+        }
+      ],
+      "isError": true
+    }
   }
 ]

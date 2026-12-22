@@ -115,6 +115,8 @@ pub struct WorldMapView {
     pub map_images: BTreeMap<i32, WorldMapTexture>,
     /// `Map/MapHelper.img/worldMap/curPos/0` — 현재 위치 마커.
     pub cur_pos: Option<WorldMapTexture>,
+    /// `UI/UIWindow2.img/WorldMap/Border/0` — 창 배경(#114). 맵 영역은 그 안 `(7, 44)`.
+    pub border: Option<WorldMapTexture>,
 }
 
 impl WorldMapView {
