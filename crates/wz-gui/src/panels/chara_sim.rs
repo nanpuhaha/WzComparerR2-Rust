@@ -531,12 +531,11 @@ fn item_name(state: &AppState, id: i32) -> String {
         .map_or_else(|| id.to_string(), |sr| format!("{id} {}", sr.name))
 }
 
-/// 데이터 루트: 맵을 읽으며 잡은 루트, 없으면 `WZ_DATA_ROOT` 나 열린 파일 위의 `Data` 폴더.
+/// 데이터 루트: `WZ_DATA_ROOT`, 아니면 지금 보는 파일 위의 `Data` 폴더, 그것도 없으면 맵을 읽으며
+/// 잡은 루트. 다른 `Data` 폴더의 파일로 바꾸면 그쪽으로 따라간다(맵 루트는 맵을 다시 읽어야 바뀐다).
 fn data_root(state: &AppState) -> Option<PathBuf> {
-    state
-        .data_root
-        .clone()
-        .or_else(|| crate::async_io::canvas::find_data_root(state.archive_path.as_deref()))
+    crate::async_io::canvas::find_data_root(state.archive_path.as_deref())
+        .or_else(|| state.data_root.clone())
 }
 
 pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState) {
@@ -923,6 +922,19 @@ mod tests {
         let inventory: Vec<i32> = view.inventory.iter().map(|g| g.item_id).collect();
         assert_eq!(inventory, vec![1_050_000]);
         assert_eq!(session.character.status.strength.gear_add, 0);
+    }
+
+    #[test]
+    fn the_open_files_data_folder_wins_over_an_older_map_root() {
+        if std::env::var_os("WZ_DATA_ROOT").is_some() {
+            return; // 환경 변수가 먼저라 이 시험의 뜻이 없다.
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        state.data_root = Some(dir.path().join("Old/Data"));
+        assert_eq!(data_root(&state), state.data_root);
+        state.archive_path = Some(dir.path().join("New/Data/Character/Cap/Cap_000.wz"));
+        assert_eq!(data_root(&state), Some(dir.path().join("New/Data")));
     }
 
     #[test]
