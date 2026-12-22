@@ -15,6 +15,7 @@ mod model;
 mod node;
 mod query;
 mod render;
+mod spine;
 mod string;
 mod tooltip;
 mod tooltip_image;
@@ -55,6 +56,11 @@ pub use render::{
     AvatarRenderInput, AvatarRenderOutput, AvatarRenderPart, ItemTooltipImage,
     ItemTooltipImageInput, ItemTooltipImageOutput, ItemTooltipText, RenderedAvatar,
     RenderedItemTooltip,
+};
+pub use spine::{
+    atlas_pages, render_spine, spine_info, RenderedSpine, SpineAnimation, SpineInfo,
+    SpineInfoInput, SpineInfoOutput, SpinePage, SpineRender, SpineRenderInput, SpineRenderOutput,
+    SpineSource,
 };
 pub use string::StringLookup;
 pub use tooltip::{
@@ -97,6 +103,8 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<AvatarRender>(),
     OpEntry::of::<MapRender>(),
     OpEntry::of::<MapMinimap>(),
+    OpEntry::of::<SpineInfo>(),
+    OpEntry::of::<SpineRender>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),
     OpEntry::of::<EngineStatsOp>(),

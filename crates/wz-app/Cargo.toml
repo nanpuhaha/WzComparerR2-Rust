@@ -19,10 +19,18 @@ wz-image.workspace = true
 wz-diff.workspace = true
 # 도메인 모델(장비·몹·NPC·맵·스킬). 렌더러(`render` 기능)는 끈다(#64).
 wz-avatar = { path = "../wz-avatar", version = "0.2.0", default-features = false }
+# Spine 감지·CPU 래스터. 공식 런타임은 `spine` 기능으로만 켠다(#111, docs/spine.md).
+wz-spine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
 sha2.workspace = true
+
+[features]
+default = []
+# 공식 Spine 런타임(rusty_spine, Spine 4.2)으로 `spine.render` 를 그린다. Spine Runtimes License 를
+# 따르므로 기본으로 끈다(#111, docs/spine.md).
+spine = ["wz-spine/runtime"]
 
 [dev-dependencies]
 tempfile.workspace = true
