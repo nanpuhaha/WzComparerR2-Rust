@@ -40,13 +40,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(tree) = &state.tree {
             let name = sel.split('/').rfind(|s| !s.is_empty()).unwrap_or("");
             if let Some(arch) = state.shared_archive.lock().unwrap().clone() {
-                let offset = tree
-                    .root
-                    .entries
-                    .iter()
-                    .find(|e| e.name.as_deref() == Some(name) && e.node_type == 4)
-                    .and_then(|e| e.offset)
-                    .or_else(|| arch.find_entry_offset(&sel));
+                // 고른 행의 전체 경로로 찾는다. 이름만 보면 `/A/item.img` 를 골라도 루트의
+                // `/item.img` 를 읽는다.
+                let offset = sel
+                    .ends_with(".img")
+                    .then(|| tree.find_offset(&sel))
+                    .flatten();
                 if let Some(off) = offset {
                     if let Ok(node) = arch.parse_image_at(off) {
                         let props = wz_db::extract_gear_props(&node);
