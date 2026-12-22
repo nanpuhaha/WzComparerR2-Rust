@@ -4,6 +4,7 @@
 //! 결정적이다(ADR-0007).
 
 mod archive;
+mod balloon;
 mod canvas;
 mod character;
 mod diff;
@@ -24,6 +25,11 @@ mod tooltip_image;
 pub use archive::{
     detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,
     TreeEntry, TreeInput, TreeOutput,
+};
+pub use balloon::{
+    chat_balloon_ring, check_canvas as check_balloon_canvas, encode_frames, merge_ring,
+    multi_frames, placements, ChatBalloonRing, ChatBalloonRingInput, ChatBalloonRingOutput,
+    MergeError, MAX_PIXELS as BALLOON_MAX_PIXELS, MAX_SIDE as BALLOON_MAX_SIDE, REQUIRED_PARTS,
 };
 pub use canvas::{
     anim_frames, anim_frames_in, export_png, export_png_in, CanvasExportPng, CanvasPixels, PngImage,
@@ -110,6 +116,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<MapMinimap>(),
     OpEntry::of::<SpineInfo>(),
     OpEntry::of::<SpineRender>(),
+    OpEntry::of::<ChatBalloonRing>(),
     OpEntry::of::<CharacterStats>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),

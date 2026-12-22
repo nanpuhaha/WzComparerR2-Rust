@@ -175,13 +175,13 @@ impl RenderedSpine {
 }
 
 /// 이미지 하나와 그 안 경로.
-struct Located2 {
-    image: workspace::ImageRef,
-    root: Node,
-    inner: Vec<String>,
+pub(super) struct Located2 {
+    pub(super) image: workspace::ImageRef,
+    pub(super) root: Node,
+    pub(super) inner: Vec<String>,
 }
 
-fn locate(
+pub(super) fn locate(
     engine: &Engine,
     ws: &Workspace,
     path: &str,
@@ -193,7 +193,7 @@ fn locate(
         .position(|s| s.to_ascii_lowercase().ends_with(".img"))
     else {
         return Err(AppError::invalid_input(format!(
-            "Spine 노드는 이미지(*.img) 안에 있어야 한다: {path}"
+            "노드는 이미지(*.img) 안에 있어야 한다: {path}"
         )));
     };
     let image_path = segs[..=idx].join("/");
@@ -215,7 +215,7 @@ fn locate(
 }
 
 /// `inner` 를 따라간다. 도중과 끝의 UOL 은 그 부모 기준으로 푼다. 찾은 노드와 실제 경로.
-fn walk<'n>(root: &'n Node, inner: &[String]) -> Option<(&'n Node, Vec<String>)> {
+pub(super) fn walk<'n>(root: &'n Node, inner: &[String]) -> Option<(&'n Node, Vec<String>)> {
     let mut node = root;
     let mut path: Vec<String> = Vec::new();
     for seg in inner {

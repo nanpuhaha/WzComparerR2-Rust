@@ -675,6 +675,21 @@ enum Command {
         json: bool,
     },
 
+    /// 말풍선 반지의 nw…se 멀티프레임을 원본 자리대로 겹쳐 저장 (`chat_balloon.ring` 연산과 같다,
+    /// 원본 "말풍선 반지 합치기")
+    ChatBalloonRing {
+        /// 데이터 루트 폴더나 WZ 파일
+        data_root: PathBuf,
+        /// 번호 프레임 아래 nw…se 조각을 가진 노드의 가상 경로
+        path: String,
+        /// 출력 형식: apng | gif | frames(PNG 프레임 폴더와 frames.json)
+        #[arg(long, default_value = "apng")]
+        format: String,
+        /// 출력 파일(apng·gif) 또는 폴더(frames)
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// 맵 미니맵 창(프레임·캔버스·아이콘·마크·제목)을 PNG 로 저장 (`map.minimap` 연산과 같다, GPU 불필요)
     MapMinimap {
         /// 데이터 루트 폴더 (`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다)
@@ -2181,6 +2196,12 @@ fn run_cli() {
             path,
             json,
         } => commands::cmd_spine_info(&data_root, &path, json),
+        Command::ChatBalloonRing {
+            data_root,
+            path,
+            format,
+            out,
+        } => commands::cmd_chat_balloon_ring(&data_root, &path, &format, &out),
         Command::SpineRender {
             data_root,
             path,

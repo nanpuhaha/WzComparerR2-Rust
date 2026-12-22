@@ -277,6 +277,66 @@ pub fn cmd_spine_info(
 }
 
 /// `wz spine-render`: `spine.render` 와 같은 함수로 프레임 PNG 와 `frames.json` 을 쓴다(#111).
+/// `wz chat-balloon-ring`: `chat_balloon.ring` 과 같은 합치기. `apng`·`gif` 는 파일 하나,
+/// `frames` 는 폴더에 `frame_000.png`… 와 `frames.json`(크기·기준점·delay).
+pub fn cmd_chat_balloon_ring(
+    data_root: &Path,
+    path: &str,
+    format: &str,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let frames = wz_app::ops::chat_balloon_ring(
+        &wz_app::Engine::default(),
+        data_root,
+        path,
+        &super::ops::local_context(),
+    )?;
+    match format {
+        "apng" | "gif" => {
+            let (width, height, bytes) = wz_app::ops::encode_frames(&frames, format == "gif")?;
+            if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(out, bytes)?;
+            println!(
+                "말풍선 반지 {}프레임 저장: {} ({width}x{height})",
+                frames.len(),
+                out.display()
+            );
+        }
+        "frames" => {
+            std::fs::create_dir_all(out)?;
+            let (width, height, composed) = wz_image::compose_anim_frames(&frames);
+            let mut files = Vec::new();
+            for (i, rgba) in composed.iter().enumerate() {
+                let name = format!("frame_{i:03}.png");
+                std::fs::write(
+                    out.join(&name),
+                    wz_image::encode_png_rgba8(width, height, rgba),
+                )?;
+                files.push(name);
+            }
+            let summary = serde_json::json!({
+                "width": width,
+                "height": height,
+                "delays_ms": frames.iter().map(|f| f.delay_ms).collect::<Vec<_>>(),
+                "frames": files,
+            });
+            std::fs::write(
+                out.join("frames.json"),
+                serde_json::to_string_pretty(&summary)?,
+            )?;
+            println!(
+                "말풍선 반지 {}프레임 저장: {} ({width}x{height})",
+                files.len(),
+                out.display()
+            );
+        }
+        other => return Err(format!("알 수 없는 형식이다: {other} (apng|gif|frames)").into()),
+    }
+    Ok(())
+}
+
 pub fn cmd_spine_render(
     data_root: &Path,
     input: wz_app::ops::SpineRenderInput,
