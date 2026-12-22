@@ -1,7 +1,7 @@
 use crate::async_io;
 use crate::panels::{
-    catalog, compare, config, help_tooltip, inspector, lua_console, lua_editor, network, patcher,
-    query, skill_export, tree_panel, updater, viewport, world_archive,
+    catalog, chara_sim, compare, config, help_tooltip, inspector, lua_console, lua_editor, network,
+    patcher, query, skill_export, tree_panel, updater, viewport, world_archive,
 };
 use crate::state::AppState;
 
@@ -17,6 +17,7 @@ pub struct PocApp {
     updater: updater::UpdaterPanelState,
     skill_export: skill_export::SkillExportState,
     network: network::NetworkPanelState,
+    chara_sim: chara_sim::CharaSimPanelState,
     about_open: bool,
     pub smoke: Option<crate::SmokeConfig>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
@@ -244,6 +245,12 @@ impl eframe::App for PocApp {
             inspector::show(ui, &mut self.state);
             ui.separator();
             catalog::show(ui, &mut self.state);
+            ui.separator();
+            egui::CollapsingHeader::new("CharaSim (장비 착용·능력치)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    chara_sim::show(ui, &self.state, &mut self.chara_sim);
+                });
             ui.separator();
             egui::CollapsingHeader::new("Patcher (패치 생성/적용)")
                 .default_open(false)

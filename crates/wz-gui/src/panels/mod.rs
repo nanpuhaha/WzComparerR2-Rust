@@ -1,5 +1,6 @@
 pub mod avatar_panel;
 pub mod catalog;
+pub mod chara_sim;
 pub mod compare;
 pub mod config;
 pub mod help_tooltip;
