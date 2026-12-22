@@ -227,6 +227,8 @@ pub struct AppState {
     pub unity_tree: Option<std::path::PathBuf>,
     /// 메인 트리에서 고른 Unity 마디(논리 경로). Unity 패널이 받아 미리보기·저장을 보인다.
     pub unity_reveal: Option<String>,
+    /// 붙인 Classic World 폴더의 논리 경로 전부(트리 검색용, 처음 검색할 때 읽는다).
+    pub unity_paths: Option<Arc<Vec<String>>>,
     pub shared_archive: Arc<Mutex<Option<Arc<WzArchive>>>>,
     pub tree: Option<DirTree>,
     /// 함께 열려 있는 다른 WZ 파일들(연 순서).
@@ -472,6 +474,7 @@ impl Default for AppState {
             archive_path: None,
             unity_tree: None,
             unity_reveal: None,
+            unity_paths: None,
             shared_archive: Arc::new(Mutex::new(None)),
             tree: None,
             parked: Vec::new(),
@@ -870,12 +873,17 @@ impl AppState {
         if self.selected.as_ref().is_some_and(stale) {
             self.selected = None;
         }
+        // 탐색 기록의 Unity 줄도 옛 폴더를 가리키므로 뺀다(WZ 기록은 그대로).
+        self.history.retain(|path| !stale(path));
+        self.unity_reveal = None;
+        self.unity_paths = None;
         for parked in &mut self.parked {
             parked.image_children.retain(|path, _| !stale(path));
             parked.expanded.retain(|path| !stale(path));
             if parked.selected.as_ref().is_some_and(stale) {
                 parked.selected = None;
             }
+            parked.history.retain(|path| !stale(path));
         }
     }
 
@@ -1014,5 +1022,9 @@ mod open_files_tests {
         assert!(!state.image_children.contains_key(&row));
         assert!(!state.expanded.contains(&row));
         assert_eq!(state.selected, None);
+        // a 의 탐색 기록에서도 옛 폴더 줄은 빠지고, WZ 기록은 남는다.
+        assert!(!state.history.items().iter().any(|p| **p == row));
+        state.select_path("/x.img".into());
+        assert!(state.history.items().iter().any(|p| *p == "/x.img"));
     }
 }

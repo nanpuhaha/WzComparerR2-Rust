@@ -128,6 +128,49 @@ pub fn unity_logical_path(path: &str) -> Option<&str> {
     rest.strip_prefix('/')
 }
 
+/// 트리 검색에서 한 번에 펼칠 Unity 이미지 수의 상한(짧은 검색어가 트리 전체를 펼치지 않게).
+const UNITY_REVEAL_LIMIT: usize = 50;
+
+/// 붙인 Classic World 폴더의 논리 경로 전부(처음 부를 때 읽고 담아 둔다).
+pub fn unity_paths(state: &mut AppState) -> Option<std::sync::Arc<Vec<String>>> {
+    if state.unity_paths.is_none() {
+        let root = state.unity_tree.clone()?;
+        match state.ops.unity_paths(&root) {
+            Ok(paths) => state.unity_paths = Some(std::sync::Arc::new(paths)),
+            Err(err) => {
+                state.status = format!("Unity 폴더 목록을 읽지 못했다: {err}");
+                return None;
+            }
+        }
+    }
+    state.unity_paths.clone()
+}
+
+/// 트리 검색어(소문자)가 이름에 든 Unity 이미지·소리 묶음의 부모 줄을 펼친다. 펼치지 않은
+/// 가지는 자식을 읽지 않았으므로, 카탈로그에서 찾아 그 길을 연다. 펼친 줄의 자식 목록은
+/// 다음 프레임부터 온다.
+pub fn reveal_unity_matches(state: &mut AppState, query: &str) {
+    if query.is_empty() || state.unity_tree.is_none() {
+        return;
+    }
+    let Some(paths) = unity_paths(state) else {
+        return;
+    };
+    let hits = paths
+        .iter()
+        .filter(|p| {
+            p.rsplit('/')
+                .next()
+                .is_some_and(|name| name.to_lowercase().contains(query))
+        })
+        .take(UNITY_REVEAL_LIMIT);
+    for hit in hits {
+        for parent in ancestors(&format!("{UNITY_ROOT}/{hit}")) {
+            state.expanded.insert(parent);
+        }
+    }
+}
+
 /// Unity 폴더 줄들. 맨 위 줄 하나와, 펼쳤으면 그 아래를 가상 경로 연산으로.
 pub fn build_unity_rows(rows: &mut Vec<TreeRow>, state: &mut AppState) {
     let Some(root) = state.unity_tree.clone() else {
@@ -497,8 +540,8 @@ pub fn poll_ops(state: &mut AppState, ctx: &egui::Context) {
         changed = true;
         match done {
             OpsDone::Children { root, path, result } => {
-                state.pending_children.remove(&path);
-                // 그사이 다른 파일(Unity 줄이면 다른 폴더)을 열었으면 버린다.
+                // 그사이 다른 파일(Unity 줄이면 다른 폴더)을 열었으면 버린다. 대기 표시도 지금
+                // 루트의 요청 것이므로 건드리지 않는다(지우면 같은 경로를 다시 요청한다).
                 let current = if unity_logical_path(&path).is_some() {
                     state.unity_tree.as_deref()
                 } else {
@@ -507,6 +550,7 @@ pub fn poll_ops(state: &mut AppState, ctx: &egui::Context) {
                 if current != Some(root.as_path()) {
                     continue;
                 }
+                state.pending_children.remove(&path);
                 let children = result.unwrap_or_else(|err| {
                     state.status = format!("자식 목록을 읽지 못했다 ({path}): {err}");
                     Vec::new()
@@ -1201,6 +1245,30 @@ mod sort_cache_tests {
         navigate_history(&mut state, false);
         assert_eq!(state.unity_reveal.as_deref(), Some("Etc"));
 
+        // 트리 검색은 접힌 가지 아래 이미지까지 찾아 그 부모 줄을 펼친다.
+        state.expanded.remove(&format!("{UNITY_ROOT}/Character"));
+        reveal_unity_matches(&mut state, "00002000");
+        assert!(state.expanded.contains(&format!("{UNITY_ROOT}/Character")));
+        assert!(state
+            .unity_paths
+            .as_ref()
+            .unwrap()
+            .contains(&"Character/00002000.img".to_owned()));
+
+        // 옛 폴더의 늦은 응답은 새 폴더의 대기 표시를 지우지 않고 버린다.
+        let row = format!("{UNITY_ROOT}/Etc");
+        state.image_children.remove(&row);
+        state.pending_children.insert(row.clone());
+        state.ops.publish(crate::app_ops::OpsDone::Children {
+            root: dir.path().join("elsewhere"),
+            path: row.clone(),
+            result: Ok(Vec::new()),
+        });
+        poll_ops(&mut state, &egui::Context::default());
+        assert!(state.pending_children.contains(&row));
+        assert!(!state.image_children.contains_key(&row));
+        state.pending_children.remove(&row);
+
         // 다른 폴더를 붙이면 읽어 둔 줄은 버린다.
         state.open_unity_tree(dir.path().join("elsewhere"));
         assert!(!state
@@ -1209,6 +1277,14 @@ mod sort_cache_tests {
             .any(|k| unity_logical_path(k).is_some()));
         state.close_unity_tree();
         assert!(state.unity_tree.is_none());
+        // 탐색 기록에서도 Unity 줄이 빠져, 뒤로 가기가 닫은 폴더의 줄을 고르지 않는다.
+        assert!(state
+            .history
+            .items()
+            .iter()
+            .all(|p| unity_logical_path(p).is_none()));
+        navigate_history(&mut state, true);
+        assert!(state.unity_reveal.is_none());
         let mut rows = Vec::new();
         build_unity_rows(&mut rows, &mut state);
         assert!(rows.is_empty());

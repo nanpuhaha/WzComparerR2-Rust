@@ -63,7 +63,19 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     async_io::build_unity_rows(&mut rows, state);
     if !state.search.is_empty() {
         let q = state.search.to_lowercase();
-        rows.retain(|r| r.name.to_lowercase().contains(&q));
+        // 접힌 Unity 가지 아래 이미지도 찾도록, 맞는 이미지의 부모 줄을 펼친다(자식 목록은
+        // 다음 프레임부터 온다).
+        async_io::reveal_unity_matches(state, &q);
+        let hits: Vec<String> = rows
+            .iter()
+            .filter(|r| r.name.to_lowercase().contains(&q))
+            .map(|r| r.path.clone())
+            .collect();
+        // 맞는 줄과, 그 줄로 가는 부모 줄을 남긴다.
+        rows.retain(|r| {
+            hits.iter()
+                .any(|h| *h == r.path || h.starts_with(&format!("{}/", r.path)))
+        });
     }
 
     let row_height = 18.0;

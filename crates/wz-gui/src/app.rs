@@ -33,6 +33,8 @@ pub struct PocApp {
 
 impl eframe::App for PocApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Unity 패널과 메인 트리가 같은 엔진(같은 Classic World 원본)을 쓴다.
+        self.unity.share_engine(self.state.ops.engine());
         // 원본처럼 시작할 때 Setting.config 의 정렬 옵션을 읽는다.
         if self.options.ensure_loaded() {
             self.state.tree_sort = self.options.applied.tree_sort();

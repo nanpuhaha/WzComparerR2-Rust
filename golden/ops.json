@@ -5476,7 +5476,7 @@
               ]
             },
             "fields": {
-              "description": "프리팹 GameObject·컴포넌트(`kind` = `info`)의 설명 줄(원본 `UnityPrefabNodeInfo`).",
+              "description": "프리팹 GameObject·컴포넌트(`kind` = `info`)의 설명 줄(원본 `UnityPrefabNodeInfo`). WZJS 값\n마디(`int`·`string`·`vector` …)는 `Value: <JSON>` 한 줄.",
               "items": {
                 "type": "string"
               },

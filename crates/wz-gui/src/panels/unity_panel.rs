@@ -115,6 +115,14 @@ pub fn has_picture(item: &UnityListItem) -> bool {
 }
 
 impl UnityPanelState {
+    /// 메인 트리와 같은 엔진을 쓴다. 같은 폴더의 카탈로그·캐시를 한 번만 만든다(#172).
+    /// 연 폴더가 없을 때만 바꾼다(열린 원본은 그 엔진의 것이다).
+    pub fn share_engine(&mut self, engine: &Arc<wz_app::Engine>) {
+        if self.source.is_none() && self.pending.is_none() && !Arc::ptr_eq(&self.engine, engine) {
+            self.engine = Arc::clone(engine);
+        }
+    }
+
     /// 폴더를 뒤 스레드에서 연다. 번들 색인을 만드는 데 오래 걸릴 수 있다.
     pub fn open(&mut self, root: PathBuf) {
         let engine = Arc::clone(&self.engine);
@@ -625,6 +633,30 @@ mod tests {
     }
 
     #[test]
+    fn panel_and_main_tree_share_one_classic_source() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let engine = Arc::new(wz_app::Engine::default());
+        let mut state = UnityPanelState::default();
+        state.share_engine(&engine);
+        state.open(dir.path().to_path_buf());
+        for _ in 0..500 {
+            state.poll(&ctx);
+            if !state.is_loading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // 메인 트리(같은 엔진)가 같은 폴더를 열면 패널이 만든 카탈로그를 그대로 쓴다.
+        let tree_side = engine.unity_source(dir.path()).unwrap();
+        assert!(Arc::ptr_eq(state.source.as_ref().unwrap(), &tree_side));
+        // 폴더를 연 뒤에는 엔진을 바꾸지 않는다.
+        state.share_engine(&Arc::new(wz_app::Engine::default()));
+        assert!(Arc::ptr_eq(&state.engine, &engine));
+    }
+
+    #[test]
     fn opened_folder_goes_to_the_main_tree_and_reveal_picks_items() {
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();
@@ -650,6 +682,9 @@ mod tests {
         assert_eq!(state.path, "Sound/Bgm00.img");
         assert!(state.selected_sound);
         // 캔버스는 미리보기를 만든다.
+        // 값 마디는 상세 영역에 값을 보인다.
+        assert!(state.reveal(&ctx, "Character/00002000.img/info"));
+        assert_eq!(state.selected_fields, ["Value: 7"]);
         assert!(state.reveal(&ctx, "Character/00002000.img/stand/0"));
         assert_eq!(state.path, "Character/00002000.img/stand");
         assert!(state.status.contains("1x2"), "{}", state.status);
