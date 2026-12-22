@@ -11,8 +11,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::Instant;
 
-use wz_app::ops::{HitboxInput, OverlayLayerInput, OverlayResult};
+use wz_app::ops::{HitboxInput, OverlayLayerInput, OverlayResult, SceneItem, SpineLayerInput};
 use wz_app::{ArtifactPolicy, Engine, OpContext};
+use wz_image::overlay::OverlayLayer;
 
 use crate::state::AppState;
 
@@ -21,6 +22,8 @@ use crate::state::AppState;
 pub struct LayerEntry {
     pub root: PathBuf,
     pub input: OverlayLayerInput,
+    /// "아래 층과 합치기"로 구운 층. 있으면 `input` 은 그 위에 덮을 설정뿐이다.
+    pub baked: Option<Arc<OverlayLayer>>,
 }
 
 impl LayerEntry {
@@ -30,8 +33,15 @@ impl LayerEntry {
         if let Some(name) = &self.input.name {
             return name.clone();
         }
+        if let Some(baked) = &self.baked {
+            return format!("합친 층: {}", baked.name);
+        }
         let kind = if self.input.hitbox.is_some() {
             "범위"
+        } else if self.input.spine.is_some() {
+            "Spine"
+        } else if self.input.multi_frame.is_some() {
+            "멀티프레임"
         } else {
             "층"
         };
@@ -53,6 +63,39 @@ pub fn balloon_entry(root: PathBuf, path: String) -> LayerEntry {
             name: Some("말풍선 반지".into()),
             ..OverlayLayerInput::default()
         },
+        baked: None,
+    }
+}
+
+/// 멀티프레임 층(원본 `MultiFrameAnimator`, 애니메이션 이름 하나).
+#[must_use]
+pub fn multi_frame_entry(root: PathBuf, path: String, animation: String) -> LayerEntry {
+    LayerEntry {
+        root,
+        input: OverlayLayerInput {
+            path: Some(path),
+            multi_frame: Some(animation),
+            ..OverlayLayerInput::default()
+        },
+        baked: None,
+    }
+}
+
+/// Spine 층. 빈 이름은 원본 기본값(첫 애니메이션·첫 스킨).
+#[must_use]
+pub fn spine_entry(root: PathBuf, path: String, animation: &str, skin: &str) -> LayerEntry {
+    let named = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    LayerEntry {
+        root,
+        input: OverlayLayerInput {
+            path: Some(path),
+            spine: Some(SpineLayerInput {
+                animation: named(animation),
+                skin: named(skin),
+            }),
+            ..OverlayLayerInput::default()
+        },
+        baked: None,
     }
 }
 
@@ -129,6 +172,8 @@ impl HitboxDraft {
 enum Done {
     Preview(Result<OverlayResult, String>),
     Saved(Result<PathBuf, String>),
+    /// 합친 층과 그 위치(위 층 번호).
+    Merged(Result<(usize, OverlayLayer), String>),
 }
 
 struct Job {
@@ -155,6 +200,12 @@ pub struct OverlayPanelState {
     job: Option<Job>,
     preview: Option<Preview>,
     color_text: String,
+    /// "다른 층 더하기"의 입력: 멀티프레임 애니메이션 이름, Spine 애니메이션·스킨.
+    pub multi_name: String,
+    pub spine_animation: String,
+    pub spine_skin: String,
+    /// 미리보기에서 고른 층을 끄는 중인 거리(미리보기 px).
+    drag: egui::Vec2,
 }
 
 impl Default for OverlayPanelState {
@@ -171,6 +222,10 @@ impl Default for OverlayPanelState {
             job: None,
             preview: None,
             color_text: String::new(),
+            multi_name: String::new(),
+            spine_animation: String::new(),
+            spine_skin: String::new(),
+            drag: egui::Vec2::ZERO,
         }
     }
 }
@@ -233,6 +288,79 @@ impl OverlayPanelState {
         Ok(())
     }
 
+    /// 고른 층을 아래 층과 합칠 수 있는지(원본 `CanMergeOverlayDown`: 둘 다 마스크 없음).
+    #[must_use]
+    pub fn can_merge_selected(&self) -> bool {
+        let Some(i) = self.selected else { return false };
+        let unmasked = |e: &LayerEntry| match &e.baked {
+            Some(b) => {
+                b.options.masking_type == wz_image::overlay::MaskingType::None
+                    && e.input.mask.as_deref().is_none_or(|m| m == "none")
+            }
+            None => e.input.mask.as_deref().is_none_or(|m| m == "none"),
+        };
+        i > 0 && i < self.layers.len() && unmasked(&self.layers[i]) && unmasked(&self.layers[i - 1])
+    }
+
+    /// 합친 결과를 받아 두 층을 하나로 바꾼다. 아래 층의 루트를 쓴다.
+    pub fn apply_merge(&mut self, upper: usize, layer: OverlayLayer) {
+        if upper == 0 || upper >= self.layers.len() {
+            return;
+        }
+        let root = self.layers[upper - 1].root.clone();
+        self.layers[upper - 1] = LayerEntry {
+            root,
+            input: OverlayLayerInput::default(),
+            baked: Some(Arc::new(layer)),
+        };
+        self.layers.remove(upper);
+        self.select(Some(upper - 1));
+    }
+
+    /// 고른 층의 위치(`x`·`y`)를 옮긴다(원본 `OverlayEditorControl` 끌기).
+    pub fn nudge_selected(&mut self, dx: i32, dy: i32) {
+        let Some(i) = self.selected else { return };
+        let Some(entry) = self.layers.get_mut(i) else {
+            return;
+        };
+        let base = |v: Option<i32>, baked: i32| v.unwrap_or(baked);
+        let (bx, by) = entry
+            .baked
+            .as_ref()
+            .map_or((0, 0), |b| (b.options.pos_x, b.options.pos_y));
+        entry.input.x = Some(base(entry.input.x, bx).saturating_add(dx));
+        entry.input.y = Some(base(entry.input.y, by).saturating_add(dy));
+    }
+
+    fn merge_selected(&mut self, ctx: Option<egui::Context>) {
+        let Some(upper) = self.selected.filter(|_| self.can_merge_selected()) else {
+            return;
+        };
+        if let Some(job) = self.job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let layers = self.layers.clone();
+        let engine = Arc::clone(&self.engine);
+        let cx = OpContext::new(
+            Arc::clone(&cancel),
+            ArtifactPolicy::new(std::env::temp_dir().join("wzcr-gui-artifacts")),
+        );
+        std::thread::spawn(move || {
+            let items = scene_items(&layers);
+            let result = wz_app::ops::merge_overlay_down(&engine, &items, upper, &cx)
+                .map(|layer| (upper, layer))
+                .map_err(|err| err.message);
+            let _ = tx.send(Done::Merged(result));
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
+            }
+        });
+        self.job = Some(Job { rx, cancel });
+        self.message = "합치는 중…".into();
+    }
+
     fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -256,10 +384,7 @@ impl OverlayPanelState {
         );
         let cancel_flag = Arc::clone(&cancel);
         std::thread::spawn(move || {
-            let roots: Vec<(&Path, &OverlayLayerInput)> = layers
-                .iter()
-                .map(|l| (l.root.as_path(), &l.input))
-                .collect();
+            let items = scene_items(&layers);
             let max_delay = save.as_ref().map(|(_, gif)| {
                 if *gif {
                     wz_app::ops::OVERLAY_GIF_MAX_DELAY_MS
@@ -267,9 +392,9 @@ impl OverlayPanelState {
                     wz_app::ops::OVERLAY_APNG_MAX_DELAY_MS
                 }
             });
-            let result = wz_app::ops::render_overlay_rooted(
+            let result = wz_app::ops::render_overlay_items(
                 &engine,
-                &roots,
+                &items,
                 frame_delay,
                 background.as_deref(),
                 max_delay,
@@ -330,10 +455,27 @@ impl OverlayPanelState {
                     started: Instant::now(),
                 });
             }
-            Done::Preview(Err(err)) | Done::Saved(Err(err)) => self.message = err,
+            Done::Merged(Ok((upper, layer))) => {
+                self.message = format!("합침: {}", layer.name);
+                self.apply_merge(upper, layer);
+            }
+            Done::Preview(Err(err)) | Done::Saved(Err(err)) | Done::Merged(Err(err)) => {
+                self.message = err;
+            }
             Done::Saved(Ok(out)) => self.message = format!("저장: {}", out.display()),
         }
     }
+}
+
+/// 층 목록을 장면 항목으로.
+fn scene_items(layers: &[LayerEntry]) -> Vec<SceneItem<'_>> {
+    layers
+        .iter()
+        .map(|l| match &l.baked {
+            Some(baked) => SceneItem::Baked(baked, &l.input),
+            None => SceneItem::Input(l.root.as_path(), &l.input),
+        })
+        .collect()
 }
 
 /// 멈추지 않았을 때만 `out` 에 쓴다. 옆의 임시 파일에 쓴 뒤 멈춤을 다시 보고 바꿔 넣으므로, 멈춘
@@ -581,6 +723,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
                         path: Some(path),
                         ..OverlayLayerInput::default()
                     },
+                    baked: None,
                 };
                 if let Err(err) = panel.push(entry) {
                     panel.message = err;
@@ -626,7 +769,11 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
                 match panel.hitbox.to_input(source) {
                     Ok(input) => {
                         if let Some(root) = root {
-                            if let Err(err) = panel.push(LayerEntry { root, input }) {
+                            if let Err(err) = panel.push(LayerEntry {
+                                root,
+                                input,
+                                baked: None,
+                            }) {
                                 panel.message = err;
                             }
                         }
@@ -634,6 +781,49 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
                     Err(err) => panel.message = err,
                 }
             }
+        });
+
+    egui::CollapsingHeader::new("멀티프레임·Spine 층 더하기")
+        .id_salt("overlay_other_kinds")
+        .show(ui, |ui| {
+            let selection = state.archive_path.clone().zip(state.selected.clone());
+            ui.horizontal(|ui| {
+                ui.label("애니메이션 이름");
+                ui.text_edit_singleline(&mut panel.multi_name);
+                let ok = selection.is_some() && !panel.multi_name.trim().is_empty();
+                if ui
+                    .add_enabled(ok, egui::Button::new("멀티프레임 층으로"))
+                    .on_hover_text("번호 프레임마다 같은 이름의 캔버스가 있는 노드에서 한 이름만 층으로. 틀린 이름이면 그리기에서 이름 목록을 알려 준다")
+                    .clicked()
+                {
+                    if let Some((root, path)) = selection.clone() {
+                        let entry =
+                            multi_frame_entry(root, path, panel.multi_name.trim().to_string());
+                        if let Err(err) = panel.push(entry) {
+                            panel.message = err;
+                        }
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Spine 애니메이션");
+                ui.text_edit_singleline(&mut panel.spine_animation);
+                ui.label("스킨");
+                ui.text_edit_singleline(&mut panel.spine_skin);
+                if ui
+                    .add_enabled(selection.is_some(), egui::Button::new("Spine 층으로"))
+                    .on_hover_text("고른 노드의 Spine 스켈레톤을 층으로. 빈 칸은 첫 애니메이션·첫 스킨. spine 기능으로 빌드해야 그린다")
+                    .clicked()
+                {
+                    if let Some((root, path)) = selection.clone() {
+                        let entry =
+                            spine_entry(root, path, &panel.spine_animation, &panel.spine_skin);
+                        if let Err(err) = panel.push(entry) {
+                            panel.message = err;
+                        }
+                    }
+                }
+            });
         });
 
     ui.separator();
@@ -679,6 +869,18 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
         if ui.add_enabled(has, egui::Button::new("지우기")).clicked() {
             panel.delete_selected();
         }
+        if ui
+            .add_enabled(
+                panel.can_merge_selected() && !busy,
+                egui::Button::new("아래 층과 합치기"),
+            )
+            .on_hover_text(
+                "고른 층과 바로 아래 층을 30ms 간격으로 구워 층 하나로 바꾼다(마스크 층은 안 됨)",
+            )
+            .clicked()
+        {
+            panel.merge_selected(Some(ui.ctx().clone()));
+        }
     });
 
     if let Some(index) = panel.selected {
@@ -721,6 +923,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
         }
     });
 
+    let mut drag_delta: Option<egui::Vec2> = None;
+    let mut drag_stopped = false;
     if let Some(preview) = &panel.preview {
         let delays: Vec<u32> = preview
             .result
@@ -736,12 +940,35 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
                 .id_salt("overlay_preview")
                 .max_height(400.0)
                 .show(ui, |ui| {
-                    ui.add(egui::Image::new(texture).fit_to_original_size(1.0));
+                    let response = ui.add(
+                        egui::Image::new(texture)
+                            .fit_to_original_size(1.0)
+                            .sense(egui::Sense::drag()),
+                    );
+                    if panel.selected.is_some() {
+                        drag_delta = Some(response.drag_delta());
+                        drag_stopped = response.drag_stopped();
+                    }
                 });
         }
         if preview.textures.len() > 1 {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(15));
+        }
+        if panel.selected.is_some() {
+            ui.label("미리보기를 끌면 고른 층이 옮겨진다(놓으면 다시 그린다)");
+        }
+    }
+    // 원본 `OverlayEditorControl`: 미리보기를 끌어 고른 층을 옮긴다. 놓을 때 정수 px 로 반영.
+    if let Some(delta) = drag_delta {
+        panel.drag += delta;
+    }
+    if drag_stopped {
+        let (dx, dy) = (panel.drag.x.round() as i32, panel.drag.y.round() as i32);
+        panel.drag = egui::Vec2::ZERO;
+        if (dx, dy) != (0, 0) && !panel.layers.is_empty() {
+            panel.nudge_selected(dx, dy);
+            panel.start(Some(ui.ctx().clone()), None);
         }
     }
 }
@@ -757,6 +984,7 @@ mod tests {
                 path: Some(path.into()),
                 ..OverlayLayerInput::default()
             },
+            baked: None,
         }
     }
 
@@ -872,6 +1100,7 @@ mod tests {
             }
             Done::Preview(Err(err)) => panic!("{err}"),
             Done::Saved(_) => panic!("저장이 아니다"),
+            Done::Merged(_) => panic!("합치기가 아니다"),
         }
     }
 
@@ -896,6 +1125,7 @@ mod tests {
                     path: Some("Effect.img/icon".into()),
                     ..OverlayLayerInput::default()
                 },
+                baked: None,
             })
             .unwrap();
         panel.start(None, None);
@@ -910,6 +1140,80 @@ mod tests {
             }
             Done::Preview(Err(err)) => panic!("{err}"),
             Done::Saved(_) => panic!("저장이 아니다"),
+            Done::Merged(_) => panic!("합치기가 아니다"),
         }
+    }
+
+    #[test]
+    fn merge_down_runs_in_the_worker_and_replaces_two_layers() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Effect.wz");
+        std::fs::write(&wz, corpus_builder::overlay_pkg1()).unwrap();
+        let mut panel = OverlayPanelState::default();
+        for path in ["Effect.img/anim", "Effect.img/icon"] {
+            panel
+                .push(LayerEntry {
+                    root: wz.clone(),
+                    input: OverlayLayerInput {
+                        path: Some(path.into()),
+                        ..OverlayLayerInput::default()
+                    },
+                    baked: None,
+                })
+                .unwrap();
+        }
+        panel.select(Some(0));
+        assert!(!panel.can_merge_selected());
+        panel.select(Some(1));
+        assert!(panel.can_merge_selected());
+        panel.merge_selected(None);
+        let job = panel.job.take().unwrap();
+        let done = job
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        let Done::Merged(Ok((upper, layer))) = done else {
+            panic!("합치기 실패");
+        };
+        panel.apply_merge(upper, layer);
+        assert_eq!(panel.layers.len(), 1);
+        assert_eq!(panel.selected, Some(0));
+        assert!(panel.layers[0].label().contains("anim+icon"));
+        // 구운 층도 끌어 옮길 수 있다.
+        panel.nudge_selected(4, -2);
+        assert_eq!(
+            (panel.layers[0].input.x, panel.layers[0].input.y),
+            (Some(4), Some(-2))
+        );
+        // 구운 층으로도 다시 그린다.
+        panel.start(None, None);
+        let job = panel.job.take().unwrap();
+        match job
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+        {
+            Done::Preview(Ok(result)) => assert_eq!(result.layers.len(), 1),
+            _ => panic!("미리보기 실패"),
+        }
+    }
+
+    #[test]
+    fn masked_layers_do_not_merge_and_kinds_are_labelled() {
+        let mut panel = OverlayPanelState::default();
+        panel.push(entry("Effect.img/anim")).unwrap();
+        let mut masked = entry("Effect.img/icon");
+        masked.input.mask = Some("erase".into());
+        panel.push(masked).unwrap();
+        assert!(!panel.can_merge_selected());
+        let multi = multi_frame_entry(PathBuf::from("E.wz"), "E.img/m".into(), "a".into());
+        assert_eq!(multi.label(), "멀티프레임: m");
+        let spine = spine_entry(PathBuf::from("E.wz"), "E.img/s".into(), " ", "skin");
+        assert_eq!(spine.label(), "Spine: s");
+        let input = spine.input.spine.unwrap();
+        assert_eq!(
+            (input.animation, input.skin.as_deref()),
+            (None, Some("skin"))
+        );
     }
 }

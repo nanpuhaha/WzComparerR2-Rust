@@ -753,6 +753,8 @@ pub enum OverlayError {
     CanvasTooLarge { width: i64, height: i64 },
     /// 그린 프레임을 다 합친 크기가 너무 크다.
     OutputTooLarge { limit_bytes: usize },
+    /// 이 층은 아래 층과 합칠 수 없다(맨 아래이거나 마스크 층).
+    CannotMerge { index: usize },
 }
 
 impl std::fmt::Display for OverlayError {
@@ -766,6 +768,9 @@ impl std::fmt::Display for OverlayError {
             }
             Self::OutputTooLarge { limit_bytes } => {
                 write!(f, "overlay frames exceed {limit_bytes} bytes")
+            }
+            Self::CannotMerge { index } => {
+                write!(f, "overlay layer {index} cannot be merged down")
             }
         }
     }
@@ -851,6 +856,85 @@ pub struct OverlayScene {
 impl OverlayScene {
     pub fn new(layers: Vec<OverlayLayer>) -> Self {
         Self { layers }
+    }
+
+    /// `CanMergeOverlayDown`: 위 층과 바로 아래 층이 모두 마스크 없는 층이어야 합친다.
+    #[must_use]
+    pub fn can_merge_down(&self, index: usize) -> bool {
+        index > 0
+            && index < self.layers.len()
+            && self.layers[index].options.masking_type == MaskingType::None
+            && self.layers[index - 1].options.masking_type == MaskingType::None
+    }
+
+    /// `MergeOverlayDown`: `index` 층과 그 아래 층을 30ms 시간줄로 구워 프레임 층 하나로 바꾼다.
+    ///
+    /// 원본은 두 층을 따로 구워(`BakeOverlayLayer`) 시작 시각 차이만큼 빈 프레임을 앞에 붙인 뒤
+    /// 합친다. 같은 시각에 같은 그림이므로 여기서는 두 층만의 장면을 한 번에 그린다. 새 층은
+    /// 흰색·알파 100, 시작 시각은 둘 중 이른 쪽, 이름은 `아래+위`.
+    ///
+    /// # Errors
+    ///
+    /// 합칠 수 없는 층이거나 그리기가 한도를 넘으면 [`OverlayError`].
+    pub fn merge_down(
+        &mut self,
+        index: usize,
+        options: &RenderOptions,
+    ) -> Result<(), OverlayError> {
+        if !self.can_merge_down(index) {
+            return Err(OverlayError::CannotMerge { index });
+        }
+        let mut lower = self.layers[index - 1].clone();
+        let mut upper = self.layers[index].clone();
+        let start = lower.options.ani_offset.min(upper.options.ani_offset);
+        lower.options.ani_offset -= start;
+        upper.options.ani_offset -= start;
+        lower.visible = true;
+        upper.visible = true;
+        let name = format!("{}+{}", lower.name, upper.name);
+        let sub = OverlayScene::new(vec![lower, upper]);
+        let render = sub.render(&RenderOptions {
+            preferred_delay: 30,
+            max_delay: None,
+            background: [0; 4],
+            viewport: None,
+            target_size: None,
+            limits: options.limits,
+        })?;
+        let origin = (-render.viewport.x, -render.viewport.y);
+        let frames: Vec<OverlayFrame> = render
+            .frames
+            .into_iter()
+            .map(|f| {
+                OverlayFrame::new(
+                    render.width,
+                    render.height,
+                    f.rgba,
+                    origin,
+                    f.delay_ms.min(i32::MAX as u32) as i32,
+                )
+            })
+            .collect();
+        let length = frames
+            .iter()
+            .map(|f| i64::from(f.delay))
+            .sum::<i64>()
+            .min(i64::from(i32::MAX)) as i32;
+        let merged = OverlayLayer::new(
+            name,
+            frames,
+            OverlayOptions {
+                color: [255, 255, 255, 255],
+                alpha: 100,
+                ani_end_index: -1,
+                ani_offset: start,
+                png_delay: length,
+                ..OverlayOptions::default()
+            },
+        );
+        self.layers[index - 1] = merged;
+        self.layers.remove(index);
+        Ok(())
     }
 
     /// `ItemTimes`: 층마다 (시작, 끝).
@@ -1404,6 +1488,53 @@ mod tests {
 
     fn opts() -> OverlayOptions {
         OverlayOptions::for_source(300, false)
+    }
+
+    #[test]
+    fn merge_down_keeps_the_picture_and_takes_the_earlier_start() {
+        let mut red = opts();
+        red.ani_offset = 40;
+        red.png_delay = 100;
+        let mut blue = opts();
+        blue.ani_offset = 100;
+        blue.pos_x = 1;
+        blue.png_delay = 90;
+        let mut top = opts();
+        top.ani_offset = 0;
+        let scene = OverlayScene::new(vec![
+            OverlayLayer::new("red", vec![solid(2, 2, [255, 0, 0, 255], (0, 0), 0)], red),
+            OverlayLayer::new("blue", vec![solid(2, 2, [0, 0, 255, 128], (0, 0), 0)], blue),
+            layer(vec![solid(1, 1, [0, 255, 0, 255], (5, 5), 300)], top),
+        ]);
+        let before = scene.render(&RenderOptions::default()).unwrap();
+        let mut merged = scene.clone();
+        assert!(!merged.can_merge_down(0));
+        merged.merge_down(1, &RenderOptions::default()).unwrap();
+        assert_eq!(merged.layers.len(), 2);
+        let m = &merged.layers[0];
+        assert_eq!(m.name, "red+blue");
+        assert_eq!(m.options.ani_offset, 40);
+        assert_eq!(m.options.alpha, 100);
+        assert_eq!(merged.item_times()[0], (40, 40 + 150));
+        let after = merged.render(&RenderOptions::default()).unwrap();
+        assert_eq!(after.viewport, before.viewport);
+        assert_eq!(after.frames, before.frames);
+    }
+
+    #[test]
+    fn mask_layers_do_not_merge() {
+        let mut masked = opts();
+        masked.masking_type = MaskingType::Erase;
+        let mut scene = OverlayScene::new(vec![
+            layer(vec![solid(1, 1, [255; 4], (0, 0), 100)], opts()),
+            layer(vec![solid(1, 1, [255; 4], (0, 0), 100)], masked),
+        ]);
+        assert!(!scene.can_merge_down(1));
+        assert!(matches!(
+            scene.merge_down(1, &RenderOptions::default()),
+            Err(OverlayError::CannotMerge { index: 1 })
+        ));
+        assert_eq!(scene.layers.len(), 2);
     }
 
     #[test]

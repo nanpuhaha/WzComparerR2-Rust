@@ -5,7 +5,8 @@
 //! (`0`, `1`, …, UOL 은 따라감) 또는 캔버스 한 장을 읽고, 층 설정(시작 시각·프레임 범위·위치·
 //! 이동·회전·크기·알파·색·마스크)을 얹어 [`wz_image::overlay`] 로 그린다.
 //!
-//! Spine 층과 멀티프레임(말풍선 반지) 층은 아직 받지 않는다.
+//! 멀티프레임 층(`multi_frame`, 원본 `MultiFrameAnimator` 의 고른 애니메이션 하나)과 Spine 층
+//! (`spine`, `spine` 기능 빌드에서만 그린다)도 받는다(#139).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -66,6 +67,23 @@ pub struct HitboxInput {
     pub duration: Option<i64>,
 }
 
+/// Spine 층 설정.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpineLayerInput {
+    /// 애니메이션 이름. 생략하면 첫 애니메이션.
+    #[serde(default)]
+    pub animation: Option<String>,
+    /// 스킨 이름. 생략하면 원본처럼 첫 스킨.
+    #[serde(default)]
+    pub skin: Option<String>,
+}
+
+/// Spine 층을 굽는 프레임 수 한도(30ms 간격으로 약 18초).
+pub(crate) const SPINE_LAYER_MAX_FRAMES: usize = 600;
+/// Spine 층을 굽는 초당 프레임(원본 `MinDelay` 30ms 에 가깝게).
+pub(crate) const SPINE_LAYER_FPS: u32 = 33;
+
 /// 층 하나. `path` 나 `hitbox` 중 적어도 하나가 있어야 한다. 빈 값은 원본 기본값.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +107,13 @@ pub struct OverlayLayerInput {
     /// `chat_balloon.ring` 과 같다).
     #[serde(default)]
     pub chat_balloon: bool,
+    /// `path` 가 멀티프레임 노드(번호 프레임마다 같은 이름의 캔버스들)면 고를 애니메이션 이름
+    /// (원본 `MultiFrameAnimator.SelectedAnimationName`). 없는 이름이면 오류에 이름 목록이 나온다.
+    #[serde(default)]
+    pub multi_frame: Option<String>,
+    /// `path` 의 Spine 스켈레톤을 층으로(원본 `SpineLoader.Detect`). `spine` 기능 빌드에서만 그린다.
+    #[serde(default)]
+    pub spine: Option<SpineLayerInput>,
     /// 장면에서 층이 시작하는 시각(ms).
     #[serde(default)]
     pub offset: Option<i32>,
@@ -342,6 +367,7 @@ fn load_source(
     ws: &Workspace,
     path: &str,
     scan_all: bool,
+    multi_frame: Option<&str>,
     cx: &OpContext,
 ) -> Result<Source, AppError> {
     let located = locate(engine, ws, path, cx)?;
@@ -385,7 +411,57 @@ fn load_source(
     };
     let is_png = matches!(target.value, Some(ImageValue::Png(_)));
     let mut frames = Vec::new();
-    if is_png {
+    if let Some(wanted) = multi_frame {
+        // 원본 `MultiFrameAnimationData.CreateFromNode`: 번호 프레임마다 같은 이름들의 캔버스,
+        // 지연은 프레임 노드의 `delay`(절댓값, 없으면 120).
+        let mut names: Option<Vec<String>> = None;
+        for index in 0.. {
+            let Some(child) = workspace::named_child(target, &index.to_string()) else {
+                break;
+            };
+            let mut child_path = target_path.clone();
+            child_path.push(index.to_string());
+            let Some((frame_node, _)) = follow_uol(&located.root, child, child_path) else {
+                break;
+            };
+            let delay = value_i32(wz_image::node_property(frame_node, "delay"))
+                .map_or(120, i32::saturating_abs);
+            let canvases: Vec<&Node> = frame_node
+                .object_children()
+                .iter()
+                .filter(|c| matches!(c.value, Some(ImageValue::Png(_))))
+                .collect();
+            let mut here: Vec<String> = canvases.iter().map(|c| c.name.to_string()).collect();
+            here.sort();
+            match &names {
+                None => names = Some(here),
+                Some(first) if *first != here => {
+                    return Err(AppError::invalid_input(format!(
+                        "멀티프레임이 아니다: 프레임 {index} 의 캔버스 이름이 0 번과 다르다 ({path})"
+                    )));
+                }
+                Some(_) => {}
+            }
+            if let Some(canvas) = canvases.iter().find(|c| c.name.as_ref() == wanted) {
+                if let Some(mut f) = decode(canvas) {
+                    f.delay = delay;
+                    frames.push(f);
+                }
+            }
+        }
+        let names = names.unwrap_or_default();
+        if names.is_empty() {
+            return Err(AppError::invalid_input(format!(
+                "멀티프레임 노드가 아니다(번호 프레임 안에 캔버스가 없다): {path}"
+            )));
+        }
+        if !names.iter().any(|n| n == wanted) {
+            return Err(AppError::invalid_input(format!(
+                "멀티프레임 애니메이션 `{wanted}` 이 없다. 고를 수 있는 이름: {}",
+                names.join(", ")
+            )));
+        }
+    } else if is_png {
         frames.extend(decode(target));
     } else if scan_all {
         for child in target.object_children() {
@@ -462,6 +538,51 @@ fn balloon_source(
     })
 }
 
+/// 원본 `PictureBoxEx.AddOverlayLayer` 의 Spine 층. 런타임으로 30ms 쯤 간격의 프레임을 구워
+/// 보통 층처럼 쓴다(원본은 Spine 을 매 시각 다시 그리지만 같은 시각에 같은 그림이다).
+fn spine_source(
+    engine: &Engine,
+    root: &Path,
+    path: &str,
+    spine: &SpineLayerInput,
+    cx: &OpContext,
+) -> Result<Source, AppError> {
+    let skin = match &spine.skin {
+        Some(skin) => Some(skin.clone()),
+        None => super::spine::spine_info(engine, root, path, cx)?
+            .skins
+            .into_iter()
+            .next(),
+    };
+    let input = super::spine::SpineRenderInput {
+        root: root.display().to_string(),
+        path: path.to_string(),
+        animation: spine.animation.clone(),
+        skin,
+        fps: Some(SPINE_LAYER_FPS),
+        max_frames: Some(SPINE_LAYER_MAX_FRAMES),
+    };
+    let rendered = super::spine::render_spine(engine, root, &input, cx)?;
+    let delay = rendered.delay_ms.min(i32::MAX as u32) as i32;
+    let origin = (rendered.origin[0], rendered.origin[1]);
+    let frames = rendered
+        .frames
+        .into_iter()
+        .map(|rgba| OverlayFrame::new(rendered.width, rendered.height, rgba, origin, delay))
+        .collect::<Vec<_>>();
+    if frames.is_empty() {
+        return Err(AppError::invalid_input(format!(
+            "Spine 층에 그릴 프레임이 없다: {path}"
+        )));
+    }
+    Ok(Source {
+        name: rendered.animation.unwrap_or_else(|| "spine".to_string()),
+        path: located_path(path)?,
+        frames,
+        is_png: false,
+    })
+}
+
 fn located_path(path: &str) -> Result<String, AppError> {
     Ok(workspace::split_path(path)?.join("/"))
 }
@@ -506,6 +627,31 @@ pub fn build_scene_rooted(
     layers: &[(&Path, &OverlayLayerInput)],
     cx: &OpContext,
 ) -> Result<(OverlayScene, Vec<OverlayLayerSummary>), AppError> {
+    let items: Vec<SceneItem<'_>> = layers
+        .iter()
+        .map(|&(root, input)| SceneItem::Input(root, input))
+        .collect();
+    build_scene_items(engine, &items, cx)
+}
+
+/// 장면의 층 하나: 노드에서 읽을 설정, 또는 이미 구운 층(GUI 의 "아래 층과 합치기" 결과)과
+/// 그 위에 덮을 설정.
+#[derive(Debug, Clone, Copy)]
+pub enum SceneItem<'a> {
+    Input(&'a Path, &'a OverlayLayerInput),
+    Baked(&'a OverlayLayer, &'a OverlayLayerInput),
+}
+
+/// [`build_scene_rooted`] 에 구운 층도 받는다.
+///
+/// # Errors
+///
+/// [`build_scene`] 와 같다.
+pub fn build_scene_items(
+    engine: &Engine,
+    layers: &[SceneItem<'_>],
+    cx: &OpContext,
+) -> Result<(OverlayScene, Vec<OverlayLayerSummary>), AppError> {
     if layers.is_empty() {
         return Err(AppError::invalid_input("층이 하나도 없다"));
     }
@@ -518,8 +664,40 @@ pub fn build_scene_rooted(
     let mut workspaces: Vec<(&Path, Workspace)> = Vec::new();
     let mut scene = OverlayScene::default();
     let mut paths = Vec::new();
-    for (index, &(root, input)) in layers.iter().enumerate() {
+    for (index, item) in layers.iter().enumerate() {
         cx.check_cancelled()?;
+        let (root, input) = match *item {
+            SceneItem::Input(root, input) => (root, input),
+            SceneItem::Baked(baked, input) => {
+                let mut layer = baked.clone();
+                apply_overrides(&mut layer.options, input)?;
+                if let Some(name) = &input.name {
+                    layer.name.clone_from(name);
+                }
+                if let Some(visible) = input.visible {
+                    layer.visible = visible;
+                }
+                paths.push(None);
+                scene.layers.push(layer);
+                continue;
+            }
+        };
+        let kinds = [
+            input.chat_balloon,
+            input.scan_all,
+            input.multi_frame.is_some(),
+            input.spine.is_some(),
+        ];
+        if kinds.iter().filter(|k| **k).count() > 1 {
+            return Err(AppError::invalid_input(format!(
+                "층 {index}: chat_balloon·scan_all·multi_frame·spine 은 하나만 쓸 수 있다"
+            )));
+        }
+        if input.hitbox.is_some() && input.spine.is_some() {
+            return Err(AppError::invalid_input(format!(
+                "층 {index}: Spine 층은 범위 층이 될 수 없다"
+            )));
+        }
         let source = match &input.path {
             Some(path) if input.chat_balloon => {
                 if input.hitbox.is_some() {
@@ -537,13 +715,18 @@ pub fn build_scene_rooted(
                         workspaces.len() - 1
                     }
                 };
-                Some(load_source(
-                    engine,
-                    &workspaces[at].1,
-                    path,
-                    input.scan_all,
-                    cx,
-                )?)
+                if let Some(spine) = &input.spine {
+                    Some(spine_source(engine, root, path, spine, cx)?)
+                } else {
+                    Some(load_source(
+                        engine,
+                        &workspaces[at].1,
+                        path,
+                        input.scan_all,
+                        input.multi_frame.as_deref(),
+                        cx,
+                    )?)
+                }
             }
             None => None,
         };
@@ -669,8 +852,58 @@ pub fn render_overlay_rooted(
     max_delay: Option<i64>,
     cx: &OpContext,
 ) -> Result<OverlayResult, AppError> {
+    let items: Vec<SceneItem<'_>> = layers
+        .iter()
+        .map(|&(root, input)| SceneItem::Input(root, input))
+        .collect();
+    render_overlay_items(engine, &items, frame_delay, background, max_delay, cx)
+}
+
+/// 원본 `MergeOverlayDown`: `index` 층과 바로 아래 층을 30ms 시간줄로 구워 층 하나로.
+/// 두 층 모두 마스크가 없어야 한다. 돌려준 층은 [`SceneItem::Baked`] 로 다시 쓴다.
+///
+/// # Errors
+///
+/// 층을 읽지 못하거나, 합칠 수 없는 층이거나, 그리기가 한도를 넘으면 [`AppError`].
+pub fn merge_overlay_down(
+    engine: &Engine,
+    layers: &[SceneItem<'_>],
+    index: usize,
+    cx: &OpContext,
+) -> Result<OverlayLayer, AppError> {
+    if index == 0 || index >= layers.len() {
+        return Err(AppError::invalid_input(format!(
+            "층 {index} 아래에 합칠 층이 없다"
+        )));
+    }
+    let (mut scene, _) = build_scene_items(engine, &layers[index - 1..=index], cx)?;
+    cx.check_cancelled()?;
+    scene
+        .merge_down(1, &RenderOptions::default())
+        .map_err(|err| match err {
+            OverlayError::CannotMerge { .. } => {
+                AppError::invalid_input("마스크 층은 합칠 수 없다(원본도 막는다)")
+            }
+            other => AppError::invalid_input(other.to_string()),
+        })?;
+    Ok(scene.layers.remove(0))
+}
+
+/// [`render_overlay_rooted`] 에 구운 층도 받는다.
+///
+/// # Errors
+///
+/// [`render_overlay`] 와 같다.
+pub fn render_overlay_items(
+    engine: &Engine,
+    layers: &[SceneItem<'_>],
+    frame_delay: Option<u32>,
+    background: Option<&str>,
+    max_delay: Option<i64>,
+    cx: &OpContext,
+) -> Result<OverlayResult, AppError> {
     let background = background.map(parse_color).transpose()?.unwrap_or([0; 4]);
-    let (scene, layers) = build_scene_rooted(engine, layers, cx)?;
+    let (scene, layers) = build_scene_items(engine, layers, cx)?;
     let options = RenderOptions {
         preferred_delay: i64::from(frame_delay.unwrap_or(DEFAULT_FRAME_DELAY).max(1)),
         max_delay,
