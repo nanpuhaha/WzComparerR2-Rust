@@ -436,6 +436,8 @@ pub struct AppState {
     pub load_rx: Option<crossbeam_channel::Receiver<LoadMsg>>,
     pub status: String,
     pub search: String,
+    /// 트리 디렉터리 정렬(옵션 창의 열 때 정렬·이미지 번호 정렬). 없으면 파일 순서.
+    pub tree_sort: Option<crate::panels::options::TreeSort>,
 }
 
 impl Default for AppState {
@@ -628,6 +630,7 @@ impl Default for AppState {
             load_rx: None,
             status: "WZ 파일을 열어 주세요 (Ctrl+O)".into(),
             search: String::new(),
+            tree_sort: None,
         }
     }
 }

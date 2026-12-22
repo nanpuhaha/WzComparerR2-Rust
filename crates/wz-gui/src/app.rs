@@ -1,7 +1,7 @@
 use crate::async_io;
 use crate::panels::{
     catalog, chara_sim, compare, config, help_tooltip, inspector, lua_console, lua_editor, network,
-    patcher, query, skill_export, tree_panel, updater, viewport, world_archive,
+    options, patcher, query, skill_export, tree_panel, updater, viewport, world_archive,
 };
 use crate::state::AppState;
 
@@ -20,6 +20,7 @@ pub struct PocApp {
     chara_sim: chara_sim::CharaSimPanelState,
     lua_console: lua_console::LuaConsolePanelState,
     about_open: bool,
+    options: options::OptionsState,
     pub smoke: Option<crate::SmokeConfig>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
     smoke_wait_frames: u32,
@@ -27,6 +28,10 @@ pub struct PocApp {
 
 impl eframe::App for PocApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 원본처럼 시작할 때 Setting.config 의 정렬 옵션을 읽는다.
+        if self.options.ensure_loaded() {
+            self.state.tree_sort = self.options.applied.tree_sort();
+        }
         // 스모크 모드
         if let Some(cfg) = self.smoke.clone() {
             match self.smoke_phase {
@@ -204,6 +209,11 @@ impl eframe::App for PocApp {
                         async_io::load_string_linker(&mut self.state);
                         ui.close();
                     }
+                    if ui.button("옵션 (Options)").clicked() {
+                        self.options.reload();
+                        self.options.open = true;
+                        ui.close();
+                    }
                     if ui.button("맵 BGM 정지").clicked() {
                         crate::sound_player::stop(&mut self.state);
                         ui.close();
@@ -310,6 +320,10 @@ impl eframe::App for PocApp {
             ui.heading("맵 뷰포트");
             viewport::show(ui, &mut self.state);
         });
+
+        if options::show(ui.ctx(), &mut self.options) {
+            self.state.tree_sort = self.options.applied.tree_sort();
+        }
 
         if self.about_open {
             let mut open = self.about_open;

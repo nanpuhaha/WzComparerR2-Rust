@@ -132,11 +132,25 @@ fn build_block_rows(
     depth: usize,
     parent_path: &str,
 ) {
-    for e in &block.entries {
-        let name = e
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("<ref@{}>", e.file_pos).into());
+    let names: Vec<String> = block
+        .entries
+        .iter()
+        .map(|e| {
+            e.name
+                .as_deref()
+                .map_or_else(|| format!("<ref@{}>", e.file_pos), str::to_string)
+        })
+        .collect();
+    let order: Vec<usize> = match state.tree_sort {
+        Some(sort) => {
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            crate::panels::options::sorted_order(&refs, sort)
+        }
+        None => (0..names.len()).collect(),
+    };
+    for index in order {
+        let e = &block.entries[index];
+        let name = &names[index];
         let path = format!("{parent_path}/{name}");
         let kind = match e.node_type {
             nt::DIRECTORY => "dir",

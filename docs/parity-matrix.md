@@ -43,6 +43,7 @@
 | FFmpeg·인덱스 GIF 인코더, 잘라내기, 한 시점 캡처 | `FFmpegEncoder`·`IndexGifEncoder`, `FrmGifClipOptions`, `FrmGifSetting`(배경·모자이크) | `wz export-anim --format index-gif\|ffmpeg`, `--start-ms`·`--stop-ms`·`--clip`·`--size`·`--background`·`--capture-ms`·`--ffmpeg`·`--ffmpeg-args`·`--min-delay` | 구현됨 | `wz-image::anim_tools`, `export_cli.rs` (실데이터는 Windows 확인) |
 | 애니메이션 오버레이(사각형·다각형 그리기) | `FrmOverlayRectOptions`·`FrmOverlayPolygonOptions`, `OverlayEditorControl` | 없음 | 미구현 | #109 (GUI 뷰어와 함께) |
 | 설정 파일 | `Config/*`, `Setting.config` | `wz-config`, `wz config`, GUI 설정 패널 | 구현됨 | `crates/wz-config/tests/roundtrip.rs` |
+| 옵션 창 | `FrmOptions`, `MainForm.sortWzNode`, `UpdateWzLoadingSettings` | GUI 도구 → 옵션 (실행 파일 옆 `Setting.config` 의 `WcR2` 일곱 값) | 부분 | #109. 열 때 정렬(`StrCmpLogicalW` 자연 정렬)·이미지 번호 정렬은 트리 디렉터리에 바로 반영, OpenAPI 키 가리기. WZ 인코딩·확장 파일 감지·IMG 검사·업데이트 확인은 저장만 하고 Rust 리더는 아직 쓰지 않는다 |
 | StringLinker(문자열 표) | `StringLinker` | `wz-db::StringLinker`, `string.lookup` | 구현됨 | ADR-0006 |
 
 ## 비교
