@@ -3699,8 +3699,9 @@ pub fn load_from_character_wz_with_skin(
         &["stand1", "stand", "alert"],
     )?;
 
-    if let Some((head_root, head_parts)) =
-        load_frame_parts(&arch, "00012000.img", &["front", "back"])
+    if let Some((head_root, head_parts)) = head_image_names(body_skin)
+        .iter()
+        .find_map(|head| load_frame_parts(&arch, head, &["front", "back"]))
     {
         root.skins.extend(head_root.skins);
         root.children.extend(head_root.children);
@@ -3768,6 +3769,23 @@ pub fn load_from_character_wz_with_skin(
         ring_frames: Vec::new(),
         ring_delays: Vec::new(),
     })
+}
+
+/// 몸 `20xx` 에 맞는 머리 `120xx` 를 먼저, 없으면 기본 머리 `12000` 을 쓴다.
+///
+/// 원본 AvatarForm 은 코드에 든 머리를 따로 붙이지만(`LoadCode` 의 `120xx`), 이 로더는 몸 ID 만
+/// 받으므로 같은 피부 번호의 머리를 짝지어 피부색이 어긋나지 않게 한다.
+#[must_use]
+pub fn head_image_names(body_skin: i32) -> Vec<String> {
+    let mut names = Vec::new();
+    if (2000..3000).contains(&body_skin) {
+        names.push(format!("{:08}.img", body_skin + 10_000));
+    }
+    let default = "00012000.img".to_string();
+    if !names.contains(&default) {
+        names.push(default);
+    }
+    names
 }
 
 /// 장비 슬롯 → 디렉토리 이름 매핑.
@@ -4097,8 +4115,9 @@ pub fn load_avatar_with_equipment_and_mix(
             Some(emotion) => vec![emotion.as_str(), "front", "back"],
             None => vec!["front", "back"],
         };
-        if let Some((head_root, head_parts)) =
-            load_frame_parts(&arch, "00012000.img", &head_actions)
+        if let Some((head_root, head_parts)) = head_image_names(body_skin)
+            .iter()
+            .find_map(|head| load_frame_parts(&arch, head, &head_actions))
         {
             root.skins.extend(head_root.skins);
             root.children.extend(head_root.children);
@@ -4625,6 +4644,19 @@ pub fn load_avatar_with_equipment_and_mix(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn head_follows_body_skin_then_default() {
+        assert_eq!(
+            super::head_image_names(2003),
+            vec!["00012003.img".to_string(), "00012000.img".to_string()]
+        );
+        assert_eq!(
+            super::head_image_names(2000),
+            vec!["00012000.img".to_string()]
+        );
+        assert_eq!(super::head_image_names(5), vec!["00012000.img".to_string()]);
+    }
+
     use super::*;
 
     /// 실제 게임 데이터가 있는 환경에서만 도는 테스트용 루트.

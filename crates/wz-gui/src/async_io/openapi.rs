@@ -84,7 +84,7 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
                     out.body_skin = Some(id);
                     continue;
                 }
-                // 머리(12xxx)는 몸을 따라 로더가 붙인다.
+                // 머리(120xx)는 로더가 몸 `20xx` 에 맞춰 붙인다(`head_image_names`).
                 1 if id / 1000 == 12 => continue,
                 t if wz_avatar::gear::is_face(t) => {
                     out.face_mix = mix;
@@ -203,6 +203,10 @@ pub fn start_openapi_import(state: &mut AppState) {
         state.openapi_status = "캐릭터 이름을 입력하세요".into();
         return;
     }
+    // 맵을 열지 않아도 되게, 열린 WZ 위치나 `WZ_DATA_ROOT` 로 찾아 둔다.
+    if state.data_root.is_none() {
+        state.data_root = super::canvas::find_data_root(state.archive_path.as_deref());
+    }
     let Some(data_root) = state.data_root.clone() else {
         state.openapi_status = "data_root 가 설정되지 않았습니다".into();
         return;
@@ -269,6 +273,8 @@ fn apply_fetched(state: &mut AppState, fetched: &OpenApiFetched) {
         .collect::<Vec<_>>()
         .join(",");
     state.openapi_codes = fetched.codes.clone();
+    // 안드로이드 덮어쓰기가 남아 있으면 불러온 캐릭터 대신 안드로이드가 그려진다.
+    state.android_item.clear();
     let mut status = format!("불러옴: 장비 {}개", import.equipment.len());
     if !import.skipped.is_empty() {
         status.push_str(&format!(
