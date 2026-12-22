@@ -655,6 +655,17 @@ impl AppState {
         files
     }
 
+    /// 열린 파일의 트리와 디렉터리 블록 표(보이는 파일이든 옆에 둔 파일이든).
+    pub fn file_tree(&self, path: &std::path::Path) -> Option<(&DirTree, &HashMap<String, usize>)> {
+        if self.archive_path.as_deref() == Some(path) {
+            return self.tree.as_ref().map(|t| (t, &self.dir_blocks));
+        }
+        self.parked
+            .iter()
+            .find(|p| p.path == path)
+            .map(|p| (&p.tree, &p.dir_blocks))
+    }
+
     /// 이미 열린 파일이면 그 파일을 보이게 하고 `true`.
     pub fn activate_path(&mut self, path: &std::path::Path) -> bool {
         if self.archive_path.as_deref() == Some(path) && self.tree.is_some() {

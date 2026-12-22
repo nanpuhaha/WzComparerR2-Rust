@@ -32,6 +32,7 @@
 | 노드 트리·값 보기 | `MainForm`(advTree) | `node.list`·`node.get`, `wz image`, GUI 트리·인스펙터 | 구현됨 | `crates/wz-app/tests/p0_ops.rs` |
 | 메인 창 트리 탐색(중첩 디렉터리·속성 노드, 이동 취소·다시 이동, 모두·같은 단계·같은 종류 펼치기/접기, 전체 경로 복사) | `MainForm.tsmi2*`, `HistoryList` | `wz-gui` 트리 패널, `wz-db::tree_nav` | 구현됨 | `tree_nav` 단위 시험, `wz-gui` `nav_tests`. 펼치기는 읽어 둔 노드만 |
 | 여러 WZ 파일 함께 열기·모두 닫기 | `MainForm` 열기(여러 파일)·`tsmi1CloseAll` | `wz-gui` 트리 패널 파일 목록(`AppState::parked`) | 구현됨 | `open_files_tests`. 원본은 파일마다 트리 루트를 두고, egui 판은 파일 목록에서 골라 그 파일의 트리를 보인다(고른 노드·펼침·기록은 파일마다 남는다) |
+| 검색(트리 이름·문자열 표, 포함·정확히·정규식), 문자열 결과에서 객체 노드로 이동 | `MainForm.searchAdvTree`·`searchStringLinker`·`detectObjPathByStringPath`·`listViewExStringFind` | `wz-gui` 검색 패널(`panels/query.rs`), `wz-db::tree_nav::object_paths_for_string` | 부분 | `tree_nav` 시험, `wz-gui` `query`·`nav_tests`. 업적 표·`이름,값` 검색(`searchAdvTreeEx`)·전체 경로 검색은 아직 |
 | 메인 창 조작(여러 WZ, 검색 결과 탭, 미리보기 자동 경로) | `MainForm` | GUI 일부 | 부분 | #109 |
 | 노드·문자열 검색, 질의 | `SearchWzNode`·`SearchString` | `node.search`·`node.query`, `wz query`, GUI 질의 패널 | 구현됨 | `crates/wz-app/tests/query_ops.rs` |
 | PNG·UOL 링크 따라가기(`source`·`_inlink`·`_outlink`) | `GetLinkedSourceNode` | `wz_app::ops::CanvasPixels` | 구현됨 | `crates/wz-app/tests/canvas_link_ops.rs`(#52) |

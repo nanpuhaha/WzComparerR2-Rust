@@ -535,6 +535,115 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
     });
 }
 
+/// 파일 이름에서 WZ 종류를 읽는다(`Character_000.wz` → `Character`, `Mob.wz` → `Mob`).
+pub fn wz_kind_of_file(path: &std::path::Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    let kind = match stem.rsplit_once('_') {
+        Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => stem,
+    };
+    Some(kind.to_owned())
+}
+
+/// `segs`(폴더…, 이미지, 이미지 안 경로…)를 트리에서 찾아 `/A/B/x.img/inner` 경로로 돌려준다.
+/// 빈 조각은 아무 폴더다. 이름은 대소문자를 가리지 않는다(원본 `FindNodeByPath(…, true, …)`).
+pub fn resolve_object_path(
+    tree: &DirTree,
+    dir_blocks: &std::collections::HashMap<String, usize>,
+    segs: &[String],
+) -> Option<String> {
+    fn walk(
+        tree: &DirTree,
+        dir_blocks: &std::collections::HashMap<String, usize>,
+        block: &wz_core::dirtree::DirBlock,
+        prefix: &str,
+        segs: &[String],
+    ) -> Option<String> {
+        let (seg, rest) = segs.split_first()?;
+        let sub = |name: &str| {
+            let path = format!("{prefix}/{name}");
+            let block = tree.blocks.get(*dir_blocks.get(&path)?)?;
+            Some((path, block))
+        };
+        if seg.is_empty() {
+            // 아무 폴더: 폴더마다 나머지를 찾아본다.
+            return block
+                .entries
+                .iter()
+                .filter(|e| e.node_type == nt::DIRECTORY)
+                .filter_map(|e| sub(e.name.as_deref()?))
+                .find_map(|(path, b)| walk(tree, dir_blocks, b, &path, rest));
+        }
+        let entry = block.entries.iter().find(|e| {
+            e.name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(seg))
+        })?;
+        let name = entry.name.as_deref()?;
+        if entry.node_type == nt::DIRECTORY {
+            let (path, b) = sub(name)?;
+            if rest.is_empty() {
+                return Some(path);
+            }
+            walk(tree, dir_blocks, b, &path, rest)
+        } else {
+            // 이미지: 안쪽 경로는 읽을 때 확인한다.
+            let mut path = format!("{prefix}/{name}");
+            for inner in rest {
+                path.push('/');
+                path.push_str(inner);
+            }
+            Some(path)
+        }
+    }
+    walk(tree, dir_blocks, &tree.root, "", segs)
+}
+
+/// 문자열 검색 결과에서 객체 노드로 간다(원본 `listViewExStringFind`). 연 파일 가운데 종류가
+/// 맞는 파일에서 후보 경로를 차례로 찾고, 처음 찾은 노드를 보인다.
+///
+/// # Errors
+///
+/// 찾지 못하면 상태 줄에 쓸 문장.
+pub fn jump_to_string_result(state: &mut AppState, id: i32, full_path: &str) -> Result<(), String> {
+    let candidates = wz_db::tree_nav::object_paths_for_string(&id.to_string(), full_path);
+    if candidates.is_empty() {
+        return Err(format!("이 문자열의 객체 노드를 모른다: {full_path}"));
+    }
+    let files: Vec<std::path::PathBuf> = state.open_files().into_iter().map(|(p, _)| p).collect();
+    for cand in &candidates {
+        for file in &files {
+            let Some(kind) = wz_kind_of_file(file) else {
+                continue;
+            };
+            // 나뉜 팩(`Character/Weapon/Weapon_000.wz`)은 경로 중간 조각이 파일 종류다.
+            for (k, seg) in cand.iter().enumerate() {
+                if !seg.eq_ignore_ascii_case(&kind) {
+                    continue;
+                }
+                let found = state
+                    .file_tree(file)
+                    .and_then(|(tree, blocks)| resolve_object_path(tree, blocks, &cand[k + 1..]));
+                if let Some(found) = found {
+                    state.activate_path(file);
+                    state.select_path(found.clone());
+                    if let Some(end) = found.find(".img") {
+                        load_image_view(state, &found[..end + 4]);
+                    }
+                    state.status = format!("이동: {}", found);
+                    return Ok(());
+                }
+            }
+        }
+    }
+    let shown = if candidates.len() == 1 {
+        candidates[0].join("/")
+    } else {
+        format!("({})개 경로", candidates.len())
+    };
+    Err(format!("열린 파일에서 노드를 찾지 못했다: {shown}"))
+}
+
 fn load_image_view(state: &mut AppState, path: &str) {
     if state.image_textures.contains_key(path) {
         state.current_image_path = Some(path.to_string());
@@ -720,6 +829,34 @@ mod nav_tests {
         assert!(state.expanded.contains("/top.img/move"));
         // 기록을 따라 움직여도 새 항목을 넣지 않는다.
         assert_eq!(state.history.count(), 2);
+    }
+
+    #[test]
+    fn object_paths_resolve_with_any_folder_and_case() {
+        let state = state();
+        let tree = state.tree.as_ref().unwrap();
+        let v = |x: &[&str]| x.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let r = |segs: &[&str]| resolve_object_path(tree, &state.dir_blocks, &v(segs));
+        assert_eq!(r(&["a", "A1", "X.img"]).as_deref(), Some("/A/A1/x.img"));
+        assert_eq!(
+            r(&["", "A1", "x.img", "move"]).as_deref(),
+            Some("/A/A1/x.img/move")
+        );
+        assert_eq!(r(&["", "b.img"]).as_deref(), Some("/B/b.img"));
+        assert_eq!(r(&["B"]).as_deref(), Some("/B"));
+        assert_eq!(r(&["C", "x.img"]), None);
+        assert_eq!(
+            wz_kind_of_file(std::path::Path::new("/d/Character_000.wz")).as_deref(),
+            Some("Character")
+        );
+        assert_eq!(
+            wz_kind_of_file(std::path::Path::new("Mob.wz")).as_deref(),
+            Some("Mob")
+        );
+        assert_eq!(
+            wz_kind_of_file(std::path::Path::new("Map_Map.wz")).as_deref(),
+            Some("Map_Map")
+        );
     }
 
     #[test]

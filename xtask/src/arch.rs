@@ -417,6 +417,8 @@ const RULES: &[Rule] = &[
             "sha2",
             "bytemuck",
             "crossbeam-channel",
+            // 검색 패널의 정규식(원본 `checkBoxItemRegex`, #109).
+            "regex",
             // CLI·MCP 와 같은 연산을 프로세스 안에서 쓴다(#62). 데몬 쪽(wz-ipc·wz-daemon·wz-mcp)은
             // 쓰지 않는다: GUI 는 데몬 없이 동작한다.
             "wz-app",
