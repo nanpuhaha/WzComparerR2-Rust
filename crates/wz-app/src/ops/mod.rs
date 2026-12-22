@@ -15,6 +15,7 @@ mod map;
 mod minimap;
 mod model;
 mod node;
+mod overlay;
 mod query;
 mod render;
 mod spine;
@@ -58,6 +59,13 @@ pub use model::{
     GearContext, GearModel, ImageModel, ItemModel, MapModel, MobModel, NpcModel, SkillModel,
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
+pub use overlay::{
+    build_scene, encode_overlay, render_overlay, AnimOverlay, AnimOverlayInput, AnimOverlayOutput,
+    HitboxInput, OverlayLayerInput, OverlayLayerSummary, OverlayResult, OverlaySpec,
+    DEFAULT_FRAME_DELAY as OVERLAY_DEFAULT_FRAME_DELAY,
+    DEFAULT_HITBOX_ALPHA as OVERLAY_DEFAULT_HITBOX_ALPHA,
+    DEFAULT_HITBOX_COLOR as OVERLAY_DEFAULT_HITBOX_COLOR, MAX_LAYERS as OVERLAY_MAX_LAYERS,
+};
 pub use query::{
     infer_value_type, parse_prop_filter, query_nodes, NodeQuery, NodeQueryInput, NodeQueryOutput,
     QueryMatch, QueryOutcome,
@@ -117,6 +125,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<SpineInfo>(),
     OpEntry::of::<SpineRender>(),
     OpEntry::of::<ChatBalloonRing>(),
+    OpEntry::of::<AnimOverlay>(),
     OpEntry::of::<CharacterStats>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),

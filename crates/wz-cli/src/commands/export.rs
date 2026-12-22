@@ -337,6 +337,70 @@ pub fn cmd_chat_balloon_ring(
     Ok(())
 }
 
+/// `wz overlay`: `anim.overlay` 와 같은 함수로 층을 겹친다. `apng`·`gif` 는 파일 하나,
+/// `frames` 는 폴더에 `frame_000.png`… 와 `frames.json`(크기·왼쪽 위·delay·층).
+pub fn cmd_overlay(
+    data_root: &Path,
+    spec_path: &Path,
+    format: &str,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !matches!(format, "apng" | "gif" | "frames") {
+        return Err(format!("알 수 없는 형식이다: {format} (apng|gif|frames)").into());
+    }
+    let text = std::fs::read_to_string(spec_path)
+        .map_err(|e| format!("장면 파일을 읽지 못했다: {}: {e}", spec_path.display()))?;
+    let spec: wz_app::ops::OverlaySpec = serde_json::from_str(&text)
+        .map_err(|e| format!("장면 파일이 올바르지 않다: {}: {e}", spec_path.display()))?;
+    let result = wz_app::ops::render_overlay(
+        &wz_app::Engine::default(),
+        data_root,
+        &spec,
+        &super::ops::local_context(),
+    )?;
+    let render = &result.render;
+    if format == "frames" {
+        std::fs::create_dir_all(out)?;
+        let mut files = Vec::new();
+        for (i, frame) in render.frames.iter().enumerate() {
+            let name = format!("frame_{i:03}.png");
+            std::fs::write(
+                out.join(&name),
+                wz_image::encode_png_rgba8(render.width, render.height, &frame.rgba),
+            )?;
+            files.push(name);
+        }
+        let summary = serde_json::json!({
+            "width": render.width,
+            "height": render.height,
+            "left": render.viewport.x,
+            "top": render.viewport.y,
+            "delays_ms": render.frames.iter().map(|f| f.delay_ms).collect::<Vec<_>>(),
+            "frames": files,
+            "layers": result.layers,
+        });
+        std::fs::write(
+            out.join("frames.json"),
+            serde_json::to_string_pretty(&summary)?,
+        )?;
+    } else {
+        let bytes = wz_app::ops::encode_overlay(render, format == "gif")?;
+        if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(out, bytes)?;
+    }
+    println!(
+        "오버레이 층 {}개, {}프레임 저장: {} ({}x{})",
+        result.layers.len(),
+        render.frames.len(),
+        out.display(),
+        render.width,
+        render.height
+    );
+    Ok(())
+}
+
 pub fn cmd_spine_render(
     data_root: &Path,
     input: wz_app::ops::SpineRenderInput,
