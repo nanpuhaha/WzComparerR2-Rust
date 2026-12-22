@@ -88,7 +88,7 @@ fn list_walks_folders_then_wzjs_nodes() {
         json!([
             { "name": "stand", "kind": "sub", "children": 1 },
             { "name": "walk", "kind": "sub", "children": 1 },
-            { "name": "info", "kind": "int", "children": 0 }
+            { "name": "info", "kind": "int", "children": 0, "fields": ["Value: 7"] }
         ])
     );
     let err = call(

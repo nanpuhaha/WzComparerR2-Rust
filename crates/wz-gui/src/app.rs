@@ -22,6 +22,8 @@ pub struct PocApp {
     overlay: overlay_panel::OverlayPanelState,
     lua_console: lua_console::LuaConsolePanelState,
     unity: unity_panel::UnityPanelState,
+    /// 메인 트리에서 Unity 마디를 골라 Unity 묶음을 펼쳐야 하는지(한 번).
+    unity_show: bool,
     about_open: bool,
     options: options::OptionsState,
     pub smoke: Option<crate::SmokeConfig>,
@@ -31,6 +33,8 @@ pub struct PocApp {
 
 impl eframe::App for PocApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Unity 패널과 메인 트리가 같은 엔진(같은 Classic World 원본)을 쓴다.
+        self.unity.share_engine(self.state.ops.engine());
         // 원본처럼 시작할 때 Setting.config 의 정렬 옵션을 읽는다.
         if self.options.ensure_loaded() {
             self.state.tree_sort = self.options.applied.tree_sort();
@@ -181,6 +185,18 @@ impl eframe::App for PocApp {
         async_io::poll_ops(&mut self.state, ui.ctx());
         // 접힌 패널에서도 Unity 폴더 열기 결과를 받는다(메뉴에서 연 경우).
         self.unity.poll(ui.ctx());
+        // 연 Classic World 폴더는 메인 트리에도 붙인다(원본 메인 창의 `Base` 노드, #172).
+        if let Some(root) = self.unity.take_opened() {
+            self.state.open_unity_tree(root);
+        }
+        // 메인 트리에서 고른 Unity 마디는 Unity 패널이 미리보기·지역판·저장을 맡는다.
+        if let Some(path) = self.state.unity_reveal.take() {
+            if self.unity.reveal(ui.ctx(), &path) {
+                self.unity_show = true;
+            } else {
+                self.state.status = format!("Unity 패널에서 찾지 못했다: {path}");
+            }
+        }
         // Unity PNG·Ogg 저장 중에 창을 닫으면 저장이 끝날 때까지 미룬다(파일이 반쯤 남지 않게).
         let close_requested = ui.ctx().input(|i| i.viewport().close_requested());
         match self.unity.close_decision(close_requested) {
@@ -347,6 +363,7 @@ impl eframe::App for PocApp {
             ui.separator();
             egui::CollapsingHeader::new("Unity Classic World (폴더 탐색·그림)")
                 .default_open(false)
+                .open(std::mem::take(&mut self.unity_show).then_some(true))
                 .show(ui, |ui| {
                     unity_panel::show(ui, &mut self.unity);
                 });

@@ -77,6 +77,12 @@ impl<T: Clone + PartialEq> HistoryList<T> {
         self.current()
     }
 
+    /// `keep` 이 거짓인 항목을 앞뒤 기록에서 모두 뺀다(가리키던 대상이 사라졌을 때).
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        self.prev.retain(&mut keep);
+        self.next.retain(&mut keep);
+    }
+
     pub fn clear(&mut self) {
         self.prev.clear();
         self.next.clear();

@@ -191,6 +191,25 @@ pub struct QueryPanelState {
 /// 결과 상한.
 const LIMIT: usize = 1000;
 
+/// Classic World 폴더의 논리 경로(이미지·소리 묶음)에서 찾는다. 낱말·정규식은 전체 경로,
+/// 통째 모드는 이름을 본다. 결과 경로는 메인 트리의 Unity 줄 경로다.
+pub fn search_unity(paths: &[String], matcher: &Matcher, limit: usize) -> Vec<QueryHit> {
+    paths
+        .iter()
+        .filter(|p| {
+            let name = p.rsplit('/').next().unwrap_or(p);
+            matcher.matches_any(&[p.as_str(), name])
+        })
+        .take(limit)
+        .map(|p| QueryHit {
+            label: p.rsplit('/').next().unwrap_or(p).to_owned(),
+            path: Some(format!("{}/{p}", crate::async_io::UNITY_ROOT)),
+            detail: format!("Classic World/{p}"),
+            string: None,
+        })
+        .collect()
+}
+
 /// `DirTree` 전체에서 엔트리를 찾는다. 낱말·정규식은 전체 경로, 통째 모드는 이름을 본다.
 pub fn search_tree(tree: &DirTree, matcher: &Matcher, limit: usize) -> Vec<QueryHit> {
     struct SearchCtx<'a> {
@@ -317,12 +336,24 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, qstate: &mut QueryPanelStat
             };
             qstate.results = match qstate.category {
                 QueryCategory::Tree => {
-                    if let Some(tree) = &state.tree {
-                        search_tree(tree, &matcher, LIMIT)
-                    } else {
-                        qstate.status = "열린 WZ 트리가 없습니다.".into();
-                        Vec::new()
+                    let mut hits = match &state.tree {
+                        Some(tree) => search_tree(tree, &matcher, LIMIT),
+                        None => Vec::new(),
+                    };
+                    // 붙인 Classic World 폴더도 접힌 가지까지 찾는다(#172).
+                    if state.unity_tree.is_some() {
+                        if let Some(paths) = crate::async_io::unity_paths(state) {
+                            hits.extend(search_unity(
+                                &paths,
+                                &matcher,
+                                LIMIT.saturating_sub(hits.len()),
+                            ));
+                        }
                     }
+                    if state.tree.is_none() && state.unity_tree.is_none() {
+                        qstate.status = "열린 WZ 트리나 Unity 폴더가 없습니다.".into();
+                    }
+                    hits
                 }
                 other => {
                     if let Some(linker) = &state.string_linker {
@@ -375,6 +406,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, qstate: &mut QueryPanelStat
         });
     if let Some(hit) = picked {
         if let Some(path) = hit.path {
+            // Unity 줄은 고를 때처럼 Unity 패널이 그 마디를 보인다.
+            if let Some(logical) = crate::async_io::unity_logical_path(&path) {
+                state.unity_reveal = Some(logical.to_owned());
+            }
             state.select_path(path);
         } else if let Some((id, full)) = hit.string {
             // 원본 `listViewExStringFind`: 문자열 경로에서 객체 노드를 짐작해 연 파일에서 찾는다.
@@ -390,6 +425,25 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use wz_core::dirtree::{DirBlock, RawEntry};
+
+    #[test]
+    fn search_unity_finds_images_under_folded_folders() {
+        let paths = vec![
+            "Character/00002000.img".to_owned(),
+            "Etc/Data.img".to_owned(),
+            "Sound/Bgm00.img".to_owned(),
+        ];
+        let m = Matcher::new("00002000", MatchMode::Words, false).unwrap();
+        let hits = search_unity(&paths, &m, 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].label, "00002000.img");
+        assert_eq!(
+            hits[0].path.as_deref(),
+            Some("/[Classic World]/Character/00002000.img")
+        );
+        let exact = Matcher::new("bgm00.img", MatchMode::Exact, false).unwrap();
+        assert_eq!(search_unity(&paths, &exact, 10).len(), 1);
+    }
 
     #[test]
     fn search_tree_finds_nested_entries_case_insensitively() {

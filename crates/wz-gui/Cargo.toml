@@ -46,6 +46,8 @@ regex = "1"
 tempfile = "3"
 # 합성 WZ 파일. GUI 트리·PNG 가 `wz-app` 연산과 같은 결과인지 실제 자산 없이 확인한다.
 corpus-builder = { path = "../../tools/corpus-builder" }
+# 합성 Classic World(Unity) 폴더. 메인 트리의 Unity 줄을 실제 자산 없이 확인한다(#172).
+wz-unity = { path = "../../crates/wz-unity", features = ["testing"] }
 
 [lints.rust]
 unsafe_code = "deny"

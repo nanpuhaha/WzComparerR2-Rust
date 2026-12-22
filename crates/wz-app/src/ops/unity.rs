@@ -163,7 +163,8 @@ pub struct UnityListItem {
     /// WZJS 마디면 자식 수.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<usize>,
-    /// 프리팹 GameObject·컴포넌트(`kind` = `info`)의 설명 줄(원본 `UnityPrefabNodeInfo`).
+    /// 프리팹 GameObject·컴포넌트(`kind` = `info`)의 설명 줄(원본 `UnityPrefabNodeInfo`). WZJS 값
+    /// 마디(`int`·`string`·`vector` …)는 `Value: <JSON>` 한 줄.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
 }
@@ -255,7 +256,10 @@ pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListIte
                 kind: kind_name(&c.value).to_string(),
                 class_id: None,
                 children: Some(c.children.len()),
-                fields: Vec::new(),
+                // 값 마디는 값을 한 줄로 싣는다(GUI 상세 영역·에이전트가 따로 읽지 않게).
+                fields: value_json(&c.value)
+                    .map(|v| vec![format!("Value: {v}")])
+                    .unwrap_or_default(),
             })
             .collect());
     }
@@ -369,6 +373,23 @@ pub(crate) fn value_json(value: &WzjsValue) -> Option<serde_json::Value> {
 }
 
 // ---------------------------------------------------------------- unity.dump
+
+/// 카탈로그의 이미지·소리 묶음 논리 경로 전부(이름 순, 겹침 없음). 펼치지 않은 폴더는 목록을
+/// 읽지 않았으므로, GUI 트리 검색은 이것으로 접힌 가지 아래까지 찾는다.
+#[must_use]
+pub fn unity_catalog_paths(source: &ClassicSource) -> Vec<String> {
+    let catalog = source.catalog();
+    let mut out: Vec<String> = catalog
+        .entries
+        .keys()
+        .map(String::as_str)
+        .chain(catalog.sound.keys())
+        .map(str::to_owned)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
 
 /// `unity.dump` 입력.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

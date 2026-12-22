@@ -83,6 +83,19 @@ impl AppOps {
         )
     }
 
+    /// 연산을 돌리는 엔진. Unity 패널도 이것을 써서 같은 Classic World 원본(카탈로그·캐시)을
+    /// 메인 트리와 나눈다.
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
+    }
+
+    /// Classic World 폴더의 이미지·소리 묶음 논리 경로 전부. 트리 검색이 접힌 가지 아래까지
+    /// 찾는 데 쓴다. 원본은 엔진에 캐시돼 있어 두 번째부터는 색인을 다시 만들지 않는다.
+    pub fn unity_paths(&self, root: &Path) -> Result<Vec<String>, AppError> {
+        let source = self.engine.unity_source(root)?;
+        Ok(wz_app::ops::unity_catalog_paths(&source))
+    }
+
     /// `root`(WZ 파일이나 데이터 루트)의 가상 경로 `path` 아래 자식을 `(이름, 트리 종류)` 로.
     /// `node.list` 와 같은 코드다. 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
     pub fn children(&self, root: &Path, path: &str) -> Result<Vec<TreeChild>, AppError> {
@@ -95,8 +108,16 @@ impl AppOps {
         Ok(children
             .into_iter()
             .map(|c| TreeChild {
-                kind: tree_kind(c.value_type.as_deref()).to_owned(),
-                expandable: c.children.is_some_and(|n| n > 0),
+                kind: match c.kind {
+                    // Classic World(Unity) 루트에서는 폴더·이미지도 이 목록으로 온다(#172).
+                    wz_app::NodeKind::Directory => "dir".to_owned(),
+                    wz_app::NodeKind::Image => "img".to_owned(),
+                    _ => tree_kind(c.value_type.as_deref()).to_owned(),
+                },
+                expandable: matches!(
+                    c.kind,
+                    wz_app::NodeKind::Directory | wz_app::NodeKind::Image
+                ) || c.children.is_some_and(|n| n > 0),
                 name: c.name,
             })
             .collect())
@@ -120,7 +141,7 @@ impl AppOps {
     }
 
     /// 결과를 보내고 UI 를 깨운다. 깨우기는 보낸 뒤라야 다음 프레임이 결과를 받는다.
-    fn publish(&self, done: OpsDone) {
+    pub(crate) fn publish(&self, done: OpsDone) {
         let _ = self.done_tx.send(done);
         if let Some(ctx) = self.waker.get() {
             ctx.request_repaint();
@@ -129,10 +150,20 @@ impl AppOps {
 
     /// 워커에서 [`AppOps::children`] 을 부르고 [`OpsDone::Children`] 을 보낸다.
     pub fn request_children(&self, root: PathBuf, path: String) {
+        self.request_children_as(root, path.clone(), path);
+    }
+
+    /// [`Self::request_children`] 이되 결과를 트리 경로 `key` 로 보낸다(가상 경로와 트리 경로가
+    /// 다를 때, 예: 메인 트리의 Unity 줄 `unity:/Character` → `Character`).
+    pub fn request_children_as(&self, root: PathBuf, path: String, key: String) {
         let ops = self.clone();
         std::thread::spawn(move || {
             let result = ops.children(&root, &path).map_err(|err| err.message);
-            ops.publish(OpsDone::Children { root, path, result });
+            ops.publish(OpsDone::Children {
+                root,
+                path: key,
+                result,
+            });
         });
     }
 
