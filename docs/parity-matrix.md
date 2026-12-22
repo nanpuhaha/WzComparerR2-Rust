@@ -41,7 +41,7 @@
 | 사운드 재생 | `SoundPlayer/*` | `wz-gui::sound_player` | 구현됨 | `csharp-coverage.md` WzComparerR2 표 |
 | 애니메이션 미리보기·GIF/APNG 내보내기 | `FrmGifMaker`, `AnimateEncoderFactory`(BuildIn GIF·APNG) | `wz export-anim`, GUI 인스펙터 | 구현됨 | `export_ops.rs`, `wz-db::common_controls`(`common_controls_parity.rs`, C# 대조) |
 | FFmpeg·인덱스 GIF 인코더, 잘라내기, 한 시점 캡처 | `FFmpegEncoder`·`IndexGifEncoder`, `FrmGifClipOptions`, `FrmGifSetting`(배경·모자이크) | `wz export-anim --format index-gif\|ffmpeg`, `--start-ms`·`--stop-ms`·`--clip`·`--size`·`--background`·`--capture-ms`·`--ffmpeg`·`--ffmpeg-args`·`--min-delay` | 구현됨 | `wz-image::anim_tools`, `export_cli.rs` (실데이터는 Windows 확인) |
-| 애니메이션 오버레이(사각형·다각형 그리기) | `FrmOverlayRectOptions`·`FrmOverlayPolygonOptions`, `OverlayEditorControl` | 없음 | 미구현 | #109 (GUI 뷰어와 함께) |
+| 애니메이션 오버레이(층 겹치기·사각형·원·다각형 범위) | `OverlayAnimator`·`OverlayOptions`, `AddOverlayLayer`·`AddHitboxOverlay`, `FrmOverlayRectOptions`·`FrmOverlayPolygonOptions`, `OverlayEditorControl` | `wz_image::overlay`(시간·변환·마스크·도형), `anim.overlay` 연산(MCP), `wz overlay <루트> <장면.json> --format apng|gif|frames` | 부분 | #134. 층 시작 시각·프레임 범위·이동·회전·크기·알파 그라데이션·색·Erase/Keep 마스크·범위(자동 범위 포함)·`GetGifTimeLine` 그대로. Spine·멀티프레임 층과 GUI 층 편집 창은 #134 3단계. GPU·GDI+ 가장자리 값은 근사(ADR-0008). 실데이터 비교는 Windows |
 | 설정 파일 | `Config/*`, `Setting.config` | `wz-config`, `wz config`, GUI 설정 패널 | 구현됨 | `crates/wz-config/tests/roundtrip.rs` |
 | StringLinker(문자열 표) | `StringLinker` | `wz-db::StringLinker`, `string.lookup` | 구현됨 | ADR-0006 |
 

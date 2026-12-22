@@ -2256,6 +2256,52 @@ pub fn chat_balloon_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("ChatBalloon.img", &body)])
 }
 
+/// 오버레이(#134) 시험용 `Effect.img`.
+///
+/// - `anim/0`: 4x4 빨강, origin (2,2), delay 100, lt (-2,-2)·rb (2,2)
+/// - `anim/1`: 4x4 초록, origin (2,2), delay 100, a0 0 → a1 255, lt (-3,-3)·rb (3,3)
+/// - `anim/2`: UOL `0`
+/// - `anim/3`: 정수(프레임이 아니라 읽기를 멈춘다)
+/// - `icon`: 2x2 파랑 캔버스 한 장(origin 0,0)
+/// - `empty`: 프레임 없는 속성
+pub fn overlay_pkg1() -> Vec<u8> {
+    let mut b = WzBuilder::new();
+    let root = b.root_property_begin();
+    let anim = b.property_begin("anim");
+    let red = solid_texels(4, 4, [255, 0, 0, 255]);
+    b.canvas_plain_with_props("0", 4, 4, &red, |p| {
+        p.vector2d("origin", 2, 2);
+        p.value_int("delay", 100);
+        p.vector2d("lt", -2, -2);
+        p.vector2d("rb", 2, 2);
+        4
+    });
+    let green = solid_texels(4, 4, [0, 255, 0, 255]);
+    b.canvas_plain_with_props("1", 4, 4, &green, |p| {
+        p.vector2d("origin", 2, 2);
+        p.value_int("delay", 100);
+        p.value_int("a0", 0);
+        p.value_int("a1", 255);
+        p.vector2d("lt", -3, -3);
+        p.vector2d("rb", 3, 3);
+        6
+    });
+    b.uol("2", "0");
+    b.value_int("3", 7);
+    b.property_end(anim, 4);
+    let blue = solid_texels(2, 2, [0, 0, 255, 255]);
+    b.canvas_plain_with_props("icon", 2, 2, &blue, |p| {
+        p.vector2d("origin", 0, 0);
+        1
+    });
+    let empty = b.property_begin("empty");
+    b.value_int("x", 1);
+    b.property_end(empty, 1);
+    b.root_property_end(root, 3);
+    let body = b.into_vec();
+    pkg1_with_images(&[("Effect.img", &body)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
