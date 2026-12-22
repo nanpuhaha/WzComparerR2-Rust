@@ -4203,6 +4203,11 @@
                 "null"
               ]
             },
+            "chat_balloon": {
+              "default": false,
+              "description": "`path` 의 `nw`…`se` 멀티프레임을 말풍선 반지로 합쳐 층으로(원본 \"말풍선 반지 합치기\",\n`chat_balloon.ring` 과 같다).",
+              "type": "boolean"
+            },
             "color": {
               "default": null,
               "description": "곱할 색 `#RRGGBB` 또는 `#RRGGBBAA`.",

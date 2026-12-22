@@ -214,3 +214,40 @@ fn the_op_returns_an_animation_artifact() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
 }
+
+#[test]
+fn chat_balloon_ring_becomes_a_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("UI.wz");
+    std::fs::write(&wz, corpus_builder::chat_balloon_pkg1()).unwrap();
+    let result = render_overlay(
+        &Engine::default(),
+        &wz,
+        &spec(
+            json!({ "layers": [{ "path": "ChatBalloon.img/ring", "chat_balloon": true, "x": 5 }] }),
+        ),
+        None,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let layer = &result.layers[0];
+    assert_eq!(layer.name, "말풍선 반지");
+    assert_eq!((layer.frames, layer.end_ms), (4, 150 + 150 + 90 + 120));
+    let render = &result.render;
+    assert_eq!((render.width, render.height), (56, 28));
+    assert_eq!(render.viewport.x, 5);
+    for (value, needle) in [
+        (
+            json!({ "layers": [{ "path": "ChatBalloon.img/broken", "chat_balloon": true }] }),
+            "nw, n, ne",
+        ),
+        (
+            json!({ "layers": [{ "path": "ChatBalloon.img/ring", "chat_balloon": true, "hitbox": {} }] }),
+            "범위 층",
+        ),
+    ] {
+        let err = render_overlay(&Engine::default(), &wz, &spec(value), None, &cx(dir.path()))
+            .unwrap_err();
+        assert!(err.message.contains(needle), "{}", err.message);
+    }
+}

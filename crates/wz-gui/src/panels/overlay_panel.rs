@@ -42,6 +42,20 @@ impl LayerEntry {
     }
 }
 
+/// 말풍선 반지 층(원본 `ShowChatBalloonRingOverlay` 가 얹는 "말풍선 반지" 층).
+#[must_use]
+pub fn balloon_entry(root: PathBuf, path: String) -> LayerEntry {
+    LayerEntry {
+        root,
+        input: OverlayLayerInput {
+            path: Some(path),
+            chat_balloon: true,
+            name: Some("말풍선 반지".into()),
+            ..OverlayLayerInput::default()
+        },
+    }
+}
+
 /// 범위 층을 더하기 전의 입력(원본 "범위 설정" 창).
 #[derive(Debug, Clone)]
 pub struct HitboxDraft {
@@ -560,7 +574,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
             .on_hover_text("트리에서 고른 캔버스나 번호 프레임 애니메이션을 맨 위 층으로 더한다")
             .clicked()
         {
-            if let Some((root, path)) = selection {
+            if let Some((root, path)) = selection.clone() {
                 let entry = LayerEntry {
                     root,
                     input: OverlayLayerInput {
@@ -569,6 +583,20 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
                     },
                 };
                 if let Err(err) = panel.push(entry) {
+                    panel.message = err;
+                }
+            }
+        }
+        if ui
+            .add_enabled(
+                selection.is_some(),
+                egui::Button::new("말풍선 반지를 층으로"),
+            )
+            .on_hover_text("고른 노드의 nw…se 멀티프레임을 원본 자리대로 합쳐 층으로 더한다")
+            .clicked()
+        {
+            if let Some((root, path)) = selection.clone() {
+                if let Err(err) = panel.push(balloon_entry(root, path)) {
                     panel.message = err;
                 }
             }
@@ -820,6 +848,31 @@ mod tests {
         write_unless_cancelled(&out, b"done", &cancel).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), b"done");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn balloon_layers_render_through_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("UI.wz");
+        std::fs::write(&wz, corpus_builder::chat_balloon_pkg1()).unwrap();
+        let mut panel = OverlayPanelState::default();
+        panel
+            .push(balloon_entry(wz, "ChatBalloon.img/ring".into()))
+            .unwrap();
+        assert_eq!(panel.layers[0].label(), "말풍선 반지");
+        panel.start(None, None);
+        let job = panel.job.take().unwrap();
+        match job
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+        {
+            Done::Preview(Ok(result)) => {
+                assert_eq!((result.render.width, result.render.height), (56, 28));
+            }
+            Done::Preview(Err(err)) => panic!("{err}"),
+            Done::Saved(_) => panic!("저장이 아니다"),
+        }
     }
 
     #[test]
