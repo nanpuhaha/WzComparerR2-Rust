@@ -43,6 +43,11 @@ fn structures() -> &'static std::collections::BTreeMap<i32, Vec<DataInfo>> {
     })
 }
 
+/// 버전별 구조(원본 `AvatarCodeStructure.Structure[version]`).
+pub fn structure(version: i32) -> Option<&'static [DataInfo]> {
+    structures().get(&version).map(Vec::as_slice)
+}
+
 /// 지원 버전. 원본 딕셔너리 키와 같다.
 pub fn versions() -> Vec<i32> {
     structures().keys().copied().collect()

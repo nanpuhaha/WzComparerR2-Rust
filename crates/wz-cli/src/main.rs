@@ -508,8 +508,11 @@ enum Command {
         #[arg(long, default_value = "https://open.api.nexon.com")]
         base_url: String,
         /// 장비·캐시 장비·뷰티를 받아 원본 GetAvatarResult2 결과를 출력
-        #[arg(long)]
+        #[arg(long, conflicts_with = "look")]
         equip: bool,
+        /// 캐릭터 이미지의 외형 코드를 풀어 원본 AvatarForm 외형 기준 코드를 출력
+        #[arg(long)]
+        look: bool,
         /// JSON 출력
         #[arg(long)]
         json: bool,
@@ -2151,6 +2154,7 @@ fn run_cli() {
             region,
             base_url,
             equip,
+            look,
             json,
         } => commands::openapi::cmd_openapi_fetch(commands::openapi::OpenApiFetchArgs {
             key: key.as_deref(),
@@ -2159,6 +2163,7 @@ fn run_cli() {
             region: &region,
             base_url: &base_url,
             equip,
+            look,
             json,
         }),
         Command::PixelFixture {

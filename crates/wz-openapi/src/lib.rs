@@ -8,6 +8,7 @@
 pub mod avatar;
 pub mod equipment;
 pub mod http;
+pub mod look;
 pub use http::{parse_api_error, ApiError, ApiErrorBody, HttpResponse, OpenApiConfig, Region};
 
 use aes::cipher::{BlockDecrypt, KeyInit};

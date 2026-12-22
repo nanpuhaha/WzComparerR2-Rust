@@ -324,6 +324,17 @@ impl<T: Transport> OpenApiClient<T> {
         self.parse(&url)
     }
 
+    /// 원본 `GetAvatarResult` — `character/basic` 의 이미지 URL에서 외형 코드를 푼다.
+    /// URL에 `look/<대문자>` 가 없거나 복호화할 수 없으면 `Ok(None)`(원본은 `null`).
+    pub fn look_avatar(&mut self, ocid: &str) -> Result<Option<crate::look::LookData>, ApiError> {
+        let basic = self.character_basic(ocid)?;
+        Ok(basic
+            .character_image
+            .as_deref()
+            .and_then(avatar_code_from_image_url)
+            .and_then(crate::look::LookData::from_look_code))
+    }
+
     /// 원본 `GetAvatarResult2` — 장비·캐시 장비·뷰티 세 요청을 차례로 보낸다.
     pub fn loaded_avatar(
         &mut self,
