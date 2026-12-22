@@ -187,7 +187,11 @@ fn sort_order(state: &mut AppState, parent_path: &str, names: &[String]) -> Arc<
     let Some(sort) = state.tree_sort else {
         return Arc::new((0..names.len()).collect());
     };
-    let key = (state.archive_path.clone(), parent_path.to_string(), sort);
+    let archive = state
+        .archive
+        .as_ref()
+        .map_or(0, |a| Arc::as_ptr(a) as usize);
+    let key = (archive, parent_path.to_string(), sort);
     if let Some((len, order)) = state.tree_sort_cache.get(&key) {
         if *len == names.len() {
             return Arc::clone(order);
@@ -1037,6 +1041,15 @@ mod sort_cache_tests {
         // 항목 수가 바뀌면 다시 만든다.
         let more: Vec<String> = ["10.img", "2.img", "1.img"].map(String::from).to_vec();
         assert_eq!(*sort_order(&mut state, "/Mob", &more), vec![2, 1, 0]);
+        // 다시 연 아카이브(새 주소)는 옛 순서를 쓰지 않는다.
+        let swapped: Vec<String> = ["1.img", "2.img", "10.img"].map(String::from).to_vec();
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("UI.wz");
+        std::fs::write(&wz, corpus_builder::chat_balloon_pkg1()).unwrap();
+        state.archive = Some(Arc::new(wz_core::WzArchive::open(&wz).unwrap()));
+        assert_eq!(*sort_order(&mut state, "/Mob", &swapped), vec![0, 1, 2]);
+        state.archive = None;
+        state.tree_sort_cache.retain(|k, _| k.0 == 0);
         state.tree_sort = Some(TreeSort::ImgId);
         assert_eq!(state.tree_sort_cache.len(), 1);
         sort_order(&mut state, "/Mob", &more);

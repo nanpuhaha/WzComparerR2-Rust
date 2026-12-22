@@ -34,7 +34,7 @@ pub const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 
 /// `node`(경로 `path`)가 UOL 이면 따라간다. 단계마다 그 UOL 노드의 부모를 기준으로 푼다.
 /// 풀지 못하거나 너무 길면 `None`.
-fn follow_uol<'n>(
+pub(super) fn follow_uol<'n>(
     root: &'n Node,
     node: &'n Node,
     path: Vec<String>,

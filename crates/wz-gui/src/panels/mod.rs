@@ -10,6 +10,7 @@ pub mod lua_editor;
 pub mod minimap_panel;
 pub mod network;
 pub mod options;
+pub mod overlay_panel;
 pub mod patcher;
 pub mod query;
 pub mod skill_export;

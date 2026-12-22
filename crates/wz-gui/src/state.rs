@@ -215,12 +215,9 @@ pub struct FileTree<'a> {
     pub archive: &'a Arc<WzArchive>,
 }
 
-/// 정렬한 디렉터리 순서의 열쇠: (파일, 디렉터리 경로, 정렬).
-pub type TreeSortKey = (
-    Option<std::path::PathBuf>,
-    String,
-    crate::panels::options::TreeSort,
-);
+/// 정렬한 디렉터리 순서의 열쇠: (연 아카이브 하나의 주소, 디렉터리 경로, 정렬). 같은 경로를
+/// 닫고 다시 열면 새 아카이브라 열쇠가 바뀐다.
+pub type TreeSortKey = (usize, String, crate::panels::options::TreeSort);
 
 pub struct AppState {
     pub archive: Option<Arc<WzArchive>>,
@@ -792,6 +789,11 @@ impl AppState {
 
     /// 보이는 파일을 닫고, 남은 파일이 있으면 그 자리의 파일을 보인다.
     pub fn close_active(&mut self) {
+        // 닫는 아카이브의 정렬 순서는 다시 쓰지 않는다.
+        if let Some(archive) = &self.archive {
+            let id = Arc::as_ptr(archive) as usize;
+            self.tree_sort_cache.retain(|key, _| key.0 != id);
+        }
         let slot = self.active_slot;
         self.clear_active();
         if !self.parked.is_empty() {
@@ -807,6 +809,7 @@ impl AppState {
     pub fn close_all(&mut self) {
         self.parked.clear();
         self.open_queue.clear();
+        self.tree_sort_cache.clear();
         self.clear_active();
         self.active_slot = 0;
     }
