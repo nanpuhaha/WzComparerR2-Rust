@@ -3,7 +3,9 @@
 
 pub mod catalog;
 pub mod image_index;
+pub mod renderer;
 pub mod sound;
+pub mod source;
 pub mod wzss;
 
 /// 번들 안 오브젝트 하나의 자리.
@@ -31,3 +33,4 @@ pub fn region_priority(region: &str) -> usize {
 pub use catalog::{BundleMeta, Catalog, PrefabEntry};
 pub use image_index::{ImageIndex, SetSpriteEntry, SheetEntry};
 pub use sound::{SoundGroup, SoundIndex};
+pub use source::{ClassicSource, ListEntry, SoundClip};
