@@ -1,8 +1,8 @@
 use crate::async_io;
 use crate::panels::{
     catalog, chara_sim, compare, config, help_tooltip, inspector, lua_console, lua_editor, network,
-    options, overlay_panel, patcher, query, skill_export, tree_panel, updater, viewport,
-    world_archive,
+    options, overlay_panel, patcher, query, skill_export, tree_panel, unity_panel, updater,
+    viewport, world_archive,
 };
 use crate::state::AppState;
 
@@ -21,6 +21,7 @@ pub struct PocApp {
     chara_sim: chara_sim::CharaSimPanelState,
     overlay: overlay_panel::OverlayPanelState,
     lua_console: lua_console::LuaConsolePanelState,
+    unity: unity_panel::UnityPanelState,
     about_open: bool,
     options: options::OptionsState,
     pub smoke: Option<crate::SmokeConfig>,
@@ -186,6 +187,16 @@ impl eframe::App for PocApp {
                         async_io::open_file_dialog(&mut self.state);
                         ui.close();
                     }
+                    if ui
+                        .add_enabled(
+                            !self.unity.is_loading(),
+                            egui::Button::new("Unity 폴더 열기 (Classic World)…"),
+                        )
+                        .clicked()
+                    {
+                        unity_panel::pick_and_open(&mut self.unity);
+                        ui.close();
+                    }
                     // A pending load would republish its archive after Close.
                     if ui
                         .add_enabled(!self.state.loading, egui::Button::new("닫기"))
@@ -318,6 +329,12 @@ impl eframe::App for PocApp {
                 .default_open(false)
                 .show(ui, |ui| {
                     network::show(ui, &mut self.network);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("Unity Classic World (폴더 탐색·그림)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    unity_panel::show(ui, &mut self.unity);
                 });
             ui.separator();
             egui::CollapsingHeader::new("LuaConsole (편집기·실행)")
