@@ -412,8 +412,9 @@ pub fn spine_info(
             name,
         })
         .collect();
-    let renderable = wz_spine::runtime_available() && source.major == 4;
-    let (animations, skins, load_error) = runtime_listing(&source);
+    let (animations, skins, load_error, loaded) = runtime_listing(&source);
+    // 런타임이 실제로 읽어야 그릴 수 있다(4.2 가 아닌 바이너리 등은 못 그린다).
+    let renderable = wz_spine::runtime_available() && source.major == 4 && loaded;
     Ok(SpineInfoOutput {
         version: source.version.clone(),
         major: source.major,
@@ -430,10 +431,13 @@ pub fn spine_info(
     })
 }
 
+/// 런타임으로 읽은 애니메이션·스킨·오류, 그리고 읽었는지.
+type Listing = (Vec<SpineAnimation>, Vec<String>, Option<String>, bool);
+
 #[cfg(feature = "spine")]
-fn runtime_listing(source: &SpineSource) -> (Vec<SpineAnimation>, Vec<String>, Option<String>) {
+fn runtime_listing(source: &SpineSource) -> Listing {
     if source.major != 4 {
-        return (Vec::new(), Vec::new(), None);
+        return (Vec::new(), Vec::new(), None, false);
     }
     match wz_spine::runtime::load(
         &source.atlas_text,
@@ -452,14 +456,15 @@ fn runtime_listing(source: &SpineSource) -> (Vec<SpineAnimation>, Vec<String>, O
                 .collect(),
             skeleton.skins(),
             None,
+            true,
         ),
-        Err(err) => (Vec::new(), Vec::new(), Some(err)),
+        Err(err) => (Vec::new(), Vec::new(), Some(err), false),
     }
 }
 
 #[cfg(not(feature = "spine"))]
-fn runtime_listing(_source: &SpineSource) -> (Vec<SpineAnimation>, Vec<String>, Option<String>) {
-    (Vec::new(), Vec::new(), None)
+fn runtime_listing(_source: &SpineSource) -> Listing {
+    (Vec::new(), Vec::new(), None, false)
 }
 
 /// `spine.render` 와 `wz spine-render` 가 함께 쓰는 렌더.

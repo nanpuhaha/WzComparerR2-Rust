@@ -71,6 +71,8 @@ fn info_pairs_atlas_and_skeleton_like_the_original() {
         // 4.2 가 아닌 바이너리는 런타임에 넘기지 않는다.
         assert!(out["load_error"].as_str().unwrap().contains("4.2"), "{out}");
     }
+    // 런타임이 읽지 못하니 그릴 수 없다.
+    assert_eq!(out["renderable"], false);
 
     // 2.x 는 감지만 한다.
     let out = info(dir.path(), &root, "Effect/Spine.img/old/old.atlas");

@@ -56,6 +56,9 @@ fn page_name(ptr: *const rusty_spine::c::c_void) -> Option<String> {
     Some(tag.name.clone())
 }
 
+/// 그린 프레임 전체(RGBA8)의 최대 바이트.
+pub const MAX_TOTAL_BYTES: u64 = 512 << 20;
+
 /// 읽은 스켈레톤.
 pub struct Skeleton {
     data: Arc<SkeletonData>,
@@ -287,6 +290,16 @@ impl Skeleton {
             ));
         }
         let (width, height) = (width as u32, height as u32);
+        // 모든 프레임을 RGBA 로 들고 있으니 합계를 먼저 본다(데몬이 메모리로 죽지 않게).
+        let total = u64::from(width) * u64::from(height) * 4 * frames.len() as u64;
+        if total > MAX_TOTAL_BYTES {
+            return Err(format!(
+                "프레임이 너무 많다({width}x{height} {}장, {} MiB, 최대 {} MiB). fps·max_frames 를 줄여야 한다",
+                frames.len(),
+                total >> 20,
+                MAX_TOTAL_BYTES >> 20
+            ));
+        }
 
         let mut missing = std::collections::BTreeSet::new();
         let mut out = Vec::with_capacity(frames.len());
@@ -343,6 +356,15 @@ mod tests {
         }
     }"#;
 
+    /// 4000x4000 상자(10프레임이면 600 MiB 가 넘는다).
+    const BIG_JSON: &str = r#"{
+        "skeleton": { "spine": "4.2.0" },
+        "bones": [ { "name": "root" } ],
+        "slots": [ { "name": "s", "bone": "root", "attachment": "box" } ],
+        "skins": [ { "name": "default", "attachments": { "s": { "box": { "width": 4000, "height": 4000 } } } } ],
+        "animations": { "move": { "bones": { "root": { "translate": [ { "time": 0 }, { "time": 1 } ] } } } }
+    }"#;
+
     #[test]
     fn renders_a_moving_box() {
         let skeleton = load(ATLAS, JSON.as_bytes(), SkelFormat::Json, "4.2.0");
@@ -391,6 +413,17 @@ mod tests {
         assert!(red(&out.frames[0], 0, 0) && !red(&out.frames[0], 5, 0));
         assert!(red(&out.frames[9], 12, 3) && !red(&out.frames[9], 8, 3));
         assert!(out.missing_pages.is_empty());
+
+        // 프레임 합계가 너무 크면 그리기 전에 멈춘다.
+        let huge = RenderOptions {
+            max_side: 1 << 20,
+            ..options.clone()
+        };
+        let Ok(big) = load(ATLAS, BIG_JSON.as_bytes(), SkelFormat::Json, "4.2.0") else {
+            unreachable!();
+        };
+        let err = big.render(&huge, &textures).map_err(|e| e.to_string());
+        assert!(err.as_ref().is_err_and(|e| e.contains("MiB")), "{err:?}");
 
         // 텍스처가 없으면 그 페이지를 알린다.
         let Ok(out) = skeleton.render(&options, &HashMap::new()) else {
