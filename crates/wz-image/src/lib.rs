@@ -4,6 +4,8 @@ pub mod blend;
 pub mod decoder;
 pub mod export;
 pub mod format;
+pub mod overlay;
+mod overlay_shape;
 pub use anim_tools::{
     anim_bounds, clip_anim, encode_index_gif_rgba8, frame_at, resample_fixed, resize_rgba8,
     total_duration_ms, AnimBackground, AnimClip, AnimRect, ClippedAnim, MAX_ANIM_SIDE,
