@@ -18,7 +18,7 @@ use crate::state::{AppState, WorldMapTextures};
 use wz_db::map_ui::{
     alpha_hit, worldmap_base_origin, worldmap_base_override, worldmap_current_spot,
     worldmap_fog_draw_count, worldmap_item_origin, worldmap_resolved_spot_type,
-    worldmap_spot_states, RectF, WorldMapViewState,
+    worldmap_spot_states, RectF, WorldMapViewState, WORLDMAP_AREA_POS,
 };
 
 /// 원본 `WorldMapArea` 크기.
@@ -169,7 +169,35 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         WORLDMAP_AREA.0 * display_scale,
         WORLDMAP_AREA.1 * display_scale,
     );
-    let (rect, response) = ui.allocate_exact_size(display_size, egui::Sense::click_and_drag());
+    // 창 배경(#114): 원본처럼 늘리지 않고 그리고, 맵 영역은 그 안 (7, 44) 에 둔다.
+    let (rect, response) = match (&textures.border, view.border.as_ref()) {
+        (Some(border), Some(raw)) => {
+            let area_pos = egui::vec2(WORLDMAP_AREA_POS.0 as f32, WORLDMAP_AREA_POS.1 as f32);
+            let logical = egui::vec2(raw.width as f32, raw.height as f32)
+                .max(area_pos + egui::vec2(WORLDMAP_AREA.0, WORLDMAP_AREA.1));
+            let (window, _) = ui.allocate_exact_size(logical * display_scale, egui::Sense::hover());
+            ui.painter_at(window).image(
+                border.id(),
+                egui::Rect::from_min_size(
+                    window.min,
+                    egui::vec2(raw.width as f32, raw.height as f32) * display_scale,
+                ),
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            // 입력(호버·클릭·드래그)은 맵 영역에서만 받는다. 테두리·제목 줄 위에서 잘린 스팟이
+            // 눌리지 않게 한다.
+            let area =
+                egui::Rect::from_min_size(window.min + area_pos * display_scale, display_size);
+            let response = ui.interact(
+                area,
+                ui.scope_id().with("worldmap_area"),
+                egui::Sense::click_and_drag(),
+            );
+            (area, response)
+        }
+        _ => ui.allocate_exact_size(display_size, egui::Sense::click_and_drag()),
+    };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(200));
     state.worldmap_area = WORLDMAP_AREA;
@@ -547,6 +575,9 @@ fn build_textures(ctx: &egui::Context, view: &crate::worldmap::WorldMapView) -> 
     let mut textures = WorldMapTextures::default();
     if let Some(base) = view.base.as_ref() {
         textures.base = Some(texture(ctx, base, "worldmap_base"));
+    }
+    if let Some(border) = view.border.as_ref() {
+        textures.border = Some(texture(ctx, border, "worldmap_border"));
     }
     for (spot_type, image) in &view.map_images {
         textures.map_images.insert(

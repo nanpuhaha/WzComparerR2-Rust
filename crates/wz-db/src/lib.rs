@@ -74,6 +74,7 @@ pub mod map_event;
 pub mod map_math;
 pub mod map_scene;
 pub mod map_ui;
+pub mod minimap_icons;
 pub mod model_bound;
 pub mod node;
 pub mod npc_quote;

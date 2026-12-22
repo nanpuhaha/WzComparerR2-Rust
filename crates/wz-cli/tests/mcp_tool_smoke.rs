@@ -384,6 +384,12 @@ fn render_tools_match_golden() {
                 "wz_tooltip_image",
                 json!({ "root": "Data", "kind": "mob", "paths": [] }),
             ),
+            // 미니맵 캔버스가 없는 맵은 not_found(#114).
+            call(
+                10,
+                "wz_map_minimap",
+                json!({ "root": "Data", "path": "Map/Map/Map1/100000000.img" }),
+            ),
         ],
     );
     check_golden("render", &actual);

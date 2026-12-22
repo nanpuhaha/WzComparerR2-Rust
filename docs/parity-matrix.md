@@ -73,9 +73,9 @@
 |---|---|---|---|---|
 | 맵 데이터·카메라·좌표 계산 | `MapRender/MapData`·`Camera`·`MathHelper2` | `wz-db::{map,map_camera,map_math,...}` | 구현됨 | `crates/wz-db/tests/map_math_parity.rs`(C# 대조) |
 | 몹·NPC 이동(행동 상태 기계) | `Patches2/BehaviorController` | `wz-db::behavior` | 구현됨 | `crates/wz-db/tests/behavior_parity.rs`(C# 대조) |
-| 맵 장면 그리기(GUI) | `FrmMapRender2`(XNA) | `wz-gui` + `wz-render`(wgpu) | 부분 | 헤드리스 렌더 #101, Spine #111, UI 프레임 #114 |
+| 맵 장면 그리기(GUI) | `FrmMapRender2`(XNA) | `wz-gui` + `wz-render`(wgpu) | 부분 | 헤드리스 렌더 #101, Spine #111, 미니맵 프레임 #114 |
 | 맵 장면 헤드리스 렌더(배경·오브젝트·타일) | `MapScene`·`GetDrawableItems`·`GetMeshBack` | `map.render` 연산(MCP `wz_map_render`·`wz map-render`), `wz_db::map_scene` | 부분 | `crates/wz-app/tests/map_ops.rs`·`wz-db` `map_scene` 시험(순서·origin·반전·배경 타일). 생명체·포털·반응체·파티클·스파인 배경은 아직 없음 |
-| 미니맵·월드맵 | `MapRender/UI/*` | `wz-db::{map_ui,minimap_panel,worldmap_panel}`, GUI 패널 | 부분 | `crates/wz-db/tests/map_ui_parity.rs`. 프레임·글꼴 그리기 #114 |
+| 미니맵·월드맵 | `MapRender/UI/*` | `wz-db::{map_ui,minimap_icons,minimap_panel,worldmap_panel}`, GUI 패널, `wz map-minimap`·`map.minimap` | 부분 | `crates/wz-db/tests/map_ui_parity.rs`, `minimap_ops.rs`. 미니맵 9-patch 프레임·마크·제목, 월드맵 창 배경(#114, 게임 폰트·egui 글꼴, 굵게 아님) |
 | Spine 애니메이션 | `MapRender`·`Common` Spine | 없음 | 미구현 | #111 |
 
 ## 기타 모듈
