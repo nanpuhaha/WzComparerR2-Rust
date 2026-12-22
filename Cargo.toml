@@ -11,6 +11,7 @@ members = [
     "crates/wz-avatar",
     "crates/wz-spine",
     "crates/wz-openapi",
+    "crates/wz-unity",
     "crates/wz-config",
     "crates/wz-network",
     "crates/wz-lua",
@@ -93,6 +94,8 @@ md-5 = "0.10"
 rust_decimal = { version = "1.36", default-features = false, features = ["std"] }
 fontdue = "0.9"
 aes = "0.8"
+# Unity 번들 블록 압축(#148). 순수 Rust, 블록 형식만 쓴다.
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
 chacha20 = "0.9"
 flate2 = "1.0"
 crc32fast = "1.4"

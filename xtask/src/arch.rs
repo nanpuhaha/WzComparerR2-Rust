@@ -178,6 +178,12 @@ const RULES: &[Rule] = &[
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {
+        // Unity 데이터(#105, 원본 `WzComparerR2.UnityLib`). Unity 형식 의존(LZ4)은 여기에만 둔다.
+        krate: "wz-unity",
+        allowed_deps: &["aes", "lz4_flex", "sha2"],
+        forbidden_source: NOT_IN_DOMAIN,
+    },
+    Rule {
         krate: "wz-openapi",
         allowed_deps: &["aes", "serde", "serde_json", "sha2"],
         forbidden_source: NOT_IN_DOMAIN,

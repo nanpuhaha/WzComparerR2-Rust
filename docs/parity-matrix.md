@@ -22,7 +22,7 @@
 | 분할 WZ(`_000`)·데이터 루트 가상 경로 | `Wz_Structure` | `wz-app` 작업 공간(`workspace.rs`) | 구현됨 | `crates/wz-app/tests/workspace.rs` |
 | MS 팩(`Data/Packs/*.ms`, v1·v2) | `Compatibility/Ms_File*`·`Ms_ImageV2` | `wz-core::ms` | 부분 | 합성 왕복 시험. 실측 nonce 검증 #27 |
 | Img 단독 열기 | `MainForm.openImg` | `WzArchive::open_img`(확장자 `.img` 면 `open` 이 고른다), 작업 공간의 폴더 안 `.img` 파일·`.img` 루트, `wz tree`·`export-png` 등, GUI 열기 대화상자 | 구현됨 | `crates/wz-app/tests/workspace.rs`·`crates/wz-cli/tests/export_cli.rs`(같은 본문을 WZ 팩 안과 비교). 실데이터 확인은 Windows |
-| Unity 폴더 열기 | `WzComparerR2.UnityLib` | 없음 | 미구현 | #105 |
+| Unity 폴더 열기 | `WzComparerR2.UnityLib` | `wz-unity`(UnityFS 번들·Addressable Shield·SerializedFile 까지) | 부분 | #105 를 #148~#152 로 나눔. #148: UnityFS v8(raw·LZ4, blocksInfo 앞·끝, 0x200 정렬), Addressable Shield(SHA-256 검증·AES-256-CBC), SerializedFile v22 표. 오브젝트·텍스처(#149), WZJS(#150), Classic 카탈로그와 열기(#151)는 아직. 실데이터 비교는 Windows |
 | `.patch` 확인·적용 | `Patcher/*`, `FrmPatcher` | `wz-core::patch` / `wz patch`, GUI 패처 패널 | 구현됨 | `wz-core::patch` 시험, #103 퍼징 |
 
 ## 뷰어
@@ -52,7 +52,7 @@
 |---|---|---|---|---|
 | WZ 비교(트리 차이) | `Comparer/WzFileComparer` | `wz-diff`, `archive.diff`, `wz diff`, GUI 비교 패널 | 구현됨 | `crates/wz-diff/tests/diffdata_parity.rs`(C# 대조) |
 | EasyComparer HTML 보고서 | `Comparer/EasyComparer` | `archive.easy_compare`, `wz easy-compare`(`--output-png`·`--output-added-img`·`--output-removed-img`·`--hash-png-file-name`), GUI 비교 패널 | 부분 | `crates/wz-diff/tests/easy_compare_parity.rs`(C# 참조 구현과 바이트 대조), `crates/wz-app/tests/easy_ops.rs`(PNG·MP3 이름·크기·상한). Base 분할 비교·`ResolvePngLink` 는 아직 없다 |
-| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | 없음 | 미구현 | #105 |
+| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | 없음 | 미구현 | #152 |
 
 ## CharaSim
 
