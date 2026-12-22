@@ -278,6 +278,7 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         container.push(("Assets/WzAssets/Json/Mob/0100100.img.wzjson", 36));
         container.push((mob_sheet_index.as_str(), 37));
         container.push((mob_sheet_page.as_str(), 4));
+        container.push(("Assets/WzAssets/Json/Mob/0100101.img.wzjson", 38));
     }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
@@ -539,7 +540,13 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
             ],
             &[],
         );
+        // 액션 프레임 없이 `info/link` 로 위 몬스터를 가리키는 몬스터.
+        let linked = wzjs(&wzdir(
+            "0100101.img",
+            vec![wzdir("info", vec![int("level", 2), int("link", 100_100)])],
+        ));
         for (path_id, payload) in [
+            (38, linked),
             (36, mob),
             (37, mob_sheet),
             (30, map),

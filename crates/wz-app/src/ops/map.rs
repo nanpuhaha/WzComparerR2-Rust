@@ -172,9 +172,12 @@ impl<'a> Resources<'a> {
                 })
             }),
             Some(Located::Unity(at)) => {
+                // 가상 경로·그림 찾기(`WzjsNode::find`)는 같은 이름이면 첫 것에 닿으므로, 정보도
+                // 첫 것에서 읽게 형제를 정리한다(`named_child` 는 마지막 것을 고른다).
                 soft(super::unity_ws::image_tree(&at))?
                     .flatten()
-                    .map(|root| {
+                    .map(|mut root| {
+                        super::unity_ws::keep_first_siblings(&mut root);
                         Arc::new(LoadedImage {
                             pixels: Pixels::Unity {
                                 source: Arc::clone(&at.source),

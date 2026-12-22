@@ -838,4 +838,18 @@ fn image_models_see_unity_canvas_sizes() {
     // 1×1 `stand/0` 은 원본처럼 건너뛰고 `move/0` 의 실제 크기를 본다.
     assert_eq!(frame["has_png"], true, "{out:#}");
     assert_eq!((&frame["width"], &frame["height"]), (&json!(1), &json!(2)));
+    // `info/link` 가 가리키는 몬스터의 액션도 같은 Classic World 폴더에서 찾는다.
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100101.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    assert_eq!(out["model"]["link"], 100_100, "{out:#}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1), &json!(2)),
+        "{out:#}"
+    );
 }
