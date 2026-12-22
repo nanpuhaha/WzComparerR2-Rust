@@ -452,6 +452,21 @@ impl OverlayPanelState {
         });
     }
 
+    /// 미리보기 끌기를 놓았다. 그리기·저장·합치기가 돌고 있으면 그 일을 바꾸지 않고 끌기를 버린다.
+    fn finish_drag(&mut self, ctx: Option<egui::Context>) {
+        let (dx, dy) = (self.drag.x.round() as i32, self.drag.y.round() as i32);
+        self.drag = egui::Vec2::ZERO;
+        if (dx, dy) == (0, 0) || self.layers.is_empty() {
+            return;
+        }
+        if self.busy() {
+            self.message = "그리거나 저장하는 동안에는 층을 옮기지 않는다".into();
+            return;
+        }
+        self.nudge_selected(dx, dy);
+        self.start(ctx, None);
+    }
+
     /// 합치는 일이 돌고 있다.
     fn merging(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.merge_from.is_some())
@@ -1014,13 +1029,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
     if let Some(delta) = drag_delta {
         panel.drag += delta;
     }
-    if drag_stopped && !panel.merging() {
-        let (dx, dy) = (panel.drag.x.round() as i32, panel.drag.y.round() as i32);
-        panel.drag = egui::Vec2::ZERO;
-        if (dx, dy) != (0, 0) && !panel.layers.is_empty() {
-            panel.nudge_selected(dx, dy);
-            panel.start(Some(ui.ctx().clone()), None);
-        }
+    if drag_stopped {
+        panel.finish_drag(Some(ui.ctx().clone()));
     }
 }
 
@@ -1193,6 +1203,48 @@ mod tests {
             Done::Saved(_) => panic!("저장이 아니다"),
             Done::Merged(_) => panic!("합치기가 아니다"),
         }
+    }
+
+    #[test]
+    fn dragging_does_not_replace_a_running_save() {
+        // 리뷰 #147: 저장 중에 끌기를 놓아도 저장을 미리보기로 바꾸지 않는다.
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Effect.wz");
+        std::fs::write(&wz, corpus_builder::overlay_pkg1()).unwrap();
+        let mut panel = OverlayPanelState::default();
+        panel
+            .push(LayerEntry {
+                root: wz,
+                input: OverlayLayerInput {
+                    path: Some("Effect.img/icon".into()),
+                    ..OverlayLayerInput::default()
+                },
+                baked: None,
+            })
+            .unwrap();
+        let out = dir.path().join("o.png");
+        panel.start(None, Some((out.clone(), false)));
+        panel.drag = egui::vec2(5.0, 0.0);
+        panel.finish_drag(None);
+        assert_eq!(panel.layers[0].input.x, None);
+        assert!(panel.message.contains("옮기지 않는다"));
+        let job = panel.job.take().unwrap();
+        match job
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+        {
+            Done::Saved(Ok(path)) => assert_eq!(path, out),
+            _ => panic!("저장이 끝나야 한다"),
+        }
+        // 한가할 때는 옮기고 다시 그린다.
+        panel.drag = egui::vec2(5.0, -2.0);
+        panel.finish_drag(None);
+        assert_eq!(
+            (panel.layers[0].input.x, panel.layers[0].input.y),
+            (Some(5), Some(-2))
+        );
+        assert!(panel.job.is_some());
     }
 
     #[test]
