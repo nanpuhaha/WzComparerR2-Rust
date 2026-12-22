@@ -2,20 +2,9 @@
 
 use std::path::Path;
 
-use serde_json::{json, Value};
-
-fn run(op: &str, input: Value) -> Result<Value, Box<dyn std::error::Error>> {
-    Ok(wz_app::Registry::builtin().dispatch(
-        &wz_app::Engine::default(),
-        op,
-        input,
-        &super::ops::local_context(),
-    )?)
-}
-
 /// `wz unity-info`.
 pub fn cmd_unity_info(root: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let out = run("unity.info", json!({ "root": root.display().to_string() }))?;
+    let out = serde_json::to_value(wz_app::ops::unity_info(&wz_app::Engine::default(), root)?)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
@@ -42,10 +31,11 @@ pub fn cmd_unity_info(root: &Path, json: bool) -> Result<(), Box<dyn std::error:
 
 /// `wz unity-ls`.
 pub fn cmd_unity_ls(root: &Path, path: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let out = run(
-        "unity.list",
-        json!({ "root": root.display().to_string(), "path": path }),
-    )?;
+    let out = serde_json::to_value(wz_app::ops::unity_list(
+        &wz_app::Engine::default(),
+        root,
+        path,
+    )?)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());

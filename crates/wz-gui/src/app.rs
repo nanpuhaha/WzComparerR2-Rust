@@ -179,6 +179,8 @@ impl eframe::App for PocApp {
         async_io::poll_load_result(&mut self.state, ui.ctx());
         async_io::poll_map_images(&mut self.state, ui.ctx());
         async_io::poll_ops(&mut self.state, ui.ctx());
+        // 접힌 패널에서도 Unity 폴더 열기 결과를 받는다(메뉴에서 연 경우).
+        self.unity.poll(ui.ctx());
 
         egui::Panel::top("menubar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
