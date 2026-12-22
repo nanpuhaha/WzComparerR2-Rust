@@ -238,10 +238,14 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), A
 }
 
 /// 연산마다 쓰고 지우는 임시 폴더.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Result<Self, AppError> {
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(super) fn new() -> Result<Self, AppError> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now()

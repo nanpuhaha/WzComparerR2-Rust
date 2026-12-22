@@ -266,8 +266,9 @@ impl Operation for MobTooltip {
         input: ImageTooltipInput,
         cx: &OpContext,
     ) -> Result<ImageTooltipOutput, AppError> {
-        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
         let ws = Workspace::open(input.root.as_ref())?;
+        ws.require_wz("몬스터·NPC 툴팁")?;
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
         let linker = string_table(engine, &ws, &input.strings, cx)?;
         // `info/link` 는 받은 데이터 루트에서 바로 찾는다. 캐릭터 모델용 `chara_data_root` 처럼
         // `Npc`·`Skill` 폴더까지 요구하지 않는다(`wz mob-tooltip --data` 와 같다).
@@ -314,8 +315,9 @@ impl Operation for MapTooltip {
         input: ImageTooltipInput,
         cx: &OpContext,
     ) -> Result<ImageTooltipOutput, AppError> {
-        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
         let ws = Workspace::open(input.root.as_ref())?;
+        ws.require_wz("몬스터·NPC 툴팁")?;
+        let (node, _) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
         let linker = string_table(engine, &ws, &input.strings, cx)?;
         let tooltip = map_tooltip_json(&node, &linker).ok_or_else(|| {
             AppError::invalid_input(format!(

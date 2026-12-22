@@ -23,6 +23,7 @@ mod string;
 mod tooltip;
 mod tooltip_image;
 mod unity;
+mod unity_easy;
 pub(crate) mod unity_ws;
 
 pub use archive::{
@@ -106,6 +107,10 @@ pub use unity::{
     UnityNodeChange, UnityOgg, UnityRootInput, UnitySound, UnitySoundInput, UnitySoundOutput,
     UnitySource, MAX_COMPARE_IMAGES, MAX_DUMP_DEPTH, MAX_DUMP_NODES,
 };
+pub use unity_easy::{
+    unity_easy_compare, UnityEasyCompare, UnityEasyCompareInput, UnityEasyCompareOutput,
+    UnityEasyOptions,
+};
 
 use crate::OpEntry;
 
@@ -149,6 +154,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<UnityDump>(),
     OpEntry::of::<UnityImage>(),
     OpEntry::of::<UnityCompare>(),
+    OpEntry::of::<UnityEasyCompare>(),
     OpEntry::of::<UnitySound>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

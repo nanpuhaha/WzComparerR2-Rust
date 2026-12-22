@@ -757,3 +757,320 @@ fn very_deep_unity_paths_are_not_found_without_recursing() {
         assert_eq!(err.code, ErrorCode::NotFound, "{op}");
     }
 }
+
+#[test]
+fn easy_compare_writes_an_html_report_for_classic_folders() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let old = tempfile::tempdir().unwrap();
+    let new = tempfile::tempdir().unwrap();
+    write_sample(old.path(), &SampleSpec::default()).unwrap();
+    write_sample(
+        new.path(),
+        &SampleSpec {
+            info: 8,
+            corner: [9, 9, 9, 255],
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path() }),
+    )
+    .unwrap();
+    let pages: Vec<(String, u64, u64, u64)> = out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["kind"].as_str().unwrap().to_owned(),
+                p["changed"].as_u64().unwrap(),
+                p["added"].as_u64().unwrap(),
+                p["removed"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // `info` 7 → 8 로 캐릭터 이미지 하나가 바뀌고, 새 쪽에만 있는 프리팹 폴더·프리팹이 더해진다
+    // (WZ 처럼 더해진 폴더와 그 안 이미지를 함께 센다).
+    assert_eq!(
+        pages,
+        [
+            ("Character".to_owned(), 1, 0, 0),
+            ("Etc".to_owned(), 0, 0, 0),
+            ("Sound".to_owned(), 0, 0, 0),
+            ("_Prefab".to_owned(), 0, 2, 0),
+        ],
+        "{out}"
+    );
+    let names: Vec<&str> = out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names[..3], ["index.html", "style.css", "Character.html"]);
+    // 같은 보고서를 폴더에 써서 페이지 내용을 본다.
+    let report = tempfile::tempdir().unwrap();
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir().join("wz-app-unity-ops")),
+    );
+    wz_app::ops::unity_easy_compare(
+        &engine,
+        old.path(),
+        new.path(),
+        report.path(),
+        &wz_diff::FixedClock("2026-01-01 00:00:00".into()),
+        &wz_app::ops::UnityEasyOptions::default(),
+        &cx,
+    )
+    .unwrap();
+    let html = std::fs::read_to_string(report.path().join("Character.html")).unwrap();
+    assert!(html.contains("00002000.img"), "{html}");
+    assert!(html.contains("info"), "{html}");
+    // 같은 폴더에 다시 쓰면 새 쪽은 `Character_1.html` 이고, 새 인덱스는 그 쪽을 가리킨다.
+    wz_app::ops::unity_easy_compare(
+        &engine,
+        old.path(),
+        new.path(),
+        report.path(),
+        &wz_diff::FixedClock("2026-01-01 00:00:00".into()),
+        &wz_app::ops::UnityEasyOptions::default(),
+        &cx,
+    )
+    .unwrap();
+    let index = std::fs::read_to_string(report.path().join("index.html")).unwrap();
+    assert!(index.contains("href=\"Character_1.html#m_0\""), "{index}");
+    assert!(!index.contains("href=\"Character.html"), "{index}");
+
+    // 그림만 바뀌면 기본(지역판 목록)으로는 같고, 픽셀 비교에서만 바뀐 이미지로 나온다.
+    let repainted = tempfile::tempdir().unwrap();
+    write_sample(
+        repainted.path(),
+        &SampleSpec {
+            corner: [9, 9, 9, 255],
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let changed = |pixels: bool| {
+        call(
+            &engine,
+            "unity.easy_compare",
+            json!({ "old": old.path(), "new": repainted.path(), "pixels": pixels }),
+        )
+        .unwrap()["pages"][0]["changed"]
+            .as_u64()
+    };
+    assert_eq!((changed(false), changed(true)), (Some(0), Some(1)));
+}
+
+/// 두 표본을 `unity.easy_compare` 로 비교해 분류별 (바뀜, 더함, 뺌).
+fn easy_pages(
+    old: &wz_unity::sample::SampleSpec,
+    new: &wz_unity::sample::SampleSpec,
+    pixels: bool,
+) -> Vec<(String, u64, u64, u64)> {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    wz_unity::sample::write_sample(a.path(), old).unwrap();
+    wz_unity::sample::write_sample(b.path(), new).unwrap();
+    let out = call(
+        &Engine::default(),
+        "unity.easy_compare",
+        json!({ "old": a.path(), "new": b.path(), "pixels": pixels }),
+    )
+    .unwrap();
+    out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["kind"].as_str().unwrap().to_owned(),
+                p["changed"].as_u64().unwrap(),
+                p["added"].as_u64().unwrap(),
+                p["removed"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn page_changed(pages: &[(String, u64, u64, u64)], kind: &str) -> u64 {
+    pages.iter().find(|p| p.0 == kind).map_or(0, |p| p.1)
+}
+
+#[test]
+fn easy_compare_matches_unity_compare_on_regions_sounds_and_duplicates() {
+    use wz_unity::sample::SampleSpec;
+    let base = SampleSpec::default();
+    // 픽셀 비교에서도 지역판 목록과 모든 지역판을 본다.
+    let with_jp = SampleSpec {
+        extra_region: Some("JP"),
+        ..SampleSpec::default()
+    };
+    for pixels in [false, true] {
+        let pages = easy_pages(&base, &with_jp, pixels);
+        assert_eq!(page_changed(&pages, "Character"), 1, "{pixels} {pages:?}");
+    }
+    // WZJS 와 같은 열쇠의 소리 묶음도 비교한다.
+    let json = |clip_length| SampleSpec {
+        sound_json: true,
+        clip_length,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&json(1.5), &json(2.5), false);
+    assert_eq!(page_changed(&pages, "Sound"), 1, "{pages:?}");
+    // 길이는 밀리초로 반올림하기 전 값으로 비교한다.
+    let bare = |clip_length| SampleSpec {
+        clip_length,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&bare(1.5), &bare(1.5001), false);
+    assert_eq!(page_changed(&pages, "Sound"), 1, "{pages:?}");
+    let pages = easy_pages(&bare(1.5), &bare(1.5), false);
+    assert_eq!(page_changed(&pages, "Sound"), 0, "{pages:?}");
+    // 가려진 같은 이름 형제는 가상 경로처럼 보이지 않으니 바뀜으로 세지 않는다.
+    let dup = SampleSpec {
+        duplicate_info: true,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&base, &dup, false);
+    assert_eq!(page_changed(&pages, "Character"), 0, "{pages:?}");
+    // UTF-8 이 아닌 TextAsset 은 바이트로 비교한다(둘 다 잃는 글자 하나로 보여도).
+    let data = |data_text| SampleSpec {
+        data_text,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&data(b"\xff"), &data(b"\xfe"), false);
+    assert_eq!(page_changed(&pages, "Etc"), 1, "{pages:?}");
+    // 프리팹 Sprite 의 잘린 지역 밖 픽셀도 그 아래 Texture2D 마디로 본다.
+    let prefab = |far_corner| SampleSpec {
+        prefab: true,
+        far_corner,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&prefab([255, 255, 255, 255]), &prefab([9, 9, 9, 255]), true);
+    assert_eq!(page_changed(&pages, "_Prefab"), 1, "{pages:?}");
+}
+
+/// 미니맵 한 장 분량을 담은 Classic World 폴더(#173). `icon` 은 프리팹 스프라이트 이름.
+fn minimap_sample(icon: &'static str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    wz_unity::sample::write_sample(
+        dir.path(),
+        &wz_unity::sample::SampleSpec {
+            prefab: true,
+            prefab_icon: icon,
+            minimap: true,
+            ..wz_unity::sample::SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    (dir, root)
+}
+
+#[test]
+fn minimap_renders_from_classic_folder_with_prefab_icons() {
+    let engine = Engine::default();
+    let (_dir, root) = minimap_sample("portal");
+    let out = call(
+        &engine,
+        "map.minimap",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    // 캔버스·프레임은 WZJS 스프라이트시트에서, 포털 아이콘은 `Map/MapHelper.img` 가 없어
+    // `UIMiniMap` 프리팹에서 읽는다.
+    assert_eq!(out["canvas"], json!([1, 2]), "{out}");
+    assert_eq!(out["icons"], 1, "{out}");
+    assert_eq!(out["missing_icons"], 0, "{out}");
+
+    // 프리팹에 그 열쇠의 스프라이트가 없으면 아이콘은 빠진 것으로 센다.
+    let (_dir, root) = minimap_sample("mark");
+    let out = call(
+        &engine,
+        "map.minimap",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (out["icons"].as_u64(), out["missing_icons"].as_u64()),
+        (Some(0), Some(1))
+    );
+}
+
+#[test]
+fn map_render_reads_classic_folder_images() {
+    let engine = Engine::default();
+    let (_dir, root) = minimap_sample("portal");
+    let out = call(
+        &engine,
+        "map.render",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    // 오브젝트 `acc/a/b/c/0` 은 `Map/Obj/acc.img` WZJS 와 그 스프라이트시트(1x2)에서 읽는다.
+    assert_eq!(out["counts"]["objects"], 1, "{out}");
+    assert_eq!(out["counts"]["missing"], 0, "{out}");
+    assert_eq!(
+        (out["width"].as_u64(), out["height"].as_u64()),
+        (Some(1), Some(2))
+    );
+}
+
+#[test]
+fn image_models_see_unity_canvas_sizes() {
+    let (_dir, root) = minimap_sample("mark");
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100100.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    // 1×1 `stand/0` 은 원본처럼 건너뛰고 `move/0` 의 실제 크기를 본다.
+    assert_eq!(frame["has_png"], true, "{out:#}");
+    assert_eq!((&frame["width"], &frame["height"]), (&json!(1), &json!(2)));
+    // `info/link` 가 가리키는 몬스터의 액션도 같은 Classic World 폴더에서 찾는다.
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100101.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    assert_eq!(out["model"]["link"], 100_100, "{out:#}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1), &json!(2)),
+        "{out:#}"
+    );
+    // 스프라이트가 없는 `stand/0` 은 그림 없는 마디로 보고 `move/0` 으로 넘어간다.
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100102.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    assert_eq!(frame["has_png"], true, "{out:#}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1), &json!(2)),
+        "{out:#}"
+    );
+    // 맵 모델은 그림을 풀지 않고 정보만 읽는다.
+    let out = call(
+        &engine,
+        "map.model",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Map/Map/Map0/000000000.img", "{out:#}");
+}

@@ -5,12 +5,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wz_core::image::Node;
+use wz_unity::classic::ClassicSource;
 
-use crate::workspace::{self, Located, Workspace};
+use crate::workspace::{self, Located, UnityAt, Workspace};
 use crate::{AppError, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces};
 
 /// 이미지 하나가 곧 모델 하나인 종류.
@@ -175,25 +177,137 @@ pub fn gear_model(image: &Node, cx: &GearContext) -> Option<Value> {
         .map(|gear| wz_avatar::gear_model_json(&gear, &cx.destiny, &cx.astra))
 }
 
+/// 모델이 다른 이미지(`info/link` 등)를 찾을 곳.
+pub(crate) enum ModelLookup {
+    None,
+    /// WZ 데이터 루트(`Mob`·`Npc`·`Skill` 폴더가 있는 곳).
+    DataRoot(PathBuf),
+    /// Classic World(Unity) 폴더. 링크 이미지도 같은 카탈로그에서 찾는다.
+    Unity(Arc<ClassicSource>),
+}
+
+impl ModelLookup {
+    /// 모델 빌더에 넘길 찾기. `slot` 은 그 값을 담아 둘 자리다.
+    fn as_lookup<'a>(
+        &self,
+        slot: &'a mut Option<Box<dyn wz_avatar::WzLookup>>,
+    ) -> Option<&'a dyn wz_avatar::WzLookup> {
+        *slot = match self {
+            Self::None => None,
+            Self::DataRoot(root) => Some(Box::new(wz_avatar::DataRootLookup::new(root.clone()))),
+            Self::Unity(source) => Some(Box::new(UnityLookup {
+                source: Arc::clone(source),
+            })),
+        };
+        slot.as_deref()
+    }
+}
+
+/// Classic World(Unity) 카탈로그에서 다른 이미지를 찾는다(`DataRootLookup` 의 Unity 판).
+/// 마디·정보는 픽셀 없이 WZJS 트리로 답하고, 그림 크기는 프레임을 고를 때(`find_image`)나
+/// 캔버스 하나를 물을 때(`find_png`)만 푼다.
+struct UnityLookup {
+    source: Arc<ClassicSource>,
+}
+
+impl UnityLookup {
+    /// `Mob/0100100.img/stand/0` → (이미지 위치, 이미지 안 경로).
+    fn locate<'p>(&self, path: &'p str) -> Option<(UnityAt, Vec<&'p str>)> {
+        let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+        let i = parts.iter().position(|p| p.ends_with(".img"))?;
+        let at = super::unity_ws::resolve(Arc::clone(&self.source), &parts[..=i].join("/")).ok()?;
+        Some((at, parts[i + 1..].to_vec()))
+    }
+
+    /// 픽셀 없는 트리에서 `rest` 마디(같은 이름이면 첫 것).
+    fn node(at: &UnityAt, rest: &[&str]) -> Option<Node> {
+        let mut root = super::unity_ws::image_tree(at).ok()??;
+        super::unity_ws::keep_first_siblings(&mut root);
+        let mut cur = &root;
+        for part in rest {
+            cur = workspace::named_child(cur, part)?;
+        }
+        Some(cur.clone())
+    }
+}
+
+impl wz_avatar::WzLookup for UnityLookup {
+    fn find_png(&self, path: &str) -> Option<wz_core::image::PngRef> {
+        let (at, rest) = self.locate(path)?;
+        let mut node = Self::node(&at, &rest)?;
+        let full = std::iter::once(at.path.as_str())
+            .chain(rest.iter().copied())
+            .collect::<Vec<_>>()
+            .join("/");
+        super::unity_ws::size_canvas(&at.source, &full, &mut node);
+        match node.value {
+            Some(wz_core::image::ImageValue::Png(png)) => Some(png),
+            _ => None,
+        }
+    }
+
+    fn find_image(&self, path: &str) -> Option<Node> {
+        let (at, rest) = self.locate(path)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        super::unity_ws::image_tree_sized(&at).ok()?
+    }
+
+    fn find_node(&self, path: &str) -> Option<Node> {
+        let (at, rest) = self.locate(path)?;
+        Self::node(&at, &rest)
+    }
+}
+
 /// 가상 경로의 이미지를 읽고 루트 이름을 `<id>.img` 로 맞춘다(모델은 이름에서 ID 를 읽는다).
+/// Classic World(Unity) 데이터 루트면 WZJS 이미지를 같은 노드 트리로 옮긴다(픽셀은 풀지 않아
+/// 캔버스는 0×0 표지, 같은 이름 형제는 첫 것만).
 pub(crate) fn load_image(
     engine: &Engine,
     root: &Path,
     path: &str,
     cx: &OpContext,
-) -> Result<(Node, Option<PathBuf>), AppError> {
+) -> Result<(Node, ModelLookup), AppError> {
+    load_image_with(engine, root, path, cx, false)
+}
+
+/// `sized` 면 Unity 캔버스에 그림 크기를 채운다(몬스터·NPC 모델의 프레임 고르기용).
+fn load_image_with(
+    engine: &Engine,
+    root: &Path,
+    path: &str,
+    cx: &OpContext,
+    sized: bool,
+) -> Result<(Node, ModelLookup), AppError> {
     let ws = Workspace::open(root)?;
-    ws.require_wz("이 이미지 연산")?;
-    let Located::Image(image) = ws.resolve(engine, path, cx)? else {
-        return Err(AppError::invalid_input(format!(
-            "이미지(`<id>.img`) 경로가 아니다: {path}"
-        )));
+    let not_image = || AppError::invalid_input(format!("이미지(`<id>.img`) 경로가 아니다: {path}"));
+    let (mut node, lookup) = match ws.resolve(engine, path, cx)? {
+        Located::Image(image) => (
+            workspace::parse(&image)?,
+            chara_data_root(ws.root()).map_or(ModelLookup::None, ModelLookup::DataRoot),
+        ),
+        // Classic World(Unity) WZJS 이미지도 같은 노드로 읽는다(#173).
+        Located::Unity(at) => {
+            let node = if sized {
+                super::unity_ws::image_tree_sized(&at)?
+            } else {
+                super::unity_ws::image_tree(&at)?.map(|mut node| {
+                    super::unity_ws::keep_first_siblings(&mut node);
+                    node
+                })
+            };
+            (
+                node.ok_or_else(not_image)?,
+                ModelLookup::Unity(Arc::clone(&at.source)),
+            )
+        }
+        _ => return Err(not_image()),
     };
-    let mut node = workspace::parse(&image)?;
     let name = workspace::split_path(path)?.last().copied().unwrap_or("");
     node.name = name.into();
     cx.check_cancelled()?;
-    Ok((node, chara_data_root(ws.root())))
+    Ok((node, lookup))
 }
 
 /// 모델 연산 입력(몬스터·NPC·맵).
@@ -221,11 +335,11 @@ fn run_image_model(
     input: &ImageModelInput,
     cx: &OpContext,
 ) -> Result<ImageModelOutput, AppError> {
-    let (node, data_root) = load_image(engine, input.root.as_ref(), &input.path, cx)?;
-    let lookup = data_root.map(wz_avatar::DataRootLookup::new);
-    let lookup = lookup
-        .as_ref()
-        .map(|lookup| lookup as &dyn wz_avatar::WzLookup);
+    // 맵 모델은 정보만 읽으니 Unity 그림을 풀지 않는다. 몬스터·NPC 는 프레임 크기로 고른다.
+    let sized = !matches!(kind, ImageModel::Map);
+    let (node, lookup) = load_image_with(engine, input.root.as_ref(), &input.path, cx, sized)?;
+    let mut slot = None;
+    let lookup = lookup.as_lookup(&mut slot);
     let model = image_model(kind, &node, lookup).ok_or_else(|| {
         AppError::invalid_input(format!(
             "{} 이미지가 아니다(이름이 ID 가 아니거나 필요한 노드가 없다): {}",

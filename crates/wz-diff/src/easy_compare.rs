@@ -1141,11 +1141,17 @@ fn output_file(
 
     write_text(&html_path, &s)?;
 
-    // 인덱스 행 (`OutputFile` 마지막 부분).
+    // 인덱스 행 (`OutputFile` 마지막 부분). 링크는 실제로 쓴 파일 이름을 가리킨다. 원본은
+    // 이름이 겹쳐 `{type}_{i}.html` 로 쓴 때에도 `{type}.html` 을 가리켜, 같은 폴더에 다시
+    // 쓰면 새 인덱스가 옛 쪽을 열었다.
+    let page = html_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("{kind}.html"));
     let mut row = String::new();
     let _ = write!(
         row,
-        "<tr><td><a href=\"{kind}.html\">{kind}.wz</a></td><td>{}</td><td>{}</td><td><a href=\"{kind}.html#m_0\">{}</a></td><td><a href=\"{kind}.html#m_1\">{}</a></td><td><a href=\"{kind}.html#m_2\">{}</a></td></tr>",
+        "<tr><td><a href=\"{page}\">{kind}.wz</a></td><td>{}</td><td>{}</td><td><a href=\"{page}#m_0\">{}</a></td><td><a href=\"{page}#m_1\">{}</a></td><td><a href=\"{page}#m_2\">{}</a></td></tr>",
         join_file_info(files_new, |m| format_number(m.file_size as i64)),
         join_file_info(files_old, |m| format_number(m.file_size as i64)),
         total[0],

@@ -124,6 +124,37 @@ pub fn cmd_unity_compare(
     Ok(())
 }
 
+/// `wz unity-easy-compare`: 두 Classic World 데이터의 EasyComparer HTML 보고서를 `out` 에 쓴다.
+pub fn cmd_unity_easy_compare(
+    old: &Path,
+    new: &Path,
+    out: &Path,
+    options: &wz_app::ops::UnityEasyOptions,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let pages = wz_app::ops::unity_easy_compare(
+        &wz_app::Engine::default(),
+        old,
+        new,
+        out,
+        &wz_diff::easy_compare::SystemClock,
+        options,
+        &super::ops::local_context(),
+    )?;
+    println!("=== EasyComparer HTML 출력 (Classic World) ===");
+    for page in &pages {
+        println!(
+            "{}: 변경 {} / 추가 {} / 제거 {} → {}",
+            page.kind,
+            page.changed,
+            page.added,
+            page.removed,
+            out.join(&page.file).display()
+        );
+    }
+    println!("{}", out.join("index.html").display());
+    Ok(())
+}
+
 /// 이미지 변화 하나를 텍스트 줄로. 경로·값·오류 모두 한 줄씩 남는다.
 fn change_lines(change: &wz_app::ops::UnityImageChange) -> Vec<String> {
     let mark = match change.kind {
