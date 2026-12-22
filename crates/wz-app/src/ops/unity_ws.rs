@@ -261,18 +261,29 @@ pub(crate) fn canvas_path(at: &UnityAt) -> Result<Option<String>, AppError> {
     if node.is_image_capable() {
         return Ok(Some(at.path.clone()));
     }
-    fn first(node: &WzjsNode, path: &mut Vec<String>) -> bool {
-        for child in &node.children {
+    Ok(first_reachable_canvas(node).map(|rel| format!("{}/{}", at.path, rel.join("/"))))
+}
+
+/// 깊이 우선 첫 캔버스의 안 경로. 경로로 닿는 마디만 본다(같은 이름의 형제는 첫 것,
+/// `WzjsNode::find` 와 같다).
+fn first_reachable_canvas(node: &WzjsNode) -> Option<Vec<String>> {
+    fn walk(node: &WzjsNode, path: &mut Vec<String>) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        for child in node
+            .children
+            .iter()
+            .filter(|c| seen.insert(c.name.as_str()))
+        {
             path.push(child.name.clone());
-            if child.is_canvas() || first(child, path) {
+            if child.is_canvas() || walk(child, path) {
                 return true;
             }
             path.pop();
         }
         false
     }
-    let mut rel = Vec::new();
-    Ok(first(node, &mut rel).then(|| format!("{}/{}", at.path, rel.join("/"))))
+    let mut path = Vec::new();
+    walk(node, &mut path).then_some(path)
 }
 
 /// 원본 `WzjsParser`: 벡터는 `Wz_Vector((int)Math.Round(x), (int)Math.Round(y))`(가운데는 짝수 쪽).
@@ -334,5 +345,45 @@ pub(crate) fn wzjs_to_node(node: &WzjsNode) -> Node {
         name: node.name.as_str().into(),
         value,
         children: node.children.iter().map(wzjs_to_node).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(name: &str, value: WzjsValue, children: Vec<WzjsNode>) -> WzjsNode {
+        let canvas = value == WzjsValue::Canvas;
+        WzjsNode {
+            name: name.into(),
+            type_tag: if canvas {
+                wz_unity::wzjs::TYPE_CANVAS
+            } else {
+                0
+            },
+            value,
+            path: None,
+            children,
+        }
+    }
+
+    #[test]
+    fn first_canvas_skips_hidden_duplicate_siblings() {
+        let canvas = |name: &str| node(name, WzjsValue::Canvas, Vec::new());
+        // 첫 `stand` 에는 캔버스가 없고, 가려진 두 번째 `stand` 에만 있다.
+        let root = node(
+            "x.img",
+            WzjsValue::SubTree,
+            vec![
+                node("stand", WzjsValue::SubTree, Vec::new()),
+                node("stand", WzjsValue::SubTree, vec![canvas("0")]),
+                node("walk", WzjsValue::SubTree, vec![canvas("0")]),
+            ],
+        );
+        assert!(root.children[1].children[0].is_canvas());
+        assert_eq!(
+            first_reachable_canvas(&root),
+            Some(vec!["walk".into(), "0".into()])
+        );
     }
 }
