@@ -290,3 +290,49 @@ fn string_flag_requires_equip() {
         .unwrap();
     assert!(!output.status.success());
 }
+
+/// #145 Windows 확인: 실제 API 의 캐시 아이콘에는 18자 코드가 섞여 있다.
+/// 전에는 불러오기 전체가 실패했다.
+#[test]
+fn equip_accepts_eighteen_char_cash_icon_codes() {
+    let code = "LFPBLHOAKLKLKLKLKL";
+    let cash = CASH.replace("icon/LFPBLHO\"", &format!("icon/{code}\""));
+    assert_ne!(cash, CASH);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        vec![
+            serve(&listener, 200, r#"{"ocid":"ocid-1"}"#),
+            serve(&listener, 200, ITEMS),
+            serve(&listener, 200, &cash),
+            serve(&listener, 200, BEAUTY),
+        ]
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args([
+            "open-api-fetch",
+            "--base-url",
+            &format!("http://{addr}"),
+            "--name",
+            "합성",
+            "--equip",
+            "--json",
+        ])
+        .env("OPENAPI_KEY", "mock-env-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    server.join().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = wz_openapi::get_item_id(&code[..8]).unwrap();
+    let all: Vec<&str> = ["cash_base_item_list", "cash_preset_item_list"]
+        .iter()
+        .flat_map(|k| json[*k].as_array().unwrap().iter())
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(all.contains(&id.as_str()), "{all:?}");
+}

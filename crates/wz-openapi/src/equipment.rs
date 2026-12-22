@@ -145,11 +145,27 @@ pub fn icon_code(url: &str) -> Option<&str> {
     (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_uppercase())).then_some(rest)
 }
 
+/// 아이콘 코드에서 아이템 ID 부분.
+///
+/// 2026-12 실제 API 의 캐시 장비 아이콘에는 18자 코드가 섞여 있다(색을 바꾼
+/// 아이템으로 보인다). 실데이터 71개 모두 앞 8자를 `CharTable` 로 풀면 API 의
+/// `cash_item_name` 과 이름이 같은 아이템이었다(#145 Windows 확인). 뒤 10자의 뜻은
+/// 아직 모르므로 쓰지 않는다. 원본 `GetItemID` 는 이 코드에서 예외를 던진다.
+fn item_part(code: &str) -> &str {
+    const ITEM_LEN: usize = 8;
+    const LONG_LEN: usize = 18;
+    if code.len() == LONG_LEN {
+        &code[..ITEM_LEN]
+    } else {
+        code
+    }
+}
+
 fn push_icon(list: &mut Vec<String>, icon: Option<&str>) -> Result<(), IconCodeError> {
     let Some(code) = icon.and_then(icon_code) else {
         return Ok(());
     };
-    let id = crate::get_item_id(code).ok_or_else(|| IconCodeError {
+    let id = crate::get_item_id(item_part(code)).ok_or_else(|| IconCodeError {
         code: code.to_string(),
     })?;
     list.push(id);
@@ -273,5 +289,29 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "KLMNOPQRS");
+    }
+
+    #[test]
+    fn eighteen_char_icon_code_uses_its_first_eight() {
+        let short = "LFPBLHOA";
+        let long = format!("{short}KLKLKLKLKL");
+        let cash = CashItemEquipmentBody {
+            cash_item_equipment_base: vec![CashItemEquipment {
+                cash_item_icon: Some(format!("https://x/item/icon/{long}")),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let loaded = loaded_avatar(
+            &ItemEquipmentBody::default(),
+            &cash,
+            &BeautyEquipmentBody::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            loaded.cash_base_item_list,
+            [crate::get_item_id(short).unwrap()]
+        );
+        assert_eq!(item_part("KLMNOPQRS"), "KLMNOPQRS", "18자만 자른다");
     }
 }
