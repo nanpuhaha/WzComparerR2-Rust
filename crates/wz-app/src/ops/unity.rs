@@ -540,6 +540,169 @@ pub fn unity_png(
     })
 }
 
+// ---------------------------------------------------------------- unity.compare
+
+/// 비교 설정(`pixels`·마디 변화 상한).
+pub use wz_unity::classic::compare::CompareOptions as UnityCompareOptions;
+
+/// 한 번에 내보내는 이미지 변화 수 상한.
+pub const MAX_COMPARE_IMAGES: usize = 5_000;
+
+/// `unity.compare` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnityCompareInput {
+    /// 옛 Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub old: String,
+    /// 새 Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub new: String,
+    /// 캔버스를 그림 픽셀로 비교(느리다). 끄면 지역판 목록만 본다.
+    #[serde(default)]
+    pub pixels: bool,
+    /// 이미지 하나에서 모으는 마디 변화 수 상한(기본 200).
+    #[serde(default)]
+    pub max_node_changes: Option<usize>,
+}
+
+/// 마디 하나의 변화.
+#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+pub struct UnityNodeChange {
+    /// 이미지 안 경로.
+    pub path: String,
+    /// `added`·`removed`·`changed`.
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new: Option<String>,
+}
+
+/// 이미지 하나의 변화.
+#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+pub struct UnityImageChange {
+    pub path: String,
+    /// `added`·`removed`·`changed`.
+    pub kind: &'static str,
+    /// `wzjs`·`text`·`sound`·`object`.
+    pub content: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<UnityNodeChange>,
+    /// 마디 변화가 상한에서 잘렸는지.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// 읽지 못한 까닭(원본처럼 다름으로 센다).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `unity.compare` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnityCompareOutput {
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+    pub changes: Vec<UnityImageChange>,
+    /// 이미지 변화가 상한([`MAX_COMPARE_IMAGES`])에서 잘렸는지.
+    pub truncated: bool,
+}
+
+/// `unity.compare`: 두 Classic World 데이터의 이미지별 차이(원본 `UnityFileComparer`).
+#[derive(Debug)]
+pub struct UnityCompare;
+
+impl Operation for UnityCompare {
+    const NAME: &'static str = "unity.compare";
+    type Input = UnityCompareInput;
+    type Output = UnityCompareOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "두 Classic World(Unity) 데이터의 이미지별 차이(WZJS 값·TextAsset·소리, 선택하면 캔버스 픽셀)",
+            effect: Effect::ReadOnly,
+            cost: Cost::Heavy,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: UnityCompareInput,
+        cx: &OpContext,
+    ) -> Result<UnityCompareOutput, AppError> {
+        let options = wz_unity::classic::compare::CompareOptions {
+            pixels: input.pixels,
+            max_node_changes: input.max_node_changes.unwrap_or(200),
+        };
+        unity_compare(
+            engine,
+            Path::new(&input.old),
+            Path::new(&input.new),
+            options,
+            cx,
+        )
+    }
+}
+
+/// `unity.compare` 와 `wz unity-compare` 가 함께 쓰는 본체.
+///
+/// # Errors
+///
+/// 폴더를 열지 못하거나 취소되면 [`AppError`].
+pub fn unity_compare(
+    engine: &Engine,
+    old: &Path,
+    new: &Path,
+    options: wz_unity::classic::compare::CompareOptions,
+    cx: &OpContext,
+) -> Result<UnityCompareOutput, AppError> {
+    use wz_unity::classic::compare::{compare, ChangeKind};
+    let a = engine.unity_source(old)?;
+    let b = engine.unity_source(new)?;
+    let all = compare(&a, &b, options).map_err(|e| AppError::invalid_input(e.to_string()))?;
+    cx.check_cancelled()?;
+    let kind = |k: ChangeKind| match k {
+        ChangeKind::Added => "added",
+        ChangeKind::Removed => "removed",
+        ChangeKind::Changed => "changed",
+    };
+    let count = |k: ChangeKind| all.iter().filter(|c| c.kind == k).count();
+    let (added, removed, changed) = (
+        count(ChangeKind::Added),
+        count(ChangeKind::Removed),
+        count(ChangeKind::Changed),
+    );
+    let truncated = all.len() > MAX_COMPARE_IMAGES;
+    let changes = all
+        .into_iter()
+        .take(MAX_COMPARE_IMAGES)
+        .map(|c| UnityImageChange {
+            path: c.key,
+            kind: kind(c.kind),
+            content: c.content,
+            nodes: c
+                .nodes
+                .into_iter()
+                .map(|n| UnityNodeChange {
+                    path: n.path,
+                    kind: kind(n.kind),
+                    old: n.old,
+                    new: n.new,
+                })
+                .collect(),
+            truncated: c.truncated,
+            error: c.error,
+        })
+        .collect();
+    Ok(UnityCompareOutput {
+        added,
+        removed,
+        changed,
+        changes,
+        truncated,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -23,6 +23,49 @@ pub fn write_classic_dir(dir: &Path) -> std::io::Result<()> {
 ///
 /// 폴더나 파일을 쓰지 못하면.
 pub fn write_classic_dir_with(dir: &Path, text_sheet: bool) -> std::io::Result<()> {
+    write_sample(
+        dir,
+        &SampleSpec {
+            text_sheet,
+            ..SampleSpec::default()
+        },
+    )
+}
+
+/// 합성 폴더의 바꿀 수 있는 부분(비교 시험용).
+#[derive(Debug, Clone)]
+pub struct SampleSpec {
+    /// WZSS 색인을 TextAsset(49)로 담는다.
+    pub text_sheet: bool,
+    /// `Character/00002000.img/info` 값.
+    pub info: i32,
+    /// 아틀라스 왼쪽 아래 픽셀(= `stand/0` 의 아래 픽셀).
+    pub corner: [u8; 4],
+    /// `Etc/Data` TextAsset 원문.
+    pub data_text: &'static [u8],
+    /// `Etc/Data` 를 컨테이너에 올리는지(끄면 그 이미지가 없다).
+    pub with_text: bool,
+}
+
+impl Default for SampleSpec {
+    fn default() -> Self {
+        Self {
+            text_sheet: false,
+            info: 7,
+            corner: [255, 0, 0, 255],
+            data_text: b"{}",
+            with_text: true,
+        }
+    }
+}
+
+/// [`SampleSpec`] 대로 만든다.
+///
+/// # Errors
+///
+/// 폴더나 파일을 쓰지 못하면.
+pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
+    let text_sheet = spec.text_sheet;
     use crate::bundle::testing::{build as bundle, NodeSpec};
     use crate::objects::testing::{texture, W};
     use crate::serialized::testing::{build as serialized, ObjSpec};
@@ -46,7 +89,7 @@ pub fn write_classic_dir_with(dir: &Path, text_sheet: bool) -> std::io::Result<(
         vec![
             wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
             wzdir("walk", vec![leaf("0", WzjsValue::Canvas)]),
-            leaf("info", WzjsValue::Int(7)),
+            leaf("info", WzjsValue::Int(spec.info)),
         ],
     ));
     let r = |x, y| WzssRect {
@@ -62,7 +105,7 @@ pub fn write_classic_dir_with(dir: &Path, text_sheet: bool) -> std::io::Result<(
     );
     // 2x2, 행은 Unity 순서(아래 행 먼저). 왼쪽 열 = 빨강(아래)·초록(위).
     let pixels: Vec<u8> = [
-        [255, 0, 0, 255],
+        spec.corner,
         [0, 0, 255, 255],
         [0, 255, 0, 255],
         [255, 255, 255, 255],
@@ -101,13 +144,19 @@ pub fn write_classic_dir_with(dir: &Path, text_sheet: bool) -> std::io::Result<(
         ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
         ("Assets/WzAssets/Json/Etc/Data.json", 6),
     ];
+    let container: Vec<(&str, i64)> = container
+        .into_iter()
+        .filter(|(_, id)| spec.with_text || *id != 6)
+        .collect();
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
     for (path, id) in container {
         ab.string(path).i32(0).i32(1).pptr(0, id);
     }
     let mut text = W::default();
-    text.string("Data").u32(2).bytes(b"{}");
+    text.string("Data")
+        .u32(spec.data_text.len() as u32)
+        .bytes(spec.data_text);
     let file = serialized(
         &[
             ObjSpec {

@@ -192,3 +192,47 @@ fn missing_folders_are_not_found_and_sources_are_cached() {
     let d = engine.unity_source(std::path::Path::new(&root)).unwrap();
     assert!(!Arc::ptr_eq(&c, &d));
 }
+
+#[test]
+fn compare_reports_image_changes() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    write_sample(&a, &SampleSpec::default()).unwrap();
+    write_sample(
+        &b,
+        &SampleSpec {
+            info: 9,
+            with_text: false,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "unity.compare",
+        json!({ "old": a.display().to_string(), "new": b.display().to_string() }),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            out["added"].as_u64(),
+            out["removed"].as_u64(),
+            out["changed"].as_u64()
+        ),
+        (Some(0), Some(1), Some(1))
+    );
+    assert_eq!(
+        out["changes"][0],
+        json!({
+            "path": "Character/00002000.img",
+            "kind": "changed",
+            "content": "wzjs",
+            "nodes": [{ "path": "info", "kind": "changed", "old": "7", "new": "9" }]
+        })
+    );
+    assert_eq!(out["changes"][1]["kind"], "removed");
+    assert_eq!(out["truncated"], false);
+}

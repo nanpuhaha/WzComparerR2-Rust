@@ -65,3 +65,63 @@ pub fn cmd_unity_image(
     println!("{} ({}x{})", out.display(), image.width, image.height);
     Ok(())
 }
+
+/// `wz unity-compare`: 두 Classic World 데이터의 이미지별 차이.
+pub fn cmd_unity_compare(
+    old: &Path,
+    new: &Path,
+    pixels: bool,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let options = wz_unity_compare_options(pixels);
+    let out = wz_app::ops::unity_compare(
+        &wz_app::Engine::default(),
+        old,
+        new,
+        options,
+        &super::ops::local_context(),
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    println!(
+        "추가 {} · 제거 {} · 변경 {}{}",
+        out.added,
+        out.removed,
+        out.changed,
+        if out.truncated {
+            " (목록 잘림)"
+        } else {
+            ""
+        }
+    );
+    for change in &out.changes {
+        let mark = match change.kind {
+            "added" => "+",
+            "removed" => "-",
+            _ => "~",
+        };
+        println!("{mark} {} [{}]", change.path, change.content);
+        for node in &change.nodes {
+            println!(
+                "    {} {}: {} → {}",
+                node.kind,
+                node.path,
+                node.old.as_deref().unwrap_or("∅"),
+                node.new.as_deref().unwrap_or("∅")
+            );
+        }
+        if let Some(err) = &change.error {
+            println!("    읽지 못함: {err}");
+        }
+    }
+    Ok(())
+}
+
+fn wz_unity_compare_options(pixels: bool) -> wz_app::ops::UnityCompareOptions {
+    wz_app::ops::UnityCompareOptions {
+        pixels,
+        ..wz_app::ops::UnityCompareOptions::default()
+    }
+}

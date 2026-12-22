@@ -291,7 +291,7 @@ fn with_absolute_paths(op: &str, mut input: Value) -> Value {
 fn filesystem_fields(op: &str) -> &'static [&'static str] {
     match op {
         "archive.detect" | "archive.tree" => &["path"],
-        "archive.diff" | "archive.easy_compare" => &["old", "new"],
+        "archive.diff" | "archive.easy_compare" | "unity.compare" => &["old", "new"],
         _ => &["root"],
     }
 }

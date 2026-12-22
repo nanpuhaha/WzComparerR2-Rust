@@ -64,3 +64,32 @@ fn unity_commands_list_and_export() {
     );
     assert!(!missing.status.success());
 }
+
+#[test]
+fn unity_compare_prints_changes() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    write_sample(&a, &SampleSpec::default()).unwrap();
+    write_sample(
+        &b,
+        &SampleSpec {
+            info: 9,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .env("WZ_DAEMON", "off")
+        .arg("unity-compare")
+        .arg(&a)
+        .arg(&b)
+        .output()
+        .unwrap();
+    let text = ok(&out);
+    assert_eq!(
+        text,
+        "추가 0 · 제거 0 · 변경 1\n~ Character/00002000.img [wzjs]\n    changed info: 7 → 9\n"
+    );
+}

@@ -5791,6 +5791,172 @@
     }
   },
   {
+    "name": "unity.compare",
+    "meta": {
+      "summary": "두 Classic World(Unity) 데이터의 이미지별 차이(WZJS 값·TextAsset·소리, 선택하면 캔버스 픽셀)",
+      "effect": "read_only",
+      "cost": "heavy",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`unity.compare` 입력.",
+      "properties": {
+        "max_node_changes": {
+          "default": null,
+          "description": "이미지 하나에서 모으는 마디 변화 수 상한(기본 200).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "new": {
+          "description": "새 Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+          "type": "string"
+        },
+        "old": {
+          "description": "옛 Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+          "type": "string"
+        },
+        "pixels": {
+          "default": false,
+          "description": "캔버스를 그림 픽셀로 비교(느리다). 끄면 지역판 목록만 본다.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "old",
+        "new"
+      ],
+      "title": "UnityCompareInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "UnityImageChange": {
+          "description": "이미지 하나의 변화.",
+          "properties": {
+            "content": {
+              "description": "`wzjs`·`text`·`sound`·`object`.",
+              "type": "string"
+            },
+            "error": {
+              "description": "읽지 못한 까닭(원본처럼 다름으로 센다).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "description": "`added`·`removed`·`changed`.",
+              "type": "string"
+            },
+            "nodes": {
+              "items": {
+                "$ref": "#/$defs/UnityNodeChange"
+              },
+              "type": "array"
+            },
+            "path": {
+              "type": "string"
+            },
+            "truncated": {
+              "description": "마디 변화가 상한에서 잘렸는지.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "kind",
+            "content",
+            "nodes",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        "UnityNodeChange": {
+          "description": "마디 하나의 변화.",
+          "properties": {
+            "kind": {
+              "description": "`added`·`removed`·`changed`.",
+              "type": "string"
+            },
+            "new": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "old": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "이미지 안 경로.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "kind"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`unity.compare` 출력.",
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/UnityImageChange"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "이미지 변화가 상한([`MAX_COMPARE_IMAGES`])에서 잘렸는지.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "added",
+        "removed",
+        "changed",
+        "changes",
+        "truncated"
+      ],
+      "title": "UnityCompareOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "engine.stats",
     "meta": {
       "summary": "열린 아카이브 수와 캐시 적중·실패 횟수",
