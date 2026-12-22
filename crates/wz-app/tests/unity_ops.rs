@@ -832,6 +832,20 @@ fn easy_compare_writes_an_html_report_for_classic_folders() {
     let html = std::fs::read_to_string(report.path().join("Character.html")).unwrap();
     assert!(html.contains("00002000.img"), "{html}");
     assert!(html.contains("info"), "{html}");
+    // 같은 폴더에 다시 쓰면 새 쪽은 `Character_1.html` 이고, 새 인덱스는 그 쪽을 가리킨다.
+    wz_app::ops::unity_easy_compare(
+        &engine,
+        old.path(),
+        new.path(),
+        report.path(),
+        &wz_diff::FixedClock("2026-01-01 00:00:00".into()),
+        &wz_app::ops::UnityEasyOptions::default(),
+        &cx,
+    )
+    .unwrap();
+    let index = std::fs::read_to_string(report.path().join("index.html")).unwrap();
+    assert!(index.contains("href=\"Character_1.html#m_0\""), "{index}");
+    assert!(!index.contains("href=\"Character.html"), "{index}");
 
     // 그림만 바뀌면 기본(지역판 목록)으로는 같고, 픽셀 비교에서만 바뀐 이미지로 나온다.
     let repainted = tempfile::tempdir().unwrap();

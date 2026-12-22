@@ -427,6 +427,9 @@ fn text(value: impl Into<Arc<str>>) -> NodeValue {
     NodeValue::Str(value.into())
 }
 
+/// 뿌리에 있던 값을 담는 마디 이름.
+const ROOT_VALUE: &str = "(뿌리 값)";
+
 /// 같은 열쇠에 WZJS 와 소리 묶음이 함께 있을 때 조각들을 담는 마디.
 const SOUND_CHILD: &str = "_AudioClip";
 
@@ -436,7 +439,18 @@ const SOUND_CHILD: &str = "_AudioClip";
 /// 까닭은 안 트리에 한 마디로 보인다.
 fn image_entry(name: String, root: Result<EasyNode, String>, side: i32) -> EasyNode {
     let (value, root) = match root {
-        Ok(root) => {
+        Ok(mut root) => {
+            // 상세 표(`easy_compare_files`)는 뿌리의 자식부터 비교하므로, 뿌리에 값이 있으면
+            // 자식 마디로 내려 지문과 상세 표가 같은 것을 보게 한다.
+            if let Some(value) = root.value.take() {
+                root.children.insert(
+                    0,
+                    EasyNode {
+                        value: Some(value),
+                        ..EasyNode::new(ROOT_VALUE)
+                    },
+                );
+            }
             let mut hash = Fnv::default();
             fingerprint(&root, &mut hash);
             let value = EasyValue::Image {
@@ -610,6 +624,20 @@ mod tests {
             1,
         );
         assert_ne!(a.value, c.value);
+    }
+
+    #[test]
+    fn root_values_move_into_a_child_the_detail_table_compares() {
+        let root = |v: i32| EasyNode {
+            value: Some(EasyValue::Value(NodeValue::Int(v))),
+            ..EasyNode::new("a.img")
+        };
+        let a = image_entry("a.img".into(), Ok(root(1)), 0);
+        let b = image_entry("a.img".into(), Ok(root(2)), 1);
+        assert_ne!(a.value, b.value);
+        let inner = a.image_root.unwrap();
+        assert!(inner.value.is_none());
+        assert_eq!(inner.children[0].name, ROOT_VALUE);
     }
 
     #[test]
