@@ -22,7 +22,7 @@ pub fn open_file_dialog(state: &mut AppState) {
     // 여러 파일을 한꺼번에 고를 수 있다(원본 `OpenFileDialog.Multiselect`).
     let picked = FileDialog::new()
         // `.img` 는 단독 이미지 파일(원본 `MainForm.openImg`, `WzArchive::open` 이 알아본다).
-        .add_filter("WZ / MS / IMG files", &["wz", "ms", "img"])
+        .add_filter("WZ / MS / IMG files", &["wz", "ms", "mn", "img"])
         .add_filter("All files", &["*"])
         .pick_files();
     let Some(paths) = picked else {
@@ -55,6 +55,49 @@ pub fn open_next(state: &mut AppState) {
     }
 }
 
+/// 원본 `MainForm.openWz`: KMST1125 형식(옆에 `.ini` 가 있는) `Base.wz` 를 열면 두 단계 위
+/// (`Data/Base/Base.wz` 이면 `Data`)의 `Packs` 폴더에 있는 `.ms` 파일과 `.mn` 파일도 함께 연다(원본처럼 `.ms` 먼저). 다른 파일이면 빈 목록.
+#[must_use]
+pub fn packs_for(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let is_base = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("Base.wz"));
+    if !is_base || !path.with_extension("ini").is_file() {
+        return Vec::new();
+    }
+    let Some(packs) = path
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(|data| data.join("Packs"))
+    else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&packs) else {
+        return Vec::new();
+    };
+    let files: Vec<std::path::PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|p| p.is_file())
+        .collect();
+    let mut out = Vec::new();
+    for ext in ["ms", "mn"] {
+        let mut group: Vec<std::path::PathBuf> = files
+            .iter()
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            })
+            .cloned()
+            .collect();
+        group.sort();
+        out.extend(group);
+    }
+    out
+}
+
 /// 보이던 파일을 옆으로 두고 `path` 를 워커에서 읽는다.
 fn start_open(state: &mut AppState, path: std::path::PathBuf) {
     state.loading = true;
@@ -78,9 +121,46 @@ fn start_open(state: &mut AppState, path: std::path::PathBuf) {
             Ok(tree)
         })();
         let msg = match result {
-            Ok(t) => LoadMsg::Loaded { tree: t },
+            // KMST1125 형식 `Base.wz` 를 열면 `Packs` 의 `.ms`·`.mn` 도 이어서 연다. 느린 디스크에서
+            // 화면이 멈추지 않도록 폴더도 여기(워커)서 읽는다.
+            Ok(t) => LoadMsg::Loaded {
+                tree: t,
+                packs: packs_for(&path),
+            },
             Err(e) => LoadMsg::Failed(e),
         };
         let _ = tx.send(msg);
     });
+}
+
+#[cfg(test)]
+mod packs_tests {
+    use super::packs_for;
+
+    #[test]
+    fn base_wz_with_ini_brings_its_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("Data");
+        let packs = data.join("Packs");
+        std::fs::create_dir_all(data.join("Base")).unwrap();
+        std::fs::create_dir_all(&packs).unwrap();
+        let base = data.join("Base").join("Base.wz");
+        std::fs::write(&base, b"").unwrap();
+        for name in ["b.ms", "a.MS", "c.mn", "note.txt"] {
+            std::fs::write(packs.join(name), b"").unwrap();
+        }
+        // .ini 가 없으면 KMST1125 형식이 아니다.
+        assert!(packs_for(&base).is_empty());
+        std::fs::write(data.join("Base").join("Base.ini"), b"").unwrap();
+        let got: Vec<String> = packs_for(&base)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(got, ["a.MS", "b.ms", "c.mn"]);
+        // 다른 파일은 Packs 를 끌어오지 않는다.
+        let other = data.join("Base").join("Item.wz");
+        std::fs::write(&other, b"").unwrap();
+        std::fs::write(data.join("Base").join("Item.ini"), b"").unwrap();
+        assert!(packs_for(&other).is_empty());
+    }
 }

@@ -18,7 +18,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
         return;
     };
     match rx.try_recv() {
-        Ok(LoadMsg::Loaded { tree }) => {
+        Ok(LoadMsg::Loaded { tree, packs }) => {
             state.status = format!("로드 완료: {} 엔트리(루트)", tree.root.entries.len());
             state.archive = state.shared_archive.lock().unwrap().clone();
             // 맵 WZ 자동 로드: 첫 이미지 엔트리를 map_path 로 설정하고 로드한다.
@@ -42,6 +42,9 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
                     .unwrap_or(false)
             {
                 load_map_by_path(state);
+            }
+            for pack in packs.into_iter().rev() {
+                state.open_queue.push_front(pack);
             }
             super::open_next(state);
             ctx.request_repaint();
@@ -941,5 +944,41 @@ mod nav_tests {
             "Mob/0100100.img/move"
         );
         assert_eq!(ancestors("/a/b/c"), vec!["/a", "/a/b"]);
+    }
+}
+
+#[cfg(test)]
+mod packs_queue_tests {
+    use super::*;
+    use wz_core::dirtree::DirBlock;
+
+    #[test]
+    fn packs_found_by_the_loader_open_right_after_it() {
+        let mut state = AppState::default();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        state.loading = true;
+        state.load_rx = Some(rx);
+        state.archive_path = Some("Base.wz".into());
+        let later = std::path::PathBuf::from("Later.wz");
+        state.open_queue.push_back(later.clone());
+        tx.send(LoadMsg::Loaded {
+            tree: DirTree {
+                root: DirBlock { entries: vec![] },
+                blocks: vec![],
+            },
+            packs: vec!["a.ms".into(), "b.mn".into()],
+        })
+        .unwrap();
+        poll_load_result(&mut state, &egui::Context::default());
+        // a.ms 를 읽기 시작했고, b.mn 이 먼저 고른 파일보다 앞에 기다린다.
+        assert!(state.loading);
+        assert_eq!(
+            state.archive_path.as_deref(),
+            Some(std::path::Path::new("a.ms"))
+        );
+        assert_eq!(
+            state.open_queue.iter().cloned().collect::<Vec<_>>(),
+            vec![std::path::PathBuf::from("b.mn"), later]
+        );
     }
 }
