@@ -19,6 +19,8 @@ const HEADER_U32S: usize = 36;
 const RECORD_SIZE: usize = 32;
 const RECORDS_AT: usize = 152;
 const MAX_POOL_STRINGS: u32 = 1_000_000;
+/// 트리 깊이 한도. 소유 트리는 재귀로 해제되므로 깊은 입력이 스택을 넘기지 않게 막는다.
+pub const MAX_DEPTH: usize = 512;
 const SLOT_ENTRY_SIZE: [usize; 12] = [4, 1, 0, 2, 4, 8, 4, 8, 8, 0, 0, 0];
 
 pub fn is_canvas_tag(tag: i32) -> bool {
@@ -207,6 +209,8 @@ pub fn parse(data: &[u8]) -> Result<WzjsNode> {
     };
 
     // 자식 번호는 부모보다 커야 한다(뒤에서부터 트리를 짓기 위한 조건). 먼저 검사한다.
+    // 부모가 앞이므로 앞에서부터 깊이도 함께 잰다.
+    let mut depth = vec![0usize; node_count];
     for i in 0..node_count {
         let child_count = record(i, 4)?;
         if child_count < 0 {
@@ -238,6 +242,10 @@ pub fn parse(data: &[u8]) -> Result<WzjsNode> {
                 return Err(err(format!(
                     "노드 {i} 가 자식 {child} 을 적었지만 그 부모가 다르다"
                 )));
+            }
+            depth[child] = depth[i] + 1;
+            if depth[child] > MAX_DEPTH {
+                return Err(err(format!("트리가 너무 깊다(한도 {MAX_DEPTH})")));
             }
         }
     }
@@ -667,6 +675,21 @@ mod tests {
         let last = 152 + (u32::from_le_bytes([bad[0], bad[1], bad[2], bad[3]]) as usize - 1) * 32;
         bad[last..last + 4].copy_from_slice(&99i32.to_le_bytes());
         assert!(parse(&bad).unwrap_err().message().contains("형식 태그"));
+    }
+
+    #[test]
+    fn rejects_trees_deeper_than_the_limit() {
+        // 리뷰 #155: 깊은 사슬은 해제 때 스택을 넘긴다. 만들기 전에 거부한다.
+        fn chain(depth: usize) -> Vec<u8> {
+            let mut node = leaf("v", WzjsValue::Int(1));
+            for _ in 0..depth {
+                node = dir("d", vec![node]);
+            }
+            build(&node)
+        }
+        assert!(parse(&chain(MAX_DEPTH)).is_ok());
+        let err = parse(&chain(MAX_DEPTH + 1)).unwrap_err();
+        assert!(err.message().contains("깊다"), "{err}");
     }
 
     #[test]
