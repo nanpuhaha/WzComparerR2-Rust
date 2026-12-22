@@ -34,10 +34,7 @@ pub fn open_file_dialog(state: &mut AppState) {
     state.archive = None;
     state.archive_path = Some(path.clone());
     *state.shared_archive.lock().unwrap() = None;
-    state.image_children.clear();
-    state.pending_children.clear();
-    state.expanded.clear();
-    state.selected = None;
+    state.reset_tree_view();
     state.image_textures.clear();
     state.map_back_image = None;
     state.map_layer_images.clear();
@@ -73,10 +70,7 @@ pub fn open_file_dialog_with_path(state: &mut AppState, path: std::path::PathBuf
     state.archive = None;
     state.archive_path = Some(path.clone());
     *state.shared_archive.lock().unwrap() = None;
-    state.image_children.clear();
-    state.pending_children.clear();
-    state.expanded.clear();
-    state.selected = None;
+    state.reset_tree_view();
     state.image_textures.clear();
     state.map_back_image = None;
     state.map_layer_images.clear();

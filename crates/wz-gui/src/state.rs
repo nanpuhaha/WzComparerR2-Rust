@@ -174,7 +174,12 @@ pub struct AppState {
     pub archive_path: Option<std::path::PathBuf>,
     pub shared_archive: Arc<Mutex<Option<Arc<WzArchive>>>>,
     pub tree: Option<DirTree>,
-    pub image_children: HashMap<String, Vec<(String, String)>>,
+    /// 이미지·속성 노드 경로 → 읽은 자식들.
+    pub image_children: HashMap<String, Vec<crate::app_ops::TreeChild>>,
+    /// 디렉터리 경로 → `tree.blocks` 인덱스(전위 순회 순서). 트리를 받을 때 만든다.
+    pub dir_blocks: HashMap<String, usize>,
+    /// 트리 탐색 기록(`HistoryList`, 이동 취소·다시 이동).
+    pub history: wz_db::tree_nav::HistoryList<String>,
     /// 워커가 자식 목록을 읽고 있는 트리 경로.
     pub pending_children: HashSet<String>,
     /// `wz-app` 연산(CLI·MCP 와 같은 코드).
@@ -384,6 +389,8 @@ impl Default for AppState {
             shared_archive: Arc::new(Mutex::new(None)),
             tree: None,
             image_children: HashMap::new(),
+            dir_blocks: HashMap::new(),
+            history: wz_db::tree_nav::HistoryList::new(),
             pending_children: HashSet::new(),
             ops: crate::app_ops::AppOps::default(),
             expanded: HashSet::new(),
@@ -559,5 +566,23 @@ impl Default for AppState {
             status: "WZ 파일을 열어 주세요 (Ctrl+O)".into(),
             search: String::new(),
         }
+    }
+}
+
+impl AppState {
+    /// 다른 파일을 열거나 닫을 때 트리 보기 상태를 비운다.
+    pub fn reset_tree_view(&mut self) {
+        self.image_children.clear();
+        self.pending_children.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.dir_blocks.clear();
+        self.history.clear();
+    }
+
+    /// 노드를 고르고 탐색 기록에 넣는다(`advTree3_AfterNodeSelect`).
+    pub fn select_path(&mut self, path: String) {
+        self.history.record(path.clone());
+        self.selected = Some(path);
     }
 }

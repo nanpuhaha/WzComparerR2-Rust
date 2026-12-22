@@ -2,7 +2,29 @@ use crate::async_io;
 use crate::state::AppState;
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.label("WZ 트리");
+    ui.horizontal(|ui| {
+        ui.label("WZ 트리");
+        // 이동 취소·다시 이동(`tsmi2Prev`·`tsmi2Next`, Alt+←/→).
+        let back = ui
+            .add_enabled(state.history.prev_count() > 0, egui::Button::new("◀"))
+            .on_hover_text("이동 취소 (Alt+←)")
+            .clicked();
+        let forward = ui
+            .add_enabled(state.history.next_count() > 0, egui::Button::new("▶"))
+            .on_hover_text("다시 이동 (Alt+→)")
+            .clicked();
+        let (alt_back, alt_forward) = ui.ctx().input(|i| {
+            (
+                i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft),
+                i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        if back || alt_back {
+            async_io::navigate_history(state, true);
+        } else if forward || alt_forward {
+            async_io::navigate_history(state, false);
+        }
+    });
     ui.text_edit_singleline(&mut state.search);
     ui.separator();
 

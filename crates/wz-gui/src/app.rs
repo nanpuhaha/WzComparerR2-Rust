@@ -184,10 +184,8 @@ impl eframe::App for PocApp {
                         self.state.tree = None;
                         self.state.archive = None;
                         self.state.archive_path = None;
-                        self.state.image_children.clear();
-                        self.state.pending_children.clear();
+                        self.state.reset_tree_view();
                         *self.state.shared_archive.lock().unwrap() = None;
-                        self.state.selected = None;
                         self.state.status = "닫힘".into();
                         ui.close();
                     }
