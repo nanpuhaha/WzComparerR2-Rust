@@ -94,6 +94,14 @@ jobs:
           jq -r '"items=\(.item_list | length) cash_base=\(.cash_base_item_list | length) cash_preset=\(.cash_preset) cash_preset_items=\(.cash_preset_item_list | length) hair=\(.hair_info.HairName != "") face=\(.face_info.FaceName != "") skin=\(.skin_info.SkinName != "")"' "$RUNNER_TEMP/equip.json"
           jq -e '(.item_list | length) > 0 and (.item_list | all(test("^[0-9]+$"))) and .hair_info.HairName != "" and .skin_info.SkinName != ""' "$RUNNER_TEMP/equip.json" > /dev/null
 
+      - name: open-api-fetch --look (GetAvatarResult, AvatarForm Type1)
+        if: steps.key.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          ./target/debug/wz open-api-fetch --name "$WZ_LIVE_NAME" --look --json > "$RUNNER_TEMP/look.json"
+          jq -r '"version=\(.version) unknown=\(.unknown_ver) skin=\(.skin != "") face=\(.face != "") hair=\(.hair != "") weapon=\(.weapon != "") parts=\(.avatar_code | split(",") | map(select(. != "")) | length)"' "$RUNNER_TEMP/look.json"
+          jq -e '.unknown_ver == false and (.avatar_code | startswith("20")) and .face != "" and .hair != ""' "$RUNNER_TEMP/look.json" > /dev/null
+
       - name: Remove responses
         if: always()
-        run: rm -f "$RUNNER_TEMP/basic.json" "$RUNNER_TEMP/equip.json"
+        run: rm -f "$RUNNER_TEMP/basic.json" "$RUNNER_TEMP/equip.json" "$RUNNER_TEMP/look.json"

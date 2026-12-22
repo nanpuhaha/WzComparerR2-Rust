@@ -161,6 +161,7 @@ pub struct OpenApiFetchArgs<'a> {
     pub region: &'a str,
     pub base_url: &'a str,
     pub equip: bool,
+    pub look: bool,
     pub json: bool,
 }
 
@@ -188,6 +189,29 @@ pub fn cmd_openapi_fetch(args: OpenApiFetchArgs<'_>) -> Result<(), Box<dyn std::
             client.character_ocid(name)?
         }
     };
+
+    if args.look {
+        let look = client
+            .look_avatar(&ocid)?
+            .ok_or("캐릭터 이미지 URL 에서 외형 코드를 풀 수 없습니다")?;
+        let code = look
+            .avatar_code()
+            .ok_or("외형 코드의 믹스 비율이 숫자가 아닙니다")?;
+        if args.json {
+            let mut value = serde_json::to_value(&look)?;
+            value["avatar_code"] = serde_json::Value::String(code);
+            println!("{}", serde_json::to_string_pretty(&value)?);
+        } else {
+            println!("ocid={ocid}");
+            println!("version={} unknown={}", look.version, look.unknown_ver);
+            println!("{code}");
+        }
+        if look.unknown_ver {
+            // 원본도 코드를 불러온 뒤 같은 내용으로 알린다.
+            eprintln!("알려지지 않은 코드 버전입니다. (버전: {})", look.version);
+        }
+        return Ok(());
+    }
 
     if args.equip {
         let loaded = client.loaded_avatar(&ocid)?;

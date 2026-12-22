@@ -185,3 +185,35 @@ fn curl_transport_sends_key_and_surfaces_error_envelope() {
     );
     assert!(recorded.iter().all(|r| has_key(r, "mock-curl-key")));
 }
+
+#[test]
+fn look_flag_reports_a_missing_look_code() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        serve(
+            &listener,
+            200,
+            r#"{"character_name":"합성","character_image":"https://example.invalid/no-code"}"#,
+        )
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args([
+            "open-api-fetch",
+            "--base-url",
+            &format!("http://{addr}"),
+            "--ocid",
+            "ocid-3",
+            "--look",
+        ])
+        .env("OPENAPI_KEY", "mock-env-key")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("외형 코드"));
+    let recorded = server.join().unwrap();
+    assert_eq!(
+        recorded.request_line,
+        "GET /maplestory/v1/character/basic?ocid=ocid-3 HTTP/1.1"
+    );
+}
