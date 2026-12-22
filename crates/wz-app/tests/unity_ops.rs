@@ -205,7 +205,10 @@ fn sound_groups_list_clips_and_export_ogg() {
     .unwrap();
     assert_eq!(
         list["items"],
-        json!([{ "name": "GoPicnic", "kind": "sound", "class_id": 83 }])
+        json!([
+            { "name": "Field/Wind", "kind": "sound", "class_id": 83 },
+            { "name": "GoPicnic", "kind": "sound", "class_id": 83 }
+        ])
     );
     let out = call(
         &engine,
@@ -217,6 +220,14 @@ fn sound_groups_list_clips_and_export_ogg() {
     assert_eq!(out["frequency"], 44100);
     assert_eq!(out["duration_ms"], 1500);
     assert_eq!(out["ogg"]["mime"], "audio/ogg");
+    let nested = call(
+        &engine,
+        "unity.sound",
+        json!({ "root": root, "path": "Sound/Bgm00.img/Field/Wind" }),
+    )
+    .unwrap();
+    assert_eq!(nested["path"], "Sound/Bgm00.img/Field/Wind");
+    assert_eq!(nested["ogg"]["mime"], "audio/ogg");
     let err = call(
         &engine,
         "unity.sound",

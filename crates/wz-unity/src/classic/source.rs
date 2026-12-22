@@ -412,7 +412,10 @@ mod tests {
         assert!(src.read_text_asset("Character/00002000.img").is_err());
         assert!(src.tree("Etc/Data").is_err(), "TextAsset 은 WZJS 가 아니다");
         let clips = src.sound_clips("Sound/Bgm00.img").unwrap().unwrap();
-        assert_eq!(clips.len(), 1);
+        assert_eq!(
+            clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["Field/Wind", "GoPicnic"]
+        );
         assert_eq!(
             (clips[0].channels, clips[0].frequency, clips[0].duration_ms),
             (2, 44100, 1500)

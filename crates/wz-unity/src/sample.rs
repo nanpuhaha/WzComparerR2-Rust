@@ -7,7 +7,8 @@ use std::path::Path;
 ///
 /// - `Character/00002000.img`: WZJS(`stand/0`·`walk/0` 캔버스, `info` = 7)
 /// - KR 스프라이트시트(WZSS, 2x2 RGBA32 페이지, 1x2 프레임 두 개)
-/// - `Sound/Bgm00.img` 의 `GoPicnic`(2채널 44.1kHz 1.5초, 자원 노드 `CAB-1.resource` 의 FSB5)
+/// - `Sound/Bgm00.img` 의 `GoPicnic`·`Field/Wind`(같은 AudioClip, 2채널 44.1kHz 1.5초, 자원 노드
+///   `CAB-1.resource` 의 FSB5)
 /// - `Etc/Data` TextAsset(`{}`)
 ///
 /// # Errors
@@ -105,6 +106,8 @@ pub fn write_classic_dir_with(dir: &Path, text_sheet: bool) -> std::io::Result<(
             4,
         ),
         ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
+        // 이름에 `/` 가 든 조각(같은 AudioClip).
+        ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Field/Wind.mp3", 5),
         ("Assets/WzAssets/Json/Etc/Data.json", 6),
     ];
     let mut ab = W::default();

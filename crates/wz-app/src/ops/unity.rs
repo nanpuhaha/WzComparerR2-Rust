@@ -629,15 +629,22 @@ pub struct UnityOgg {
     pub bytes: Vec<u8>,
 }
 
+/// `묶음/조각` 을 나눈다. 조각 이름에 `/` 가 들어갈 수 있으므로(`Sound/Reactor.img/1000/0`)
+/// 앞에서부터 처음 맞는 묶음을 쓰고 나머지를 통째로 조각 이름으로 둔다.
+fn split_sound_path<'p>(source: &ClassicSource, path: &'p str) -> Option<(&'p str, &'p str)> {
+    path.match_indices('/').find_map(|(i, _)| {
+        let (key, clip) = (&path[..i], &path[i + 1..]);
+        (!clip.is_empty() && source.catalog().sound.group(key).is_some()).then_some((key, clip))
+    })
+}
+
 /// `unity.sound` 와 `wz unity-sound` 가 함께 쓰는 변환. `path` 는 `묶음/조각`.
 ///
 /// # Errors
 ///
 /// 소리 조각이 없거나 FSB5 를 다시 싸지 못하면 [`AppError`].
 pub fn unity_ogg(source: &ClassicSource, path: &str) -> Result<UnityOgg, AppError> {
-    let (key, clip) = path
-        .rsplit_once('/')
-        .filter(|(k, _)| source.catalog().sound.group(k).is_some())
+    let (key, clip) = split_sound_path(source, path)
         .ok_or_else(|| AppError::not_found(format!("Unity 소리 조각이 없다: {path}")))?;
     let info = source
         .sound_clips(key)
