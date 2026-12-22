@@ -257,6 +257,14 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         "Assets/WzAssets/SpriteSheet/{}/Map/Obj/acc.img_0.png",
         spec.sheet_region
     );
+    let mob_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100100.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let mob_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100100.img_0.png",
+        spec.sheet_region
+    );
     if spec.minimap {
         container.push(("Assets/WzAssets/Json/Map/Map/Map0/000000000.img.wzjson", 30));
         container.push(("Assets/WzAssets/Json/UI/UIWindow2.img.wzjson", 31));
@@ -267,6 +275,9 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         container.push(("Assets/WzAssets/Json/Map/Obj/acc.img.wzjson", 34));
         container.push((obj_sheet_index.as_str(), 35));
         container.push((obj_sheet_page.as_str(), 4));
+        container.push(("Assets/WzAssets/Json/Mob/0100100.img.wzjson", 36));
+        container.push((mob_sheet_index.as_str(), 37));
+        container.push((mob_sheet_page.as_str(), 4));
     }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
@@ -503,7 +514,34 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         ));
         let obj_sheet =
             crate::classic::wzss::testing::build("Map/Obj/acc.img", &[("a/b/c/0", r(0, 0))], &[]);
+        // 몬스터: `stand/0` 은 1×1 자리표(원본은 건너뜀), `move/0` 이 1×2 실제 프레임.
+        let mob = wzjs(&wzdir(
+            "0100100.img",
+            vec![
+                wzdir("info", vec![int("level", 1)]),
+                wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
+                wzdir("move", vec![leaf("0", WzjsValue::Canvas)]),
+            ],
+        ));
+        let mob_sheet = crate::classic::wzss::testing::build(
+            "Mob/0100100.img",
+            &[
+                (
+                    "stand/0",
+                    WzssRect {
+                        x: 0,
+                        y: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                ),
+                ("move/0", r(1, 0)),
+            ],
+            &[],
+        );
         for (path_id, payload) in [
+            (36, mob),
+            (37, mob_sheet),
             (30, map),
             (31, ui),
             (32, map_sheet),

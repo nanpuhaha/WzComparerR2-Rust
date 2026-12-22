@@ -263,6 +263,39 @@ pub(crate) fn image_tree(at: &UnityAt) -> Result<Option<Node>, AppError> {
     Ok(wzjs_subtree(at)?.and_then(|(node, is_image)| is_image.then_some(node)))
 }
 
+/// [`image_tree`] 에 캔버스 크기까지 채운다. 모델 연산(몬스터·NPC)은 WZ 처럼 `PngRef` 의
+/// 너비·높이로 쓸 프레임을 고르므로, 표지(0×0) 대신 스프라이트시트의 실제 크기를 넣는다.
+/// 그림을 찾지 못한 캔버스는 0×0 으로 둔다.
+///
+/// # Errors
+///
+/// 트리를 읽지 못하면 [`AppError`].
+pub(crate) fn image_tree_sized(at: &UnityAt) -> Result<Option<Node>, AppError> {
+    fn fill(source: &ClassicSource, path: &mut String, node: &mut Node) {
+        if let Some(ImageValue::Png(png)) = &mut node.value {
+            if let Ok(Some(image)) = super::unity::unity_rgba(source, path, None) {
+                png.width = i32::try_from(image.width).unwrap_or(i32::MAX);
+                png.height = i32::try_from(image.height).unwrap_or(i32::MAX);
+            }
+        }
+        for child in &mut node.children {
+            let len = path.len();
+            path.push('/');
+            path.push_str(&child.name);
+            fill(source, path, child);
+            path.truncate(len);
+        }
+    }
+    let Some(mut node) = image_tree(at)? else {
+        return Ok(None);
+    };
+    // 가상 경로는 같은 이름이면 첫 것에 닿으므로 크기도 첫 것 기준으로 맞춘다.
+    keep_first_siblings(&mut node);
+    let mut path = at.path.clone();
+    fill(&at.source, &mut path, &mut node);
+    Ok(Some(node))
+}
+
 /// 그림을 찾을 경로: 캔버스·UOL·열쇠 밖 그림 마디는 그 자신, WZJS 이미지나 묶음 마디는
 /// 원본 `canvas.export_png` 처럼 깊이 우선 첫 캔버스.
 ///

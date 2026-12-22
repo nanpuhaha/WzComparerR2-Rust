@@ -188,7 +188,7 @@ pub(crate) fn load_image(
     let mut node = match ws.resolve(engine, path, cx)? {
         Located::Image(image) => workspace::parse(&image)?,
         // Classic World(Unity) WZJS 이미지도 같은 노드로 읽는다(#173).
-        Located::Unity(at) => super::unity_ws::image_tree(&at)?.ok_or_else(not_image)?,
+        Located::Unity(at) => super::unity_ws::image_tree_sized(&at)?.ok_or_else(not_image)?,
         _ => return Err(not_image()),
     };
     let name = workspace::split_path(path)?.last().copied().unwrap_or("");

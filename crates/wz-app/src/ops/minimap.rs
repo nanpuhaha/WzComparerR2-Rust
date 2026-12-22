@@ -432,13 +432,22 @@ pub fn render_minimap(
     });
     let prefab = prefab_icons(engine, &ws, &res, cx)?;
     let (mut drawn, mut missing) = (0, 0);
+    // 프리팹 아이콘은 그림마다 아틀라스를 다시 풀므로, 같은 열쇠는 한 번만 읽는다(없음도 기억).
+    let mut prefab_cache: HashMap<Vec<String>, Option<Arc<Sprite>>> = HashMap::new();
     for icon in &icons {
         let key = match icon.kind {
             MinimapIconKind::Mob(index) => vec!["mob".to_owned(), index.to_string()],
             kind => vec![kind.resource_key().to_owned()],
         };
         let texture = match &prefab {
-            Some(source) => prefab_icon(source, &key)?,
+            Some(source) => match prefab_cache.get(&key) {
+                Some(cached) => cached.clone(),
+                None => {
+                    let texture = prefab_icon(source, &key)?;
+                    prefab_cache.insert(key, texture.clone());
+                    texture
+                }
+            },
             None => res.sprite(HELPER_IMAGE, &[vec!["minimap".to_owned()], key].concat())?,
         };
         let Some(texture) = texture else {

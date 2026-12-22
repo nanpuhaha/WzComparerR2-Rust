@@ -823,3 +823,19 @@ fn map_render_reads_classic_folder_images() {
         (Some(1), Some(2))
     );
 }
+
+#[test]
+fn image_models_see_unity_canvas_sizes() {
+    let (_dir, root) = minimap_sample("mark");
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100100.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    // 1×1 `stand/0` 은 원본처럼 건너뛰고 `move/0` 의 실제 크기를 본다.
+    assert_eq!(frame["has_png"], true, "{out:#}");
+    assert_eq!((&frame["width"], &frame["height"]), (&json!(1), &json!(2)));
+}
