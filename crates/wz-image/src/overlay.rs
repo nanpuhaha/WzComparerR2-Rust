@@ -271,9 +271,10 @@ impl OverlayFrame {
 
     /// 그릴 텍스처가 있는지.
     pub fn has_texture(&self) -> bool {
-        self.width > 0
-            && self.height > 0
-            && self.rgba.len() >= self.width as usize * self.height as usize * 4
+        (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .is_some_and(|bytes| bytes > 0 && self.rgba.len() >= bytes)
     }
 
     /// `Frame.Rectangle`: 원점 기준 텍스처 자리. 텍스처가 없으면 빈 사각형.
@@ -1789,6 +1790,20 @@ mod tests {
                 height: 1
             }
         );
+    }
+
+    #[test]
+    fn oversized_frames_without_pixels_are_not_textures() {
+        let f = OverlayFrame::new(1 << 31, 1 << 31, Vec::new(), (0, 0), 100);
+        assert!(!f.has_texture());
+        let scene = OverlayScene::new(vec![layer(vec![f], opts())]);
+        let out = scene
+            .render(&RenderOptions {
+                viewport: Some(Rect::new(0, 0, 1, 1)),
+                ..RenderOptions::default()
+            })
+            .unwrap();
+        assert_eq!(out.frames[0].rgba, vec![0; 4]);
     }
 
     #[test]
