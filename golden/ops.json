@@ -5965,6 +5965,215 @@
     }
   },
   {
+    "name": "unity.easy_compare",
+    "meta": {
+      "summary": "두 Classic World(Unity) 폴더의 EasyComparer HTML 보고서(index·style·분류 페이지). 구조화 차이는 unity.compare",
+      "effect": "read_only",
+      "cost": "heavy",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`unity.easy_compare` 입력.",
+      "properties": {
+        "new": {
+          "description": "새 Classic World 클라이언트 폴더.",
+          "type": "string"
+        },
+        "old": {
+          "description": "옛 Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+          "type": "string"
+        },
+        "output_added_img": {
+          "default": false,
+          "description": "더해진 이미지도 펼쳐 낸다(원본 `-OutputAddedImg`).",
+          "type": "boolean"
+        },
+        "output_removed_img": {
+          "default": false,
+          "description": "빠진 이미지도 펼쳐 낸다(원본 `-OutputRemovedImg`).",
+          "type": "boolean"
+        },
+        "pixels": {
+          "default": false,
+          "description": "캔버스를 그림 픽셀로 비교한다(느리다, 원본 `-PngComparison Pixel`). 끄면 지역판 목록만 본다.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "old",
+        "new"
+      ],
+      "title": "UnityEasyCompareInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "Artifact": {
+          "description": "결과물 하나.",
+          "properties": {
+            "bytes_len": {
+              "description": "바이트 수.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "location": {
+              "$ref": "#/$defs/ArtifactLocation",
+              "description": "내용이 있는 곳."
+            },
+            "mime": {
+              "description": "MIME 타입(`image/png` …).",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "내용 SHA-256(소문자 16진수).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mime",
+            "bytes_len",
+            "sha256",
+            "location"
+          ],
+          "type": "object"
+        },
+        "ArtifactLocation": {
+          "description": "결과물의 위치.",
+          "oneOf": [
+            {
+              "description": "응답 안에 Base64 로.",
+              "properties": {
+                "base64": {
+                  "description": "표준 Base64(패딩 포함).",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "inline",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "base64"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "산출물 디렉터리의 파일.",
+              "properties": {
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "절대 경로.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "EasyCompareFile": {
+          "description": "보고서 파일 하나.",
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/Artifact",
+              "description": "내용."
+            },
+            "name": {
+              "description": "파일 이름. 같은 폴더에 이 이름으로 두면 서로 링크된다.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "content"
+          ],
+          "type": "object"
+        },
+        "EasyComparePage": {
+          "description": "타입 페이지 하나의 집계.",
+          "properties": {
+            "added": {
+              "description": "더해진 노드 수.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "changed": {
+              "description": "바뀐 노드 수.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "file": {
+              "description": "페이지 파일 이름(`Character.html`).",
+              "type": "string"
+            },
+            "kind": {
+              "description": "WZ 타입(`Character` …).",
+              "type": "string"
+            },
+            "removed": {
+              "description": "빠진 노드 수.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "file",
+            "changed",
+            "added",
+            "removed"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`unity.easy_compare` 출력.",
+      "properties": {
+        "files": {
+          "description": "`index.html`·`style.css`, 그다음 분류 페이지. 같은 폴더에 두면 서로 링크된다.",
+          "items": {
+            "$ref": "#/$defs/EasyCompareFile"
+          },
+          "type": "array"
+        },
+        "pages": {
+          "description": "분류 페이지 집계(`Character.html` …).",
+          "items": {
+            "$ref": "#/$defs/EasyComparePage"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pages",
+        "files"
+      ],
+      "title": "UnityEasyCompareOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "unity.sound",
     "meta": {
       "summary": "Classic World(Unity) 소리 조각을 Ogg Vorbis 로(작으면 Base64, 크면 산출물 파일)",
