@@ -84,12 +84,23 @@ fn load_action_frames(state: &mut AppState, data_root: &std::path::Path) {
         if matches!(slot.as_str(), "Chair" | "Taming" | "Effect") {
             continue;
         }
-        let frames = wz_avatar::load_item_action_frames(
+        // 장비 로드가 쓴 헤어·얼굴 믹스를 동작 프레임에도 건다.
+        let mix = match slot.as_str() {
+            "Hair" if state.hair_mix_enabled => {
+                Some((state.hair_mix_color, state.hair_mix_opacity))
+            }
+            "Face" if state.face_mix_enabled => {
+                Some((state.face_mix_color, state.face_mix_opacity))
+            }
+            _ => None,
+        };
+        let frames = wz_avatar::load_item_action_frames_mixed(
             data_root,
             &slot,
             item_id,
             &state.body_action,
             body_frames.len().max(1),
+            mix,
         );
         if !frames.is_empty() {
             item_frames.push(frames);
