@@ -198,23 +198,22 @@ pub enum LuaJob {
 /// 샌드박스를 든 워커 스레드. `wz_lua::Sandbox` 는 스레드를 넘지 못하므로 그 스레드에서 만들고
 /// 그 스레드에서만 쓴다.
 pub struct LuaWorker {
-    tx: Sender<LuaJob>,
+    tx: Sender<(LuaJob, Arc<AtomicBool>)>,
     rx: Receiver<Vec<ConsoleEntry>>,
-    cancel: Arc<AtomicBool>,
-    pending: usize,
+    /// 보냈지만 답이 오지 않은 일마다 하나씩, 보낸 순서대로. 중지는 이것을 모두 켠다.
+    /// 일마다 따로 두므로, 보낸 직후의 중지가 워커가 그 일을 꺼내는 순간 지워지지 않는다.
+    cancels: std::collections::VecDeque<Arc<AtomicBool>>,
 }
 
 impl LuaWorker {
     #[must_use]
     pub fn spawn(waker: Option<egui::Context>) -> Self {
-        let (tx, jobs) = crossbeam_channel::unbounded::<LuaJob>();
+        let (tx, jobs) = crossbeam_channel::unbounded::<(LuaJob, Arc<AtomicBool>)>();
         let (replies, rx) = crossbeam_channel::unbounded::<Vec<ConsoleEntry>>();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&cancel);
         std::thread::spawn(move || {
             let mut base: Option<PathBuf> = None;
             let mut sandbox = sandbox_in(None);
-            for job in jobs {
+            for (job, cancel) in jobs {
                 let entries = match job {
                     LuaJob::Reset { base_dir } => {
                         sandbox = sandbox_in(base_dir.as_deref());
@@ -236,10 +235,8 @@ impl LuaWorker {
                             }
                             base = base_dir;
                         }
-                        // 중지는 지금 도는 일에만 쓴다.
-                        flag.store(false, Ordering::Relaxed);
                         match &sandbox {
-                            Ok(sb) => run_entries(sb, &source, &flag).1,
+                            Ok(sb) => run_entries(sb, &source, &cancel).1,
                             Err(error) => vec![ConsoleEntry {
                                 kind: EntryKind::Error,
                                 text: format!("Lua 샌드박스를 만들지 못했습니다: {error}"),
@@ -258,34 +255,34 @@ impl LuaWorker {
         Self {
             tx,
             rx,
-            cancel,
-            pending: 0,
+            cancels: std::collections::VecDeque::new(),
         }
     }
 
     pub fn send(&mut self, job: LuaJob) {
-        if self.tx.send(job).is_ok() {
-            self.pending += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if self.tx.send((job, Arc::clone(&cancel))).is_ok() {
+            self.cancels.push_back(cancel);
         }
     }
 
     /// 지금 도는 스크립트를 멈춘다(원본 `menuStopRun`).
     pub fn stop(&self) {
-        if self.pending > 0 {
-            self.cancel.store(true, Ordering::Relaxed);
+        for cancel in &self.cancels {
+            cancel.store(true, Ordering::Relaxed);
         }
     }
 
     #[must_use]
     pub fn running(&self) -> bool {
-        self.pending > 0
+        !self.cancels.is_empty()
     }
 
     /// 끝난 일의 콘솔 줄을 모두 받는다.
     pub fn poll(&mut self) -> Vec<ConsoleEntry> {
         let mut out = Vec::new();
         while let Ok(entries) = self.rx.try_recv() {
-            self.pending = self.pending.saturating_sub(1);
+            self.cancels.pop_front();
             out.extend(entries);
         }
         out
@@ -295,10 +292,10 @@ impl LuaWorker {
     #[cfg(test)]
     fn wait(&mut self) -> Vec<ConsoleEntry> {
         let mut out = Vec::new();
-        while self.pending > 0 {
+        while !self.cancels.is_empty() {
             match self.rx.recv_timeout(std::time::Duration::from_secs(30)) {
                 Ok(entries) => {
-                    self.pending -= 1;
+                    self.cancels.pop_front();
                     out.extend(entries);
                 }
                 Err(_) => break,
@@ -337,7 +334,9 @@ impl LuaDocument {
     ///
     /// 파일을 읽지 못하면 그 오류.
     pub fn open(path: &Path) -> std::io::Result<Self> {
-        let text = std::fs::read_to_string(path)?;
+        // 원본 예제(`DumpImages.lua` 등)는 BOM 이 붙어 있다. 청크로 실행하면 첫 바이트에서
+        // 문법 오류가 나므로 뗀다.
+        let text = wz_lua::strip_bom(&std::fs::read_to_string(path)?).to_string();
         Ok(Self {
             path: Some(path.to_path_buf()),
             saved: text.clone(),
@@ -384,12 +383,21 @@ impl LuaDocument {
     }
 }
 
+/// 저장하지 않은 변경이 있을 때 기다리는 바꾸기.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replace {
+    New,
+    Open,
+}
+
 /// LuaConsole 패널 상태.
 #[derive(Default)]
 pub struct LuaConsolePanelState {
     pub document: LuaDocument,
     pub console: ConsoleModel,
     worker: Option<LuaWorker>,
+    /// 저장·버리기·취소를 묻는 중인 바꾸기.
+    pub confirm: Option<Replace>,
 }
 
 impl LuaConsolePanelState {
@@ -453,6 +461,52 @@ fn save_document(panel: &mut LuaConsolePanelState, save_as: bool) {
     }
 }
 
+/// 문서를 바꾼다. 저장하지 않은 변경이 있으면 바로 바꾸지 않고 먼저 묻는다.
+fn request_replace(panel: &mut LuaConsolePanelState, replace: Replace) {
+    if panel.document.dirty() {
+        panel.confirm = Some(replace);
+    } else {
+        do_replace(panel, &replace);
+    }
+}
+
+fn do_replace(panel: &mut LuaConsolePanelState, replace: &Replace) {
+    match replace {
+        Replace::New => panel.document = LuaDocument::new(String::new()),
+        Replace::Open => open_document(panel),
+    }
+}
+
+/// 묻는 줄: 저장하고 계속 / 버리고 계속 / 취소. 저장을 취소하거나 실패하면 문서를 그대로 둔다.
+fn show_confirm(ui: &mut egui::Ui, panel: &mut LuaConsolePanelState) {
+    let Some(replace) = panel.confirm.clone() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.colored_label(
+            egui::Color32::from_rgb(220, 160, 40),
+            format!(
+                "{} 에 저장하지 않은 변경이 있습니다.",
+                panel.document.title()
+            ),
+        );
+        if ui.button("저장하고 계속").clicked() {
+            save_document(panel, false);
+            panel.confirm = None;
+            if !panel.document.dirty() {
+                do_replace(panel, &replace);
+            }
+        }
+        if ui.button("버리고 계속").clicked() {
+            panel.confirm = None;
+            do_replace(panel, &replace);
+        }
+        if ui.button("취소").clicked() {
+            panel.confirm = None;
+        }
+    });
+}
+
 /// 패널 렌더: 메뉴 줄, 색칠한 편집기, 콘솔 출력, 한 줄 입력.
 pub fn show(ui: &mut egui::Ui, panel: &mut LuaConsolePanelState) {
     let ctx = ui.ctx().clone();
@@ -467,10 +521,10 @@ pub fn show(ui: &mut egui::Ui, panel: &mut LuaConsolePanelState) {
     });
     ui.horizontal(|ui| {
         if ui.button("새로 만들기").clicked() {
-            panel.document = LuaDocument::new(String::new());
+            request_replace(panel, Replace::New);
         }
         if ui.button("열기").clicked() {
-            open_document(panel);
+            request_replace(panel, Replace::Open);
         }
         if ui.button("저장").clicked() {
             save_document(panel, false);
@@ -507,6 +561,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut LuaConsolePanelState) {
         }
         ui.label(panel.document.title());
     });
+
+    show_confirm(ui, panel);
 
     // 편집기: 줄 번호와 칸 안 색칠.
     let mut cursor_line = String::from("줄 1, 열 1");
@@ -740,6 +796,57 @@ mod tests {
             base_dir: document.base_dir(),
         });
         assert_eq!(worker.wait().last().unwrap().text, "7");
+    }
+
+    #[test]
+    fn a_stop_right_after_run_is_not_lost() {
+        let mut worker = LuaWorker::spawn(None);
+        // 워커가 일을 꺼내기 전에 멈춘다. 그래도 끝나지 않는 스크립트가 돌지 않아야 한다.
+        worker.send(LuaJob::Run {
+            source: "while true do end".into(),
+            base_dir: None,
+        });
+        worker.stop();
+        let entries = worker.wait();
+        assert!(entries
+            .last()
+            .unwrap()
+            .text
+            .contains("Operation cancelled."));
+        worker.send(LuaJob::Run {
+            source: "return 1".into(),
+            base_dir: None,
+        });
+        assert_eq!(worker.wait().last().unwrap().text, "1");
+    }
+
+    #[test]
+    fn bom_scripts_open_and_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bom.lua");
+        std::fs::write(&path, "\u{feff}return 'bom ok'").unwrap();
+        let document = LuaDocument::open(&path).unwrap();
+        assert!(!document.text.starts_with('\u{feff}'));
+        let mut worker = LuaWorker::spawn(None);
+        worker.send(LuaJob::Run {
+            source: document.text.clone(),
+            base_dir: None,
+        });
+        assert_eq!(worker.wait().last().unwrap().text, "bom ok");
+    }
+
+    #[test]
+    fn replacing_a_dirty_document_asks_first() {
+        let mut panel = LuaConsolePanelState::default();
+        panel.document.text.push_str("-- edit");
+        request_replace(&mut panel, Replace::New);
+        assert_eq!(panel.confirm, Some(Replace::New));
+        assert!(panel.document.text.ends_with("-- edit"), "묻는 동안 그대로");
+        panel.confirm = None;
+        panel.document = LuaDocument::new("x".into());
+        request_replace(&mut panel, Replace::New);
+        assert_eq!(panel.confirm, None);
+        assert!(panel.document.text.is_empty(), "고친 게 없으면 바로 바꾼다");
     }
 
     #[test]
