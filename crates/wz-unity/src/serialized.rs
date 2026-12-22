@@ -261,15 +261,15 @@ fn skip_type_tree(r: &mut ByteReader<'_>, version: u32) -> Result<()> {
     }
     r.skip(blob as usize)?;
     if version >= 21 {
-        let refs = r.i32()?;
-        if !(0..=MAX_TABLE_ENTRIES).contains(&refs) {
-            return Err(unity_err!("타입 트리 refType 개수가 이상하다: {refs}"));
+        // m_TypeDependencies: i32 형식 번호 배열(AssetStudio `ReadInt32Array`). 원본은 항목마다
+        // 12바이트를 건너뛰어 의존이 있는 파일을 잘못 읽는다. 바른 크기로 읽는다(리뷰 #153).
+        let deps = r.i32()?;
+        if !(0..=MAX_TABLE_ENTRIES).contains(&deps) {
+            return Err(unity_err!("타입 트리 의존 개수가 이상하다: {deps}"));
         }
-        let bytes = refs as u64 * 12;
+        let bytes = deps as u64 * 4;
         if bytes > r.remaining() as u64 {
-            return Err(unity_err!(
-                "타입 트리 refType 이 메타데이터 남은 공간을 넘는다"
-            ));
+            return Err(unity_err!("타입 트리 의존이 메타데이터 남은 공간을 넘는다"));
         }
         r.skip(bytes as usize)?;
     }
@@ -310,7 +310,10 @@ pub(crate) mod testing {
                 m.extend_from_slice(&1i32.to_le_bytes()); // 노드 1개
                 m.extend_from_slice(&4i32.to_le_bytes()); // 문자열 4바이트
                 m.extend_from_slice(&[0; 36]);
-                m.extend_from_slice(&0i32.to_le_bytes()); // refType 0개
+                // 의존 형식 번호 2개
+                m.extend_from_slice(&2i32.to_le_bytes());
+                m.extend_from_slice(&0i32.to_le_bytes());
+                m.extend_from_slice(&1i32.to_le_bytes());
             }
         }
         m.extend_from_slice(&(objects.len() as i32).to_le_bytes());
