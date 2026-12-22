@@ -1,10 +1,12 @@
 //! 원본 `Classic/*`·`Images/UnityImageIndex`: Classic World 클라이언트 폴더를 열어
 //! 번들을 모으고, 에셋 경로별 위치·소리·이미지 색인을 만든다(#151).
 
+pub mod assets;
 pub mod catalog;
 pub mod client_info;
 pub mod compare;
 pub mod image_index;
+pub mod prefab;
 pub mod renderer;
 pub mod sound;
 pub mod source;

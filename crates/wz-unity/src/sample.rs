@@ -58,6 +58,9 @@ pub struct SampleSpec {
     pub extra_region: Option<&'static str>,
     /// `GoPicnic` AudioClip 의 `Length` 초.
     pub clip_length: f32,
+    /// `Assets/Prefabs/UI/UIMiniMap.prefab` 프리팹(뿌리 GameObject → Transform·MonoBehaviour,
+    /// 자식 GameObject 하나, MonoBehaviour 는 Sprite 를 가리킨다).
+    pub prefab: bool,
 }
 
 impl Default for SampleSpec {
@@ -74,6 +77,7 @@ impl Default for SampleSpec {
             broken_clip: false,
             extra_region: None,
             clip_length: 1.5,
+            prefab: false,
         }
     }
 }
@@ -206,6 +210,9 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
     if spec.broken_clip {
         container.push(("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Broken.mp3", 8));
     }
+    if spec.prefab {
+        container.push(("Assets/Prefabs/UI/UIMiniMap.prefab", 20));
+    }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
     for (path, id) in container {
@@ -215,58 +222,147 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
     text.string("Data")
         .u32(spec.data_text.len() as u32)
         .bytes(spec.data_text);
-    let file = serialized(
-        &[
+    let mut prefab_objects = Vec::new();
+    if spec.prefab {
+        let game_object = |components: &[i64], name: &str| {
+            let mut g = W::default();
+            g.i32(components.len() as i32);
+            for c in components {
+                g.pptr(0, *c);
+            }
+            g.i32(5).string(name);
+            g.0
+        };
+        let transform = |go: i64, pos: f32, children: &[i64]| {
+            let mut t = W::default();
+            t.pptr(0, go)
+                .f32(0.0)
+                .f32(0.0)
+                .f32(0.0)
+                .f32(1.0)
+                .f32(pos)
+                .f32(2.0)
+                .f32(0.0)
+                .f32(1.0)
+                .f32(1.0)
+                .f32(1.0)
+                .i32(children.len() as i32);
+            for c in children {
+                t.pptr(0, *c);
+            }
+            t.pptr(0, 0);
+            t.0
+        };
+        let mut mono = W::default();
+        // m_GameObject, m_Enabled, m_Script, m_Name, 그 뒤 본문: 정렬된 Sprite 포인터 하나.
+        mono.pptr(0, 20)
+            .u8(1)
+            .align()
+            .pptr(0, 99)
+            .string("Icons")
+            .i32(7)
+            .pptr(0, 25)
+            .pptr(0, 25);
+        let mut sprite = W::default();
+        sprite
+            .string("mark")
+            .f32(0.0)
+            .f32(0.0)
+            .f32(1.0)
+            .f32(2.0)
+            .bytes(&[0; 8 + 16 + 4])
+            .f32(0.5)
+            .f32(0.5)
+            .bytes(&[0; 4])
+            .u8(0)
+            .align()
+            .bytes(&[0; 24])
+            .i32(0)
+            .pptr(0, 0)
+            .pptr(0, 4);
+        prefab_objects = vec![
             ObjSpec {
-                path_id: 1,
-                class_id: 142,
-                data: ab.0,
+                path_id: 20,
+                class_id: 1,
+                data: game_object(&[21, 22, 77], "UIMiniMap"),
             },
             ObjSpec {
-                path_id: 2,
+                path_id: 21,
+                class_id: 224,
+                data: transform(20, 3.0, &[24]),
+            },
+            ObjSpec {
+                path_id: 22,
                 class_id: 114,
-                data: mono(&tree),
+                data: mono.0,
             },
             ObjSpec {
-                path_id: 3,
-                class_id: if text_sheet { 49 } else { 114 },
-                data: if text_sheet {
-                    let mut t = W::default();
-                    t.string("sheet").u32(sheet.len() as u32).bytes(&sheet);
-                    t.0
-                } else {
-                    mono(&sheet)
-                },
+                path_id: 23,
+                class_id: 1,
+                data: game_object(&[24], "Frame"),
             },
             ObjSpec {
-                path_id: 4,
-                class_id: 28,
-                data: texture("p0", 2, 2, FORMAT_RGBA32, Some(&pixels), None),
+                path_id: 24,
+                class_id: 4,
+                data: transform(23, -1.5, &[]),
             },
             ObjSpec {
-                path_id: 5,
-                class_id: 83,
-                data: clip,
+                path_id: 25,
+                class_id: 213,
+                data: sprite.0,
             },
-            ObjSpec {
-                path_id: 7,
-                class_id: 83,
-                data: wind,
+        ];
+    }
+    let mut objects = vec![
+        ObjSpec {
+            path_id: 1,
+            class_id: 142,
+            data: ab.0,
+        },
+        ObjSpec {
+            path_id: 2,
+            class_id: 114,
+            data: mono(&tree),
+        },
+        ObjSpec {
+            path_id: 3,
+            class_id: if text_sheet { 49 } else { 114 },
+            data: if text_sheet {
+                let mut t = W::default();
+                t.string("sheet").u32(sheet.len() as u32).bytes(&sheet);
+                t.0
+            } else {
+                mono(&sheet)
             },
-            ObjSpec {
-                path_id: 8,
-                class_id: 83,
-                data: broken,
-            },
-            ObjSpec {
-                path_id: 6,
-                class_id: 49,
-                data: text.0,
-            },
-        ],
-        false,
-        &[],
-    );
+        },
+        ObjSpec {
+            path_id: 4,
+            class_id: 28,
+            data: texture("p0", 2, 2, FORMAT_RGBA32, Some(&pixels), None),
+        },
+        ObjSpec {
+            path_id: 5,
+            class_id: 83,
+            data: clip,
+        },
+        ObjSpec {
+            path_id: 7,
+            class_id: 83,
+            data: wind,
+        },
+        ObjSpec {
+            path_id: 8,
+            class_id: 83,
+            data: broken,
+        },
+        ObjSpec {
+            path_id: 6,
+            class_id: 49,
+            data: text.0,
+        },
+    ];
+    objects.extend(prefab_objects);
+    let file = serialized(&objects, false, &[]);
     let bytes = bundle(
         &[
             NodeSpec {

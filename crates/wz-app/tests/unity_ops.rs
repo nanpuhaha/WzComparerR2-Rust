@@ -71,7 +71,10 @@ fn list_walks_folders_then_wzjs_nodes() {
     .unwrap();
     assert_eq!(
         chars["items"],
-        json!([{ "name": "00002000.img", "kind": "image", "class_id": 114 }])
+        json!([
+            { "name": "_SpriteSheet", "kind": "dir" },
+            { "name": "00002000.img", "kind": "image", "class_id": 114 }
+        ])
     );
     let nodes = call(
         &engine,
@@ -284,4 +287,79 @@ fn compare_reports_image_changes() {
     );
     assert_eq!(out["changes"][1]["kind"], "removed");
     assert_eq!(out["truncated"], false);
+}
+
+/// #170: 원본 `WzjsNodeBuilder` 의 `_Prefab`·`_SpriteSheet` 마디.
+#[test]
+fn prefab_and_sheet_nodes_list_and_render() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+    let list = |path: &str| {
+        call(&engine, "unity.list", json!({ "root": root, "path": path })).unwrap()["items"].clone()
+    };
+    let names = |items: &Value| -> Vec<(String, String)> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["name"].as_str().unwrap().to_string(),
+                    i["kind"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let top = names(&list(""));
+    assert!(top.contains(&("_Prefab".into(), "dir".into())), "{top:?}");
+    assert_eq!(
+        names(&list("_Prefab/UI")),
+        [("UIMiniMap.prefab".to_string(), "prefab".to_string())]
+    );
+    let root_go = list("_Prefab/UI/UIMiniMap.prefab");
+    assert_eq!(root_go[0]["kind"], "info");
+    assert_eq!(root_go[0]["fields"][0], "Type: GameObject");
+    let comps = names(&list("_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1"));
+    assert_eq!(comps, [("mark".to_string(), "canvas".to_string())]);
+
+    let mark = call(
+        &engine,
+        "unity.image",
+        json!({ "root": root, "path": "_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1/mark" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (mark["width"].as_u64(), mark["height"].as_u64()),
+        (Some(1), Some(2))
+    );
+
+    let sheet = call(
+        &engine,
+        "unity.image",
+        json!({ "root": root, "path": "Character/_SpriteSheet/00002000.img" }),
+    )
+    .unwrap();
+    assert_eq!(sheet["regions"], json!(["KR/0"]));
+    assert_eq!(
+        (sheet["width"].as_u64(), sheet["height"].as_u64()),
+        (Some(2), Some(2))
+    );
+
+    let err = call(
+        &engine,
+        "unity.list",
+        json!({ "root": root, "path": "_Prefab/Nope" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
 }

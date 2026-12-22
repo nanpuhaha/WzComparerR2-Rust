@@ -5213,6 +5213,13 @@
                       "null"
                     ]
                   },
+                  "fields": {
+                    "description": "프리팹 GameObject·컴포넌트(`kind` = `info`)의 설명 줄(원본 `UnityPrefabNodeInfo`).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "kind": {
                     "description": "`dir`(폴더), `image`(이미지), `sound`(소리 조각), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).",
                     "type": "string"
@@ -5375,12 +5382,12 @@
             "description": "`unity.image` 입력.",
             "properties": {
               "path": {
-                "description": "캔버스·UOL 마디나 스프라이트셋의 논리 가상 경로(`Character/00002000.img/stand1/0/body`).",
+                "description": "캔버스·UOL 마디나 스프라이트셋의 논리 가상 경로(`Character/00002000.img/stand1/0/body`).\n원본 트리의 열쇠 밖 그림도 된다: 프리팹(`_Prefab/UI/UIMiniMap.prefab/…/mark`,\n`_Prefab/_Texture2D/<파일>/<이름 [PathID]>`), 시트 아틀라스(`Character/_SpriteSheet/00002000.img`),\n셋 페이지(`UI/_SpriteSet/…`).",
                 "type": "string"
               },
               "region": {
                 "default": null,
-                "description": "지역판(`KR`·`JP`·`TW`·`CN`·`Common`). 생략하면 원본 우선순위.",
+                "description": "지역판(`KR`·`JP`·`TW`·`CN`·`Common`). 생략하면 원본 우선순위. 시트 아틀라스는 `KR/0` 처럼\n지역/페이지, 셋 페이지는 번호.",
                 "type": [
                   "string",
                   "null"

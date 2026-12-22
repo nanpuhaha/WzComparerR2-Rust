@@ -136,6 +136,8 @@ pub struct ClassicSource {
     pub(crate) bundles: Vec<UnityFsBundle>,
     trees: Mutex<SmallLru<Arc<WzjsNode>>>,
     pub(crate) images: Mutex<SmallLru<Arc<RgbaImage>>>,
+    /// 펼친 프리팹 트리(원본은 노드를 펼칠 때 `Populate`).
+    pub(crate) prefabs: Mutex<SmallLru<Arc<super::prefab::PrefabNode>>>,
 }
 
 impl std::fmt::Debug for ClassicSource {
@@ -162,6 +164,7 @@ impl ClassicSource {
             bundles,
             trees: Mutex::new(SmallLru::new()),
             images: Mutex::new(SmallLru::new()),
+            prefabs: Mutex::new(SmallLru::new()),
         }
     }
 
@@ -357,6 +360,8 @@ impl ClassicSource {
         for key in self.catalog.sound.keys() {
             visit(key, class_id::AUDIO_CLIP);
         }
+        // 원본 `WzjsNodeBuilder` 가 열쇠 밖에 만드는 폴더(`_Prefab`·`_SpriteSheet`·`_SpriteSet`).
+        dirs.extend(self.asset_dirs(dir));
         dirs.into_iter()
             .map(ListEntry::Directory)
             .chain(
@@ -418,10 +423,14 @@ mod tests {
         );
         assert_eq!(
             src.list("Character"),
-            [ListEntry::Image {
-                name: "00002000.img".into(),
-                class_id: 114
-            }]
+            [
+                // 원본 `WzjsNodeBuilder` 의 `<분류>/_SpriteSheet` 폴더.
+                ListEntry::Directory("_SpriteSheet".into()),
+                ListEntry::Image {
+                    name: "00002000.img".into(),
+                    class_id: 114
+                }
+            ]
         );
         assert_eq!(src.image_count(), 3);
         let tree = src.tree("Character/00002000.img").unwrap();

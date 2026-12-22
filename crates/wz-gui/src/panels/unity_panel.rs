@@ -13,7 +13,9 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use rfd::FileDialog;
-use wz_app::ops::{unity_list_items, unity_ogg, unity_png, UnityListItem, UnitySource};
+use wz_app::ops::{
+    unity_list_items, unity_ogg, unity_png, unity_regions, unity_rgba, UnityListItem, UnitySource,
+};
 
 type OpenResult = Result<(Arc<UnitySource>, String), String>;
 type SaveResult = Result<PathBuf, String>;
@@ -71,6 +73,8 @@ pub struct UnityPanelState {
     preview: Option<(egui::TextureHandle, u32, u32)>,
     /// 고른 항목이 소리 조각인지.
     pub selected_sound: bool,
+    /// 고른 프리팹 GameObject·컴포넌트의 설명 줄(원본 `UnityPrefabNodeInfo.GetDetails`).
+    pub selected_fields: Vec<String>,
     pub status: String,
 }
 
@@ -90,9 +94,17 @@ pub fn parent_path(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 들어갈 수 있는 항목(폴더·이미지·자식 있는 마디).
+/// 들어갈 수 있는 항목(폴더·이미지·프리팹·자식 있는 마디).
 pub fn is_container(item: &UnityListItem) -> bool {
-    matches!(item.kind.as_str(), "dir" | "image") || item.children.unwrap_or(0) > 0
+    matches!(item.kind.as_str(), "dir" | "image" | "prefab") || item.children.unwrap_or(0) > 0
+}
+
+/// 프리팹 정보 마디의 형식 이름(`Type: …` 줄).
+fn info_type(item: &UnityListItem) -> &str {
+    item.fields
+        .first()
+        .and_then(|f| f.strip_prefix("Type: "))
+        .unwrap_or("info")
 }
 
 /// 그림이 있을 수 있는 항목(캔버스·UOL).
@@ -231,6 +243,7 @@ impl UnityPanelState {
                 self.path = path;
                 self.selected = None;
                 self.selected_sound = false;
+                self.selected_fields.clear();
                 self.preview = None;
                 self.regions.clear();
             }
@@ -245,7 +258,7 @@ impl UnityPanelState {
         let Some(source) = &self.source else {
             return;
         };
-        self.regions = source.image_regions(&path);
+        self.regions = unity_regions(source, &path);
         if self
             .region
             .as_ref()
@@ -253,7 +266,7 @@ impl UnityPanelState {
         {
             self.region = None;
         }
-        match source.image(&path, self.region.as_deref()) {
+        match unity_rgba(source, &path, self.region.as_deref()) {
             Ok(Some(image)) => {
                 let ci = egui::ColorImage::from_rgba_unmultiplied(
                     [image.width as usize, image.height as usize],
@@ -371,6 +384,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
                         "dir" => format!("📁 {}", item.name),
                         "image" => format!("🗎 {}", item.name),
                         "sound" => format!("♪ {}", item.name),
+                        "prefab" => format!("🧩 {}", item.name),
+                        "info" => format!("{}  [{}]", item.name, info_type(item)),
                         kind => format!("{}  [{kind}]", item.name),
                     };
                     let selected = state.selected.as_deref() == Some(path.as_str());
@@ -385,6 +400,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
         let ui = &mut cols[1];
         if let Some(path) = &state.selected {
             ui.monospace(path);
+        }
+        for line in &state.selected_fields {
+            ui.label(line);
         }
         if !state.regions.is_empty() {
             let mut changed = false;
@@ -430,6 +448,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
             .iter()
             .find(|i| child_path(&state.path, &i.name) == path);
         state.selected_sound = item.is_some_and(|i| i.kind == "sound");
+        state.selected_fields = item.map(|i| i.fields.clone()).unwrap_or_default();
         if item.is_some_and(|i| has_picture(i) || i.kind == "image") {
             state.select(ui.ctx(), path);
         } else {
@@ -450,6 +469,7 @@ mod tests {
             kind: kind.into(),
             class_id: None,
             children,
+            fields: Vec::new(),
         }
     }
 
@@ -460,6 +480,7 @@ mod tests {
         assert_eq!(parent_path("Character/a.img/stand"), "Character/a.img");
         assert_eq!(parent_path("Character"), "");
         assert!(is_container(&item("dir", None)));
+        assert!(is_container(&item("prefab", None)));
         assert!(is_container(&item("sub", Some(2))));
         assert!(!is_container(&item("int", Some(0))));
         assert!(has_picture(&item("canvas", Some(0))));
