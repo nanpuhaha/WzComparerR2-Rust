@@ -191,7 +191,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 egui::Rect::from_min_size(window.min + area_pos * display_scale, display_size);
             let response = ui.interact(
                 area,
-                ui.id().with("worldmap_area"),
+                ui.scope_id().with("worldmap_area"),
                 egui::Sense::click_and_drag(),
             );
             (area, response)
