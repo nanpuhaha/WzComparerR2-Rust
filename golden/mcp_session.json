@@ -5041,6 +5041,482 @@
             "idempotentHint": true,
             "openWorldHint": false,
             "readOnlyHint": true,
+            "title": "unity.info"
+          },
+          "description": "메이플스토리 월드 Classic World(Unity) 데이터의 클라이언트 이름·버전과 색인 크기",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`unity.info` 입력.",
+            "properties": {
+              "root": {
+                "description": "Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root"
+            ],
+            "title": "UnityRootInput",
+            "type": "object"
+          },
+          "name": "wz_unity_info",
+          "outputSchema": {
+            "$defs": {
+              "UnityClient": {
+                "description": "클라이언트 정보.",
+                "properties": {
+                  "company_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "display_name": {
+                    "description": "\"이름 버전\".",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "product_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "description": "`unity.info` 출력.",
+            "properties": {
+              "bundle_dir": {
+                "description": "찾은 번들 폴더.",
+                "type": "string"
+              },
+              "bundles": {
+                "description": "`.bundle` 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "client": {
+                "$ref": "#/$defs/UnityClient"
+              },
+              "entries": {
+                "description": "논리 경로 항목(WZJS·TextAsset·소리 등) 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "images": {
+                "description": "이미지 수(WZJS·TextAsset·소리 묶음).",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "prefabs": {
+                "description": "프리팹 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sound_groups": {
+                "description": "소리 묶음 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sprite_sets": {
+                "description": "스프라이트셋 에셋 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sprite_sheets": {
+                "description": "스프라이트시트 열쇠 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "bundle_dir",
+              "client",
+              "bundles",
+              "entries",
+              "images",
+              "sound_groups",
+              "prefabs",
+              "sprite_sheets",
+              "sprite_sets"
+            ],
+            "title": "UnityInfoOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "unity.list"
+          },
+          "description": "Classic World(Unity) 데이터의 논리 폴더나 WZJS 마디 한 단계 목록",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`unity.list` 입력.",
+            "properties": {
+              "path": {
+                "default": "",
+                "description": "논리 가상 경로. 비우면 맨 위, 이미지(`Character/00002000.img`)나 그 안 마디면 WZJS 자식.",
+                "type": "string"
+              },
+              "root": {
+                "description": "Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root"
+            ],
+            "title": "UnityListInput",
+            "type": "object"
+          },
+          "name": "wz_unity_list",
+          "outputSchema": {
+            "$defs": {
+              "UnityListItem": {
+                "description": "목록 한 줄.",
+                "properties": {
+                  "children": {
+                    "description": "WZJS 마디면 자식 수.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "class_id": {
+                    "description": "이미지면 색인 오브젝트의 Unity 클래스(114 WZJS, 49 TextAsset, 83 소리).",
+                    "format": "int32",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "description": "`dir`(폴더), `image`(이미지), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`unity.list` 출력.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/UnityListItem"
+                },
+                "type": "array"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "items"
+            ],
+            "title": "UnityListOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "unity.dump"
+          },
+          "description": "Classic World(Unity) 이미지의 WZJS 트리를 JSON 으로(TextAsset 은 원문)",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`unity.dump` 입력.",
+            "properties": {
+              "max_depth": {
+                "default": null,
+                "description": "이 깊이까지만(0 이면 그 마디만). 생략하면 끝까지.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "path": {
+                "description": "이미지나 그 안 마디의 논리 가상 경로(`Character/00002000.img/stand1`). TextAsset 은 원문.",
+                "type": "string"
+              },
+              "root": {
+                "description": "Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "UnityDumpInput",
+            "type": "object"
+          },
+          "name": "wz_unity_dump",
+          "outputSchema": {
+            "$defs": {
+              "UnityNode": {
+                "description": "WZJS 마디.",
+                "properties": {
+                  "children": {
+                    "items": {
+                      "$ref": "#/$defs/UnityNode"
+                    },
+                    "type": "array"
+                  },
+                  "kind": {
+                    "description": "`sub`·`canvas`·`int`·`long`·`float`·`double`·`string`·`uol`·`vector`.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "값(폴더·캔버스는 없음, 벡터는 `{x,y}`)."
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind",
+                  "children"
+                ],
+                "type": "object"
+              }
+            },
+            "description": "`unity.dump` 출력.",
+            "properties": {
+              "nodes": {
+                "description": "내보낸 마디 수.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "text": {
+                "description": "TextAsset 원문(JSON 등).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tree": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UnityNode"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "WZJS 트리(TextAsset 이면 없음)."
+              },
+              "truncated": {
+                "description": "마디 수 상한([`MAX_DUMP_NODES`])이나 깊이 때문에 잘렸는지.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "nodes",
+              "truncated"
+            ],
+            "title": "UnityDumpOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "unity.image"
+          },
+          "description": "Classic World(Unity) 캔버스·UOL 마디의 그림을 PNG 로(작으면 Base64, 크면 산출물 파일)",
+          "inputSchema": {
+            "additionalProperties": false,
+            "description": "`unity.image` 입력.",
+            "properties": {
+              "path": {
+                "description": "캔버스·UOL 마디나 스프라이트셋의 논리 가상 경로(`Character/00002000.img/stand1/0/body`).",
+                "type": "string"
+              },
+              "region": {
+                "default": null,
+                "description": "지역판(`KR`·`JP`·`TW`·`CN`·`Common`). 생략하면 원본 우선순위.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "root": {
+                "description": "Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "title": "UnityImageInput",
+            "type": "object"
+          },
+          "name": "wz_unity_image",
+          "outputSchema": {
+            "$defs": {
+              "Artifact": {
+                "description": "결과물 하나.",
+                "properties": {
+                  "bytes_len": {
+                    "description": "바이트 수.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "location": {
+                    "$ref": "#/$defs/ArtifactLocation",
+                    "description": "내용이 있는 곳."
+                  },
+                  "mime": {
+                    "description": "MIME 타입(`image/png` …).",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "description": "내용 SHA-256(소문자 16진수).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mime",
+                  "bytes_len",
+                  "sha256",
+                  "location"
+                ],
+                "type": "object"
+              },
+              "ArtifactLocation": {
+                "description": "결과물의 위치.",
+                "oneOf": [
+                  {
+                    "description": "응답 안에 Base64 로.",
+                    "properties": {
+                      "base64": {
+                        "description": "표준 Base64(패딩 포함).",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "inline",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base64"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "산출물 디렉터리의 파일.",
+                    "properties": {
+                      "kind": {
+                        "const": "file",
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "절대 경로.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "description": "`unity.image` 출력.",
+            "properties": {
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "png": {
+                "$ref": "#/$defs/Artifact",
+                "description": "PNG. 작으면 응답 안에, 크면 산출물 디렉터리의 파일로."
+              },
+              "regions": {
+                "description": "이 그림이 있는 지역판(우선순위 순).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "path",
+              "regions",
+              "width",
+              "height",
+              "png"
+            ],
+            "title": "UnityImageOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
             "title": "engine.stats"
           },
           "description": "열린 아카이브 수와 캐시 적중·실패 횟수",

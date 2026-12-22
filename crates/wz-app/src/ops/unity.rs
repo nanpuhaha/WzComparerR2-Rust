@@ -1,0 +1,569 @@
+//! `unity.*` — 메이플스토리 월드 Classic World(Unity) 데이터 읽기(#105, #151).
+//!
+//! 원본 UnityLib 의 `ClassicWzSource` 를 [`wz_unity::classic::ClassicSource`] 로 옮긴 것을
+//! 쓴다. 논리 경로는 `.img` 앞까지가 폴더, 이미지 열쇠 뒤는 WZJS 트리다
+//! (`Character/00002000.img/stand1/0/body`).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use wz_unity::classic::{ClassicSource, ClientInfo, ListEntry};
+use wz_unity::wzjs::{WzjsNode, WzjsValue};
+
+use crate::{
+    AppError, Artifact, Cost, Effect, Engine, Needs, OpContext, OpMeta, Operation, Surfaces,
+};
+
+/// 한 번에 내보내는 WZJS 마디 수 상한.
+pub const MAX_DUMP_NODES: usize = 20_000;
+
+fn open(engine: &Engine, root: &str) -> Result<Arc<ClassicSource>, AppError> {
+    engine.unity_source(Path::new(root))
+}
+
+fn norm(path: &str) -> String {
+    path.trim_matches('/').to_string()
+}
+
+// ---------------------------------------------------------------- unity.info
+
+/// `unity.info` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnityRootInput {
+    /// Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub root: String,
+}
+
+/// 클라이언트 정보.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnityClient {
+    pub company_name: Option<String>,
+    pub product_name: Option<String>,
+    pub version: Option<String>,
+    /// "이름 버전".
+    pub display_name: Option<String>,
+}
+
+/// `unity.info` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnityInfoOutput {
+    /// 찾은 번들 폴더.
+    pub bundle_dir: String,
+    pub client: UnityClient,
+    /// `.bundle` 수.
+    pub bundles: usize,
+    /// 논리 경로 항목(WZJS·TextAsset·소리 등) 수.
+    pub entries: usize,
+    /// 이미지 수(WZJS·TextAsset·소리 묶음).
+    pub images: usize,
+    /// 소리 묶음 수.
+    pub sound_groups: usize,
+    /// 프리팹 수.
+    pub prefabs: usize,
+    /// 스프라이트시트 열쇠 수.
+    pub sprite_sheets: usize,
+    /// 스프라이트셋 에셋 수.
+    pub sprite_sets: usize,
+}
+
+/// `unity.info`: Classic World 폴더를 열어 클라이언트 이름·버전과 색인 크기를 알려 준다.
+#[derive(Debug)]
+pub struct UnityInfo;
+
+impl Operation for UnityInfo {
+    const NAME: &'static str = "unity.info";
+    type Input = UnityRootInput;
+    type Output = UnityInfoOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary:
+                "메이플스토리 월드 Classic World(Unity) 데이터의 클라이언트 이름·버전과 색인 크기",
+            effect: Effect::ReadOnly,
+            cost: Cost::Heavy,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: UnityRootInput,
+        _: &OpContext,
+    ) -> Result<UnityInfoOutput, AppError> {
+        let source = open(engine, &input.root)?;
+        let catalog = source.catalog();
+        let client = ClientInfo::resolve(&catalog.root_path);
+        let display_name = client.display_name();
+        Ok(UnityInfoOutput {
+            bundle_dir: catalog.root_path.display().to_string(),
+            client: UnityClient {
+                company_name: client.company_name,
+                product_name: client.product_name,
+                version: client.version,
+                display_name,
+            },
+            bundles: catalog.bundles.len(),
+            entries: catalog.entries.len(),
+            images: source.image_count(),
+            sound_groups: catalog.sound.keys().count(),
+            prefabs: catalog.prefabs.len(),
+            sprite_sheets: catalog.image.sheets_by_path.len(),
+            sprite_sets: catalog.image.set_assets.len(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------- unity.list
+
+/// `unity.list` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnityListInput {
+    /// Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub root: String,
+    /// 논리 가상 경로. 비우면 맨 위, 이미지(`Character/00002000.img`)나 그 안 마디면 WZJS 자식.
+    #[serde(default)]
+    pub path: String,
+}
+
+/// 목록 한 줄.
+#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+pub struct UnityListItem {
+    pub name: String,
+    /// `dir`(폴더), `image`(이미지), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).
+    pub kind: String,
+    /// 이미지면 색인 오브젝트의 Unity 클래스(114 WZJS, 49 TextAsset, 83 소리).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_id: Option<i32>,
+    /// WZJS 마디면 자식 수.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<usize>,
+}
+
+/// `unity.list` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnityListOutput {
+    pub path: String,
+    pub items: Vec<UnityListItem>,
+}
+
+/// `unity.list`: 논리 폴더나 WZJS 마디의 한 단계 목록.
+#[derive(Debug)]
+pub struct UnityList;
+
+impl Operation for UnityList {
+    const NAME: &'static str = "unity.list";
+    type Input = UnityListInput;
+    type Output = UnityListOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "Classic World(Unity) 데이터의 논리 폴더나 WZJS 마디 한 단계 목록",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: UnityListInput,
+        _: &OpContext,
+    ) -> Result<UnityListOutput, AppError> {
+        let source = open(engine, &input.root)?;
+        let path = norm(&input.path);
+        let items = list_items(&source, &path)?;
+        Ok(UnityListOutput { path, items })
+    }
+}
+
+/// `unity.list` 의 본체. GUI 도 쓴다.
+///
+/// # Errors
+///
+/// 경로가 없거나 WZJS 를 풀지 못하면 [`AppError`].
+pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListItem>, AppError> {
+    if let Some((image_key, inner)) = source.catalog().split_image_prefix(path) {
+        let node = wzjs_node(source, image_key, inner)?;
+        return Ok(node
+            .children
+            .iter()
+            .map(|c| UnityListItem {
+                name: c.name.clone(),
+                kind: kind_name(&c.value).to_string(),
+                class_id: None,
+                children: Some(c.children.len()),
+            })
+            .collect());
+    }
+    let items: Vec<UnityListItem> = source
+        .list(path)
+        .into_iter()
+        .map(|e| match e {
+            ListEntry::Directory(name) => UnityListItem {
+                name,
+                kind: "dir".into(),
+                class_id: None,
+                children: None,
+            },
+            ListEntry::Image { name, class_id } => UnityListItem {
+                name,
+                kind: "image".into(),
+                class_id: Some(class_id),
+                children: None,
+            },
+        })
+        .collect();
+    if items.is_empty() && !path.is_empty() {
+        return Err(AppError::not_found(format!("Unity 경로가 없다: {path}")));
+    }
+    Ok(items)
+}
+
+fn wzjs_node(
+    source: &ClassicSource,
+    image_key: &str,
+    inner: &str,
+) -> Result<WzjsNodeRef, AppError> {
+    let tree = source
+        .tree(image_key)
+        .map_err(|err| AppError::invalid_input(err.to_string()))?;
+    if !inner.is_empty() && tree.find(inner).is_none() {
+        return Err(AppError::not_found(format!(
+            "WZJS 마디가 없다: {image_key}/{inner}"
+        )));
+    }
+    Ok(WzjsNodeRef {
+        tree,
+        inner: inner.to_string(),
+    })
+}
+
+/// 캐시의 트리와 그 안 경로.
+struct WzjsNodeRef {
+    tree: Arc<WzjsNode>,
+    inner: String,
+}
+
+impl std::ops::Deref for WzjsNodeRef {
+    type Target = WzjsNode;
+    fn deref(&self) -> &WzjsNode {
+        if self.inner.is_empty() {
+            &self.tree
+        } else {
+            // wzjs_node 가 있는 것을 확인했다.
+            self.tree.find(&self.inner).unwrap_or(&self.tree)
+        }
+    }
+}
+
+fn kind_name(value: &WzjsValue) -> &'static str {
+    match value {
+        WzjsValue::SubTree => "sub",
+        WzjsValue::Canvas => "canvas",
+        WzjsValue::U8(_) | WzjsValue::U16(_) | WzjsValue::Int(_) => "int",
+        WzjsValue::Long(_) => "long",
+        WzjsValue::Float(_) => "float",
+        WzjsValue::Double(_) => "double",
+        WzjsValue::String(_) => "string",
+        WzjsValue::Uol(_) => "uol",
+        WzjsValue::Vector(..) => "vector",
+    }
+}
+
+fn value_json(value: &WzjsValue) -> Option<serde_json::Value> {
+    use serde_json::json;
+    Some(match value {
+        WzjsValue::SubTree | WzjsValue::Canvas => return None,
+        WzjsValue::U8(v) => json!(v),
+        WzjsValue::U16(v) => json!(v),
+        WzjsValue::Int(v) => json!(v),
+        WzjsValue::Long(v) => json!(v),
+        WzjsValue::Float(v) => json!(v),
+        WzjsValue::Double(v) => json!(v),
+        WzjsValue::String(v) | WzjsValue::Uol(v) => json!(v),
+        WzjsValue::Vector(x, y) => json!({ "x": x, "y": y }),
+    })
+}
+
+// ---------------------------------------------------------------- unity.dump
+
+/// `unity.dump` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnityDumpInput {
+    /// Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub root: String,
+    /// 이미지나 그 안 마디의 논리 가상 경로(`Character/00002000.img/stand1`). TextAsset 은 원문.
+    pub path: String,
+    /// 이 깊이까지만(0 이면 그 마디만). 생략하면 끝까지.
+    #[serde(default)]
+    pub max_depth: Option<u32>,
+}
+
+/// WZJS 마디.
+#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+pub struct UnityNode {
+    pub name: String,
+    /// `sub`·`canvas`·`int`·`long`·`float`·`double`·`string`·`uol`·`vector`.
+    pub kind: String,
+    /// 값(폴더·캔버스는 없음, 벡터는 `{x,y}`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<UnityNode>,
+}
+
+/// `unity.dump` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnityDumpOutput {
+    pub path: String,
+    /// WZJS 트리(TextAsset 이면 없음).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree: Option<UnityNode>,
+    /// TextAsset 원문(JSON 등).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// 내보낸 마디 수.
+    pub nodes: usize,
+    /// 마디 수 상한([`MAX_DUMP_NODES`])이나 깊이 때문에 잘렸는지.
+    pub truncated: bool,
+}
+
+/// `unity.dump`: WZJS 트리를 JSON 으로, TextAsset 은 원문으로.
+#[derive(Debug)]
+pub struct UnityDump;
+
+impl Operation for UnityDump {
+    const NAME: &'static str = "unity.dump";
+    type Input = UnityDumpInput;
+    type Output = UnityDumpOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "Classic World(Unity) 이미지의 WZJS 트리를 JSON 으로(TextAsset 은 원문)",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: UnityDumpInput,
+        cx: &OpContext,
+    ) -> Result<UnityDumpOutput, AppError> {
+        let source = open(engine, &input.root)?;
+        let path = norm(&input.path);
+        let catalog = source.catalog();
+        if let Some(loc) = catalog.entries.get(&path) {
+            if loc.class_id == wz_unity::objects::class_id::TEXT_ASSET {
+                let text = source
+                    .read_text_asset(&path)
+                    .map_err(|err| AppError::invalid_input(err.to_string()))?;
+                return Ok(UnityDumpOutput {
+                    path,
+                    tree: None,
+                    text: Some(String::from_utf8_lossy(&text.script).into_owned()),
+                    nodes: 0,
+                    truncated: false,
+                });
+            }
+        }
+        let (image_key, inner) = catalog
+            .split_image_prefix(&path)
+            .ok_or_else(|| AppError::not_found(format!("Unity 이미지가 없다: {path}")))?;
+        let node = wzjs_node(&source, image_key, inner)?;
+        let mut budget = Budget {
+            left: MAX_DUMP_NODES,
+            truncated: false,
+        };
+        let tree = dump_node(&node, input.max_depth, &mut budget);
+        cx.check_cancelled()?;
+        Ok(UnityDumpOutput {
+            path,
+            tree: Some(tree),
+            text: None,
+            nodes: MAX_DUMP_NODES - budget.left,
+            truncated: budget.truncated,
+        })
+    }
+}
+
+struct Budget {
+    left: usize,
+    truncated: bool,
+}
+
+fn dump_node(node: &WzjsNode, depth: Option<u32>, budget: &mut Budget) -> UnityNode {
+    budget.left = budget.left.saturating_sub(1);
+    let mut children = Vec::new();
+    if !node.children.is_empty() {
+        match depth {
+            Some(0) => budget.truncated = true,
+            _ => {
+                for child in &node.children {
+                    if budget.left == 0 {
+                        budget.truncated = true;
+                        break;
+                    }
+                    children.push(dump_node(child, depth.map(|d| d - 1), budget));
+                }
+            }
+        }
+    }
+    UnityNode {
+        name: node.name.clone(),
+        kind: kind_name(&node.value).to_string(),
+        value: value_json(&node.value),
+        children,
+    }
+}
+
+// ---------------------------------------------------------------- unity.image
+
+/// `unity.image` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnityImageInput {
+    /// Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub root: String,
+    /// 캔버스·UOL 마디나 스프라이트셋의 논리 가상 경로(`Character/00002000.img/stand1/0/body`).
+    pub path: String,
+    /// 지역판(`KR`·`JP`·`TW`·`CN`·`Common`). 생략하면 원본 우선순위.
+    #[serde(default)]
+    pub region: Option<String>,
+}
+
+/// `unity.image` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnityImageOutput {
+    pub path: String,
+    /// 이 그림이 있는 지역판(우선순위 순).
+    pub regions: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+    /// PNG. 작으면 응답 안에, 크면 산출물 디렉터리의 파일로.
+    pub png: Artifact,
+}
+
+/// `unity.image`: 캔버스·UOL 마디의 그림을 스프라이트시트·스프라이트셋에서 잘라 PNG 로.
+#[derive(Debug)]
+pub struct UnityImage;
+
+impl Operation for UnityImage {
+    const NAME: &'static str = "unity.image";
+    type Input = UnityImageInput;
+    type Output = UnityImageOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "Classic World(Unity) 캔버스·UOL 마디의 그림을 PNG 로(작으면 Base64, 크면 산출물 파일)",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: UnityImageInput,
+        cx: &OpContext,
+    ) -> Result<UnityImageOutput, AppError> {
+        let source = open(engine, &input.root)?;
+        let path = norm(&input.path);
+        let image = unity_png(&source, &path, input.region.as_deref())?;
+        cx.check_cancelled()?;
+        let png = cx.artifacts().store(&image.bytes, "image/png", "png")?;
+        Ok(UnityImageOutput {
+            regions: source.image_regions(&path),
+            path,
+            width: image.width,
+            height: image.height,
+            png,
+        })
+    }
+}
+
+/// `unity.image` 와 `wz unity-image` 가 함께 쓰는 변환.
+///
+/// # Errors
+///
+/// 그림이 없거나 풀지 못하면 [`AppError`].
+pub fn unity_png(
+    source: &ClassicSource,
+    path: &str,
+    region: Option<&str>,
+) -> Result<super::PngImage, AppError> {
+    let image = source
+        .image(path, region)
+        .map_err(|err| AppError::invalid_input(err.to_string()))?
+        .ok_or_else(|| AppError::not_found(format!("그림이 없는 Unity 경로다: {path}")))?;
+    Ok(super::PngImage {
+        width: image.width,
+        height: image.height,
+        bytes: wz_image::encode_png_rgba8(image.width, image.height, &image.rgba),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dump_respects_depth_and_budget() {
+        let leaf = |n: &str| WzjsNode {
+            name: n.into(),
+            type_tag: 6,
+            value: WzjsValue::Int(1),
+            path: None,
+            children: vec![],
+        };
+        let tree = WzjsNode {
+            name: "root".into(),
+            type_tag: 2,
+            value: WzjsValue::SubTree,
+            path: None,
+            children: vec![
+                WzjsNode {
+                    name: "a".into(),
+                    type_tag: 2,
+                    value: WzjsValue::SubTree,
+                    path: None,
+                    children: vec![leaf("x")],
+                },
+                leaf("b"),
+            ],
+        };
+        let mut b = Budget {
+            left: 100,
+            truncated: false,
+        };
+        let full = dump_node(&tree, None, &mut b);
+        assert_eq!((100 - b.left, b.truncated), (4, false));
+        assert_eq!(
+            full.children[0].children[0].value,
+            Some(serde_json::json!(1))
+        );
+        let mut b = Budget {
+            left: 100,
+            truncated: false,
+        };
+        let shallow = dump_node(&tree, Some(1), &mut b);
+        assert!(shallow.children[0].children.is_empty());
+        assert!(b.truncated);
+        let mut b = Budget {
+            left: 2,
+            truncated: false,
+        };
+        let cut = dump_node(&tree, None, &mut b);
+        assert_eq!(cut.children.len(), 1);
+        assert!(b.truncated);
+    }
+}

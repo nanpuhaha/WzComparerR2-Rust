@@ -415,8 +415,9 @@ pub fn parse_mono_behaviour(data: &[u8], little_endian: bool) -> Result<MonoBeha
     })
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
     //! 시험용 오브젝트 바이트(리틀 엔디언).
 
     #[derive(Default)]

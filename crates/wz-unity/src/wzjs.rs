@@ -396,8 +396,9 @@ fn read_pool(data: &[u8], count: u32, blob: u32, table: u32) -> Result<Vec<Strin
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
     //! 시험용 WZJS 만들기.
 
     use super::WzjsValue;

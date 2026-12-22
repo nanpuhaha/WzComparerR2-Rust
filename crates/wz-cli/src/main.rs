@@ -646,6 +646,41 @@ enum Command {
         json: bool,
     },
 
+    /// 메이플스토리 월드 Classic World(Unity) 폴더의 클라이언트 이름·버전과 색인 크기 (`unity.info`)
+    UnityInfo {
+        /// 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa`, 번들 폴더 어느 것이든)
+        root: PathBuf,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Classic World(Unity) 논리 폴더나 WZJS 마디 목록 (`unity.list`)
+    UnityLs {
+        /// 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa`, 번들 폴더 어느 것이든)
+        root: PathBuf,
+        /// 논리 경로 (예: Character, Character/00002000.img/stand1). 생략하면 맨 위
+        #[arg(default_value = "")]
+        path: String,
+        /// 결과를 JSON 으로 출력
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Classic World(Unity) 캔버스·UOL 마디의 그림을 PNG 로 저장 (`unity.image`)
+    UnityImage {
+        /// 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa`, 번들 폴더 어느 것이든)
+        root: PathBuf,
+        /// 논리 경로 (예: Character/00002000.img/stand1/0/body)
+        path: String,
+        /// 지역판 (KR, JP, TW, CN, Common). 생략하면 원본 우선순위
+        #[arg(long)]
+        region: Option<String>,
+        /// 출력 PNG 경로
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// Spine 애니메이션 노드 정보: 아틀라스·스켈레톤 짝, 버전, 페이지 (`spine.info` 연산과 같다)
     SpineInfo {
         /// 데이터 루트 폴더나 WZ 파일
@@ -2221,6 +2256,14 @@ fn run_cli() {
             out,
             json,
         } => commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json),
+        Command::UnityInfo { root, json } => commands::cmd_unity_info(&root, json),
+        Command::UnityLs { root, path, json } => commands::cmd_unity_ls(&root, &path, json),
+        Command::UnityImage {
+            root,
+            path,
+            region,
+            out,
+        } => commands::cmd_unity_image(&root, &path, region.as_deref(), &out),
         Command::SpineInfo {
             data_root,
             path,

@@ -432,8 +432,9 @@ fn blocks_for_range(prefix: &[u64], offset: u64, length: usize) -> Option<(usize
     (last >= first).then_some((first, last))
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
     //! 시험용 UnityFS 번들 만들기.
 
     pub struct NodeSpec<'a> {

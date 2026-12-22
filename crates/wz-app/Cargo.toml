@@ -21,6 +21,8 @@ wz-diff.workspace = true
 wz-avatar = { path = "../wz-avatar", version = "0.2.0", default-features = false }
 # Spine 감지·CPU 래스터. 공식 런타임은 `spine` 기능으로만 켠다(#111, docs/spine.md).
 wz-spine.workspace = true
+# Unity Classic World 데이터(#151). 번들·WZJS·스프라이트시트를 읽는다.
+wz-unity.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
@@ -36,6 +38,8 @@ spine = ["wz-spine/runtime"]
 tempfile.workspace = true
 # 합성 WZ 파일. 실제 게임 자산 없이 가상 경로 연산을 시험한다.
 corpus-builder = { path = "../../tools/corpus-builder", version = "0.2.0" }
+# 합성 Classic World(Unity) 폴더(#151).
+wz-unity = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

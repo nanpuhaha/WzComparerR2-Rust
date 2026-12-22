@@ -10,6 +10,9 @@ pub mod classic;
 pub mod error;
 pub mod objects;
 pub mod reader;
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod sample;
 pub mod serialized;
 pub mod spritesheet;
 pub mod stream;
