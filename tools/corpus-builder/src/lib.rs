@@ -1350,6 +1350,37 @@ pub fn strings_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("Eqp.img", &eqp), ("Mob.img", &mob)])
 }
 
+/// `String.wz` 의 `Eqp.img` 중 피부·얼굴·헤어 이름(OpenAPI 장비창 기준 불러오기, #112).
+///
+/// 얼굴은 같은 이름이 여성용(21041)과 남성용(23041) 두 개라 성별 거르기를 시험한다.
+pub fn beauty_strings_pkg1() -> Vec<u8> {
+    let eqp = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let eqp = b.property_begin("Eqp");
+        let write = |b: &mut WzBuilder, category: &str, rows: &[(&str, &str)]| {
+            let cat = b.property_begin(category);
+            for (id, name) in rows {
+                let item = b.property_begin(id);
+                b.value_string("name", name);
+                b.property_end(item, 1);
+            }
+            b.property_end(cat, rows.len());
+        };
+        write(&mut b, "Skin", &[("2003", "합성 피부")]);
+        write(
+            &mut b,
+            "Face",
+            &[("21041", "검은색 합성 얼굴"), ("23041", "검은색 합성 얼굴")],
+        );
+        write(&mut b, "Hair", &[("30020", "검은색 합성 헤어")]);
+        b.property_end(eqp, 3);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    pkg1_with_images(&[("Eqp.img", &eqp)])
+}
+
 /// `item_strings_pkg1.wz`: `Consume.img` 하나 — `2000000` { name "Red Potion", desc "Recovers 50 HP." }.
 /// 아이템 툴팁(#64) 시험용. `models_pkg1()` 의 `0200.img/02000000` 과 짝이다.
 pub fn item_strings_pkg1() -> Vec<u8> {
