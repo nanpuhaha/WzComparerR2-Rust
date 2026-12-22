@@ -88,7 +88,8 @@ impl Transport for CurlTransport {
     ) -> Result<HttpResponse, TransportError> {
         let config = curl_config(url, headers, self.timeout_secs)?;
         let mut child = Command::new(&self.program)
-            .args(["-K", "-"])
+            // `-q` 는 첫 인자여야 한다: 사용자 `.curlrc`(include 등)가 응답 형식을 바꾸지 못하게.
+            .args(["-q", "-K", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
