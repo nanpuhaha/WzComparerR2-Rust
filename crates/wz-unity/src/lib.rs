@@ -6,6 +6,7 @@
 //! "Unity 폴더 열기"(#151)는 이 위에 쌓는다.
 
 pub mod bundle;
+pub mod classic;
 pub mod error;
 pub mod objects;
 pub mod reader;
