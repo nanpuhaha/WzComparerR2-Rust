@@ -363,3 +363,117 @@ fn prefab_and_sheet_nodes_list_and_render() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
 }
+
+/// #171: 가상 경로 연산(`node.*`·`canvas.export_png`)이 Classic World 폴더를 데이터 루트로 받는다.
+#[test]
+fn workspace_ops_walk_unity_data_like_wz() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    write_sample(
+        dir.path(),
+        &SampleSpec {
+            prefab: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    let engine = Engine::default();
+    let list = |path: &str| {
+        let out = call(&engine, "node.list", json!({ "root": root, "path": path })).unwrap();
+        out["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}:{}:{}",
+                    c["name"].as_str().unwrap(),
+                    c["kind"].as_str().unwrap(),
+                    c["value_type"].as_str().unwrap_or("-")
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        list(""),
+        [
+            "Character:directory:-",
+            "Etc:directory:-",
+            "Sound:directory:-",
+            "_Prefab:directory:-",
+        ]
+    );
+    assert_eq!(
+        list("Character"),
+        ["_SpriteSheet:directory:-", "00002000.img:image:-"]
+    );
+    assert_eq!(
+        list("Character/00002000.img"),
+        [
+            "stand:property:Property",
+            "walk:property:Property",
+            "info:property:Int",
+        ]
+    );
+    assert_eq!(list("Character/00002000.img/info"), Vec::<String>::new());
+
+    let info = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character/00002000.img/info" }),
+    )
+    .unwrap();
+    assert_eq!(info["node"]["value"], 7);
+    assert_eq!(info["node"]["value_type"], "Int");
+    let image = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character/00002000.img", "depth": 2 }),
+    )
+    .unwrap();
+    assert_eq!(image["node"]["kind"], "image");
+    assert_eq!(
+        image["node"]["children"][0]["children"][0]["value_type"],
+        "Canvas"
+    );
+    let go = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "_Prefab/UI/UIMiniMap.prefab/UIMiniMap", "depth": 0 }),
+    )
+    .unwrap();
+    assert_eq!(go["node"]["value"][0], "Type: GameObject");
+
+    for path in [
+        "Character/00002000.img/stand/0",
+        "_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1/mark",
+    ] {
+        let png = call(
+            &engine,
+            "canvas.export_png",
+            json!({ "root": root, "path": path }),
+        )
+        .unwrap();
+        assert_eq!(
+            (png["width"].as_u64(), png["height"].as_u64()),
+            (Some(1), Some(2)),
+            "{path}"
+        );
+    }
+
+    let missing = call(
+        &engine,
+        "node.list",
+        json!({ "root": root, "path": "Character/Nope.img" }),
+    )
+    .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    let search = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "name": "stand" }),
+    )
+    .unwrap_err();
+    assert_eq!(search.code, ErrorCode::UnsupportedFormat);
+}

@@ -126,6 +126,11 @@ pub fn export_png(
             let (canvas, png) = first_canvas(node).ok_or_else(no_canvas)?;
             CanvasPixels::for_image(engine, image, Some(ws.root()), cx).decode(canvas, png)?
         }
+        // 원본 `UnityCanvas`: 지역판 우선순위대로(열쇠 밖 그림은 첫 페이지).
+        Located::Unity(at) => {
+            let image = super::unity_rgba(&at.source, &at.path, None)?.ok_or_else(no_canvas)?;
+            (image.width, image.height, image.rgba.clone())
+        }
     };
     cx.check_cancelled()?;
     Ok(PngImage {
@@ -193,6 +198,7 @@ pub fn anim_frames(
             &node,
             &CanvasPixels::for_image(engine, &image, Some(ws.root()), cx),
         ),
+        Located::Unity(_) => Err(super::unity_ws::unsupported("애니메이션 내보내기", path)),
     }
 }
 

@@ -167,6 +167,7 @@ pub fn query_nodes(
         Located::Node { node, .. } => {
             builder.arena.ingest_image_with_metadata(root, node);
         }
+        Located::Unity(_) => return Err(super::unity_ws::unsupported("node.query", path)),
     }
     cx.check_cancelled()?;
     let mut rule = QueryRule::target(StringComparisonMode::Contains, name);

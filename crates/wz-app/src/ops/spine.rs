@@ -200,6 +200,7 @@ pub(super) fn locate(
     let image = match ws.resolve(engine, &image_path, cx)? {
         Located::Image(image) => image,
         Located::Node { image, .. } => image,
+        Located::Unity(_) => return Err(super::unity_ws::unsupported("Spine", &image_path)),
         Located::Dir(_) => {
             return Err(AppError::invalid_input(format!(
                 "이미지가 아니라 디렉터리다: {image_path}"

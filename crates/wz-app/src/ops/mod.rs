@@ -23,6 +23,7 @@ mod string;
 mod tooltip;
 mod tooltip_image;
 mod unity;
+pub(crate) mod unity_ws;
 
 pub use archive::{
     detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,

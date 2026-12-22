@@ -49,6 +49,30 @@ pub(crate) enum Located {
         image: ImageRef,
         node: Node,
     },
+    /// Classic World(Unity) 데이터의 논리 경로(#171). 원본 `Wzjs_Structure` 가 `Wz_Node` 트리에
+    /// 붙는 것처럼 같은 가상 경로 연산이 쓴다.
+    Unity(Box<UnityAt>),
+}
+
+/// Unity 데이터 안 위치.
+#[derive(Debug, Clone)]
+pub(crate) struct UnityAt {
+    pub source: Arc<wz_unity::classic::ClassicSource>,
+    /// 논리 경로(앞뒤 `/` 없음, 맨 위는 빈 문자열).
+    pub path: String,
+    /// 부모 목록에서 본 이 마디(맨 위는 `None`).
+    pub item: Option<crate::ops::UnityListItem>,
+}
+
+impl UnityAt {
+    /// 이 마디의 가상 경로 종류.
+    pub(crate) fn kind(&self) -> NodeKind {
+        match self.item.as_ref().map(|i| i.kind.as_str()) {
+            None | Some("dir") => NodeKind::Directory,
+            Some("image" | "prefab") => NodeKind::Image,
+            Some(_) => NodeKind::Property,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -118,10 +142,12 @@ pub struct Child {
     pub children: Option<usize>,
 }
 
-/// 데이터 루트 또는 WZ 파일 하나.
+/// 데이터 루트 또는 WZ 파일 하나. Classic World(Unity) 클라이언트 폴더도 된다(#171).
 #[derive(Debug, Clone)]
 pub struct Workspace {
     root: PathBuf,
+    /// 루트가 Unity 번들 폴더로 풀리면 true(WZ 데이터에는 `.bundle` 이 없다).
+    unity: bool,
 }
 
 impl Workspace {
@@ -137,7 +163,16 @@ impl Workspace {
             }
             _ => AppError::internal(format!("{}: {err}", root.display())),
         })?;
-        Ok(Self { root })
+        let unity = root.is_dir()
+            && !has_wz_files(&root)
+            && wz_unity::classic::Catalog::resolve_bundle_directory(&root).is_ok();
+        Ok(Self { root, unity })
+    }
+
+    /// 루트가 Classic World(Unity) 데이터인지.
+    #[must_use]
+    pub fn is_unity(&self) -> bool {
+        self.unity
     }
 
     /// 루트 경로(절대).
@@ -153,6 +188,12 @@ impl Workspace {
         cx: &OpContext,
     ) -> Result<Located, AppError> {
         let segments = split_path(path)?;
+        if self.unity {
+            let source = engine.unity_source(&self.root)?;
+            cx.check_cancelled()?;
+            return crate::ops::unity_ws::resolve(source, &segments.join("/"))
+                .map(|at| Located::Unity(Box::new(at)));
+        }
         let mut cur = Located::Dir(self.root_dir(engine, cx)?);
         for (index, segment) in segments.iter().enumerate() {
             cx.check_cancelled()?;
@@ -182,6 +223,17 @@ impl Workspace {
     }
 }
 
+/// 폴더 바로 아래에 `.wz`·`.img` 파일이 있는지(있으면 WZ 데이터 루트로 본다).
+fn has_wz_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("wz") || x.eq_ignore_ascii_case("img"))
+        })
+    })
+}
+
 /// `a/b//c/` → `["a","b","c"]`. `..` 와 `.` 는 받지 않는다(가상 경로에는 상위 이동이 없다).
 pub(crate) fn split_path(path: &str) -> Result<Vec<&str>, AppError> {
     let segments: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
@@ -207,6 +259,7 @@ pub(crate) fn children(at: &Located) -> Result<Vec<Child>, AppError> {
             .collect(),
         Located::Image(image) => node_children(&parse(image)?).map(property_child).collect(),
         Located::Node { node, .. } => node_children(node).map(property_child).collect(),
+        Located::Unity(at) => crate::ops::unity_ws::children(at)?,
     })
 }
 
@@ -286,6 +339,7 @@ pub(crate) fn child(
             image: image.clone(),
             node: node.clone(),
         })),
+        Located::Unity(at) => crate::ops::unity_ws::child(at, name),
     }
 }
 

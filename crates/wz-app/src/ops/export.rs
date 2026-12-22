@@ -24,6 +24,7 @@ fn located_node(at: Located, path: &str) -> Result<(ImageRef, Node), AppError> {
             Ok((image, node))
         }
         Located::Node { image, node } => Ok((image, node)),
+        Located::Unity(_) => Err(super::unity_ws::unsupported("XML 내보내기", path)),
     }
 }
 

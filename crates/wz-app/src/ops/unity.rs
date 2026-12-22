@@ -152,7 +152,7 @@ pub struct UnityListInput {
 }
 
 /// 목록 한 줄.
-#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityListItem {
     pub name: String,
     /// `dir`(폴더), `image`(이미지), `sound`(소리 조각), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).
@@ -353,7 +353,7 @@ fn kind_name(value: &WzjsValue) -> &'static str {
     }
 }
 
-fn value_json(value: &WzjsValue) -> Option<serde_json::Value> {
+pub(crate) fn value_json(value: &WzjsValue) -> Option<serde_json::Value> {
     use serde_json::json;
     Some(match value {
         WzjsValue::SubTree | WzjsValue::Canvas => return None,
@@ -704,7 +704,10 @@ pub struct UnityOgg {
 
 /// `묶음/조각` 을 나눈다. 조각 이름에 `/` 가 들어갈 수 있으므로(`Sound/Reactor.img/1000/0`)
 /// 앞에서부터 그 조각을 가진 처음 묶음을 쓰고 나머지를 통째로 조각 이름으로 둔다.
-fn split_sound_path<'p>(source: &ClassicSource, path: &'p str) -> Option<(&'p str, &'p str)> {
+pub(crate) fn split_sound_path<'p>(
+    source: &ClassicSource,
+    path: &'p str,
+) -> Option<(&'p str, &'p str)> {
     path.match_indices('/').find_map(|(i, _)| {
         let (key, clip) = (&path[..i], &path[i + 1..]);
         let found = source

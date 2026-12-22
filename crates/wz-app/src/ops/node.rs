@@ -346,6 +346,44 @@ fn view_at(
             Ok(view)
         }
         Located::Node { node, .. } => view(node, depth, ex),
+        Located::Unity(unity) => {
+            let children = workspace::children(at)?;
+            let child_count = children.len();
+            let shown = if depth > 0 && child_count > 0 {
+                let mut out = Vec::new();
+                for c in children {
+                    if !ex.take() {
+                        break;
+                    }
+                    out.push(match workspace::child(engine, at, &c.name, ex.cx)? {
+                        Some(next) => view_at(engine, &next, c.name, depth - 1, ex)?,
+                        None => NodeView {
+                            name: c.name,
+                            kind: c.kind,
+                            value_type: c.value_type,
+                            value: None,
+                            child_count: c.children,
+                            children: None,
+                        },
+                    });
+                }
+                Some(out)
+            } else {
+                None
+            };
+            let kind = unity.kind();
+            Ok(NodeView {
+                name,
+                kind,
+                value_type: (kind == NodeKind::Property)
+                    .then(|| unity.item.as_ref().map(super::unity_ws::value_type))
+                    .flatten()
+                    .map(str::to_owned),
+                value: super::unity_ws::value(unity),
+                child_count: Some(child_count),
+                children: shown,
+            })
+        }
     }
 }
 
@@ -418,6 +456,7 @@ pub(crate) fn kind_of(at: &Located) -> NodeKind {
         Located::Dir(_) => NodeKind::Directory,
         Located::Image(_) => NodeKind::Image,
         Located::Node { .. } => NodeKind::Property,
+        Located::Unity(at) => at.kind(),
     }
 }
 
@@ -619,6 +658,7 @@ impl Search {
                 self.walk_node(&root, &path, cx)?;
             }
             Located::Node { node, .. } => self.walk_node(node, &path, cx)?,
+            Located::Unity(_) => return Err(super::unity_ws::unsupported("node.search", &path)),
         }
         Ok(())
     }
