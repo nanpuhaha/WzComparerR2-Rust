@@ -745,3 +745,15 @@ fn cancelled_requests_stop_before_indexing_and_are_not_cached() {
     let out = call(&engine, "node.list", json!({ "root": root, "path": "" })).unwrap();
     assert_eq!(out["total"], 3, "{out}");
 }
+
+#[test]
+fn very_deep_unity_paths_are_not_found_without_recursing() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    // 마디마다 재귀하던 풀이는 이런 요청에서 스택을 다 썼다. 들어가기 전에 막는다.
+    let path = format!("Character/{}", "a/".repeat(100_000));
+    for op in ["node.get", "node.list"] {
+        let err = call(&engine, op, json!({ "root": root, "path": path })).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound, "{op}");
+    }
+}

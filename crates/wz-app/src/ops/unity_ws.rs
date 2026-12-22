@@ -25,9 +25,23 @@ pub(crate) fn unsupported(op: &str, path: &str) -> AppError {
     )
 }
 
+/// 경로 마디 수 한도. 실제 경로는 디렉터리 몇 단에 WZJS 깊이([`wz_unity::wzjs::MAX_DEPTH`])를
+/// 더한 것을 넘지 않는다. [`resolve`] 는 마디마다 한 번 재귀하므로 요청 문자열이 스택을
+/// 다 쓰지 않게 들어가기 전에 막는다.
+const MAX_PATH_SEGMENTS: usize = wz_unity::wzjs::MAX_DEPTH + 64;
+
 /// `path`(앞뒤 `/` 없음)를 연다. 부모 목록에 그 이름이 없으면 `not_found`.
 /// 목록을 읽다 난 오류(WZJS 트리를 풀지 못함 등)는 그대로 돌려준다.
 pub(crate) fn resolve(source: Arc<ClassicSource>, path: &str) -> Result<UnityAt, AppError> {
+    if path.split('/').nth(MAX_PATH_SEGMENTS).is_some() {
+        return Err(AppError::not_found(format!(
+            "경로가 너무 깊다({MAX_PATH_SEGMENTS} 마디 넘음)"
+        )));
+    }
+    resolve_within(source, path)
+}
+
+fn resolve_within(source: Arc<ClassicSource>, path: &str) -> Result<UnityAt, AppError> {
     if path.is_empty() {
         return Ok(UnityAt {
             source,
@@ -48,7 +62,7 @@ pub(crate) fn resolve(source: Arc<ClassicSource>, path: &str) -> Result<UnityAt,
         }
     }
     let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let parent_at = resolve(Arc::clone(&source), parent)?;
+    let parent_at = resolve_within(Arc::clone(&source), parent)?;
     let not_found = || AppError::not_found(format!("경로가 없다: {path}"));
     if parent_at.item.as_ref().is_some_and(is_leaf) {
         return Err(not_found());
