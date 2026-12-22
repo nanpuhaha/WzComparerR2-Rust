@@ -14,11 +14,16 @@ use std::sync::OnceLock;
 
 use crate::error::{unity_err, Result};
 
-const HEADER_SIZE: usize = 60;
+/// FSB5 머리 크기: 판 0 은 64, 판 1 은 60 바이트(vgmstream `fsb5.c`). 원본은 60 만 본다.
+const HEADER_SIZE_V0: usize = 64;
+const HEADER_SIZE_V1: usize = 60;
 const CODEC_VORBIS: u32 = 0x0F;
+const CHUNK_CHANNELS: u32 = 1;
+const CHUNK_FREQUENCY: u32 = 2;
 const CHUNK_VORBIS_DATA: u32 = 11;
+/// 원본 표는 번호 3 을 12000 으로 두지만 FSB5 는 11025 다(python-fsb5·vgmstream).
 const FREQUENCIES: [u32; 11] = [
-    4000, 8000, 11000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 96000,
+    4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000,
 ];
 const CHANNEL_COUNTS: [u8; 4] = [1, 2, 6, 8];
 /// 원본의 Ogg 일련번호 `'MSCP'`.
@@ -208,21 +213,39 @@ fn push_packets(
     }
 }
 
-/// 원본 `IsSupported`: Vorbis 샘플 하나짜리 FSB5 인지.
+/// 판(오프셋 4)에 맞는 머리 크기. 모르는 판이면 `None`.
+fn header_size(fsb: &[u8]) -> Option<usize> {
+    match le_u32(fsb, 4)? {
+        0 => Some(HEADER_SIZE_V0),
+        1 => Some(HEADER_SIZE_V1),
+        _ => None,
+    }
+}
+
+/// 원본 `IsSupported`: Vorbis 샘플 하나짜리 FSB5(판 0·1)인지.
 pub fn is_supported(fsb: &[u8]) -> bool {
-    fsb.len() >= HEADER_SIZE
-        && fsb.starts_with(b"FSB5")
+    fsb.starts_with(b"FSB5")
+        && header_size(fsb).is_some_and(|h| fsb.len() >= h)
         && le_u32(fsb, 8) == Some(1)
         && le_u32(fsb, 24).map(|c| c & 0x1F) == Some(CODEC_VORBIS)
 }
 
 /// 원본 `ToOgg`: FSB5(샘플 하나, Vorbis) 전체를 재생할 수 있는 Ogg Vorbis 로.
 pub fn fsb5_to_ogg(fsb: &[u8]) -> Result<Vec<u8>> {
-    if fsb.len() < HEADER_SIZE {
+    if fsb.len() < HEADER_SIZE_V1 {
         return Err(unity_err!("FSB5 데이터가 너무 짧다"));
     }
     if !fsb.starts_with(b"FSB5") {
         return Err(unity_err!("FSB5 형식이 아니다"));
+    }
+    let header_size = header_size(fsb).ok_or_else(|| {
+        unity_err!(
+            "지원하지 않는 FSB5 판: {}",
+            le_u32(fsb, 4).unwrap_or_default()
+        )
+    })?;
+    if fsb.len() < header_size {
+        return Err(unity_err!("FSB5 데이터가 너무 짧다"));
     }
     let field = |at| le_u32(fsb, at).unwrap_or_default();
     let sample_count = field(8);
@@ -240,7 +263,7 @@ pub fn fsb5_to_ogg(fsb: &[u8]) -> Result<Vec<u8>> {
             "지원하지 않는 FSB5 코덱 {codec:x} (Vorbis {CODEC_VORBIS:x} 만)"
         ));
     }
-    let data_offset = HEADER_SIZE
+    let data_offset = header_size
         .checked_add(sample_header_size)
         .and_then(|v| v.checked_add(name_size))
         .ok_or_else(|| unity_err!("FSB5 머리 크기가 넘친다"))?;
@@ -253,27 +276,39 @@ pub fn fsb5_to_ogg(fsb: &[u8]) -> Result<Vec<u8>> {
     }
 
     // u64 비트 필드: bit0 조각 있음 | 1-4 주파수 번호 | 5-6 채널 | 7-33 위치(×32) | 34-63 샘플 수
-    let meta = le_u64(fsb, HEADER_SIZE).unwrap_or_default();
+    let meta = le_u64(fsb, header_size).unwrap_or_default();
     let has_chunks = meta & 1 != 0;
-    let frequency = *FREQUENCIES
+    let mut frequency = *FREQUENCIES
         .get(((meta >> 1) & 0xF) as usize)
         .ok_or_else(|| unity_err!("FSB5 주파수 번호가 범위를 벗어났다"))?;
-    let channels = CHANNEL_COUNTS[((meta >> 5) & 3) as usize];
+    let mut channels = CHANNEL_COUNTS[((meta >> 5) & 3) as usize];
     let total_samples = (meta >> 34) & 0x3FFF_FFFF;
 
-    // 조각 사슬에서 VORBISDATA 의 setup crc32.
+    // 조각 사슬: VORBISDATA 의 setup crc32, 그리고 짧은 머리에 담기지 않는 채널·주파수(vgmstream).
+    // 원본은 VORBISDATA 만 본다.
     let mut setup_crc = None;
     if has_chunks {
-        let mut p = HEADER_SIZE + 8;
+        let mut p = header_size + 8;
         loop {
-            if p + 4 > HEADER_SIZE + sample_header_size {
+            if p + 4 > header_size + sample_header_size {
                 return Err(unity_err!("FSB5 조각 머리가 잘렸다"));
             }
             let info = field(p);
             let more = info & 1 != 0;
             let chunk_size = ((info >> 1) & 0xFF_FFFF) as usize;
-            if (info >> 25) & 0x7F == CHUNK_VORBIS_DATA {
-                setup_crc = le_u32(fsb, p + 4);
+            match (info >> 25) & 0x7F {
+                CHUNK_VORBIS_DATA => setup_crc = le_u32(fsb, p + 4),
+                CHUNK_CHANNELS => {
+                    if let Some(&c) = fsb.get(p + 4).filter(|&&c| c > 0) {
+                        channels = c;
+                    }
+                }
+                CHUNK_FREQUENCY => {
+                    if let Some(f) = le_u32(fsb, p + 4).filter(|&f| f > 0) {
+                        frequency = f;
+                    }
+                }
+                _ => {}
             }
             p += 4 + chunk_size;
             if !more {
@@ -363,31 +398,56 @@ mod tests {
 
     /// FSB5 하나: 샘플 머리(메타 u64 + VORBISDATA 조각) + 패킷들.
     fn fsb(crc: u32, packets: &[Vec<u8>], total: u64) -> Vec<u8> {
+        fsb_with(1, 8, &[], crc, packets, total)
+    }
+
+    /// `version` 판, 주파수 번호 `freq_id`, VORBISDATA 앞에 붙일 조각 `extra`((종류, 값)).
+    fn fsb_with(
+        version: u32,
+        freq_id: u64,
+        extra: &[(u32, Vec<u8>)],
+        crc: u32,
+        packets: &[Vec<u8>],
+        total: u64,
+    ) -> Vec<u8> {
         let mut data = Vec::new();
         for p in packets {
             data.extend_from_slice(&(p.len() as u16).to_le_bytes());
             data.extend_from_slice(p);
         }
         data.extend_from_slice(&0u16.to_le_bytes());
-        // 메타: 조각 있음, 44100(번호 8), 2채널(번호 1), 샘플 수.
-        let meta: u64 = 1 | (8 << 1) | (1 << 5) | (total << 34);
+        // 메타: 조각 있음, 주파수 번호, 2채널(번호 1), 샘플 수.
+        let meta: u64 = 1 | (freq_id << 1) | (1 << 5) | (total << 34);
         let mut sample = meta.to_le_bytes().to_vec();
-        // 조각: 더 없음, 크기 4, 종류 11.
+        for (kind, value) in extra {
+            let info: u32 = 1 | ((value.len() as u32) << 1) | (kind << 25);
+            sample.extend_from_slice(&info.to_le_bytes());
+            sample.extend_from_slice(value);
+        }
+        // 마지막 조각: 더 없음, 크기 4, 종류 11.
         let info: u32 = (4 << 1) | (CHUNK_VORBIS_DATA << 25);
         sample.extend_from_slice(&info.to_le_bytes());
         sample.extend_from_slice(&crc.to_le_bytes());
         let mut out = b"FSB5".to_vec();
-        for v in [
-            1u32,
+        let head = [
+            version,
             1,
             sample.len() as u32,
             0,
             data.len() as u32,
             CODEC_VORBIS,
-        ] {
+        ];
+        for v in head {
             out.extend_from_slice(&v.to_le_bytes());
         }
-        out.resize(HEADER_SIZE, 0);
+        out.resize(
+            if version == 0 {
+                HEADER_SIZE_V0
+            } else {
+                HEADER_SIZE_V1
+            },
+            0,
+        );
         out.extend_from_slice(&sample);
         out.extend_from_slice(&data);
         out
@@ -464,6 +524,32 @@ mod tests {
         // info 패킷: 채널 2, 44100.
         assert_eq!(ogg[28 + 11], 2);
         assert_eq!(le_u32(&ogg, 28 + 12), Some(44100));
+    }
+
+    #[test]
+    fn version_zero_headers_and_metadata_chunks_are_honoured() {
+        let crc = *setups().keys().min().unwrap();
+        let packets = vec![vec![0u8; 8]; 3];
+        let rate = |ogg: &[u8]| le_u32(ogg, 28 + 12);
+        let chans = |ogg: &[u8]| ogg[28 + 11];
+        // 판 0 은 64 바이트 머리.
+        let v0 = fsb_with(0, 8, &[], crc, &packets, 100);
+        assert!(is_supported(&v0));
+        assert_eq!(rate(&fsb5_to_ogg(&v0).unwrap()), Some(44100));
+        // 번호 3 은 11025.
+        let ogg = fsb5_to_ogg(&fsb_with(1, 3, &[], crc, &packets, 100)).unwrap();
+        assert_eq!(rate(&ogg), Some(11025));
+        // FREQUENCY·CHANNELS 조각이 짧은 머리 값을 덮는다.
+        let extra = [
+            (CHUNK_FREQUENCY, 37_800u32.to_le_bytes().to_vec()),
+            (CHUNK_CHANNELS, vec![1, 0, 0, 0]),
+        ];
+        let ogg = fsb5_to_ogg(&fsb_with(1, 0, &extra, crc, &packets, 100)).unwrap();
+        assert_eq!((rate(&ogg), chans(&ogg)), (Some(37_800), 1));
+        // 모르는 판.
+        let v9 = fsb_with(9, 8, &[], crc, &packets, 100);
+        assert!(!is_supported(&v9));
+        assert!(fsb5_to_ogg(&v9).is_err());
     }
 
     #[test]
