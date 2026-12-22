@@ -117,29 +117,41 @@ pub fn cmd_unity_compare(
         }
     );
     for change in &out.changes {
-        let mark = match change.kind {
-            "added" => "+",
-            "removed" => "-",
-            _ => "~",
-        };
-        println!("{mark} {} [{}]", one_line(&change.path), change.content);
-        for node in &change.nodes {
-            println!(
-                "    {} {}: {} → {}",
-                node.kind,
-                one_line(&node.path),
-                node.old.as_deref().map_or("∅".into(), one_line),
-                node.new.as_deref().map_or("∅".into(), one_line)
-            );
-        }
-        if change.truncated {
-            println!("    … 마디 변화가 더 있다(상한에서 잘림, --json 도 같다)");
-        }
-        if let Some(err) = &change.error {
-            println!("    읽지 못함: {err}");
+        for line in change_lines(change) {
+            println!("{line}");
         }
     }
     Ok(())
+}
+
+/// 이미지 변화 하나를 텍스트 줄로. 경로·값·오류 모두 한 줄씩 남는다.
+fn change_lines(change: &wz_app::ops::UnityImageChange) -> Vec<String> {
+    let mark = match change.kind {
+        "added" => "+",
+        "removed" => "-",
+        _ => "~",
+    };
+    let mut lines = vec![format!(
+        "{mark} {} [{}]",
+        one_line(&change.path),
+        change.content
+    )];
+    for node in &change.nodes {
+        lines.push(format!(
+            "    {} {}: {} → {}",
+            node.kind,
+            one_line(&node.path),
+            node.old.as_deref().map_or("∅".into(), one_line),
+            node.new.as_deref().map_or("∅".into(), one_line)
+        ));
+    }
+    if change.truncated {
+        lines.push("    … 마디 변화가 더 있다(상한에서 잘림, --json 도 같다)".into());
+    }
+    if let Some(err) = &change.error {
+        lines.push(format!("    읽지 못함: {}", one_line(err)));
+    }
+    lines
 }
 
 /// 데이터 값의 줄바꿈·탭을 `\\n` 처럼 적어 변화 하나가 한 줄에 남게 한다.
@@ -166,11 +178,26 @@ fn wz_unity_compare_options(pixels: bool) -> wz_app::ops::UnityCompareOptions {
 
 #[cfg(test)]
 mod tests {
-    use super::one_line;
+    use super::{change_lines, one_line};
 
     #[test]
     fn data_values_stay_on_one_line() {
         assert_eq!(one_line("a\nb\r\tc\\d"), "a\\nb\\r\\tc\\\\d");
         assert_eq!(one_line("한 줄"), "한 줄");
+    }
+
+    #[test]
+    fn read_errors_stay_on_one_line() {
+        let change = wz_app::ops::UnityImageChange {
+            path: "Character/a.img".into(),
+            kind: "changed",
+            content: "wzjs",
+            nodes: Vec::new(),
+            truncated: false,
+            error: Some("stand\n0: 깨짐".into()),
+        };
+        let lines = change_lines(&change);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], "    읽지 못함: stand\\n0: 깨짐");
     }
 }
