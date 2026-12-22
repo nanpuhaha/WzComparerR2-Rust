@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 aes.workspace = true
 lz4_flex.workspace = true
+md-5.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]

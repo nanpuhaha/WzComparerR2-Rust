@@ -180,7 +180,7 @@ const RULES: &[Rule] = &[
     Rule {
         // Unity 데이터(#105, 원본 `WzComparerR2.UnityLib`). Unity 형식 의존(LZ4)은 여기에만 둔다.
         krate: "wz-unity",
-        allowed_deps: &["aes", "lz4_flex", "sha2"],
+        allowed_deps: &["aes", "lz4_flex", "md-5", "sha2"],
         forbidden_source: NOT_IN_DOMAIN,
     },
     Rule {

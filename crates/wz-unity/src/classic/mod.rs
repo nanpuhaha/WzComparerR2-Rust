@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod image_index;
 pub mod sound;
+pub mod wzss;
 
 /// 번들 안 오브젝트 하나의 자리.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
