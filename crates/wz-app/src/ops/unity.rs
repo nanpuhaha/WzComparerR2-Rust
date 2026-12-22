@@ -656,10 +656,13 @@ pub fn unity_compare(
     options: wz_unity::classic::compare::CompareOptions,
     cx: &OpContext,
 ) -> Result<UnityCompareOutput, AppError> {
-    use wz_unity::classic::compare::{compare, ChangeKind};
+    use wz_unity::classic::compare::{compare_cancellable, ChangeKind};
+    cx.check_cancelled()?;
     let a = engine.unity_source(old)?;
     let b = engine.unity_source(new)?;
-    let all = compare(&a, &b, options).map_err(|e| AppError::invalid_input(e.to_string()))?;
+    cx.check_cancelled()?;
+    let all = compare_cancellable(&a, &b, options, &|| cx.is_cancelled())
+        .map_err(|e| AppError::invalid_input(e.to_string()))?;
     cx.check_cancelled()?;
     let kind = |k: ChangeKind| match k {
         ChangeKind::Added => "added",

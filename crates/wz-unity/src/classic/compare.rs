@@ -11,7 +11,7 @@
 //!
 //! 원본의 HTML 보고서와 툴팁 모으기(`EasyComparer.Unity`)는 아직 옮기지 않았다.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::source::ClassicSource;
 use crate::error::Result;
@@ -78,18 +78,33 @@ pub fn compare(
     new: &ClassicSource,
     options: CompareOptions,
 ) -> Result<Vec<ImageChange>> {
+    compare_cancellable(old, new, options, &|| false)
+}
+
+/// [`compare`] 과 같되 이미지마다, 캔버스 지역판마다 `is_cancelled` 를 보고 참이면 거기서 멈춘다
+/// (돌려준 목록은 그때까지의 것이다. 부르는 쪽이 취소를 다시 확인한다).
+///
+/// # Errors
+///
+/// 지금은 오류를 쓰지 않는다(이미지마다 `error` 에 적는다).
+pub fn compare_cancellable(
+    old: &ClassicSource,
+    new: &ClassicSource,
+    options: CompareOptions,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<ImageChange>> {
     let old_keys = image_keys(old);
     let new_keys = image_keys(new);
+    let keys: BTreeSet<&String> = old_keys.keys().chain(new_keys.keys()).collect();
     let mut out = Vec::new();
-    for key in old_keys
-        .keys()
-        .chain(new_keys.keys())
-        .collect::<BTreeSet<_>>()
-    {
+    for key in keys {
+        if is_cancelled() {
+            break;
+        }
         let change = match (old_keys.get(key), new_keys.get(key)) {
             (Some(&c), None) => Some(whole(key, ChangeKind::Removed, c)),
             (None, Some(&c)) => Some(whole(key, ChangeKind::Added, c)),
-            (Some(&oc), Some(&nc)) => compare_image(old, new, key, oc, nc, options),
+            (Some(&oc), Some(&nc)) => compare_image(old, new, key, oc, nc, options, is_cancelled),
             (None, None) => None,
         };
         out.extend(change);
@@ -138,6 +153,7 @@ fn compare_image(
     old_class: i32,
     new_class: i32,
     options: CompareOptions,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Option<ImageChange> {
     let mut change = whole(key, ChangeKind::Changed, new_class);
     if old_class != new_class {
@@ -153,9 +169,12 @@ fn compare_image(
         changes: Vec::new(),
         limit: options.max_node_changes,
         truncated: false,
+        error: None,
     };
     let result = match new_class {
-        class_id::MONO_BEHAVIOUR => compare_wzjs(old, new, key, options, &mut collector),
+        class_id::MONO_BEHAVIOUR => {
+            compare_wzjs(old, new, key, options, is_cancelled, &mut collector)
+        }
         class_id::AUDIO_CLIP => compare_sound(old, new, key, &mut collector),
         _ => compare_bytes(old, new, key, &mut collector),
     };
@@ -163,11 +182,13 @@ fn compare_image(
         change.error = Some(e.to_string());
         return Some(change);
     }
-    if collector.changes.is_empty() {
+    // 상한 0 이면 마디는 하나도 없지만 잘렸다는 표시가 남는다. 그때도 바뀐 이미지로 낸다.
+    if collector.changes.is_empty() && !collector.truncated && collector.error.is_none() {
         return None;
     }
     change.nodes = collector.changes;
     change.truncated = collector.truncated;
+    change.error = collector.error;
     Some(change)
 }
 
@@ -175,6 +196,8 @@ struct Collector {
     changes: Vec<NodeChange>,
     limit: usize,
     truncated: bool,
+    /// 비교하다 만난 첫 읽기 오류(캔버스 픽셀 등).
+    error: Option<String>,
 }
 
 impl Collector {
@@ -220,6 +243,7 @@ fn compare_wzjs(
     new: &ClassicSource,
     key: &str,
     options: CompareOptions,
+    is_cancelled: &dyn Fn() -> bool,
     out: &mut Collector,
 ) -> Result<()> {
     let same_bytes = entry_bytes(old, key)? == entry_bytes(new, key)?;
@@ -233,6 +257,7 @@ fn compare_wzjs(
         new,
         key,
         pixels: options.pixels,
+        is_cancelled,
         out,
     };
     diff_children(&mut cx, "", &a, &b);
@@ -244,6 +269,7 @@ struct TreeCx<'a> {
     new: &'a ClassicSource,
     key: &'a str,
     pixels: bool,
+    is_cancelled: &'a dyn Fn() -> bool,
     out: &'a mut Collector,
 }
 
@@ -255,23 +281,31 @@ fn join(base: &str, name: &str) -> String {
     }
 }
 
+/// 이름 → 첫 자식(`WzjsNode::child` 와 같은 규칙). 형제가 많아도 한 번만 훑는다.
+fn by_name(node: &WzjsNode) -> HashMap<&str, &WzjsNode> {
+    let mut map = HashMap::with_capacity(node.children.len());
+    for c in &node.children {
+        map.entry(c.name.as_str()).or_insert(c);
+    }
+    map
+}
+
 fn diff_children(cx: &mut TreeCx<'_>, path: &str, a: &WzjsNode, b: &WzjsNode) {
-    let names: BTreeSet<&str> = a
+    let ia = by_name(a);
+    let ib = by_name(b);
+    // 원래 순서를 살리려고 새 쪽 순서, 그다음 옛 쪽에만 있는 것.
+    let order = b
         .children
         .iter()
-        .chain(&b.children)
-        .map(|c| c.name.as_str())
-        .collect();
-    // 원래 순서를 살리려고 새 쪽 순서, 그다음 옛 쪽에만 있는 것.
-    let mut order: Vec<&str> = b.children.iter().map(|c| c.name.as_str()).collect();
-    order.extend(a.children.iter().map(|c| c.name.as_str()));
-    let mut seen = BTreeSet::new();
-    for name in order.into_iter().filter(|n| names.contains(n)) {
+        .chain(&a.children)
+        .map(|c| c.name.as_str());
+    let mut seen = HashSet::new();
+    for name in order {
         if !seen.insert(name) {
             continue;
         }
         let child = join(path, name);
-        match (a.child(name), b.child(name)) {
+        match (ia.get(name).copied(), ib.get(name).copied()) {
             (Some(x), None) => cx
                 .out
                 .push(child, ChangeKind::Removed, Some(show(&x.value)), None),
@@ -321,8 +355,18 @@ fn diff_canvas(cx: &mut TreeCx<'_>, inner: &str) {
         ra.iter().map(|r| Some(r.as_str())).collect()
     };
     for region in regions {
-        let a = cx.old.image(&full, region).ok().flatten();
-        let b = cx.new.image(&full, region).ok().flatten();
+        if (cx.is_cancelled)() {
+            return;
+        }
+        let (a, b) = match (cx.old.image(&full, region), cx.new.image(&full, region)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                if cx.out.error.is_none() {
+                    cx.out.error = Some(format!("{inner}: {e}"));
+                }
+                continue;
+            }
+        };
         let same = match (&a, &b) {
             (Some(x), Some(y)) => x.width == y.width && x.height == y.height && x.rgba == y.rgba,
             (None, None) => true,
@@ -394,7 +438,19 @@ fn compare_sound(
             _ => {}
         }
     }
-    // 소리 묶음이 entries 에도 있으면(WZJS 설명 등) 그 바이트도 본다.
+    // 묶음 설명(MonoBehaviour WZJS)은 entries 가 아니라 묶음에 붙는다. 그 바이트도 본다.
+    let meta = |s: &ClassicSource| -> Result<Option<Vec<u8>>> {
+        match s.catalog().sound.group(key).and_then(|g| g.metadata) {
+            Some(loc) => s.read_entry(&loc).map(Some),
+            None => Ok(None),
+        }
+    };
+    let (ma, mb) = (meta(old)?, meta(new)?);
+    if ma != mb {
+        let len = |v: &Option<Vec<u8>>| v.as_ref().map(|v| format!("설명 {} 바이트", v.len()));
+        out.push("(설명)".into(), ChangeKind::Changed, len(&ma), len(&mb));
+    }
+    // 소리 묶음이 entries 에도 있으면 그 바이트도 본다.
     if old.catalog().entries.contains_key(key) || new.catalog().entries.contains_key(key) {
         compare_bytes(old, new, key, out)?;
     }
@@ -473,6 +529,19 @@ mod tests {
         let changes = compare(&a, &b, limited).unwrap();
         assert!(changes[0].truncated);
         assert_eq!(changes[0].nodes.len(), 1);
+
+        // 상한 0 이어도 바뀐 이미지는 남는다.
+        let zero = CompareOptions {
+            pixels: false,
+            max_node_changes: 0,
+        };
+        let changes = compare(&a, &b, zero).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().all(|c| c.nodes.is_empty() && c.truncated));
+        // 처음부터 취소되면 아무것도 비교하지 않는다.
+        assert!(compare_cancellable(&a, &b, zero, &|| true)
+            .unwrap()
+            .is_empty());
 
         // 한쪽에만 있는 이미지.
         let (c, dc) = open(

@@ -112,6 +112,9 @@ pub fn cmd_unity_compare(
                 node.new.as_deref().unwrap_or("∅")
             );
         }
+        if change.truncated {
+            println!("    … 마디 변화가 더 있다(상한에서 잘림, --json 도 같다)");
+        }
         if let Some(err) = &change.error {
             println!("    읽지 못함: {err}");
         }
