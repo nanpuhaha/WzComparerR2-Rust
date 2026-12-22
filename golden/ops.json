@@ -3887,6 +3887,175 @@
     }
   },
   {
+    "name": "chat_balloon.ring",
+    "meta": {
+      "summary": "말풍선 반지의 nw…se 멀티프레임을 원본 자리대로 겹친 애니메이션(APNG·GIF)",
+      "effect": "read_only",
+      "cost": "seconds",
+      "surfaces": {
+        "cli": true,
+        "mcp": true,
+        "daemon": true,
+        "gui": true
+      },
+      "needs": {
+        "render": false
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`chat_balloon.ring` 입력.",
+      "properties": {
+        "format": {
+          "default": null,
+          "description": "`apng`(기본) 또는 `gif`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "번호 프레임 아래 `nw`…`se` 조각을 가진 노드의 가상 경로.",
+          "type": "string"
+        },
+        "root": {
+          "description": "데이터 루트 폴더나 WZ 파일.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "title": "ChatBalloonRingInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "Artifact": {
+          "description": "결과물 하나.",
+          "properties": {
+            "bytes_len": {
+              "description": "바이트 수.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "location": {
+              "$ref": "#/$defs/ArtifactLocation",
+              "description": "내용이 있는 곳."
+            },
+            "mime": {
+              "description": "MIME 타입(`image/png` …).",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "내용 SHA-256(소문자 16진수).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mime",
+            "bytes_len",
+            "sha256",
+            "location"
+          ],
+          "type": "object"
+        },
+        "ArtifactLocation": {
+          "description": "결과물의 위치.",
+          "oneOf": [
+            {
+              "description": "응답 안에 Base64 로.",
+              "properties": {
+                "base64": {
+                  "description": "표준 Base64(패딩 포함).",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "inline",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "base64"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "산출물 디렉터리의 파일.",
+              "properties": {
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "절대 경로.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`chat_balloon.ring` 출력.",
+      "properties": {
+        "animation": {
+          "$ref": "#/$defs/Artifact",
+          "description": "합친 애니메이션(APNG 또는 GIF)."
+        },
+        "delays_ms": {
+          "description": "프레임별 delay(ms).",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "frames": {
+          "description": "프레임 수.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "정규화된 경로.",
+          "type": "string"
+        },
+        "width": {
+          "description": "캔버스 크기(모든 프레임을 덮는다).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "frames",
+        "width",
+        "height",
+        "delays_ms",
+        "animation"
+      ],
+      "title": "ChatBalloonRingOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "character.stats",
     "meta": {
       "summary": "장비 ID 들을 차례로 착용한 캐릭터의 능력치·공격력·착용 슬롯·세트 효과(원본 CharaSim `ChangeGear`·`UpdateProps`·`CalcAttack`). 착용하지 못한 장비는 failures 에 이유를 적는다",

@@ -2199,6 +2199,40 @@ pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
     file
 }
 
+/// 말풍선 반지 합치기(#129) 시험용 `ChatBalloon.img` 하나를 담은 PKG1.
+///
+/// * `ring/0`: 아홉 조각 `nw n ne w c e sw s se`(14x14, 조각마다 빨강 값 `10 * (순번 + 1)`,
+///   origin `(0,0)`)과 `delay` 150.
+/// * `ring/1`: UOL `0`(같은 프레임을 다시 쓴다).
+/// * `broken/0`: `se` 가 빠진 여덟 조각.
+pub fn chat_balloon_pkg1() -> Vec<u8> {
+    const PARTS: [&str; 9] = ["nw", "n", "ne", "w", "c", "e", "sw", "s", "se"];
+    let mut b = WzBuilder::new();
+    let root = b.root_property_begin();
+    for (node, parts) in [("ring", &PARTS[..]), ("broken", &PARTS[..8])] {
+        let top = b.property_begin(node);
+        let frame = b.property_begin("0");
+        for (i, part) in parts.iter().enumerate() {
+            let texels = solid_texels(14, 14, [10 * (i as u8 + 1), 0, 0, 255]);
+            b.canvas_plain_with_props(part, 14, 14, &texels, |p| {
+                p.vector2d("origin", 0, 0);
+                1
+            });
+        }
+        b.value_int("delay", 150);
+        b.property_end(frame, parts.len() + 1);
+        if node == "ring" {
+            b.uol("1", "0");
+            b.property_end(top, 2);
+        } else {
+            b.property_end(top, 1);
+        }
+    }
+    b.root_property_end(root, 2);
+    let body = b.into_vec();
+    pkg1_with_images(&[("ChatBalloon.img", &body)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
