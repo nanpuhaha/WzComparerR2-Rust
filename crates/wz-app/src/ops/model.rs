@@ -176,6 +176,7 @@ pub fn gear_model(image: &Node, cx: &GearContext) -> Option<Value> {
 }
 
 /// 가상 경로의 이미지를 읽고 루트 이름을 `<id>.img` 로 맞춘다(모델은 이름에서 ID 를 읽는다).
+/// Classic World(Unity) 데이터 루트면 WZJS 이미지를 같은 노드 트리로 옮긴다.
 pub(crate) fn load_image(
     engine: &Engine,
     root: &Path,
@@ -183,13 +184,13 @@ pub(crate) fn load_image(
     cx: &OpContext,
 ) -> Result<(Node, Option<PathBuf>), AppError> {
     let ws = Workspace::open(root)?;
-    ws.require_wz("이 이미지 연산")?;
-    let Located::Image(image) = ws.resolve(engine, path, cx)? else {
-        return Err(AppError::invalid_input(format!(
-            "이미지(`<id>.img`) 경로가 아니다: {path}"
-        )));
+    let not_image = || AppError::invalid_input(format!("이미지(`<id>.img`) 경로가 아니다: {path}"));
+    let mut node = match ws.resolve(engine, path, cx)? {
+        Located::Image(image) => workspace::parse(&image)?,
+        // Classic World(Unity) WZJS 이미지도 같은 노드로 읽는다(#173).
+        Located::Unity(at) => super::unity_ws::image_tree(&at)?.ok_or_else(not_image)?,
+        _ => return Err(not_image()),
     };
-    let mut node = workspace::parse(&image)?;
     let name = workspace::split_path(path)?.last().copied().unwrap_or("");
     node.name = name.into();
     cx.check_cancelled()?;

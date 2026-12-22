@@ -250,6 +250,19 @@ pub(crate) fn wzjs_subtree(at: &UnityAt) -> Result<Option<(Node, bool)>, AppErro
     Ok(Some((converted, inner.is_empty())))
 }
 
+/// WZJS 이미지 자체면 그 트리를 WZ 노드로 옮긴다(#173). 맵·미니맵 렌더와 모델이 WZ 이미지처럼
+/// 읽는다. 이미지가 아니면(폴더·마디·소리 묶음·TextAsset) `None`.
+///
+/// # Errors
+///
+/// 트리를 읽지 못하면 [`AppError`].
+pub(crate) fn image_tree(at: &UnityAt) -> Result<Option<Node>, AppError> {
+    if at.item.as_ref().map(|i| i.kind.as_str()) != Some("image") {
+        return Ok(None);
+    }
+    Ok(wzjs_subtree(at)?.and_then(|(node, is_image)| is_image.then_some(node)))
+}
+
 /// 그림을 찾을 경로: 캔버스·UOL·열쇠 밖 그림 마디는 그 자신, WZJS 이미지나 묶음 마디는
 /// 원본 `canvas.export_png` 처럼 깊이 우선 첫 캔버스.
 ///
