@@ -240,6 +240,7 @@ impl OverlayPanelState {
             Arc::clone(&cancel),
             ArtifactPolicy::new(std::env::temp_dir().join("wzcr-gui-artifacts")),
         );
+        let cancel_flag = Arc::clone(&cancel);
         std::thread::spawn(move || {
             let roots: Vec<(&Path, &OverlayLayerInput)> = layers
                 .iter()
@@ -265,7 +266,7 @@ impl OverlayPanelState {
                 None => Done::Preview(result),
                 Some((out, gif)) => Done::Saved(result.and_then(|result| {
                     let bytes = wz_app::ops::encode_overlay(&result.render, gif)?;
-                    std::fs::write(&out, bytes).map_err(|err| err.to_string())?;
+                    write_unless_cancelled(&out, &bytes, &cancel_flag)?;
                     Ok(out)
                 })),
             };
@@ -321,6 +322,27 @@ impl OverlayPanelState {
     }
 }
 
+/// 멈추지 않았을 때만 `out` 에 쓴다. 옆의 임시 파일에 쓴 뒤 멈춤을 다시 보고 바꿔 넣으므로, 멈춘
+/// 저장이 뒤에 시작한 저장의 파일을 덮지 않는다.
+fn write_unless_cancelled(out: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<(), String> {
+    let cancelled = || "멈춘 저장은 파일을 쓰지 않았다".to_string();
+    if cancel.load(Ordering::Relaxed) {
+        return Err(cancelled());
+    }
+    let mut tmp = out.as_os_str().to_owned();
+    tmp.push(format!(".{}.part", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes).map_err(|err| err.to_string())?;
+    if cancel.load(Ordering::Relaxed) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(cancelled());
+    }
+    std::fs::rename(&tmp, out).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        err.to_string()
+    })
+}
+
 /// 미리보기에서 `elapsed_ms` 에 보일 프레임 번호.
 #[must_use]
 pub fn frame_at(delays: &[u32], elapsed_ms: u64) -> usize {
@@ -346,6 +368,33 @@ fn opt_i32(ui: &mut egui::Ui, label: &str, value: &mut Option<i32>, default: i32
     }
 }
 
+/// 기본값이 층마다 다른 칸(알파·한 장 길이·끝 시각): 비어 있으면 "자동" 으로 보이고, 누르면
+/// `start` 로 값을 정한다. 정한 값은 "자동" 으로 되돌릴 수 있다.
+fn opt_auto(ui: &mut egui::Ui, label: &str, value: &mut Option<i32>, start: i32) {
+    ui.label(label);
+    ui.horizontal(|ui| match value {
+        Some(v) => {
+            ui.add(egui::DragValue::new(v));
+            if ui
+                .small_button("자동")
+                .on_hover_text("층 기본값으로 되돌린다")
+                .clicked()
+            {
+                *value = None;
+            }
+        }
+        None => {
+            if ui
+                .small_button("자동")
+                .on_hover_text("층 기본값을 쓴다. 누르면 값을 정한다")
+                .clicked()
+            {
+                *value = Some(start);
+            }
+        }
+    });
+}
+
 fn opt_bool(ui: &mut egui::Ui, label: &str, value: &mut Option<bool>, default: bool) {
     let mut v = value.unwrap_or(default);
     if ui.checkbox(&mut v, label).changed() {
@@ -354,6 +403,7 @@ fn opt_bool(ui: &mut egui::Ui, label: &str, value: &mut Option<bool>, default: b
 }
 
 fn layer_settings(ui: &mut egui::Ui, input: &mut OverlayLayerInput, color_text: &mut String) {
+    let hitbox = input.hitbox.is_some();
     let mut name = input.name.clone().unwrap_or_default();
     ui.horizontal(|ui| {
         ui.label("이름");
@@ -370,7 +420,7 @@ fn layer_settings(ui: &mut egui::Ui, input: &mut OverlayLayerInput, color_text: 
             ui.end_row();
             opt_i32(ui, "X", &mut input.x, 0);
             opt_i32(ui, "Y", &mut input.y, 0);
-            opt_i32(ui, "한 장 길이(ms)", &mut input.png_delay, 120);
+            opt_auto(ui, "한 장 길이(ms)", &mut input.png_delay, 120);
             ui.end_row();
             opt_i32(ui, "이동 시작", &mut input.move_start, 0);
             opt_i32(ui, "속도 X(px/s)", &mut input.speed_x, 0);
@@ -388,9 +438,18 @@ fn layer_settings(ui: &mut egui::Ui, input: &mut OverlayLayerInput, color_text: 
             opt_i32(ui, "크기 시작", &mut input.scale_start, 0);
             opt_i32(ui, "크기 끝", &mut input.scale_end, 0);
             ui.end_row();
-            opt_i32(ui, "알파(%)", &mut input.alpha, 100);
+            opt_auto(
+                ui,
+                "알파(%)",
+                &mut input.alpha,
+                if hitbox {
+                    wz_app::ops::OVERLAY_DEFAULT_HITBOX_ALPHA
+                } else {
+                    100
+                },
+            );
             opt_i32(ui, "알파 시작", &mut input.alpha_start, 0);
-            opt_i32(ui, "알파 끝", &mut input.alpha_end, 0);
+            opt_auto(ui, "알파 끝", &mut input.alpha_end, 120);
             ui.end_row();
         });
     ui.horizontal(|ui| {
@@ -736,6 +795,20 @@ mod tests {
         }
         assert!(panel.push(entry("A.img/a")).is_err());
         assert!(panel.copy_selected().is_err());
+    }
+
+    #[test]
+    fn cancelled_saves_leave_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a.gif");
+        std::fs::write(&out, b"newer").unwrap();
+        let cancel = AtomicBool::new(true);
+        assert!(write_unless_cancelled(&out, b"old", &cancel).is_err());
+        assert_eq!(std::fs::read(&out).unwrap(), b"newer");
+        cancel.store(false, Ordering::Relaxed);
+        write_unless_cancelled(&out, b"done", &cancel).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"done");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
