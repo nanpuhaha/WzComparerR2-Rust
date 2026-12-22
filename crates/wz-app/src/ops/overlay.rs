@@ -460,22 +460,52 @@ pub fn build_scene(
     spec: &OverlaySpec,
     cx: &OpContext,
 ) -> Result<(OverlayScene, Vec<OverlayLayerSummary>), AppError> {
-    if spec.layers.is_empty() {
+    let layers: Vec<(&Path, &OverlayLayerInput)> = spec.layers.iter().map(|l| (root, l)).collect();
+    build_scene_rooted(engine, &layers, cx)
+}
+
+/// [`build_scene`] 에서 층마다 데이터 루트(폴더나 WZ 파일)가 다를 때. GUI 는 열린 파일마다
+/// 그 파일을 루트로 쓴다.
+///
+/// # Errors
+///
+/// [`build_scene`] 와 같다.
+pub fn build_scene_rooted(
+    engine: &Engine,
+    layers: &[(&Path, &OverlayLayerInput)],
+    cx: &OpContext,
+) -> Result<(OverlayScene, Vec<OverlayLayerSummary>), AppError> {
+    if layers.is_empty() {
         return Err(AppError::invalid_input("층이 하나도 없다"));
     }
-    if spec.layers.len() > MAX_LAYERS {
+    if layers.len() > MAX_LAYERS {
         return Err(AppError::invalid_input(format!(
             "층은 {MAX_LAYERS}개까지다: {}",
-            spec.layers.len()
+            layers.len()
         )));
     }
-    let ws = Workspace::open(root)?;
+    let mut workspaces: Vec<(&Path, Workspace)> = Vec::new();
     let mut scene = OverlayScene::default();
     let mut paths = Vec::new();
-    for (index, input) in spec.layers.iter().enumerate() {
+    for (index, &(root, input)) in layers.iter().enumerate() {
         cx.check_cancelled()?;
         let source = match &input.path {
-            Some(path) => Some(load_source(engine, &ws, path, input.scan_all, cx)?),
+            Some(path) => {
+                let at = match workspaces.iter().position(|(r, _)| *r == root) {
+                    Some(at) => at,
+                    None => {
+                        workspaces.push((root, Workspace::open(root)?));
+                        workspaces.len() - 1
+                    }
+                };
+                Some(load_source(
+                    engine,
+                    &workspaces[at].1,
+                    path,
+                    input.scan_all,
+                    cx,
+                )?)
+            }
             None => None,
         };
         let mut layer = match (&input.hitbox, source) {
@@ -576,15 +606,34 @@ pub fn render_overlay(
     max_delay: Option<i64>,
     cx: &OpContext,
 ) -> Result<OverlayResult, AppError> {
-    let (scene, layers) = build_scene(engine, root, spec, cx)?;
-    let background = spec
-        .background
-        .as_deref()
-        .map(parse_color)
-        .transpose()?
-        .unwrap_or([0; 4]);
+    let layers: Vec<(&Path, &OverlayLayerInput)> = spec.layers.iter().map(|l| (root, l)).collect();
+    render_overlay_rooted(
+        engine,
+        &layers,
+        spec.frame_delay,
+        spec.background.as_deref(),
+        max_delay,
+        cx,
+    )
+}
+
+/// [`render_overlay`] 에서 층마다 데이터 루트가 다를 때([`build_scene_rooted`]).
+///
+/// # Errors
+///
+/// [`render_overlay`] 와 같다.
+pub fn render_overlay_rooted(
+    engine: &Engine,
+    layers: &[(&Path, &OverlayLayerInput)],
+    frame_delay: Option<u32>,
+    background: Option<&str>,
+    max_delay: Option<i64>,
+    cx: &OpContext,
+) -> Result<OverlayResult, AppError> {
+    let background = background.map(parse_color).transpose()?.unwrap_or([0; 4]);
+    let (scene, layers) = build_scene_rooted(engine, layers, cx)?;
     let options = RenderOptions {
-        preferred_delay: i64::from(spec.frame_delay.unwrap_or(DEFAULT_FRAME_DELAY).max(1)),
+        preferred_delay: i64::from(frame_delay.unwrap_or(DEFAULT_FRAME_DELAY).max(1)),
         max_delay,
         background,
         ..RenderOptions::default()

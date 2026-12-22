@@ -1,7 +1,7 @@
 use crate::async_io;
 use crate::panels::{
     catalog, chara_sim, compare, config, help_tooltip, inspector, lua_console, lua_editor, network,
-    patcher, query, skill_export, tree_panel, updater, viewport, world_archive,
+    overlay_panel, patcher, query, skill_export, tree_panel, updater, viewport, world_archive,
 };
 use crate::state::AppState;
 
@@ -18,6 +18,7 @@ pub struct PocApp {
     skill_export: skill_export::SkillExportState,
     network: network::NetworkPanelState,
     chara_sim: chara_sim::CharaSimPanelState,
+    overlay: overlay_panel::OverlayPanelState,
     lua_console: lua_console::LuaConsolePanelState,
     about_open: bool,
     pub smoke: Option<crate::SmokeConfig>,
@@ -251,6 +252,12 @@ impl eframe::App for PocApp {
                 .default_open(false)
                 .show(ui, |ui| {
                     chara_sim::show(ui, &self.state, &mut self.chara_sim);
+                });
+            ui.separator();
+            egui::CollapsingHeader::new("오버레이 (애니메이션 층 겹치기)")
+                .default_open(false)
+                .show(ui, |ui| {
+                    overlay_panel::show(ui, &self.state, &mut self.overlay);
                 });
             ui.separator();
             egui::CollapsingHeader::new("Patcher (패치 생성/적용)")
