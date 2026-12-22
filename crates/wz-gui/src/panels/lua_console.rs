@@ -1,15 +1,20 @@
-//! LuaConsole 콘솔 패널 — 검증된 `wz_lua::Sandbox`로 스크립트를 실행한다.
+//! LuaConsole 패널 — 원본 `FrmConsole`(+ 탭의 `FrmLuaEditor`)을 egui 로 옮긴다.
 //!
-//! 원본 `FrmConsole`은 WinForms 콘솔 창이다. 여기서는 출력 이력/입력/Run 버튼만
-//! egui로 재현하고, 실행은 실제 검증된 샌드박스에 위임한다.
+//! 편집기는 `wz_lua::highlight`(원본 `Lua.xshd` 색)로 칸 안에 바로 색을 칠하고, 실행(F5)은
+//! 워커 스레드가 든 `wz_lua::Sandbox` 에서 돈다. 그래서 긴 스크립트가 화면을 멈추지 않고,
+//! 중지(Shift+F5)는 원본 `DoStringAsync` 의 취소처럼 `"Operation cancelled."` 로 끝낸다.
+//! 원본처럼 실행할 때마다 스크립트 파일이 있는 폴더를 `package.path` 기준으로 다시 잡고
+//! (`InitLuaEnv(baseDir)`), `콘솔 초기화` 는 Lua 상태를 새로 만든다(`InitLuaEnv(baseDir, true)`).
+//! 아래 한 줄 입력은 같은 샌드박스에서 바로 실행한다.
 
-use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use crossbeam_channel::{Receiver, Sender};
 use wz_lua::Sandbox;
 
-thread_local! {
-    static SANDBOX: RefCell<Option<Sandbox>> = const { RefCell::new(None) };
-}
+use super::lua_editor;
 
 /// 실행 결과 모델.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,9 +27,62 @@ pub enum ExecutionOutcome {
 
 /// 샌드박스를 만들고 `env`/`each`/`host_call`을 준비한다.
 pub fn new_sandbox() -> Option<Sandbox> {
-    let mut sandbox = Sandbox::new().ok()?;
-    sandbox.init(None, None, None, None, Path::new(".")).ok()?;
-    Some(sandbox)
+    sandbox_in(None).ok()
+}
+
+/// `base_dir`(스크립트 파일 폴더)를 `package.path` 에 넣은 샌드박스.
+///
+/// # Errors
+///
+/// Lua 상태를 만들거나 프렐류드를 읽지 못하면 그 오류 문장.
+pub fn sandbox_in(base_dir: Option<&Path>) -> Result<Sandbox, String> {
+    let mut sandbox = Sandbox::new().map_err(|e| e.to_string())?;
+    sandbox
+        .init(None, base_dir, None, None, Path::new("."))
+        .map_err(|e| e.to_string())?;
+    Ok(sandbox)
+}
+
+/// 청크를 실행하고 콘솔 줄로 바꾼다: `env:WriteLine` 출력, 반환값(없으면 그렇다고), 오류 순.
+/// `cancel` 이 켜지면 원본처럼 `Operation cancelled.` 오류로 멈춘다.
+pub fn run_entries(
+    sandbox: &Sandbox,
+    source: &str,
+    cancel: &Arc<AtomicBool>,
+) -> (ExecutionOutcome, Vec<ConsoleEntry>) {
+    let outcome = match sandbox.do_string_with_cancel(source, cancel) {
+        Ok(values) => ExecutionOutcome::Values(values),
+        Err(error) => ExecutionOutcome::Error(error.to_string()),
+    };
+    let mut entries = Vec::new();
+    let env_output = sandbox.drain_output();
+    let mut lines: Vec<&str> = env_output.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    for line in lines {
+        entries.push(ConsoleEntry {
+            kind: EntryKind::Output,
+            text: line.to_string(),
+        });
+    }
+    match outcome.clone() {
+        ExecutionOutcome::Values(values) if values.is_empty() => entries.push(ConsoleEntry {
+            kind: EntryKind::System,
+            text: "(반환값 없음)".to_string(),
+        }),
+        ExecutionOutcome::Values(values) => {
+            entries.extend(values.into_iter().map(|text| ConsoleEntry {
+                kind: EntryKind::Output,
+                text,
+            }));
+        }
+        ExecutionOutcome::Error(text) => entries.push(ConsoleEntry {
+            kind: EntryKind::Error,
+            text,
+        }),
+    }
+    (outcome, entries)
 }
 
 /// 청크를 실행해 결과/오류를 돌려준다.
@@ -61,12 +119,23 @@ pub struct ConsoleModel {
 }
 
 impl ConsoleModel {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// 입력을 실행하고 이력에 명령/결과를 남긴다. 빈 입력은 무시.
+    /// 샌드박스를 이 스레드에서 바로 써서 실행한다(시험용; 패널은 [`LuaWorker`]).
+    #[cfg(test)]
     pub fn submit(&mut self, sandbox: &mut Sandbox, source: &str) -> Option<ExecutionOutcome> {
+        let source = self.record_command(source)?;
+        let (outcome, entries) = run_entries(sandbox, &source, &Arc::new(AtomicBool::new(false)));
+        self.history.extend(entries);
+        Some(outcome)
+    }
+
+    /// 입력 줄을 명령으로 남기고 비운다. 빈 입력이면 `None`.
+    fn record_command(&mut self, source: &str) -> Option<String> {
         let source = source.trim();
         if source.is_empty() {
             return None;
@@ -77,45 +146,8 @@ impl ConsoleModel {
         });
         self.commands.push(source.to_string());
         self.recall = None;
-        let outcome = execute(sandbox, source);
-        // `env:Write/WriteLine` 출력을 먼저 이력에 남긴다.
-        let env_output = sandbox.drain_output();
-        if !env_output.is_empty() {
-            let mut lines: Vec<&str> = env_output.split('\n').collect();
-            if lines.last() == Some(&"") {
-                lines.pop();
-            }
-            for line in lines {
-                self.history.push(ConsoleEntry {
-                    kind: EntryKind::Output,
-                    text: line.to_string(),
-                });
-            }
-        }
-        match &outcome {
-            ExecutionOutcome::Values(values) => {
-                for value in values {
-                    self.history.push(ConsoleEntry {
-                        kind: EntryKind::Output,
-                        text: value.clone(),
-                    });
-                }
-                if values.is_empty() {
-                    self.history.push(ConsoleEntry {
-                        kind: EntryKind::System,
-                        text: "(반환값 없음)".to_string(),
-                    });
-                }
-            }
-            ExecutionOutcome::Error(error) => {
-                self.history.push(ConsoleEntry {
-                    kind: EntryKind::Error,
-                    text: error.clone(),
-                });
-            }
-        }
         self.input.clear();
-        Some(outcome)
+        Some(source.to_string())
     }
 
     /// ↑ — 직전 명령을 입력으로 가져온다.
@@ -151,87 +183,417 @@ impl ConsoleModel {
     }
 }
 
-/// 패널 렌더. `Run`/Enter로 청크를 실행한다.
-pub fn show(ui: &mut egui::Ui) {
-    let model_id = egui::Id::unique("lua_console_model");
-    let mut model = ui
-        .data_mut(|d| d.get_temp::<ConsoleModel>(model_id))
-        .unwrap_or_else(|| {
-            let mut model = ConsoleModel::new();
-            model.history.push(ConsoleEntry {
-                kind: EntryKind::System,
-                text: "LuaConsole — 검증된 wz_lua 샌드박스에서 실행합니다.".to_string(),
-            });
-            model
-        });
+/// 워커에 맡기는 일.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LuaJob {
+    /// 청크 실행. `base_dir` 는 스크립트 파일 폴더(원본 `InitLuaEnv(baseDir)`).
+    Run {
+        source: String,
+        base_dir: Option<PathBuf>,
+    },
+    /// Lua 상태를 새로 만든다(원본 `InitLuaEnv(baseDir, true)`).
+    Reset { base_dir: Option<PathBuf> },
+}
 
-    // ↑/↓로 명령 이력을 탐색한다.
-    if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
-        model.recall_prev();
-    }
-    if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-        model.recall_next();
-    }
+/// 샌드박스를 든 워커 스레드. `wz_lua::Sandbox` 는 스레드를 넘지 못하므로 그 스레드에서 만들고
+/// 그 스레드에서만 쓴다.
+pub struct LuaWorker {
+    tx: Sender<LuaJob>,
+    rx: Receiver<Vec<ConsoleEntry>>,
+    cancel: Arc<AtomicBool>,
+    pending: usize,
+}
 
-    ui.horizontal(|ui| {
-        ui.label("Lua 실행");
-        let run = ui.button("Run").clicked();
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut model.input)
-                .hint_text("return 1+2")
-                .desired_width(360.0),
-        );
-        if response.lost_focus() && enter {
-            // TextEdit가 Enter를 소비한 경우.
-        }
-        if run || (enter && response.has_focus()) {
-            let outcome = SANDBOX.with(|slot| {
-                let mut slot = slot.borrow_mut();
-                if slot.is_none() {
-                    *slot = new_sandbox();
-                }
-                match slot.as_mut() {
-                    Some(sandbox) => model.submit(sandbox, &model.input.clone()),
-                    None => {
-                        model.history.push(ConsoleEntry {
-                            kind: EntryKind::Error,
-                            text: "Lua 샌드박스를 초기화하지 못했습니다".to_string(),
-                        });
-                        None
+impl LuaWorker {
+    #[must_use]
+    pub fn spawn(waker: Option<egui::Context>) -> Self {
+        let (tx, jobs) = crossbeam_channel::unbounded::<LuaJob>();
+        let (replies, rx) = crossbeam_channel::unbounded::<Vec<ConsoleEntry>>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            let mut base: Option<PathBuf> = None;
+            let mut sandbox = sandbox_in(None);
+            for job in jobs {
+                let entries = match job {
+                    LuaJob::Reset { base_dir } => {
+                        sandbox = sandbox_in(base_dir.as_deref());
+                        base = base_dir;
+                        vec![ConsoleEntry {
+                            kind: EntryKind::System,
+                            text: "콘솔이 초기화되었습니다.".into(),
+                        }]
                     }
+                    LuaJob::Run { source, base_dir } => {
+                        // 원본처럼 실행할 때마다 스크립트 폴더를 다시 잡는다. 전역은 남는다.
+                        if base_dir != base {
+                            if let Ok(sb) = &mut sandbox {
+                                if let Err(error) =
+                                    sb.init(None, base_dir.as_deref(), None, None, Path::new("."))
+                                {
+                                    sandbox = Err(error.to_string());
+                                }
+                            }
+                            base = base_dir;
+                        }
+                        // 중지는 지금 도는 일에만 쓴다.
+                        flag.store(false, Ordering::Relaxed);
+                        match &sandbox {
+                            Ok(sb) => run_entries(sb, &source, &flag).1,
+                            Err(error) => vec![ConsoleEntry {
+                                kind: EntryKind::Error,
+                                text: format!("Lua 샌드박스를 만들지 못했습니다: {error}"),
+                            }],
+                        }
+                    }
+                };
+                if replies.send(entries).is_err() {
+                    break;
                 }
+                if let Some(ctx) = &waker {
+                    ctx.request_repaint();
+                }
+            }
+        });
+        Self {
+            tx,
+            rx,
+            cancel,
+            pending: 0,
+        }
+    }
+
+    pub fn send(&mut self, job: LuaJob) {
+        if self.tx.send(job).is_ok() {
+            self.pending += 1;
+        }
+    }
+
+    /// 지금 도는 스크립트를 멈춘다(원본 `menuStopRun`).
+    pub fn stop(&self) {
+        if self.pending > 0 {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[must_use]
+    pub fn running(&self) -> bool {
+        self.pending > 0
+    }
+
+    /// 끝난 일의 콘솔 줄을 모두 받는다.
+    pub fn poll(&mut self) -> Vec<ConsoleEntry> {
+        let mut out = Vec::new();
+        while let Ok(entries) = self.rx.try_recv() {
+            self.pending = self.pending.saturating_sub(1);
+            out.extend(entries);
+        }
+        out
+    }
+
+    /// 모든 일이 끝날 때까지 기다린다(시험용).
+    #[cfg(test)]
+    fn wait(&mut self) -> Vec<ConsoleEntry> {
+        let mut out = Vec::new();
+        while self.pending > 0 {
+            match self.rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(entries) => {
+                    self.pending -= 1;
+                    out.extend(entries);
+                }
+                Err(_) => break,
+            }
+        }
+        out
+    }
+}
+
+/// 편집기 문서 하나(원본 탭 하나).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LuaDocument {
+    pub path: Option<PathBuf>,
+    pub text: String,
+    /// 마지막으로 열거나 저장한 내용.
+    saved: String,
+}
+
+impl Default for LuaDocument {
+    fn default() -> Self {
+        Self::new(lua_editor::DEFAULT_SCRIPT.to_string())
+    }
+}
+
+impl LuaDocument {
+    #[must_use]
+    pub fn new(text: String) -> Self {
+        Self {
+            path: None,
+            saved: text.clone(),
+            text,
+        }
+    }
+
+    /// # Errors
+    ///
+    /// 파일을 읽지 못하면 그 오류.
+    pub fn open(path: &Path) -> std::io::Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        Ok(Self {
+            path: Some(path.to_path_buf()),
+            saved: text.clone(),
+            text,
+        })
+    }
+
+    /// # Errors
+    ///
+    /// 파일을 쓰지 못하면 그 오류.
+    pub fn save_to(&mut self, path: &Path) -> std::io::Result<()> {
+        std::fs::write(path, &self.text)?;
+        self.path = Some(path.to_path_buf());
+        self.saved.clone_from(&self.text);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        self.text != self.saved
+    }
+
+    /// 탭 제목: 파일 이름(없으면 `새 스크립트`), 고친 뒤 저장하지 않았으면 `*`.
+    #[must_use]
+    pub fn title(&self) -> String {
+        let name = self.path.as_deref().and_then(Path::file_name).map_or_else(
+            || "새 스크립트".to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        if self.dirty() {
+            format!("{name}*")
+        } else {
+            name
+        }
+    }
+
+    /// 실행 기준 폴더(파일이 있는 폴더).
+    #[must_use]
+    pub fn base_dir(&self) -> Option<PathBuf> {
+        self.path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    }
+}
+
+/// LuaConsole 패널 상태.
+#[derive(Default)]
+pub struct LuaConsolePanelState {
+    pub document: LuaDocument,
+    pub console: ConsoleModel,
+    worker: Option<LuaWorker>,
+}
+
+impl LuaConsolePanelState {
+    fn worker(&mut self, ctx: &egui::Context) -> &mut LuaWorker {
+        self.worker
+            .get_or_insert_with(|| LuaWorker::spawn(Some(ctx.clone())))
+    }
+
+    /// 편집기의 스크립트를 실행한다(원본 `menuRun`, F5).
+    pub fn run_document(&mut self, ctx: &egui::Context) {
+        if self.worker.as_ref().is_some_and(LuaWorker::running) {
+            self.console.history.push(ConsoleEntry {
+                kind: EntryKind::System,
+                text: "이전 작업을 진행중입니다.".into(),
             });
-            let _ = outcome;
+            return;
+        }
+        self.console.history.push(ConsoleEntry {
+            kind: EntryKind::System,
+            text: format!("실행: {}...", self.document.title().trim_end_matches('*')),
+        });
+        let job = LuaJob::Run {
+            source: self.document.text.clone(),
+            base_dir: self.document.base_dir(),
+        };
+        self.worker(ctx).send(job);
+    }
+}
+
+fn open_document(panel: &mut LuaConsolePanelState) {
+    if let Some(path) = rfd::FileDialog::new()
+        .add_filter("Lua 스크립트 파일", &["lua"])
+        .add_filter("모든 파일", &["*"])
+        .pick_file()
+    {
+        match LuaDocument::open(&path) {
+            Ok(document) => panel.document = document,
+            Err(error) => panel.console.history.push(ConsoleEntry {
+                kind: EntryKind::Error,
+                text: format!("{}: {error}", path.display()),
+            }),
+        }
+    }
+}
+
+fn save_document(panel: &mut LuaConsolePanelState, save_as: bool) {
+    let path = match (&panel.document.path, save_as) {
+        (Some(path), false) => Some(path.clone()),
+        _ => rfd::FileDialog::new()
+            .add_filter("Lua 스크립트 파일", &["lua"])
+            .set_file_name("script.lua")
+            .save_file(),
+    };
+    if let Some(path) = path {
+        if let Err(error) = panel.document.save_to(&path) {
+            panel.console.history.push(ConsoleEntry {
+                kind: EntryKind::Error,
+                text: format!("{}: {error}", path.display()),
+            });
+        }
+    }
+}
+
+/// 패널 렌더: 메뉴 줄, 색칠한 편집기, 콘솔 출력, 한 줄 입력.
+pub fn show(ui: &mut egui::Ui, panel: &mut LuaConsolePanelState) {
+    let ctx = ui.ctx().clone();
+    if let Some(worker) = &mut panel.worker {
+        panel.console.history.extend(worker.poll());
+    }
+    let running = panel.worker.as_ref().is_some_and(LuaWorker::running);
+
+    let (f5, shift_f5) = ui.input(|i| {
+        let f5 = i.key_pressed(egui::Key::F5);
+        (f5 && !i.modifiers.shift, f5 && i.modifiers.shift)
+    });
+    ui.horizontal(|ui| {
+        if ui.button("새로 만들기").clicked() {
+            panel.document = LuaDocument::new(String::new());
+        }
+        if ui.button("열기").clicked() {
+            open_document(panel);
+        }
+        if ui.button("저장").clicked() {
+            save_document(panel, false);
+        }
+        if ui.button("다른 이름으로 저장").clicked() {
+            save_document(panel, true);
+        }
+        ui.separator();
+        if ui
+            .add_enabled(!running, egui::Button::new("실행 (F5)"))
+            .clicked()
+            || f5
+        {
+            panel.run_document(&ctx);
+        }
+        if ui
+            .add_enabled(running, egui::Button::new("중지 (Shift+F5)"))
+            .clicked()
+            || shift_f5
+        {
+            if let Some(worker) = &panel.worker {
+                worker.stop();
+            }
+        }
+        if ui
+            .add_enabled(!running, egui::Button::new("콘솔 초기화"))
+            .clicked()
+        {
+            let base_dir = panel.document.base_dir();
+            panel.worker(&ctx).send(LuaJob::Reset { base_dir });
+        }
+        if running {
+            ui.spinner();
+        }
+        ui.label(panel.document.title());
+    });
+
+    // 편집기: 줄 번호와 칸 안 색칠.
+    let mut cursor_line = String::from("줄 1, 열 1");
+    ui.horizontal_top(|ui| {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(lua_editor::gutter_text(&panel.document.text))
+                    .monospace()
+                    .color(egui::Color32::from_gray(120)),
+            )
+            .selectable(false),
+        );
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
+            let mut job = lua_editor::highlighted_job(
+                text.as_str(),
+                egui::TextStyle::Monospace.resolve(ui.style()),
+            );
+            job.wrap.max_width = wrap_width;
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
+        let output = egui::TextEdit::multiline(&mut panel.document.text)
+            .desired_rows(12)
+            .desired_width(f32::INFINITY)
+            .code_editor()
+            .layouter(&mut layouter)
+            .show(ui);
+        if let Some(range) = output.cursor_range {
+            let primary: usize = range.primary.index.into();
+            let secondary: usize = range.secondary.index.into();
+            cursor_line = lua_editor::cursor_status(&panel.document.text, primary);
+            if primary != secondary {
+                let kinds = lua_editor::selection_kinds(&panel.document.text, primary, secondary);
+                let names: Vec<String> = kinds.iter().map(|k| format!("{k:?}")).collect();
+                cursor_line.push_str(&format!(" · 선택 {}", names.join("/")));
+            }
         }
     });
+    ui.label(egui::RichText::new(cursor_line).weak());
     ui.separator();
+
     egui::ScrollArea::vertical()
+        .id_salt("lua_console_output")
         .max_height(180.0)
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            for entry in &model.history {
+            for entry in &panel.console.history {
                 let text = match entry.kind {
                     EntryKind::Command => format!("> {}", entry.text),
                     EntryKind::Output => format!("  {}", entry.text),
                     EntryKind::Error => format!("! {}", entry.text),
                     EntryKind::System => entry.text.clone(),
                 };
+                let rich = egui::RichText::new(text).monospace();
                 let rich = match entry.kind {
-                    EntryKind::Command => egui::RichText::new(text).monospace().strong(),
-                    EntryKind::Output => egui::RichText::new(text).monospace(),
-                    EntryKind::Error => egui::RichText::new(text)
-                        .monospace()
-                        .color(egui::Color32::from_rgb(220, 80, 80)),
-                    EntryKind::System => egui::RichText::new(text)
-                        .monospace()
-                        .color(egui::Color32::from_gray(150)),
+                    EntryKind::Command => rich.strong(),
+                    EntryKind::Output => rich,
+                    EntryKind::Error => rich.color(egui::Color32::from_rgb(220, 80, 80)),
+                    EntryKind::System => rich.color(egui::Color32::from_gray(150)),
                 };
                 ui.label(rich);
             }
         });
 
-    ui.data_mut(|d| d.insert_temp(model_id, model));
+    ui.horizontal(|ui| {
+        ui.label(">");
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut panel.console.input)
+                .hint_text("return 1+2")
+                .desired_width(360.0),
+        );
+        if response.has_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                panel.console.recall_prev();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                panel.console.recall_next();
+            }
+        }
+        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (ui.add_enabled(!running, egui::Button::new("Run")).clicked() || enter) && !running {
+            let input = panel.console.input.clone();
+            if let Some(source) = panel.console.record_command(&input) {
+                let base_dir = panel.document.base_dir();
+                panel.worker(&ctx).send(LuaJob::Run { source, base_dir });
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -317,6 +679,85 @@ mod tests {
         );
         assert_eq!(model.history[1].text, "hi lua");
         assert_eq!(model.history[2].text, "7");
+    }
+
+    #[test]
+    fn the_worker_runs_scripts_and_stops_long_ones() {
+        let mut worker = LuaWorker::spawn(None);
+        worker.send(LuaJob::Run {
+            source: "x = 41 env:WriteLine('x={0}', x) return x + 1".into(),
+            base_dir: None,
+        });
+        let entries = worker.wait();
+        let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["x=41", "42"]);
+
+        // 전역은 다음 실행에도 남는다. 초기화하면 사라진다.
+        worker.send(LuaJob::Run {
+            source: "return x".into(),
+            base_dir: None,
+        });
+        assert_eq!(worker.wait().last().unwrap().text, "41");
+        worker.send(LuaJob::Reset { base_dir: None });
+        worker.send(LuaJob::Run {
+            source: "return x".into(),
+            base_dir: None,
+        });
+        let entries = worker.wait();
+        assert_eq!(entries[0].text, "콘솔이 초기화되었습니다.");
+        assert_eq!(entries.last().unwrap().text, "nil");
+
+        // 끝나지 않는 스크립트도 중지하면 원본 문구로 끝난다.
+        worker.send(LuaJob::Run {
+            source: "while true do end".into(),
+            base_dir: None,
+        });
+        assert!(worker.running());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        worker.stop();
+        let entries = worker.wait();
+        let last = entries.last().unwrap();
+        assert_eq!(last.kind, EntryKind::Error);
+        assert!(last.text.contains("Operation cancelled."), "{}", last.text);
+        // 중지는 다음 실행에 남지 않는다.
+        worker.send(LuaJob::Run {
+            source: "return 'ok'".into(),
+            base_dir: None,
+        });
+        assert_eq!(worker.wait().last().unwrap().text, "ok");
+    }
+
+    #[test]
+    fn scripts_require_modules_next_to_their_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("helper.lua"), "return { answer = 7 }").unwrap();
+        let script = dir.path().join("main.lua");
+        std::fs::write(&script, "return require('helper').answer").unwrap();
+        let document = LuaDocument::open(&script).unwrap();
+        let mut worker = LuaWorker::spawn(None);
+        worker.send(LuaJob::Run {
+            source: document.text.clone(),
+            base_dir: document.base_dir(),
+        });
+        assert_eq!(worker.wait().last().unwrap().text, "7");
+    }
+
+    #[test]
+    fn documents_track_their_file_and_unsaved_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut document = LuaDocument::new(String::new());
+        assert_eq!(document.title(), "새 스크립트");
+        assert_eq!(document.base_dir(), None);
+        document.text.push_str("return 1");
+        assert_eq!(document.title(), "새 스크립트*");
+        let path = dir.path().join("a.lua");
+        document.save_to(&path).unwrap();
+        assert_eq!(document.title(), "a.lua");
+        assert_eq!(document.base_dir().as_deref(), Some(dir.path()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "return 1");
+        let reopened = LuaDocument::open(&path).unwrap();
+        assert!(!reopened.dirty());
+        assert_eq!(reopened.text, "return 1");
     }
 
     #[test]

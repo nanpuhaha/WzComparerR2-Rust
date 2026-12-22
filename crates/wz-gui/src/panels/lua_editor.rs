@@ -1,4 +1,4 @@
-//! LuaConsole 에디터 패널 — 검증된 `wz_lua::highlight` 토큰을 egui 색상으로 그린다.
+//! LuaConsole 편집기 도우미(그리기는 `lua_console`) — 검증된 `wz_lua::highlight` 토큰을 egui 색상으로 그린다.
 //!
 //! 원본 `FrmLuaEditor`는 ICSharpCode.TextEditor(WinForms)를 쓴다. 여기서는
 //! 같은 `Lua.xshd` 색상 매핑(`wz_lua::color_rgb`)을 egui `LayoutJob`으로
@@ -110,74 +110,6 @@ pub fn selection_kinds(source: &str, from: usize, to: usize) -> Vec<wz_lua::High
     kinds.sort_by_key(|k| format!("{k:?}"));
     kinds.dedup();
     kinds
-}
-
-pub fn show(ui: &mut egui::Ui) {
-    let id = egui::Id::unique("lua_console_source");
-    let mut source = ui
-        .data_mut(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| DEFAULT_SCRIPT.to_string());
-
-    ui.horizontal(|ui| {
-        ui.label("소스");
-        if ui.button("예제로 되돌리기").clicked() {
-            source = DEFAULT_SCRIPT.to_string();
-        }
-        let (tokens, colored, colors) = summary(&source);
-        ui.label(format!("토큰 {tokens} · 색 구간 {colored} · 색 {colors}종"));
-    });
-    // 소스가 바뀔 때만 재토큰화한다(캐시).
-    let cache_id = egui::Id::unique("lua_console_tokens");
-    let tokens: Vec<wz_lua::Token> = ui.data_mut(|d| {
-        let cached: Option<(String, Vec<wz_lua::Token>)> = d.get_temp(cache_id);
-        match cached {
-            Some((cached_source, tokens)) if cached_source == source => tokens,
-            _ => {
-                let tokens = wz_lua::highlight(&source);
-                d.insert_temp(cache_id, (source.clone(), tokens.clone()));
-                tokens
-            }
-        }
-    });
-
-    let gutter = gutter_text(&source);
-    let mut cursor_status_line = String::from("줄 1, 열 1");
-    ui.horizontal_top(|ui| {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(gutter)
-                    .monospace()
-                    .color(egui::Color32::from_gray(120)),
-            )
-            .selectable(false),
-        );
-        let output = egui::TextEdit::multiline(&mut source)
-            .desired_rows(8)
-            .code_editor()
-            .show(ui);
-        if let Some(range) = output.cursor_range {
-            let primary: usize = range.primary.index.into();
-            let secondary: usize = range.secondary.index.into();
-            cursor_status_line = cursor_status(&source, primary);
-            if primary != secondary {
-                let kinds = selection_kinds(&source, primary, secondary);
-                let names: Vec<String> = kinds.iter().map(|k| format!("{k:?}")).collect();
-                cursor_status_line.push_str(&format!(" · 선택 {}", names.join("/")));
-            }
-        }
-    });
-    ui.data_mut(|d| {
-        d.insert_temp(id, source.clone());
-        d.insert_temp(cache_id, (source.clone(), tokens));
-    });
-    ui.label(egui::RichText::new(cursor_status_line).weak());
-    ui.separator();
-    ui.label("강조 미리보기");
-    egui::ScrollArea::vertical()
-        .max_height(220.0)
-        .show(ui, |ui| {
-            ui.label(highlighted_job(&source, egui::FontId::monospace(13.0)));
-        });
 }
 
 #[cfg(test)]
