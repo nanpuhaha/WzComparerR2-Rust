@@ -251,8 +251,15 @@ impl Builder<'_> {
                 children: self.dir(path)?,
                 ..EasyNode::new(item.name)
             },
+            // 프리팹의 Sprite 는 아래에 원본 Texture2D 를 단다. 잘린 지역 밖 픽셀이 바뀐 것도
+            // 보이게 그 아래까지 내려간다.
             "canvas" => EasyNode {
                 value: Some(EasyValue::Value(text(self.canvas(path)?))),
+                children: if item.children.unwrap_or(0) > 0 {
+                    self.dir(path)?
+                } else {
+                    Vec::new()
+                },
                 ..EasyNode::new(item.name)
             },
             _ => EasyNode::new(item.name),
@@ -343,7 +350,16 @@ impl Builder<'_> {
             Ok(asset) => asset,
             Err(err) => return Ok(Err(err.to_string())),
         };
-        let body = String::from_utf8_lossy(&asset.script).into_owned();
+        // UTF-8 이 아닌 본문은 잃는 글자가 생기므로 바이트 지문을 붙여 비교한다.
+        let body = match std::str::from_utf8(&asset.script) {
+            Ok(body) => body.to_owned(),
+            Err(_) => format!(
+                "{}\n[바이트 {} #{:016x}]",
+                String::from_utf8_lossy(&asset.script),
+                asset.script.len(),
+                fnv1a(&asset.script)
+            ),
+        };
         Ok(Ok(EasyNode {
             children: vec![EasyNode::with_value("text", EasyValue::Value(text(body)))],
             ..EasyNode::new(name)
@@ -460,7 +476,10 @@ fn fingerprint(node: &EasyNode, hash: &mut Fnv) {
         hash.write(format!("{value:?}").as_bytes());
     }
     hash.write(&[1]);
-    for child in &node.children {
+    // 보고서는 자식을 이름으로 맞추므로(`compare_nodes`) 순서만 바뀐 것은 같게 센다.
+    let mut children: Vec<&EasyNode> = node.children.iter().collect();
+    children.sort_by(|a, b| a.name.cmp(&b.name));
+    for child in children {
         fingerprint(child, hash);
     }
     hash.write(&[2]);
@@ -565,6 +584,33 @@ impl Operation for UnityEasyCompare {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sibling_order_alone_does_not_change_the_fingerprint() {
+        let leaf =
+            |name: &str, v: i32| EasyNode::with_value(name, EasyValue::Value(NodeValue::Int(v)));
+        let tree = |children| EasyNode {
+            children,
+            ..EasyNode::new("a.img")
+        };
+        let a = image_entry(
+            "a.img".into(),
+            Ok(tree(vec![leaf("x", 1), leaf("y", 2)])),
+            0,
+        );
+        let b = image_entry(
+            "a.img".into(),
+            Ok(tree(vec![leaf("y", 2), leaf("x", 1)])),
+            1,
+        );
+        assert_eq!(a.value, b.value);
+        let c = image_entry(
+            "a.img".into(),
+            Ok(tree(vec![leaf("y", 3), leaf("x", 1)])),
+            1,
+        );
+        assert_ne!(a.value, c.value);
+    }
 
     #[test]
     fn unreadable_images_never_compare_equal() {

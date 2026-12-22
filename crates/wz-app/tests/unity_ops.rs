@@ -926,4 +926,19 @@ fn easy_compare_matches_unity_compare_on_regions_sounds_and_duplicates() {
     };
     let pages = easy_pages(&base, &dup, false);
     assert_eq!(page_changed(&pages, "Character"), 0, "{pages:?}");
+    // UTF-8 이 아닌 TextAsset 은 바이트로 비교한다(둘 다 잃는 글자 하나로 보여도).
+    let data = |data_text| SampleSpec {
+        data_text,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&data(b"\xff"), &data(b"\xfe"), false);
+    assert_eq!(page_changed(&pages, "Etc"), 1, "{pages:?}");
+    // 프리팹 Sprite 의 잘린 지역 밖 픽셀도 그 아래 Texture2D 마디로 본다.
+    let prefab = |far_corner| SampleSpec {
+        prefab: true,
+        far_corner,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&prefab([255, 255, 255, 255]), &prefab([9, 9, 9, 255]), true);
+    assert_eq!(page_changed(&pages, "_Prefab"), 1, "{pages:?}");
 }

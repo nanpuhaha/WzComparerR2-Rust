@@ -42,6 +42,8 @@ pub struct SampleSpec {
     pub info: i32,
     /// 아틀라스 왼쪽 아래 픽셀(= `stand/0` 의 아래 픽셀).
     pub corner: [u8; 4],
+    /// 텍스처 오른쪽 위 픽셀. 프리팹 Sprite(왼쪽 열)의 잘린 지역 밖이다.
+    pub far_corner: [u8; 4],
     /// `Etc/Data` TextAsset 원문.
     pub data_text: &'static [u8],
     /// `Etc/Data` 를 컨테이너에 올리는지(끄면 그 이미지가 없다).
@@ -73,6 +75,7 @@ impl Default for SampleSpec {
             text_sheet: false,
             info: 7,
             corner: [255, 0, 0, 255],
+            far_corner: [255, 255, 255, 255],
             data_text: b"{}",
             with_text: true,
             sheet_region: "KR",
@@ -143,7 +146,7 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         spec.corner,
         [0, 0, 255, 255],
         [0, 255, 0, 255],
-        [255, 255, 255, 255],
+        spec.far_corner,
     ]
     .concat();
     // 소리 자원: Vorbis 패킷 세 개짜리 FSB5(재생할 수는 없지만 Ogg 로 다시 쌀 수 있다).
