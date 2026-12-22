@@ -45,6 +45,8 @@ pub struct SampleSpec {
     pub data_text: &'static [u8],
     /// `Etc/Data` 를 컨테이너에 올리는지(끄면 그 이미지가 없다).
     pub with_text: bool,
+    /// 스프라이트시트의 지역판(`KR`).
+    pub sheet_region: &'static str,
 }
 
 impl Default for SampleSpec {
@@ -55,6 +57,7 @@ impl Default for SampleSpec {
             corner: [255, 0, 0, 255],
             data_text: b"{}",
             with_text: true,
+            sheet_region: "KR",
         }
     }
 }
@@ -131,16 +134,18 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         .u64(10)
         .i32(2);
 
+    let sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Character/00002000.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Character/00002000.img_0.png",
+        spec.sheet_region
+    );
     let container = [
         ("Assets/WzAssets/Json/Character/00002000.img.wzjson", 2),
-        (
-            "Assets/WzAssets/SpriteSheet/KR/Character/00002000.img.wzspritesheet",
-            3,
-        ),
-        (
-            "Assets/WzAssets/SpriteSheet/KR/Character/00002000.img_0.png",
-            4,
-        ),
+        (sheet_index.as_str(), 3),
+        (sheet_page.as_str(), 4),
         ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
         ("Assets/WzAssets/Json/Etc/Data.json", 6),
     ];

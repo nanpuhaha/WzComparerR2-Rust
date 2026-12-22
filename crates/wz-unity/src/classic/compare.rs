@@ -96,6 +96,10 @@ pub fn compare_cancellable(
     let old_keys = image_keys(old);
     let new_keys = image_keys(new);
     let keys: BTreeSet<&String> = old_keys.keys().chain(new_keys.keys()).collect();
+    let run = Run {
+        is_cancelled,
+        changed_sheets: changed_sheets(old, new),
+    };
     let mut out = Vec::new();
     for key in keys {
         if is_cancelled() {
@@ -104,12 +108,51 @@ pub fn compare_cancellable(
         let change = match (old_keys.get(key), new_keys.get(key)) {
             (Some(&c), None) => Some(whole(key, ChangeKind::Removed, c)),
             (None, Some(&c)) => Some(whole(key, ChangeKind::Added, c)),
-            (Some(&oc), Some(&nc)) => compare_image(old, new, key, oc, nc, options, is_cancelled),
+            (Some(&oc), Some(&nc)) => compare_image(old, new, key, oc, nc, options, &run),
             (None, None) => None,
         };
         out.extend(change);
     }
     Ok(out)
+}
+
+/// 한 번 비교하는 동안 함께 쓰는 것.
+struct Run<'a> {
+    is_cancelled: &'a dyn Fn() -> bool,
+    /// 지역판 목록이 달라진 시트 열쇠.
+    changed_sheets: Vec<String>,
+}
+
+impl Run<'_> {
+    /// 이 이미지의 캔버스가 달라진 시트를 후보로 쓸 수 있는지(렌더러의 시트 후보 규칙:
+    /// `이미지/안`, `부모/안`, `이미지`).
+    fn may_touch_sheets(&self, image_key: &str) -> bool {
+        let own = format!("{image_key}/");
+        let parent = image_key.rfind('/').map(|i| &image_key[..=i]);
+        self.changed_sheets.iter().any(|k| {
+            k == image_key || k.starts_with(&own) || parent.is_some_and(|p| k.starts_with(p))
+        })
+    }
+}
+
+/// 두 쪽에서 지역판 목록이 다른 시트 열쇠.
+fn changed_sheets(old: &ClassicSource, new: &ClassicSource) -> Vec<String> {
+    let regions = |s: &ClassicSource| -> BTreeMap<String, BTreeSet<String>> {
+        s.catalog()
+            .image
+            .sheets_by_path
+            .iter()
+            .map(|(k, v)| (k.clone(), v.keys().cloned().collect()))
+            .collect()
+    };
+    let (a, b) = (regions(old), regions(new));
+    a.keys()
+        .chain(b.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect()
 }
 
 /// 논리 경로 → 내용 종류(색인 클래스, 소리 묶음은 83).
@@ -153,7 +196,7 @@ fn compare_image(
     old_class: i32,
     new_class: i32,
     options: CompareOptions,
-    is_cancelled: &dyn Fn() -> bool,
+    run: &Run<'_>,
 ) -> Option<ImageChange> {
     let mut change = whole(key, ChangeKind::Changed, new_class);
     if old_class != new_class {
@@ -172,9 +215,7 @@ fn compare_image(
         error: None,
     };
     let result = match new_class {
-        class_id::MONO_BEHAVIOUR => {
-            compare_wzjs(old, new, key, options, is_cancelled, &mut collector)
-        }
+        class_id::MONO_BEHAVIOUR => compare_wzjs(old, new, key, options, run, &mut collector),
         class_id::AUDIO_CLIP => compare_sound(old, new, key, &mut collector),
         _ => compare_bytes(old, new, key, &mut collector),
     };
@@ -243,11 +284,12 @@ fn compare_wzjs(
     new: &ClassicSource,
     key: &str,
     options: CompareOptions,
-    is_cancelled: &dyn Fn() -> bool,
+    run: &Run<'_>,
     out: &mut Collector,
 ) -> Result<()> {
     let same_bytes = entry_bytes(old, key)? == entry_bytes(new, key)?;
-    if same_bytes && !options.pixels {
+    // 바이트가 같아도 지역판 시트가 늘거나 줄었으면 캔버스 지역판 목록은 바뀐다.
+    if same_bytes && !options.pixels && !run.may_touch_sheets(key) {
         return Ok(());
     }
     let a = old.tree(key)?;
@@ -257,7 +299,7 @@ fn compare_wzjs(
         new,
         key,
         pixels: options.pixels,
-        is_cancelled,
+        is_cancelled: run.is_cancelled,
         out,
     };
     diff_children(&mut cx, "", &a, &b);
@@ -542,6 +584,21 @@ mod tests {
         assert!(compare_cancellable(&a, &b, zero, &|| true)
             .unwrap()
             .is_empty());
+
+        // WZJS 바이트가 같아도 지역판 시트가 바뀌면 캔버스 지역판 목록이 바뀐다.
+        let (j, dj) = open(
+            "diff-jp",
+            &SampleSpec {
+                sheet_region: "JP",
+                ..SampleSpec::default()
+            },
+        );
+        let regions = compare(&a, &j, CompareOptions::default()).unwrap();
+        assert_eq!(regions.len(), 1);
+        let paths: Vec<&str> = regions[0].nodes.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths, ["stand/0", "walk/0"]);
+        assert_eq!(regions[0].nodes[0].new.as_deref(), Some("지역판 JP"));
+        std::fs::remove_dir_all(dj).unwrap();
 
         // 한쪽에만 있는 이미지.
         let (c, dc) = open(
