@@ -147,7 +147,7 @@ impl ClassicSource {
             if self.sheet_keys(Some(dir)).next().is_some() {
                 out.push(SPRITE_SHEET_NODE.to_string());
             }
-            if self.set_keys(dir).next().is_some() {
+            if !self.set_keys(dir).is_empty() {
                 out.push(SPRITE_SET_NODE.to_string());
             }
         }
@@ -168,24 +168,46 @@ impl ClassicSource {
             .map(|(k, _)| k)
             .filter(move |k| match category {
                 None => !k.contains('/'),
-                Some(c) => k
-                    .strip_prefix(c)
-                    .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1),
+                // 원본: 분류 노드가 `Wzjs_File` 이 아니면 건너뛴다.
+                Some(c) => {
+                    k.strip_prefix(c)
+                        .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+                        && self.is_file_category(c)
+                }
             })
     }
 
-    /// `category/` 아래 텍스처가 있는 셋 열쇠.
-    fn set_keys<'a>(&'a self, category: &'a str) -> impl Iterator<Item = &'a String> {
-        self.catalog
-            .image
-            .set_assets
-            .iter()
-            .filter(|(_, sprites)| !sprites.is_empty())
-            .map(|(k, _)| k)
-            .filter(move |k| {
-                k.strip_prefix(category)
-                    .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
-            })
+    /// 원본에서 `Wzjs_File` 이 붙는 분류(카탈로그 열쇠·소리 묶음이 그 아래에 있는 맨 위 폴더).
+    fn is_file_category(&self, category: &str) -> bool {
+        let lead = format!("{category}/");
+        self.catalog.entries.keys().any(|k| k.starts_with(&lead))
+            || self.catalog.sound.keys().any(|k| k.starts_with(&lead))
+    }
+
+    /// `category/_SpriteSet` 아래 경로 → 셋 열쇠. 원본처럼 첫 조각이 분류가 아니면(예:
+    /// `TW/UI/…`) 둘째 조각을 분류로 보고 첫 조각을 그 아래 폴더로 둔다(`UI/_SpriteSet/TW/…`).
+    fn set_keys(&self, category: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (key, sprites) in &self.catalog.image.set_assets {
+            if sprites.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = key.split('/').collect();
+            let index = usize::from(!self.is_file_category(parts[0]));
+            if parts.len() <= index + 1
+                || parts[index] != category
+                || !self.is_file_category(category)
+            {
+                continue;
+            }
+            let mut rel: Vec<&str> = Vec::new();
+            if index == 1 {
+                rel.push(parts[0]);
+            }
+            rel.extend(&parts[index + 1..]);
+            out.push((rel.join("/"), key.clone()));
+        }
+        out
     }
 
     /// 열쇠 밖 마디(`_Prefab`·`_SpriteSheet`·`_SpriteSet` 아래)의 자식. 그런 경로가 아니면 `None`.
@@ -209,22 +231,24 @@ impl ClassicSource {
         };
         let folder = rest[0];
         let prefix = rest[1..].join("/");
-        let keys: Vec<String> = if folder == SPRITE_SHEET_NODE {
-            self.sheet_keys(category).cloned().collect()
+        let relative: Vec<String> = if folder == SPRITE_SHEET_NODE {
+            let under = |k: &str| -> Option<String> {
+                let k = match category {
+                    Some(c) => k.strip_prefix(c)?.strip_prefix('/')?,
+                    None => k,
+                };
+                Some(k.to_string())
+            };
+            self.sheet_keys(category).filter_map(|k| under(k)).collect()
         } else {
             let Some(category) = category else {
                 return Ok(None);
             };
-            self.set_keys(category).cloned().collect()
+            self.set_keys(category)
+                .into_iter()
+                .map(|(rel, _)| rel)
+                .collect()
         };
-        let under = |k: &str| -> Option<String> {
-            let k = match category {
-                Some(c) => k.strip_prefix(c)?.strip_prefix('/')?,
-                None => k,
-            };
-            Some(k.to_string())
-        };
-        let relative: Vec<String> = keys.iter().filter_map(|k| under(k)).collect();
         let children = folder_listing(&relative, &prefix);
         if children.is_empty() {
             return Err(unity_err!("Unity 경로가 없다: {path}"));
@@ -322,16 +346,20 @@ impl ClassicSource {
         {
             Some(i @ (0 | 1)) if segments.len() > i + 1 => {
                 let rest = segments[i + 1..].join("/");
-                let key = if i == 0 {
-                    rest
-                } else {
-                    format!("{}/{rest}", segments[0])
-                };
                 if segments[i] == SPRITE_SHEET_NODE {
+                    let key = if i == 0 {
+                        rest
+                    } else {
+                        format!("{}/{rest}", segments[0])
+                    };
                     if self.catalog.image.sheets_by_path.contains_key(&key) {
                         return Ok(CanvasSource::Sheet { key });
                     }
-                } else if let Some(sprites) = self.catalog.image.set_assets.get(&key) {
+                } else if let Some(sprites) = (i == 1)
+                    .then(|| self.set_keys(segments[0]))
+                    .and_then(|keys| keys.into_iter().find(|(rel, _)| *rel == rest))
+                    .and_then(|(_, key)| self.catalog.image.set_assets.get(&key))
+                {
                     let mut by_name: Vec<(&String, EntryLocation)> = sprites
                         .iter()
                         .map(|(n, s)| (n, s.texture_location))
@@ -367,7 +395,12 @@ impl ClassicSource {
                     .get(&key)
                     .map(|v| v.keys().collect())
                     .unwrap_or_default();
-                regions.sort();
+                // 원본 `UnityCanvas.PreferredRegions` 순서(첫 페이지가 기본 그림).
+                regions.sort_by(|a, b| {
+                    super::region_priority(a)
+                        .cmp(&super::region_priority(b))
+                        .then_with(|| a.cmp(b))
+                });
                 let mut out = Vec::new();
                 for region in regions {
                     for (index, _) in self.sheet_pages(&key, region).iter().enumerate() {
@@ -677,5 +710,82 @@ mod tests {
         assert_eq!((page.width, page.height), (2, 2));
         assert!(src.asset_canvas(path, Some("JP/0")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn atlas_pages_follow_region_priority() {
+        let dir = std::env::temp_dir().join(format!("wz-unity-assets-prio-{}", std::process::id()));
+        write_sample(
+            &dir,
+            &SampleSpec {
+                sheet_region: "CN",
+                extra_region: Some("COMMON"),
+                ..SampleSpec::default()
+            },
+        )
+        .unwrap();
+        let src = ClassicSource::open(&dir).unwrap();
+        // 이름 순이면 CN 이 먼저지만 원본 우선순위는 Common 이 먼저다.
+        assert_eq!(
+            src.asset_canvas_pages("Character/_SpriteSheet/00002000.img")
+                .unwrap(),
+            ["Common/0", "CN/0"]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn region_prefixed_sets_go_under_their_category() {
+        use super::super::image_index::SetSpriteEntry;
+        use super::super::Catalog;
+        let loc = |n| EntryLocation {
+            bundle_index: 0,
+            node_index: 0,
+            absolute_offset: n,
+            byte_size: 1,
+            class_id: 213,
+        };
+        let sprite = |n| SetSpriteEntry {
+            sprite_location: loc(n),
+            texture_location: loc(n),
+            origin: None,
+            delay: 0,
+            atlas_rect: None,
+        };
+        let mut catalog = Catalog::default();
+        catalog.entries.insert("UI/Basic.img".into(), loc(9));
+        for key in ["UI/Basic.img/BtOK", "TW/UI/Login.img/Title", "TW/Etc/x"] {
+            catalog.image.set_assets.insert(
+                key.into(),
+                [("0".to_string(), sprite(1))].into_iter().collect(),
+            );
+        }
+        let src = ClassicSource::from_parts(catalog, Vec::new());
+        assert_eq!(src.list("TW"), []);
+        assert!(src
+            .list("UI")
+            .contains(&super::super::source::ListEntry::Directory(
+                SPRITE_SET_NODE.into()
+            )));
+        let sets = src.asset_children("UI/_SpriteSet").unwrap().unwrap();
+        assert_eq!(
+            names(&sets),
+            [
+                ("Basic.img", &AssetKind::Folder),
+                ("TW", &AssetKind::Folder)
+            ]
+        );
+        let tw = src
+            .asset_children("UI/_SpriteSet/TW/Login.img")
+            .unwrap()
+            .unwrap();
+        assert_eq!(names(&tw), [("Title", &AssetKind::Canvas)]);
+        // `Etc` 는 분류(Wzjs_File)가 아니어서 원본처럼 빠진다.
+        assert!(src.asset_children("Etc/_SpriteSet").is_err());
+        assert_eq!(
+            src.canvas_source("UI/_SpriteSet/TW/Login.img/Title")
+                .unwrap(),
+            CanvasSource::SetPages(vec![loc(1)])
+        );
     }
 }
