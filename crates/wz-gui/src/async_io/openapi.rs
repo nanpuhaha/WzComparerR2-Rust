@@ -425,6 +425,9 @@ mod tests {
                     body.len()
                 )
                 .unwrap();
+                // 바로 닫으면 Windows 는 RST(10054)를 보낼 수 있다: FIN 을 보내고 다 읽고 닫는다.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
             }
             keyed
         });
