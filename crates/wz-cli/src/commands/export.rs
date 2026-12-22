@@ -462,32 +462,42 @@ pub fn cmd_export_anim(
         return Ok(());
     }
 
+    // 잘라내기·크기·배경을 하나도 주지 않은 `frames` 는 예전처럼 각 프레임을 제 크기로 쓴다.
+    // 합친 캔버스를 만들지 않으므로 원점이 멀리 떨어진 프레임도 상한에 걸리지 않는다.
+    let untouched = clip.start_ms.is_none()
+        && clip.stop_ms.is_none()
+        && clip.rect.is_none()
+        && clip.output.is_none()
+        && matches!(clip.background, wz_image::AnimBackground::Transparent);
+    if untouched && options.format.eq_ignore_ascii_case("frames") {
+        std::fs::create_dir_all(out_path)?;
+        for (idx, f) in raw_frames.iter().enumerate() {
+            let p = out_path.join(format!("frame_{idx:04}.png"));
+            std::fs::write(&p, encode_png_rgba8(f.width, f.height, &f.rgba))?;
+        }
+        println!(
+            "프레임 {}개 저장 완료: {}",
+            raw_frames.len(),
+            out_path.display()
+        );
+        return Ok(());
+    }
+
     let clipped = wz_image::clip_anim(&raw_frames, &clip)?;
     let (width, height) = (clipped.width, clipped.height);
     let fmt = options.format.to_ascii_lowercase();
     match fmt.as_str() {
         "frames" => {
             std::fs::create_dir_all(out_path)?;
-            // 잘라내기·크기·배경을 하나도 주지 않으면 예전처럼 각 프레임을 제 크기로 쓴다.
-            let untouched = clip.start_ms.is_none()
-                && clip.stop_ms.is_none()
-                && clip.rect.is_none()
-                && clip.output.is_none()
-                && matches!(clip.background, wz_image::AnimBackground::Transparent);
-            let count = if untouched {
-                for (idx, f) in raw_frames.iter().enumerate() {
-                    let p = out_path.join(format!("frame_{idx:04}.png"));
-                    std::fs::write(&p, encode_png_rgba8(f.width, f.height, &f.rgba))?;
-                }
-                raw_frames.len()
-            } else {
-                for (idx, (rgba, _)) in clipped.frames.iter().enumerate() {
-                    let p = out_path.join(format!("frame_{idx:04}.png"));
-                    std::fs::write(&p, encode_png_rgba8(width, height, rgba))?;
-                }
-                clipped.frames.len()
-            };
-            println!("프레임 {count}개 저장 완료: {}", out_path.display());
+            for (idx, (rgba, _)) in clipped.frames.iter().enumerate() {
+                let p = out_path.join(format!("frame_{idx:04}.png"));
+                std::fs::write(&p, encode_png_rgba8(width, height, rgba))?;
+            }
+            println!(
+                "프레임 {}개 저장 완료: {}",
+                clipped.frames.len(),
+                out_path.display()
+            );
             return Ok(());
         }
         "ffmpeg" => {

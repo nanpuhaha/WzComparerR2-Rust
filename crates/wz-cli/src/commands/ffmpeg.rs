@@ -79,6 +79,21 @@ pub fn split_args(line: &str) -> Vec<String> {
     args
 }
 
+/// ffmpeg 에 넘길 인자: 형식을 [`split_args`] 로 나눈 뒤 각 인자에 [`substitute`] 한다(`%i` = `pipe:0`).
+#[must_use]
+pub fn build_args(
+    args_format: &str,
+    width: u32,
+    height: u32,
+    step_ms: u32,
+    output: &str,
+) -> Vec<String> {
+    split_args(args_format)
+        .iter()
+        .map(|arg| substitute(arg, "pipe:0", width, height, step_ms, output))
+        .collect()
+}
+
 /// ffmpeg 를 띄워 RGBA8 프레임(고정 간격 `step_ms`)을 BGRA 로 보내고 끝날 때까지 기다린다.
 ///
 /// # Errors
@@ -94,16 +109,11 @@ pub fn encode_with_ffmpeg(
     frames: &[&[u8]],
     out: &Path,
 ) -> Result<(), String> {
-    let line = substitute(
-        args_format,
-        "pipe:0",
-        width,
-        height,
-        step_ms,
-        &out.to_string_lossy(),
-    );
+    // 인자 형식을 먼저 나누고 나서 값을 넣는다. 경로에 든 공백·큰따옴표가 인자를 나누지 않는다.
+    let output = out.to_string_lossy();
+    let args = build_args(args_format, width, height, step_ms, &output);
     let mut child = Command::new(bin)
-        .args(split_args(&line))
+        .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -170,5 +180,14 @@ mod tests {
             split_args(r#"-i "pipe:0" -vf "crop=a:b"  "out file.mp4" """#),
             ["-i", "pipe:0", "-vf", "crop=a:b", "out file.mp4", ""]
         );
+    }
+
+    #[test]
+    fn output_path_keeps_spaces_and_quotes() {
+        let path = r#"/tmp/my anim "quoted".mp4"#;
+        let args = build_args(DEFAULT_FFMPEG_ARGS, 4, 2, 30, path);
+        assert_eq!(args.last().map(String::as_str), Some(path));
+        assert!(args.iter().any(|a| a == "pipe:0"));
+        assert!(args.iter().any(|a| a == "4*2"));
     }
 }
