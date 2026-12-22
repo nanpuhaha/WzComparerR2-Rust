@@ -204,6 +204,13 @@ pub struct ParkedArchive {
     pub history: wz_db::tree_nav::HistoryList<String>,
 }
 
+/// 열린 파일 하나의 트리·디렉터리 블록 표·아카이브.
+pub struct FileTree<'a> {
+    pub tree: &'a DirTree,
+    pub dir_blocks: &'a HashMap<String, usize>,
+    pub archive: &'a Arc<WzArchive>,
+}
+
 pub struct AppState {
     pub archive: Option<Arc<WzArchive>>,
     pub archive_path: Option<std::path::PathBuf>,
@@ -215,6 +222,8 @@ pub struct AppState {
     pub open_queue: std::collections::VecDeque<std::path::PathBuf>,
     /// 보이는 파일의 연 순서 자리(`parked` 사이).
     pub active_slot: usize,
+    /// 새 파일을 읽는 동안 옆에 둔, 그 전에 보이던 파일. 읽기에 실패하면 이 파일로 돌아간다.
+    pub return_to: Option<std::path::PathBuf>,
     /// 이미지·속성 노드 경로 → 읽은 자식들.
     pub image_children: HashMap<String, Vec<crate::app_ops::TreeChild>>,
     /// 디렉터리 경로 → `tree.blocks` 인덱스(전위 순회 순서). 트리를 받을 때 만든다.
@@ -435,6 +444,7 @@ impl Default for AppState {
             parked: Vec::new(),
             open_queue: std::collections::VecDeque::new(),
             active_slot: 0,
+            return_to: None,
             image_children: HashMap::new(),
             dir_blocks: HashMap::new(),
             history: wz_db::tree_nav::HistoryList::new(),
@@ -683,14 +693,22 @@ impl AppState {
     }
 
     /// 열린 파일의 트리와 디렉터리 블록 표(보이는 파일이든 옆에 둔 파일이든).
-    pub fn file_tree(&self, path: &std::path::Path) -> Option<(&DirTree, &HashMap<String, usize>)> {
+    pub fn file_tree(&self, path: &std::path::Path) -> Option<FileTree<'_>> {
         if self.archive_path.as_deref() == Some(path) {
-            return self.tree.as_ref().map(|t| (t, &self.dir_blocks));
+            return Some(FileTree {
+                tree: self.tree.as_ref()?,
+                dir_blocks: &self.dir_blocks,
+                archive: self.archive.as_ref()?,
+            });
         }
         self.parked
             .iter()
             .find(|p| p.path == path)
-            .map(|p| (&p.tree, &p.dir_blocks))
+            .map(|p| FileTree {
+                tree: &p.tree,
+                dir_blocks: &p.dir_blocks,
+                archive: &p.archive,
+            })
     }
 
     /// 이미 열린 파일이면 그 파일을 보이게 하고 `true`.
@@ -732,8 +750,26 @@ impl AppState {
     /// 새 파일을 열기 전에 보이던 파일을 옆으로 둔다. 새 파일은 맨 뒤 자리다.
     pub fn park_for_new_file(&mut self) {
         let slot = self.active_slot;
+        self.return_to = self.tree.as_ref().and(self.archive_path.clone());
         self.park_active(slot);
         self.active_slot = self.parked.len();
+    }
+
+    /// 새 파일을 읽지 못했다: 그 자리를 치우고 그 전에 보이던 파일로 돌아간다.
+    pub fn fail_new_file(&mut self) {
+        self.clear_active();
+        self.active_slot = 0;
+        if let Some(prev) = self.return_to.take() {
+            if let Some(i) = self.parked.iter().position(|p| p.path == prev) {
+                let p = self.parked.remove(i);
+                self.restore(p, i);
+            }
+        }
+    }
+
+    /// 새 파일을 다 읽었다.
+    pub fn finish_new_file(&mut self) {
+        self.return_to = None;
     }
 
     /// 보이는 파일을 닫고, 남은 파일이 있으면 그 자리의 파일을 보인다.
@@ -780,6 +816,7 @@ mod open_files_tests {
     fn load(state: &mut AppState, path: &std::path::Path) {
         let archive = Arc::new(WzArchive::open(path).unwrap());
         state.park_for_new_file();
+        state.finish_new_file();
         state.tree = Some(archive.read_tree().unwrap());
         *state.shared_archive.lock().unwrap() = Some(Arc::clone(&archive));
         state.archive = Some(archive);
@@ -843,6 +880,15 @@ mod open_files_tests {
         assert_eq!(state.selected.as_deref(), Some("/x.img/b.wz"));
         assert!(state.activate_path(&paths[1]));
         assert!(!state.activate_path(&dir.path().join("none.wz")));
+
+        // 새 파일을 읽지 못하면 그 전에 보던 파일로 돌아간다(옆 파일이 아니다).
+        assert!(state.activate_path(&paths[0]));
+        state.park_for_new_file();
+        state.archive_path = Some(dir.path().join("broken.wz"));
+        state.fail_new_file();
+        assert_eq!(names(&state), all(0));
+        assert_eq!(state.selected.as_deref(), Some("/x.img/a.wz"));
+        assert!(state.activate_path(&paths[1]));
 
         // 닫으면 그 자리의 파일이 보인다.
         state.close_active();

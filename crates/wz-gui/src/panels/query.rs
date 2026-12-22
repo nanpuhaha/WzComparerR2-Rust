@@ -354,7 +354,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, qstate: &mut QueryPanelStat
         .show(ui, |ui| {
             for hit in &qstate.results {
                 ui.horizontal(|ui| {
-                    let clickable = hit.path.is_some() || hit.string.is_some();
+                    // 파일을 읽는 동안에는 다른 파일로 옮겨 가지 않는다.
+                    let clickable = hit.path.is_some() || (hit.string.is_some() && !state.loading);
                     let resp = if clickable {
                         ui.selectable_label(false, &hit.label)
                     } else {

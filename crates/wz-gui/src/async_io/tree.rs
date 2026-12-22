@@ -30,6 +30,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
             }
             state.dir_blocks = dir_block_map(&tree);
             state.tree = Some(tree);
+            state.finish_new_file();
             state.loading = false;
             state.load_rx = None;
             // 자동 맵 로드 (이미지 엔트리가 있을 때)
@@ -48,8 +49,8 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
         Ok(LoadMsg::Failed(e)) => {
             state.loading = false;
             state.load_rx = None;
-            // 읽지 못한 파일을 치우고 옆에 둔 파일을 다시 보인다.
-            state.close_active();
+            // 읽지 못한 파일을 치우고 그 전에 보던 파일로 돌아간다.
+            state.fail_new_file();
             state.status = format!("로드 실패: {e}");
             super::open_next(state);
         }
@@ -57,7 +58,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
         Err(crossbeam_channel::TryRecvError::Disconnected) => {
             state.loading = false;
             state.load_rx = None;
-            state.close_active();
+            state.fail_new_file();
             super::open_next(state);
         }
     }
@@ -599,6 +600,38 @@ pub fn resolve_object_path(
     walk(tree, dir_blocks, &tree.root, "", segs)
 }
 
+/// `/A/x.img/a/b` 의 이미지 안 경로(`a/b`)가 실제로 있는지 이미지를 읽어 본다. 이미지 안 경로가
+/// 없으면 참이다. 이름은 대소문자를 가리지 않는다.
+fn inner_path_exists(ft: &crate::state::FileTree<'_>, path: &str) -> bool {
+    let Some(end) = path.find(".img") else {
+        return true;
+    };
+    let (image, inner) = path.split_at(end + 4);
+    let segs: Vec<&str> = inner.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return true;
+    }
+    let Some(offset) = ft.tree.find_offset(image) else {
+        return false;
+    };
+    let Ok(root) = ft.archive.parse_image_at(offset) else {
+        return false;
+    };
+    let mut node = &root;
+    for seg in segs {
+        let next = node
+            .children
+            .iter()
+            .chain(node.object_children())
+            .find(|c| c.name.eq_ignore_ascii_case(seg));
+        match next {
+            Some(n) => node = n,
+            None => return false,
+        }
+    }
+    true
+}
+
 /// 문자열 검색 결과에서 객체 노드로 간다(원본 `listViewExStringFind`). 연 파일 가운데 종류가
 /// 맞는 파일에서 후보 경로를 차례로 찾고, 처음 찾은 노드를 보인다.
 ///
@@ -606,6 +639,9 @@ pub fn resolve_object_path(
 ///
 /// 찾지 못하면 상태 줄에 쓸 문장.
 pub fn jump_to_string_result(state: &mut AppState, id: i32, full_path: &str) -> Result<(), String> {
+    if state.loading {
+        return Err("파일을 읽는 중이다. 다 읽은 뒤에 다시 골라 주세요.".into());
+    }
     let candidates = wz_db::tree_nav::object_paths_for_string(&id.to_string(), full_path);
     if candidates.is_empty() {
         return Err(format!("이 문자열의 객체 노드를 모른다: {full_path}"));
@@ -621,9 +657,10 @@ pub fn jump_to_string_result(state: &mut AppState, id: i32, full_path: &str) -> 
                 if !seg.eq_ignore_ascii_case(&kind) {
                     continue;
                 }
-                let found = state
-                    .file_tree(file)
-                    .and_then(|(tree, blocks)| resolve_object_path(tree, blocks, &cand[k + 1..]));
+                let found = state.file_tree(file).and_then(|ft| {
+                    let path = resolve_object_path(ft.tree, ft.dir_blocks, &cand[k + 1..])?;
+                    inner_path_exists(&ft, &path).then_some(path)
+                });
                 if let Some(found) = found {
                     state.activate_path(file);
                     state.select_path(found.clone());
@@ -857,6 +894,26 @@ mod nav_tests {
             wz_kind_of_file(std::path::Path::new("Map_Map.wz")).as_deref(),
             Some("Map_Map")
         );
+    }
+
+    #[test]
+    fn jump_checks_the_path_inside_the_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Item.wz");
+        std::fs::write(&file, corpus_builder::props_pkg1()).unwrap();
+        let archive = std::sync::Arc::new(wz_core::WzArchive::open(&file).unwrap());
+        let tree = archive.read_tree().unwrap();
+        let blocks = dir_block_map(&tree);
+        let ft = crate::state::FileTree {
+            tree: &tree,
+            dir_blocks: &blocks,
+            archive: &archive,
+        };
+        assert!(inner_path_exists(&ft, "/01000000.img"));
+        assert!(inner_path_exists(&ft, "/01000000.img/info/reqLevel"));
+        assert!(inner_path_exists(&ft, "/01000000.img/INFO"));
+        assert!(!inner_path_exists(&ft, "/01000000.img/nope"));
+        assert!(!inner_path_exists(&ft, "/missing.img/info"));
     }
 
     #[test]
