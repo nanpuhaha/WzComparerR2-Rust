@@ -282,8 +282,9 @@ impl OverlayFrame {
             return Rect::EMPTY;
         }
         Rect::new(
-            -self.origin.0,
-            -self.origin.1,
+            // i32::MIN 원점은 i32::MAX 로 붙인다(캔버스 밖이라 그려지지 않는다).
+            self.origin.0.saturating_neg(),
+            self.origin.1.saturating_neg(),
             self.width.min(i32::MAX as u32) as i32,
             self.height.min(i32::MAX as u32) as i32,
         )
@@ -1166,7 +1167,7 @@ fn check_canvas(target: (u32, u32), limits: &RenderLimits) -> Result<(), Overlay
 
 /// `Matrix.CreateTranslation(-left, -top)`, 출력 크기가 다르면 그 비율로 늘림.
 fn world_matrix(viewport: Rect, target: (u32, u32)) -> Affine {
-    let mut world = Affine::translation(-viewport.x as f32, -viewport.y as f32);
+    let mut world = Affine::translation(-(viewport.x as f32), -(viewport.y as f32));
     if (target.0 as i64, target.1 as i64) != (i64::from(viewport.width), i64::from(viewport.height))
         && viewport.width > 0
         && viewport.height > 0
@@ -1788,6 +1789,25 @@ mod tests {
                 height: 1
             }
         );
+    }
+
+    #[test]
+    fn extreme_origins_do_not_overflow() {
+        let scene = OverlayScene::new(vec![
+            layer(vec![solid(1, 1, [255; 4], (0, 0), 100)], opts()),
+            layer(
+                vec![solid(1, 1, [255; 4], (i32::MIN, i32::MIN), 100)],
+                opts(),
+            ),
+        ]);
+        let out = scene
+            .render(&RenderOptions {
+                viewport: Some(Rect::new(0, 0, 1, 1)),
+                ..RenderOptions::default()
+            })
+            .unwrap();
+        assert_eq!(out.frames[0].rgba, vec![255; 4]);
+        assert_eq!(scene.layers[1].frames[0].rect().x, i32::MAX);
     }
 
     #[test]
