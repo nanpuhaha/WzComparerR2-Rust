@@ -52,7 +52,8 @@ pub struct CodeImport {
 #[must_use]
 pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
     let mut out = CodeImport::default();
-    let mut slots: BTreeMap<String, (usize, i32)> = BTreeMap::new();
+    // 원본 아바타 칸 → (나온 순서, 로더 칸 이름, ID).
+    let mut slots: BTreeMap<&'static str, (usize, &'static str, i32)> = BTreeMap::new();
     let mut rings: [Option<i32>; 4] = [None; 4];
     let mut order = 0usize;
     for code in codes {
@@ -81,7 +82,7 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
             if id < 1000 {
                 continue;
             }
-            let slot = match id / 10_000 {
+            let (part, slot): (&'static str, &'static str) = match id / 10_000 {
                 0 if id / 1000 == 2 => {
                     out.body_skin = Some(id);
                     continue;
@@ -90,12 +91,14 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
                 1 if id / 1000 == 12 => continue,
                 t if wz_avatar::gear::is_face(t) => {
                     out.face_mix = mix;
-                    "Face".to_string()
+                    ("Face", "Face")
                 }
                 t if wz_avatar::gear::is_hair(t) => {
                     out.hair_mix = mix;
-                    "Hair".to_string()
+                    ("Hair", "Hair")
                 }
+                // 카타라(134x)는 보조무기 칸(`Gear.IsSubWeapon`)이지만 그림은 Weapon 폴더에 있다.
+                134 => ("SubWeapon", "Weapon"),
                 _ => match wz_avatar::item_id_to_slot(id) {
                     Some("Ring1") => {
                         match rings.iter_mut().find(|r| r.is_none()) {
@@ -105,15 +108,17 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
                         continue;
                     }
                     // `GearType.cashWeapon: this.Weapon = part`.
-                    Some("CashWeapon") => "Weapon".to_string(),
-                    Some(slot) => slot.to_string(),
+                    Some("CashWeapon") => ("Weapon", "Weapon"),
+                    // 방패도 보조무기 칸: 카타라와 서로 덮는다.
+                    Some("Shield") => ("SubWeapon", "Shield"),
+                    Some(slot) => (slot, slot),
                     None => {
                         out.skipped.push(id.to_string());
                         continue;
                     }
                 },
             };
-            slots.insert(slot, (order, id));
+            slots.insert(part, (order, slot, id));
             order += 1;
         }
     }
@@ -122,10 +127,12 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
         slots.remove("Coat");
         slots.remove("Pants");
     }
-    let mut ordered: Vec<(usize, String, i32)> =
-        slots.into_iter().map(|(s, (o, id))| (o, s, id)).collect();
+    let mut ordered: Vec<(usize, &str, i32)> = slots.into_values().collect();
     ordered.sort_by_key(|(o, _, _)| *o);
-    out.equipment = ordered.into_iter().map(|(_, s, id)| (s, id)).collect();
+    out.equipment = ordered
+        .into_iter()
+        .map(|(_, s, id)| (s.to_string(), id))
+        .collect();
     for (i, id) in rings.into_iter().enumerate() {
         if let Some(id) = id {
             out.equipment.push((format!("Ring{}", i + 1), id));
@@ -498,5 +505,21 @@ mod tests {
         // 반대(장비 한벌옷 위 캐시 상·하의)도 원본은 한벌옷을 보인다.
         let import = equipment_from_codes(&["1050000".to_string(), "1040002,1060002".to_string()]);
         assert_eq!(import.equipment, vec![("Longcoat".to_string(), 1050000)]);
+    }
+
+    #[test]
+    fn katara_keeps_its_own_sub_weapon_slot() {
+        // 외형 코드 순서: 보조무기(카타라) 다음 무기(단검).
+        let import = equipment_from_codes(&["1342000,1332000".to_string()]);
+        assert_eq!(
+            import.equipment,
+            vec![
+                ("Weapon".to_string(), 1342000),
+                ("Weapon".to_string(), 1332000),
+            ]
+        );
+        // 방패와 카타라는 같은 보조무기 칸이라 뒤가 덮는다.
+        let import = equipment_from_codes(&["1092030,1342000".to_string()]);
+        assert_eq!(import.equipment, vec![("Weapon".to_string(), 1342000)]);
     }
 }
