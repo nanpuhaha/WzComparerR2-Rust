@@ -2,6 +2,7 @@
 //! 번들을 모으고, 에셋 경로별 위치·소리·이미지 색인을 만든다(#151).
 
 pub mod catalog;
+pub mod client_info;
 pub mod image_index;
 pub mod renderer;
 pub mod sound;
@@ -31,6 +32,7 @@ pub fn region_priority(region: &str) -> usize {
 }
 
 pub use catalog::{BundleMeta, Catalog, PrefabEntry};
+pub use client_info::ClientInfo;
 pub use image_index::{ImageIndex, SetSpriteEntry, SheetEntry};
 pub use sound::{SoundGroup, SoundIndex};
 pub use source::{ClassicSource, ListEntry, SoundClip};
