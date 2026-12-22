@@ -8,10 +8,7 @@ use wz_db::linker::StringLinker;
 use wz_db::skill_summary::{parse_skill_summary_with_resolver, SkillSummaryOptions};
 use wz_db::skill_tooltip::SkillTooltip;
 use wz_db::Arena;
-use wz_image::{
-    compose_anim_frames, decode_png_ref_to_rgba, encode_apng_rgba8, encode_gif_rgba8,
-    encode_png_rgba8, AnimFrame,
-};
+use wz_image::{decode_png_ref_to_rgba, encode_apng_rgba8, encode_gif_rgba8, encode_png_rgba8};
 
 fn split_img_and_subpath(full: &str) -> (&str, Option<&str>) {
     if let Some(pos) = full.find(".img/") {
@@ -375,11 +372,100 @@ pub fn cmd_map_render(
     Ok(())
 }
 
+/// `wz export-anim` 의 옵션(원본 `FrmGifClipOptions`·`FrmCaptureAniOptions`·`ImageHandlerConfig`).
+#[derive(Debug, Clone)]
+pub struct AnimExportOptions {
+    pub format: String,
+    pub start_ms: Option<u32>,
+    pub stop_ms: Option<u32>,
+    pub clip: Option<String>,
+    pub size: Option<String>,
+    pub background: String,
+    pub capture_ms: Option<u32>,
+    pub ffmpeg: String,
+    pub ffmpeg_args: Option<String>,
+    pub min_delay: u32,
+}
+
+/// `왼쪽,위,오른쪽,아래`.
+fn parse_clip_rect(text: &str) -> Result<wz_image::AnimRect, String> {
+    let parts: Vec<i32> = text
+        .split(',')
+        .map(|p| p.trim().parse::<i32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("--clip 은 `왼쪽,위,오른쪽,아래` 정수 넷이다: {text}"))?;
+    let [left, top, right, bottom] = parts[..] else {
+        return Err(format!(
+            "--clip 은 `왼쪽,위,오른쪽,아래` 정수 넷이다: {text}"
+        ));
+    };
+    Ok(wz_image::AnimRect {
+        left,
+        top,
+        right,
+        bottom,
+    })
+}
+
+/// `너비x높이`.
+fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("--size 는 `너비x높이` 다: {text}");
+    let (w, h) = text.split_once(['x', 'X', '*']).ok_or_else(bad)?;
+    Ok((
+        w.trim().parse().map_err(|_| bad())?,
+        h.trim().parse().map_err(|_| bad())?,
+    ))
+}
+
+/// `#RRGGBB`.
+fn parse_hex_color(text: &str) -> Result<[u8; 3], String> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return Err(format!("색은 `#RRGGBB` 다: {text}"));
+    }
+    let v = u32::from_str_radix(hex, 16).map_err(|_| format!("색은 `#RRGGBB` 다: {text}"))?;
+    Ok([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+/// transparent | #RRGGBB | mosaic[:#c0,#c1,size].
+fn parse_background(text: &str) -> Result<wz_image::AnimBackground, String> {
+    let lower = text.trim().to_ascii_lowercase();
+    if lower == "transparent" {
+        return Ok(wz_image::AnimBackground::Transparent);
+    }
+    if let Some(rest) = lower.strip_prefix("mosaic") {
+        // 원본 `MosaicInfo` 의 기본(빈 색·0)일 때 GUI 가 쓰는 밝은 회색·흰색 8칸과 비슷하게.
+        let (mut c0, mut c1, mut block) = ([204, 204, 204], [255, 255, 255], 8u32);
+        if let Some(args) = rest.strip_prefix(':') {
+            let parts: Vec<&str> = args.split(',').collect();
+            let [a, b, n] = parts[..] else {
+                return Err(format!(
+                    "--background mosaic:#RRGGBB,#RRGGBB,칸크기 이다: {text}"
+                ));
+            };
+            c0 = parse_hex_color(a)?;
+            c1 = parse_hex_color(b)?;
+            block = n
+                .trim()
+                .parse()
+                .map_err(|_| format!("모자이크 칸 크기는 정수다: {n}"))?;
+        } else if !rest.is_empty() {
+            return Err(format!("알 수 없는 배경: {text}"));
+        }
+        return Ok(wz_image::AnimBackground::Mosaic {
+            color0: [c0[0], c0[1], c0[2], 255],
+            color1: [c1[0], c1[1], c1[2], 255],
+            block: block.max(1),
+        });
+    }
+    Ok(wz_image::AnimBackground::Color(parse_hex_color(text)?))
+}
+
 pub fn cmd_export_anim(
     wz: &Path,
     target_path: &str,
     sub_node: Option<&str>,
-    format: &str,
+    options: &AnimExportOptions,
     out_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 경로 해석·링크(`_outlink` 등) 해석·디코딩은 `wz-app` 이 한다(`export-png` 와 같다).
@@ -405,8 +491,58 @@ pub fn cmd_export_anim(
         return Err("애니메이션 프레임을 찾지 못했습니다.".into());
     }
 
-    let fmt = format.to_ascii_lowercase();
-    if fmt == "frames" {
+    let clip = wz_image::AnimClip {
+        start_ms: options.start_ms,
+        stop_ms: options.stop_ms,
+        rect: options.clip.as_deref().map(parse_clip_rect).transpose()?,
+        output: options.size.as_deref().map(parse_size).transpose()?,
+        background: parse_background(&options.background)?,
+    };
+    let write = |bytes: &[u8]| -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(out_path, bytes)?;
+        Ok(())
+    };
+
+    // 한 시점 캡처: 그 시각에 보이는 프레임만 같은 사각형·배경·크기로 그린다.
+    if let Some(at) = options.capture_ms {
+        let idx = wz_image::frame_at(&raw_frames, u64::from(at)).ok_or("프레임이 없다")?;
+        let mut one = raw_frames[idx].clone();
+        one.delay_ms = 1;
+        let still = wz_image::clip_anim(
+            &[one],
+            &wz_image::AnimClip {
+                start_ms: None,
+                stop_ms: None,
+                rect: Some(
+                    clip.rect
+                        .unwrap_or_else(|| wz_image::anim_bounds(&raw_frames)),
+                ),
+                ..clip
+            },
+        )?;
+        let (rgba, _) = &still.frames[0];
+        write(&encode_png_rgba8(still.width, still.height, rgba))?;
+        println!(
+            "캡처 저장 완료: {} ({}ms, 프레임 {idx}, {}x{})",
+            out_path.display(),
+            at,
+            still.width,
+            still.height
+        );
+        return Ok(());
+    }
+
+    // 잘라내기·크기·배경을 하나도 주지 않은 `frames` 는 예전처럼 각 프레임을 제 크기로 쓴다.
+    // 합친 캔버스를 만들지 않으므로 원점이 멀리 떨어진 프레임도 상한에 걸리지 않는다.
+    let untouched = clip.start_ms.is_none()
+        && clip.stop_ms.is_none()
+        && clip.rect.is_none()
+        && clip.output.is_none()
+        && matches!(clip.background, wz_image::AnimBackground::Transparent);
+    if untouched && options.format.eq_ignore_ascii_case("frames") {
         std::fs::create_dir_all(out_path)?;
         for (idx, f) in raw_frames.iter().enumerate() {
             let p = out_path.join(format!("frame_{idx:04}.png"));
@@ -420,31 +556,66 @@ pub fn cmd_export_anim(
         return Ok(());
     }
 
-    let (max_w, max_h, composed) = compose_anim_frames(&raw_frames);
-    let anim_frames: Vec<AnimFrame<'_>> = composed
-        .iter()
-        .zip(&raw_frames)
-        .map(|(rgba, f)| AnimFrame {
-            width: max_w,
-            height: max_h,
-            rgba: rgba.as_slice(),
-            delay_ms: f.delay_ms,
-        })
-        .collect();
+    let clipped = wz_image::clip_anim(&raw_frames, &clip)?;
+    let (width, height) = (clipped.width, clipped.height);
+    let fmt = options.format.to_ascii_lowercase();
+    match fmt.as_str() {
+        "frames" => {
+            std::fs::create_dir_all(out_path)?;
+            for (idx, (rgba, _)) in clipped.frames.iter().enumerate() {
+                let p = out_path.join(format!("frame_{idx:04}.png"));
+                std::fs::write(&p, encode_png_rgba8(width, height, rgba))?;
+            }
+            println!(
+                "프레임 {}개 저장 완료: {}",
+                clipped.frames.len(),
+                out_path.display()
+            );
+            return Ok(());
+        }
+        "ffmpeg" => {
+            // 원본 `FFmpegEncoder` 는 고정 프레임률(`IsFixedFrameRate`)이라 `MinDelay` 간격으로 다시 뽑는다.
+            let step = options.min_delay.max(1);
+            let frames = wz_image::resample_fixed(&clipped, step);
+            if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            super::ffmpeg::encode_with_ffmpeg(
+                &options.ffmpeg,
+                options
+                    .ffmpeg_args
+                    .as_deref()
+                    .unwrap_or(super::ffmpeg::DEFAULT_FFMPEG_ARGS),
+                width,
+                height,
+                step,
+                &frames,
+                out_path,
+            )?;
+            println!(
+                "애니메이션 저장 완료 (ffmpeg): {} ({width}x{height}, {}프레임, {step}ms 간격)",
+                out_path.display(),
+                frames.len()
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+    let anim_frames = clipped.anim_frames();
     let bytes = match fmt.as_str() {
-        "gif" => encode_gif_rgba8(max_w, max_h, &anim_frames, 0)?,
-        "apng" | "png" => encode_apng_rgba8(max_w, max_h, &anim_frames, 0)?,
+        "gif" => encode_gif_rgba8(width, height, &anim_frames, 0)?,
+        "index-gif" => wz_image::encode_index_gif_rgba8(width, height, &anim_frames, 0)?,
+        "apng" | "png" => encode_apng_rgba8(width, height, &anim_frames, 0)?,
         other => {
-            return Err(format!("지원하지 않는 애니메이션 포맷: {other} (gif|apng|frames)").into())
+            return Err(format!(
+                "지원하지 않는 애니메이션 포맷: {other} (gif|index-gif|apng|frames|ffmpeg)"
+            )
+            .into())
         }
     };
-
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, &bytes)?;
+    write(&bytes)?;
     println!(
-        "애니메이션 저장 완료 ({fmt}): {} ({max_w}x{max_h}, {}프레임, {} 바이트)",
+        "애니메이션 저장 완료 ({fmt}): {} ({width}x{height}, {}프레임, {} 바이트)",
         out_path.display(),
         anim_frames.len(),
         bytes.len()

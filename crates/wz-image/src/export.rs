@@ -367,7 +367,7 @@ impl LzwBitWriter {
     }
 }
 
-fn lzw_encode_indices(indices: &[u8]) -> Vec<u8> {
+pub(crate) fn lzw_encode_indices(indices: &[u8]) -> Vec<u8> {
     const MIN_CODE_SIZE: u8 = 8;
     const CLEAR: u16 = 256;
     const EOI: u16 = 257;

@@ -330,12 +330,40 @@ enum Command {
         /// 이미지 내부 하위 노드 경로 (--node)
         #[arg(long)]
         node: Option<String>,
-        /// 출력 포맷 (gif | apng | frames)
+        /// 출력 포맷: gif(고정 팔레트) | index-gif(이 애니메이션 색으로 고른 팔레트, 원본 기본값) |
+        /// apng | frames(PNG 프레임 폴더) | ffmpeg(외부 ffmpeg 로 동영상, `--out` 확장자대로)
         #[arg(long, default_value = "gif")]
         format: String,
         /// 출력 파일 또는 폴더 경로
         #[arg(long)]
         out: PathBuf,
+        /// 시작 시각(ms). 원본 "애니메이션 잘라내기"의 시작
+        #[arg(long)]
+        start_ms: Option<u32>,
+        /// 끝 시각(ms, 포함하지 않음)
+        #[arg(long)]
+        stop_ms: Option<u32>,
+        /// 잘라낼 사각형 `왼쪽,위,오른쪽,아래` (원점 기준, 음수 가능). 없으면 모든 프레임을 덮는 사각형
+        #[arg(long, allow_hyphen_values = true)]
+        clip: Option<String>,
+        /// 출력 크기 `너비x높이`. 잘라낸 사각형과 다르면 늘리거나 줄인다
+        #[arg(long)]
+        size: Option<String>,
+        /// 배경: transparent | #RRGGBB | mosaic[:#RRGGBB,#RRGGBB,칸크기]
+        #[arg(long, default_value = "transparent")]
+        background: String,
+        /// 이 시각(ms)의 한 프레임만 PNG 로 저장 (원본 "애니메이션 캡처")
+        #[arg(long)]
+        capture_ms: Option<u32>,
+        /// ffmpeg 실행 파일 (원본 설정 FFmpegBinPath)
+        #[arg(long, default_value = commands::ffmpeg::DEFAULT_FFMPEG)]
+        ffmpeg: String,
+        /// ffmpeg 인자 형식 (원본 설정 FFmpegArgument). %i 입력, %w·%h 크기, %t 프레임 간격(ms), %o 출력
+        #[arg(long)]
+        ffmpeg_args: Option<String>,
+        /// 고정 프레임률 인코더(ffmpeg)의 프레임 간격(ms). 원본 설정 MinDelay 기본 30
+        #[arg(long, default_value_t = 30)]
+        min_delay: u32,
     },
 
     /// WZ/MS 이미지 또는 하위 노드를 WzComparerR2 XML로 내보내기
@@ -1967,7 +1995,33 @@ fn run_cli() {
             node,
             format,
             out,
-        } => cmd_export_anim(&wz, &path, node.as_deref(), &format, &out),
+            start_ms,
+            stop_ms,
+            clip,
+            size,
+            background,
+            capture_ms,
+            ffmpeg,
+            ffmpeg_args,
+            min_delay,
+        } => cmd_export_anim(
+            &wz,
+            &path,
+            node.as_deref(),
+            &AnimExportOptions {
+                format,
+                start_ms,
+                stop_ms,
+                clip,
+                size,
+                background,
+                capture_ms,
+                ffmpeg,
+                ffmpeg_args,
+                min_delay,
+            },
+            &out,
+        ),
         Command::ExportXml {
             wz,
             path,

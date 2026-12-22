@@ -27,6 +27,7 @@ mod easy;
 pub use easy::*;
 mod export;
 pub use export::*;
+pub mod ffmpeg;
 mod image;
 pub use image::*;
 mod net;
