@@ -243,7 +243,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, qstate: &mut QueryPanelStat
                 ui.horizontal(|ui| {
                     if let Some(path) = &hit.path {
                         if ui.selectable_label(false, &hit.label).clicked() {
-                            state.selected = Some(path.clone());
+                            state.select_path(path.clone());
                         }
                     } else {
                         ui.label(&hit.label);

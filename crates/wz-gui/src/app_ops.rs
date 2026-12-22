@@ -11,6 +11,16 @@ use std::sync::{Arc, OnceLock};
 use crossbeam_channel::{Receiver, Sender};
 use wz_app::{AppError, ArtifactPolicy, Engine, OpContext};
 
+/// 트리에 보일 자식 노드 하나(`node.list` 결과).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeChild {
+    pub name: String,
+    /// 트리 종류(`canvas`, `prop`, `val` …).
+    pub kind: String,
+    /// 자식이 있어 펼칠 수 있는지.
+    pub expandable: bool,
+}
+
 /// 워커가 끝낸 일. UI 스레드가 [`AppOps::try_recv`] 로 매 프레임 받는다.
 #[derive(Debug)]
 pub enum OpsDone {
@@ -20,8 +30,8 @@ pub enum OpsDone {
         root: PathBuf,
         /// 트리 경로(`/이름.img`).
         path: String,
-        /// `(이름, 트리 종류)` 또는 오류 메시지.
-        result: Result<Vec<(String, String)>, String>,
+        /// 자식들 또는 오류 메시지.
+        result: Result<Vec<TreeChild>, String>,
     },
     /// 애니메이션(GIF·APNG) 저장.
     Anim {
@@ -75,7 +85,7 @@ impl AppOps {
 
     /// `root`(WZ 파일이나 데이터 루트)의 가상 경로 `path` 아래 자식을 `(이름, 트리 종류)` 로.
     /// `node.list` 와 같은 코드다. 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
-    pub fn children(&self, root: &Path, path: &str) -> Result<Vec<(String, String)>, AppError> {
+    pub fn children(&self, root: &Path, path: &str) -> Result<Vec<TreeChild>, AppError> {
         let children = wz_app::ops::list_children(
             &self.engine,
             root,
@@ -84,9 +94,10 @@ impl AppOps {
         )?;
         Ok(children
             .into_iter()
-            .map(|c| {
-                let kind = tree_kind(c.value_type.as_deref()).to_owned();
-                (c.name, kind)
+            .map(|c| TreeChild {
+                kind: tree_kind(c.value_type.as_deref()).to_owned(),
+                expandable: c.children.is_some_and(|n| n > 0),
+                name: c.name,
             })
             .collect())
     }
@@ -302,11 +313,13 @@ mod tests {
             let name = entry.name.as_deref().unwrap();
             let node = archive.parse_image_at(entry.offset.unwrap()).unwrap();
             let path = format!("/{name}");
-            assert_eq!(
-                ops.children(&wz, &path).unwrap(),
-                legacy_children(&node),
-                "{path}"
-            );
+            let children: Vec<(String, String)> = ops
+                .children(&wz, &path)
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.name, c.kind))
+                .collect();
+            assert_eq!(children, legacy_children(&node), "{path}");
             if let Some(png) = node.first_canvas() {
                 let (w, h, rgba) =
                     wz_image::decode_png_ref_to_rgba(&png, archive.source()).unwrap();

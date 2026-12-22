@@ -28,6 +28,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
                     state.map_path = name.to_string();
                 }
             }
+            state.dir_blocks = dir_block_map(&tree);
             state.tree = Some(tree);
             state.loading = false;
             state.load_rx = None;
@@ -109,16 +110,24 @@ pub fn build_rows(
     depth: usize,
     parent_path: &str,
 ) {
-    for e in &tree.root.entries {
+    build_block_rows(rows, tree, &tree.root, state, depth, parent_path);
+}
+
+/// 디렉터리 블록의 행. 펼친 디렉터리는 그 블록으로, 펼친 이미지는 읽은 자식으로 내려간다.
+fn build_block_rows(
+    rows: &mut Vec<TreeRow>,
+    tree: &DirTree,
+    block: &wz_core::dirtree::DirBlock,
+    state: &mut AppState,
+    depth: usize,
+    parent_path: &str,
+) {
+    for e in &block.entries {
         let name = e
             .name
             .clone()
             .unwrap_or_else(|| format!("<ref@{}>", e.file_pos).into());
-        let path = if parent_path.is_empty() {
-            format!("/{}", name)
-        } else {
-            format!("{}/{}", parent_path, name)
-        };
+        let path = format!("{parent_path}/{name}");
         let kind = match e.node_type {
             nt::DIRECTORY => "dir",
             nt::IMAGE => "img",
@@ -136,33 +145,243 @@ pub fn build_rows(
             expandable,
             expanded,
         });
-
-        if expanded && e.node_type == nt::IMAGE {
-            if !state.image_children.contains_key(&path) {
-                request_image_children(state, &path);
-                rows.push(TreeRow {
-                    depth: depth + 1,
-                    name: "불러오는 중…".into(),
-                    kind: "…".into(),
-                    path: format!("{}/", path),
-                    expandable: false,
-                    expanded: false,
-                });
+        if !expanded {
+            continue;
+        }
+        if e.node_type == nt::DIRECTORY {
+            if let Some(sub) = state
+                .dir_blocks
+                .get(&path)
+                .and_then(|&i| tree.blocks.get(i))
+            {
+                build_block_rows(rows, tree, sub, state, depth + 1, &path);
             }
-            if let Some(children) = state.image_children.get(&path) {
-                for (cn, ct) in children {
-                    rows.push(TreeRow {
-                        depth: depth + 1,
-                        name: cn.clone(),
-                        kind: ct.clone(),
-                        path: format!("{}/{}", path, cn),
-                        expandable: false,
-                        expanded: false,
-                    });
+        } else if e.node_type == nt::IMAGE {
+            build_node_rows(rows, state, depth + 1, &path);
+        }
+    }
+}
+
+/// 이미지·속성 노드 `path` 의 자식 행. 아직 읽지 않았으면 워커에 맡기고 "불러오는 중" 행을 둔다.
+fn build_node_rows(rows: &mut Vec<TreeRow>, state: &mut AppState, depth: usize, path: &str) {
+    if !state.image_children.contains_key(path) {
+        request_image_children(state, path);
+        rows.push(TreeRow {
+            depth,
+            name: "불러오는 중…".into(),
+            kind: "…".into(),
+            path: format!("{path}/"),
+            expandable: false,
+            expanded: false,
+        });
+        return;
+    }
+    let children = state.image_children.get(path).cloned().unwrap_or_default();
+    for child in children {
+        let child_path = format!("{path}/{}", child.name);
+        let expanded = child.expandable && state.expanded.contains(&child_path);
+        rows.push(TreeRow {
+            depth,
+            name: child.name,
+            kind: child.kind,
+            path: child_path.clone(),
+            expandable: child.expandable,
+            expanded,
+        });
+        if expanded {
+            build_node_rows(rows, state, depth + 1, &child_path);
+        }
+    }
+}
+
+/// 디렉터리 경로 → `tree.blocks` 인덱스. 블록은 디렉터리 엔트리의 깊이 우선 전위 순서다.
+pub fn dir_block_map(tree: &DirTree) -> std::collections::HashMap<String, usize> {
+    fn walk(
+        tree: &DirTree,
+        block: &wz_core::dirtree::DirBlock,
+        parent: &str,
+        cursor: &mut usize,
+        out: &mut std::collections::HashMap<String, usize>,
+    ) {
+        for e in &block.entries {
+            if e.node_type != nt::DIRECTORY {
+                continue;
+            }
+            let Some(sub) = tree.blocks.get(*cursor) else {
+                return;
+            };
+            let name = e.name.as_deref().unwrap_or("");
+            let path = format!("{parent}/{name}");
+            out.insert(path.clone(), *cursor);
+            *cursor += 1;
+            walk(tree, sub, &path, cursor, out);
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    let mut cursor = 0;
+    walk(tree, &tree.root, "", &mut cursor, &mut out);
+    out
+}
+
+/// 트리에 이미 있는(읽은) 노드 하나. 펼침 여부와 상관없다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedNode {
+    pub path: String,
+    /// 루트 바로 아래가 0.
+    pub depth: usize,
+    pub kind: String,
+    pub expandable: bool,
+}
+
+/// 읽어 둔 노드 전부(디렉터리 블록 전체와, 자식을 읽은 이미지·속성 노드).
+pub fn loaded_nodes(state: &AppState) -> Vec<LoadedNode> {
+    fn node_children(state: &AppState, path: &str, depth: usize, out: &mut Vec<LoadedNode>) {
+        let Some(children) = state.image_children.get(path) else {
+            return;
+        };
+        for child in children {
+            let child_path = format!("{path}/{}", child.name);
+            out.push(LoadedNode {
+                path: child_path.clone(),
+                depth,
+                kind: child.kind.clone(),
+                expandable: child.expandable,
+            });
+            node_children(state, &child_path, depth + 1, out);
+        }
+    }
+    fn block(
+        state: &AppState,
+        tree: &DirTree,
+        block_ref: &wz_core::dirtree::DirBlock,
+        parent: &str,
+        depth: usize,
+        out: &mut Vec<LoadedNode>,
+    ) {
+        for e in &block_ref.entries {
+            let Some(name) = e.name.as_deref() else {
+                continue;
+            };
+            let path = format!("{parent}/{name}");
+            let (kind, expandable) = match e.node_type {
+                nt::DIRECTORY => ("dir", true),
+                nt::IMAGE => ("img", true),
+                nt::IMAGE_NAMED_BY_REF => ("img*", false),
+                _ => ("entry", false),
+            };
+            out.push(LoadedNode {
+                path: path.clone(),
+                depth,
+                kind: kind.into(),
+                expandable,
+            });
+            if e.node_type == nt::DIRECTORY {
+                if let Some(sub) = state
+                    .dir_blocks
+                    .get(&path)
+                    .and_then(|&i| tree.blocks.get(i))
+                {
+                    block(state, tree, sub, &path, depth + 1, out);
                 }
+            } else if e.node_type == nt::IMAGE {
+                node_children(state, &path, depth + 1, out);
             }
         }
     }
+    let mut out = Vec::new();
+    if let Some(tree) = &state.tree {
+        block(state, tree, &tree.root, "", 0, &mut out);
+    }
+    out
+}
+
+/// 트리 노드를 한꺼번에 펼치거나 접는 범위(`MainForm.tsmi2ExpandAll` 등).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeScope {
+    /// 고른 노드와 그 아래 전부(`ExpandAll`·`CollapseAll`). 펼칠 때는 읽어 둔 노드만 펼친다.
+    Subtree,
+    /// 고른 노드와 같은 깊이의 노드(`getEqualLevelNode`).
+    SameLevel,
+    /// 고른 노드와 같은 종류의 노드(`getEqualTypeNode`).
+    SameType,
+}
+
+/// `scope` 에 드는 펼칠 수 있는 노드 경로.
+pub fn scope_paths(nodes: &[LoadedNode], target: &str, scope: TreeScope) -> Vec<String> {
+    let Some(me) = nodes.iter().find(|n| n.path == target) else {
+        return Vec::new();
+    };
+    let prefix = format!("{target}/");
+    nodes
+        .iter()
+        .filter(|n| n.expandable)
+        .filter(|n| match scope {
+            TreeScope::Subtree => n.path == target || n.path.starts_with(&prefix),
+            TreeScope::SameLevel => n.depth == me.depth,
+            TreeScope::SameType => n.kind == me.kind,
+        })
+        .map(|n| n.path.clone())
+        .collect()
+}
+
+/// `path` 의 조상 경로(가까운 것이 뒤). `/a/b/c` → `/a`, `/a/b`.
+pub fn ancestors(path: &str) -> Vec<String> {
+    path.char_indices()
+        .skip(1)
+        .filter(|&(_, ch)| ch == '/')
+        .map(|(i, _)| path[..i].to_owned())
+        .collect()
+}
+
+/// 범위의 노드를 펼치거나 접는다. 아직 읽지 않은 이미지·속성 노드는 펼치지 않는다(한꺼번에 수천
+/// 개를 읽지 않게). 고른 노드 자신은 원본처럼 늘 펼치거나 접는다.
+pub fn apply_scope(state: &mut AppState, target: &str, scope: TreeScope, expand: bool) {
+    let nodes = loaded_nodes(state);
+    for path in scope_paths(&nodes, target, scope) {
+        let loaded =
+            state.dir_blocks.contains_key(&path) || state.image_children.contains_key(&path);
+        if !expand {
+            state.expanded.remove(&path);
+        } else if loaded || path == target {
+            state.expanded.insert(path);
+        }
+    }
+}
+
+/// 탐색 기록에서 이전(`back` 참)·다음 노드로 간다(`tsmi2Prev`·`tsmi2Next`). 기록에 다시 넣지 않고,
+/// 조상을 펼쳐 노드가 보이게 하며, 이미지면 미리보기를 연다.
+pub fn navigate_history(state: &mut AppState, back: bool) {
+    let target = if back {
+        state.history.move_prev().cloned()
+    } else {
+        state.history.move_next().cloned()
+    };
+    let Some(path) = target else {
+        return;
+    };
+    for a in ancestors(&path) {
+        state.expanded.insert(a);
+    }
+    state.selected = Some(path.clone());
+    if path.ends_with(".img") {
+        load_image_view(state, &path);
+    }
+}
+
+/// 열린 파일 이름을 앞에 붙인 전체 경로(`FullPathToFile`, 원본은 `.wz` 를 뺀 파일 이름부터).
+pub fn full_path(state: &AppState, path: &str) -> String {
+    let file = state
+        .archive_path
+        .as_deref()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(|n| {
+            n.strip_suffix(".wz")
+                .or_else(|| n.strip_suffix(".WZ"))
+                .unwrap_or(n)
+        })
+        .unwrap_or("");
+    format!("{file}{path}")
 }
 
 /// 이미지 자식 목록을 워커에 맡긴다. `node.list` 와 같은 코드(`wz-app`)로 읽고, 결과는
@@ -238,7 +457,7 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
         let text = format!("{}  [{}]", row.name, row.kind);
         let resp = ui.selectable_label(selected, text);
         if resp.clicked() {
-            state.selected = Some(row.path.clone());
+            state.select_path(row.path.clone());
             if row.kind == "img" {
                 load_image_view(state, &row.path);
             }
@@ -248,6 +467,26 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
                 ui.ctx().copy_text(row.path.clone());
                 ui.close();
             }
+            if ui.button("전체 경로 복사").clicked() {
+                ui.ctx().copy_text(full_path(state, &row.path));
+                state.status = "현재 선택한 노드의 전체 경로를 복사했습니다.".into();
+                ui.close();
+            }
+            ui.separator();
+            for (label, scope, expand) in [
+                ("모두 펼치기", TreeScope::Subtree, true),
+                ("모두 접기", TreeScope::Subtree, false),
+                ("같은 단계 펼치기", TreeScope::SameLevel, true),
+                ("같은 단계 접기", TreeScope::SameLevel, false),
+                ("같은 종류 펼치기", TreeScope::SameType, true),
+                ("같은 종류 접기", TreeScope::SameType, false),
+            ] {
+                if ui.button(label).clicked() {
+                    apply_scope(state, &row.path, scope, expand);
+                    ui.close();
+                }
+            }
+            ui.separator();
             if row.kind == "img" {
                 if ui.button("XML 내보내기").clicked() {
                     if let Some(arch) = state.shared_archive.lock().unwrap().clone() {
@@ -336,3 +575,171 @@ fn load_image_view(state: &mut AppState, path: &str) {
 }
 
 // ── 아바타 렌더링 (PoC 3.6) ──────────────────────────────────────────
+
+#[cfg(test)]
+mod nav_tests {
+    use super::*;
+    use crate::app_ops::TreeChild;
+    use wz_core::dirtree::{DirBlock, RawEntry};
+
+    fn entry(node_type: u8, name: &str) -> RawEntry {
+        RawEntry {
+            node_type,
+            name: Some(name.into()),
+            name_ref: None,
+            data_len: 0,
+            cs32: 0,
+            file_pos: 0,
+            offset: None,
+        }
+    }
+
+    /// `/A/{A1/{x.img}, a.img}`, `/B/{b.img}`, `/top.img`. 블록은 전위 순서: A, A1, B.
+    fn tree() -> DirTree {
+        DirTree {
+            root: DirBlock {
+                entries: vec![
+                    entry(nt::DIRECTORY, "A"),
+                    entry(nt::DIRECTORY, "B"),
+                    entry(nt::IMAGE, "top.img"),
+                ],
+            },
+            blocks: vec![
+                DirBlock {
+                    entries: vec![entry(nt::DIRECTORY, "A1"), entry(nt::IMAGE, "a.img")],
+                },
+                DirBlock {
+                    entries: vec![entry(nt::IMAGE, "x.img")],
+                },
+                DirBlock {
+                    entries: vec![entry(nt::IMAGE, "b.img")],
+                },
+            ],
+        }
+    }
+
+    fn child(name: &str, kind: &str, expandable: bool) -> TreeChild {
+        TreeChild {
+            name: name.into(),
+            kind: kind.into(),
+            expandable,
+        }
+    }
+
+    fn state() -> AppState {
+        let mut state = AppState::default();
+        let tree = tree();
+        state.dir_blocks = dir_block_map(&tree);
+        state.tree = Some(tree);
+        state.image_children.insert(
+            "/top.img".into(),
+            vec![child("move", "prop", true), child("info", "prop", true)],
+        );
+        state
+            .image_children
+            .insert("/top.img/move".into(), vec![child("0", "canvas", false)]);
+        state
+    }
+
+    #[test]
+    fn dir_blocks_follow_preorder_and_rows_nest() {
+        let mut state = state();
+        assert_eq!(state.dir_blocks.get("/A"), Some(&0));
+        assert_eq!(state.dir_blocks.get("/A/A1"), Some(&1));
+        assert_eq!(state.dir_blocks.get("/B"), Some(&2));
+
+        for p in ["/A", "/A/A1", "/top.img", "/top.img/move"] {
+            state.expanded.insert(p.into());
+        }
+        let tree = state.tree.clone().unwrap();
+        let mut rows = Vec::new();
+        build_rows(&mut rows, &tree, &mut state, 0, "");
+        let got: Vec<(usize, &str)> = rows.iter().map(|r| (r.depth, r.path.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, "/A"),
+                (1, "/A/A1"),
+                (2, "/A/A1/x.img"),
+                (1, "/A/a.img"),
+                (0, "/B"),
+                (0, "/top.img"),
+                (1, "/top.img/move"),
+                (2, "/top.img/move/0"),
+                (1, "/top.img/info"),
+            ]
+        );
+        // `info` 는 아직 읽지 않았지만 접혀 있으니 요청하지 않는다.
+        assert!(state.pending_children.is_empty());
+    }
+
+    #[test]
+    fn scopes_pick_subtree_level_and_type() {
+        let mut state = state();
+        let nodes = loaded_nodes(&state);
+        assert_eq!(
+            scope_paths(&nodes, "/A", TreeScope::Subtree),
+            vec!["/A", "/A/A1", "/A/A1/x.img", "/A/a.img"]
+        );
+        assert_eq!(
+            scope_paths(&nodes, "/A", TreeScope::SameLevel),
+            vec!["/A", "/B", "/top.img"]
+        );
+        assert_eq!(
+            scope_paths(&nodes, "/top.img/move", TreeScope::SameType),
+            vec!["/top.img/move", "/top.img/info"]
+        );
+
+        // 모두 펼치기는 읽어 둔 것만 펼친다(이미지는 읽지 않았으니 그대로).
+        apply_scope(&mut state, "/A", TreeScope::Subtree, true);
+        let mut expanded: Vec<&String> = state.expanded.iter().collect();
+        expanded.sort();
+        assert_eq!(expanded, vec!["/A", "/A/A1"]);
+        apply_scope(&mut state, "/A", TreeScope::Subtree, false);
+        assert!(state.expanded.is_empty());
+    }
+
+    #[test]
+    fn history_navigation_reveals_the_node() {
+        let mut state = state();
+        state.select_path("/A/A1/x.img".into());
+        state.select_path("/top.img/move/0".into());
+        assert_eq!(state.history.prev_count(), 1);
+        state.expanded.clear();
+        navigate_history(&mut state, true);
+        assert_eq!(state.selected.as_deref(), Some("/A/A1/x.img"));
+        assert!(state.expanded.contains("/A") && state.expanded.contains("/A/A1"));
+        navigate_history(&mut state, false);
+        assert_eq!(state.selected.as_deref(), Some("/top.img/move/0"));
+        assert!(state.expanded.contains("/top.img/move"));
+        // 기록을 따라 움직여도 새 항목을 넣지 않는다.
+        assert_eq!(state.history.count(), 2);
+    }
+
+    #[test]
+    fn query_paths_get_the_tree_form() {
+        // 검색 결과는 `Character/01000000.img` 처럼 앞 `/` 가 없다.
+        let mut state = state();
+        state.select_path("A/A1/x.img".into());
+        assert_eq!(state.selected.as_deref(), Some("/A/A1/x.img"));
+        assert!(state.expanded.contains("/A") && state.expanded.contains("/A/A1"));
+        state.select_path("/top.img".into());
+        state.expanded.clear();
+        navigate_history(&mut state, true);
+        assert_eq!(state.selected.as_deref(), Some("/A/A1/x.img"));
+        assert!(state.expanded.contains("/A/A1"));
+    }
+
+    #[test]
+    fn full_path_starts_with_the_file_name_without_wz() {
+        let state = AppState {
+            archive_path: Some("/data/Mob.wz".into()),
+            ..AppState::default()
+        };
+        assert_eq!(
+            full_path(&state, "/0100100.img/move"),
+            "Mob/0100100.img/move"
+        );
+        assert_eq!(ancestors("/a/b/c"), vec!["/a", "/a/b"]);
+    }
+}

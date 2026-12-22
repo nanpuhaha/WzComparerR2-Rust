@@ -95,6 +95,7 @@ pub mod skill_tooltip;
 pub mod sprite_compose;
 pub mod summon_preset;
 pub mod text_layout;
+pub mod tree_nav;
 pub mod updater;
 pub mod world_archive;
 
