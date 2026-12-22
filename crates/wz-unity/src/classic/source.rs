@@ -339,6 +339,11 @@ mod tests {
 
     /// 번들 하나짜리 시험 폴더: WZJS 이미지 하나, WZSS 시트(2x2 페이지, 프레임 2개), 소리 하나.
     pub(crate) fn sample_source(tag: &str) -> (ClassicSource, std::path::PathBuf) {
+        sample_source_with(tag, false)
+    }
+
+    /// `text_sheet` 이면 WZSS 색인을 TextAsset(49)로 담는다.
+    fn sample_source_with(tag: &str, text_sheet: bool) -> (ClassicSource, std::path::PathBuf) {
         use crate::bundle::testing::{build as bundle, NodeSpec};
         use crate::objects::testing::{texture, W};
         use crate::serialized::testing::{build as serialized, ObjSpec};
@@ -438,8 +443,14 @@ mod tests {
                 },
                 ObjSpec {
                     path_id: 3,
-                    class_id: 114,
-                    data: mono(&sheet),
+                    class_id: if text_sheet { 49 } else { 114 },
+                    data: if text_sheet {
+                        let mut t = W::default();
+                        t.string("sheet").u32(sheet.len() as u32).bytes(&sheet);
+                        t.0
+                    } else {
+                        mono(&sheet)
+                    },
                 },
                 ObjSpec {
                     path_id: 4,
@@ -528,6 +539,14 @@ mod tests {
     #[test]
     fn source_cuts_frames_from_the_sprite_sheet() {
         let (src, dir) = sample_source("img");
+        check_frames(&src);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (src, dir) = sample_source_with("img-text", true);
+        check_frames(&src);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn check_frames(src: &ClassicSource) {
         let stand = src
             .image("Character/00002000.img/stand/0", None)
             .unwrap()
@@ -565,7 +584,6 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(src.image("Nope/x.img", None).unwrap().is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
