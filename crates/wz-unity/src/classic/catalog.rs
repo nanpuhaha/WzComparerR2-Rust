@@ -283,11 +283,12 @@ impl Catalog {
                     let Some(location) = cx.location_of(entry.asset.path_id) else {
                         continue;
                     };
-                    match SoundIndex::normalize_path(&entry.path) {
+                    let grouped = match SoundIndex::normalize_path(&entry.path) {
                         Some((region, _)) => self.sound.add(&region, &key, location),
-                        None => {
-                            self.entries.insert(key, location);
-                        }
+                        None => false,
+                    };
+                    if !grouped {
+                        self.entries.insert(key, location);
                     }
                 }
             }
@@ -394,23 +395,38 @@ mod tests {
         use crate::serialized::testing::{build as serialized, ObjSpec};
 
         let mut ab = W::default();
+        // (경로, file_id, path_id)
         let container = [
-            ("Assets/WzAssets/Json/Character/00002000.img.wzjson", 2),
-            ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 3),
-            ("Assets/Prefabs/UI/Login.prefab", 4),
+            ("Assets/WzAssets/Json/Character/00002000.img.wzjson", 0, 2),
+            (
+                "Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3",
+                0,
+                3,
+            ),
+            // 두 토막 소리 열쇠는 묶음에 못 들어가도 일반 항목으로 남는다.
+            ("Assets/WzAssets/Sound/KR/Bgm01/Short.mp3", 0, 3),
+            ("Assets/Prefabs/UI/Login.prefab", 0, 4),
             (
                 "Assets/WzAssets/SpriteSheet/KR/Character/00002000.img.wzspritesheet",
+                0,
                 5,
             ),
             (
                 "Assets/WzAssets/SpriteSheet/KR/Character/00002000.img_0.png",
+                0,
                 6,
             ),
-            ("Assets/Unknown.txt", 2),
+            // 다른 파일을 가리키는 시트 항목은 이 파일의 path_id 로 풀지 않는다.
+            (
+                "Assets/WzAssets/SpriteSheet/KR/Character/00002001.img.wzspritesheet",
+                1,
+                5,
+            ),
+            ("Assets/Unknown.txt", 0, 2),
         ];
         ab.string("data").i32(0).i32(container.len() as i32);
-        for (path, id) in container {
-            ab.string(path).i32(0).i32(1).pptr(0, id);
+        for (path, file_id, id) in container {
+            ab.string(path).i32(0).i32(1).pptr(file_id, id);
         }
         let file = serialized(
             &[
@@ -467,8 +483,13 @@ mod tests {
         assert_eq!(catalog.bundles[0].name, "spritesheet_kr");
         assert_eq!(
             catalog.entries.keys().collect::<Vec<_>>(),
-            ["Character/00002000.img"]
+            ["Bgm01/Short", "Character/00002000.img"]
         );
+        assert_eq!(catalog.entries["Bgm01/Short"].class_id, 83);
+        assert!(!catalog
+            .image
+            .sheets_by_path
+            .contains_key("Character/00002001.img"));
         assert_eq!(catalog.entries["Character/00002000.img"].class_id, 49);
         let sound = catalog.sound.group("Sound/Bgm00.img").unwrap();
         assert_eq!(sound.clips["GoPicnic"].class_id, 83);

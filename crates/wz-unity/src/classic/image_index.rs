@@ -85,6 +85,15 @@ impl NodeContext<'_> {
             class_id: obj.class_id,
         })
     }
+
+    /// 컨테이너 항목의 위치. 다른 SerializedFile 을 가리키는 항목(file_id≠0)은
+    /// path_id 가 이 파일 것이 아니므로 건너뛴다(카탈로그의 JSON·소리와 같게).
+    pub(crate) fn container_location(&self, entry: &ContainerEntry) -> Option<EntryLocation> {
+        if entry.asset.file_id != 0 {
+            return None;
+        }
+        self.location_of(entry.asset.path_id)
+    }
 }
 
 fn starts_with_ignore_case(s: &str, prefix: &str) -> bool {
@@ -146,7 +155,7 @@ impl ImageIndex {
             } else if let Some(k) = strip_suffix_ignore_case(rest, ".asset") {
                 (k, true)
             } else if let Some((key, page)) = split_atlas_page(rest) {
-                let Some(loc) = cx.location_of(entry.asset.path_id) else {
+                let Some(loc) = cx.container_location(entry) else {
                     continue;
                 };
                 let sheet = self.sheet(key, locale);
@@ -158,7 +167,7 @@ impl ImageIndex {
             } else {
                 continue;
             };
-            let Some(loc) = cx.location_of(entry.asset.path_id) else {
+            let Some(loc) = cx.container_location(entry) else {
                 continue;
             };
             let sheet = self.sheet(key, locale);
@@ -184,7 +193,7 @@ impl ImageIndex {
                 continue;
             }
             let key = entry.path[SET_PREFIX.len()..entry.path.len() - ".asset".len()].to_string();
-            let Some(loc) = cx.location_of(entry.asset.path_id) else {
+            let Some(loc) = cx.container_location(entry) else {
                 continue;
             };
             let Some(data) = read_location(cx.bundle, &loc) else {

@@ -53,15 +53,17 @@ impl SoundIndex {
         Some((rest[..sep].to_string(), key.to_string()))
     }
 
-    pub fn add(&mut self, region: &str, key: &str, location: EntryLocation) {
+    /// 묶음에 넣으면 `true`. 원본과 같이 두 토막 열쇠(`Bgm00/GoPicnic`)의 AudioClip 은
+    /// 묶을 곳이 없어 `false` 를 돌려주고, 부르는 쪽이 일반 항목으로 남겨 잃지 않게 한다.
+    pub fn add(&mut self, region: &str, key: &str, location: EntryLocation) -> bool {
         let metadata = location.class_id == class_id::MONO_BEHAVIOUR;
         if !metadata && location.class_id != class_id::AUDIO_CLIP {
-            return;
+            return false;
         }
         let first = key.find('/');
         let separator = first.and_then(|f| key[f + 1..].find('/').map(|s| f + 1 + s));
         if !metadata && separator.is_none() {
-            return;
+            return false;
         }
         let group_key = separator.map_or(key, |s| &key[..s]).to_string();
         let regions = self.groups.entry(group_key).or_default();
@@ -75,6 +77,7 @@ impl SoundIndex {
             }
             None => {}
         }
+        true
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {
