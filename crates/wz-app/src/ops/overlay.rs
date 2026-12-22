@@ -85,6 +85,10 @@ pub struct OverlayLayerInput {
     /// 번호 대신 모든 자식을 프레임으로(원본 "모든 자식 프레임").
     #[serde(default)]
     pub scan_all: bool,
+    /// `path` 의 `nw`…`se` 멀티프레임을 말풍선 반지로 합쳐 층으로(원본 "말풍선 반지 합치기",
+    /// `chat_balloon.ring` 과 같다).
+    #[serde(default)]
+    pub chat_balloon: bool,
     /// 장면에서 층이 시작하는 시각(ms).
     #[serde(default)]
     pub offset: Option<i32>,
@@ -431,6 +435,33 @@ fn load_source(
     })
 }
 
+/// 원본 `ShowChatBalloonRingOverlay`: 합친 말풍선 반지를 "말풍선 반지" 층으로.
+fn balloon_source(
+    engine: &Engine,
+    root: &Path,
+    path: &str,
+    cx: &OpContext,
+) -> Result<Source, AppError> {
+    let frames = super::balloon::chat_balloon_ring(engine, root, path, cx)?
+        .into_iter()
+        .map(|f| {
+            OverlayFrame::new(
+                f.width,
+                f.height,
+                f.rgba,
+                (f.origin.x, f.origin.y),
+                f.delay_ms.min(i32::MAX as u32) as i32,
+            )
+        })
+        .collect();
+    Ok(Source {
+        name: "말풍선 반지".to_string(),
+        path: located_path(path)?,
+        frames,
+        is_png: false,
+    })
+}
+
 fn located_path(path: &str) -> Result<String, AppError> {
     Ok(workspace::split_path(path)?.join("/"))
 }
@@ -490,6 +521,14 @@ pub fn build_scene_rooted(
     for (index, &(root, input)) in layers.iter().enumerate() {
         cx.check_cancelled()?;
         let source = match &input.path {
+            Some(path) if input.chat_balloon => {
+                if input.hitbox.is_some() {
+                    return Err(AppError::invalid_input(format!(
+                        "층 {index}: 말풍선 반지 층은 범위 층이 될 수 없다"
+                    )));
+                }
+                Some(balloon_source(engine, root, path, cx)?)
+            }
             Some(path) => {
                 let at = match workspaces.iter().position(|(r, _)| *r == root) {
                     Some(at) => at,
