@@ -18,6 +18,7 @@ pub struct PocApp {
     skill_export: skill_export::SkillExportState,
     network: network::NetworkPanelState,
     chara_sim: chara_sim::CharaSimPanelState,
+    lua_console: lua_console::LuaConsolePanelState,
     about_open: bool,
     pub smoke: Option<crate::SmokeConfig>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
@@ -300,12 +301,11 @@ impl eframe::App for PocApp {
                     network::show(ui, &mut self.network);
                 });
             ui.separator();
-            egui::CollapsingHeader::new("LuaConsole (문법 강조)")
+            egui::CollapsingHeader::new("LuaConsole (편집기·실행)")
                 .default_open(false)
-                .show(ui, lua_editor::show);
-            egui::CollapsingHeader::new("LuaConsole (실행)")
-                .default_open(false)
-                .show(ui, lua_console::show);
+                .show(ui, |ui| {
+                    lua_console::show(ui, &mut self.lua_console);
+                });
             ui.separator();
             ui.heading("맵 뷰포트");
             viewport::show(ui, &mut self.state);
