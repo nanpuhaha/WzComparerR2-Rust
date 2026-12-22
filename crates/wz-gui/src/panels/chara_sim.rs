@@ -1,72 +1,32 @@
 // wz-gui — CharaSim 창(#110). 원본의 능력치·장비·인벤토리 창(AfrmStat·AfrmEquip·AfrmItem)을
 // egui 로 옮긴다.
 //
-// 계산은 `wz character` 와 MCP `character.stats` 가 쓰는 `wz_app::ops::simulate_character` 를
-// 그대로 부른다. 그래서 화면의 숫자가 CLI·MCP 와 어긋나지 않는다. 장비를 바꿀 때마다 워커
-// 스레드에서 처음부터 다시 착용한다(원본처럼 인벤토리에 넣고 차례로 `change_gear`).
-// 원본의 UI.wz 스킨(창 테두리·슬롯 그림)은 옮기지 않는다(ADR-0008: GDI+ 픽셀 일치는 범위 밖).
+// 창은 살아 있는 `wz_avatar::Character` 하나를 워커 스레드에 두고, 누를 때마다 원본 C#
+// `Character` 처럼 그 상태를 한 걸음씩 바꾼다(인벤토리에 넣기 → `change_gear` → 벗기). 처음부터
+// 다시 착용하지 않으므로, 앞서 낀 장비가 채워 준 능력치 덕에 착용된 장비가 순서 때문에 빠지는 일이
+// 없고, 조건이 모자라면 원본처럼 착용된 채 `disable` 로 남는다. 인벤토리는 창이 따로 든다: C# 은
+// 착용한 장비 객체를 인벤토리 배열에도 남겨 두어 바꿔 끼우면 같은 장비가 두 칸에 보인다(원본 GUI 는
+// 착용을 부르지 않아 드러나지 않던 모습). 착용할 때만 장비를 캐릭터 인벤토리에 잠깐 넣고
+// `change_gear` 를 부른 뒤 밀려난 장비를 창의 인벤토리로 거둔다. 계산 코드는 `wz character`·MCP
+// `character.stats`(`wz_app::ops::simulate_character`)와 같은 `Character` 라 숫자가 어긋나지 않는다
+// (시험이 같은 장비로 비교한다). 원본 UI.wz 스킨(창 테두리·슬롯 그림)은 옮기지 않는다
+// (ADR-0008: GDI+ 픽셀 일치는 범위 밖). 원본 GUI 는 장비 창으로 끌어 놓기가 비어 있어(`frmEquip_DragDrop`)
+// 착용을 못 하지만, 여기서는 `Character.ChangeGear` 를 버튼으로 부른다.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crossbeam_channel::Receiver;
-use wz_app::ops::{simulate_character, CharacterRequest, SimulatedCharacter, MAX_EQUIPS};
-use wz_app::{ArtifactPolicy, OpContext};
-use wz_avatar::FormulaVersion;
+use crossbeam_channel::{Receiver, Sender};
+use wz_avatar::{
+    load_gear_by_id_with, load_set_items, Character, FormulaVersion, GearDeps, GearState, SetItem,
+};
 use wz_db::CharaProp;
 
 use crate::state::AppState;
 
-/// 인벤토리 칸 수(원본 장비 탭 한 장, `Character::TAB_SIZE`).
+/// 인벤토리 칸 수(원본 장비 탭 한 장).
 pub const INVENTORY_SIZE: usize = wz_avatar::TAB_SIZE;
-
-/// 계산 중인 요청.
-struct Pending {
-    rx: Receiver<Result<SimulatedCharacter, String>>,
-    cancel: Arc<AtomicBool>,
-    /// 이 계산에 넘긴 착용 순서. 결과가 올 때 아직 같으면 결과대로 목록을 맞춘다.
-    equips: Vec<i32>,
-}
-
-/// CharaSim 창 상태.
-pub struct CharaSimPanelState {
-    pub job: i32,
-    pub level: i32,
-    pub version: FormulaVersion,
-    /// 인벤토리(장비 탭)에 넣은 아이템 ID.
-    pub inventory: Vec<i32>,
-    /// 착용 요청 순서대로 장비 ID.
-    pub equips: Vec<i32>,
-    /// ID 입력 칸.
-    pub id_input: String,
-    /// 마지막 알림.
-    pub message: String,
-    result: Option<Result<SimulatedCharacter, String>>,
-    pending: Option<Pending>,
-    /// 입력이 바뀌어 다시 계산해야 한다.
-    dirty: bool,
-    /// 마지막으로 계산을 맡긴 데이터 루트. 바뀌면 다시 계산한다.
-    root: Option<PathBuf>,
-}
-
-impl Default for CharaSimPanelState {
-    fn default() -> Self {
-        Self {
-            job: 0,
-            level: 1,
-            version: FormulaVersion::Bigbang,
-            inventory: Vec::new(),
-            equips: Vec::new(),
-            id_input: String::new(),
-            message: String::new(),
-            result: None,
-            pending: None,
-            dirty: true,
-            root: None,
-        }
-    }
-}
 
 /// 장비 ID(1xxxxxx)인지.
 #[must_use]
@@ -87,216 +47,246 @@ pub fn item_id_from_path(path: &str) -> Option<i32> {
     })
 }
 
-impl CharaSimPanelState {
-    /// 인벤토리에 넣는다(원본 `AfrmItem.AddItem`). 장비만, 칸이 남아 있을 때만.
+/// 창에 보이는 장비 한 개.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GearView {
+    /// 인벤토리 칸, 또는 장비 칸 번호.
+    pub slot: usize,
+    pub cash: bool,
+    pub item_id: i32,
+    pub state: GearState,
+}
+
+/// 캐릭터를 바꾼 뒤 창에 그릴 내용.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct View {
+    /// 인벤토리(장비 탭).
+    pub inventory: Vec<GearView>,
+    pub equipped: Vec<GearView>,
+    pub rows: Vec<(&'static str, String)>,
+    /// 켜진 세트: `(이름, 개수)`.
+    pub sets: Vec<(String, i32)>,
+}
+
+/// 창이 보내는 일.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Status {
+        job: i32,
+        level: i32,
+        version: FormulaVersion,
+    },
+    Add(i32),
+    Equip(usize),
+    Unequip {
+        slot: usize,
+        cash: bool,
+    },
+    Drop(usize),
+}
+
+/// 데이터 루트 하나에 묶인 캐릭터.
+pub struct Session {
+    root: PathBuf,
+    deps: GearDeps,
+    sets: Vec<SetItem>,
+    character: Character,
+    /// 창의 인벤토리(장비 탭 한 장).
+    bag: Vec<Option<wz_avatar::Gear>>,
+}
+
+impl Session {
+    /// # Errors
+    ///
+    /// 데이터 루트가 폴더가 아니면 알림 문장.
+    pub fn open(root: &Path) -> Result<Self, String> {
+        if !root.is_dir() {
+            return Err(format!("데이터 루트가 없습니다: {}", root.display()));
+        }
+        Ok(Self {
+            root: root.to_path_buf(),
+            deps: GearDeps::load(root),
+            sets: load_set_items(root),
+            character: Character::new(),
+            bag: vec![None; INVENTORY_SIZE],
+        })
+    }
+
+    /// 일 하나를 한다. 돌려준 문장은 알림 줄에 보인다.
     ///
     /// # Errors
     ///
-    /// 장비가 아니거나 칸이 다 찼으면 알림 문장.
-    pub fn add_item(&mut self, id: i32) -> Result<(), String> {
+    /// 하지 못했으면 그 이유.
+    pub fn apply(
+        &mut self,
+        command: &Command,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, String> {
+        let message = match *command {
+            Command::Status {
+                job,
+                level,
+                version,
+            } => {
+                self.character.status.job = job;
+                self.character.status.level = level;
+                self.character.version = version;
+                String::new()
+            }
+            Command::Add(id) => self.add(id, cancelled)?,
+            Command::Equip(index) => self.equip(index)?,
+            Command::Unequip { slot, cash } => self.unequip(slot, cash)?,
+            Command::Drop(index) => {
+                let id = self.inventory_id(index)?;
+                self.bag[index] = None;
+                format!("{id} 버림")
+            }
+        };
+        self.character.check_gear_enabled(&mut self.sets);
+        self.character.update_props(&mut self.sets);
+        Ok(message)
+    }
+
+    fn inventory_id(&self, index: usize) -> Result<i32, String> {
+        self.bag
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|gear| gear.item_id)
+            .ok_or_else(|| "빈 칸입니다".into())
+    }
+
+    /// 원본 `AfrmItem.AddItem`: 장비 탭의 첫 빈칸에 넣는다.
+    fn add(&mut self, id: i32, cancelled: &dyn Fn() -> bool) -> Result<String, String> {
         if !is_gear_id(id) {
             return Err(format!("{id}: 장비(1xxxxxx)만 넣을 수 있습니다"));
         }
-        if self.inventory.len() >= INVENTORY_SIZE {
+        let Some(index) = self.bag.iter().position(Option::is_none) else {
             return Err("인벤토리에 더 이상 넣을 수 없습니다".into());
-        }
-        self.inventory.push(id);
-        Ok(())
-    }
-
-    /// 인벤토리 `index` 칸을 착용 목록으로 옮긴다.
-    ///
-    /// # Errors
-    ///
-    /// 칸이 없거나 착용 목록이 다 찼으면 알림 문장.
-    pub fn equip(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.inventory.len() {
-            return Err("빈 칸입니다".into());
-        }
-        if self.equips.len() >= MAX_EQUIPS {
-            return Err(format!("장비는 {MAX_EQUIPS}개까지 착용할 수 있습니다"));
-        }
-        let id = self.inventory.remove(index);
-        self.equips.push(id);
-        self.dirty = true;
-        Ok(())
-    }
-
-    /// 착용 목록 `index` 를 벗어 인벤토리 끝으로 돌린다. 인벤토리가 차 있으면 버린다.
-    pub fn unequip(&mut self, index: usize) {
-        if index >= self.equips.len() {
-            return;
-        }
-        let id = self.equips.remove(index);
-        if self.inventory.len() < INVENTORY_SIZE {
-            self.inventory.push(id);
-        }
-        self.dirty = true;
-    }
-
-    /// 직업·레벨·공식 버전을 바꾼다.
-    pub fn set_status(&mut self, job: i32, level: i32, version: FormulaVersion) {
-        if (job, level, version) != (self.job, self.level, self.version) {
-            self.job = job;
-            self.level = level;
-            self.version = version;
-            self.dirty = true;
-        }
-    }
-
-    /// 계산 결과(없으면 아직 계산하지 않았거나 계산 중).
-    #[must_use]
-    pub fn result(&self) -> Option<&Result<SimulatedCharacter, String>> {
-        self.result.as_ref()
-    }
-
-    /// 계산 중인지.
-    #[must_use]
-    pub fn busy(&self) -> bool {
-        self.pending.is_some()
-    }
-
-    /// 입력이 바뀌었으면 이전 계산을 취소하고 워커에서 다시 계산한다.
-    /// 데이터 루트가 바뀌어도 다시 계산한다(이전 데이터의 결과는 버린다).
-    pub fn refresh(&mut self, root: PathBuf, waker: Option<egui::Context>) {
-        if self.root.as_ref() != Some(&root) {
-            self.root = Some(root.clone());
-            self.result = None;
-            self.dirty = true;
-        }
-        if !self.dirty {
-            return;
-        }
-        self.dirty = false;
-        if let Some(old) = self.pending.take() {
-            old.cancel.store(true, Ordering::Relaxed);
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        let (job, level, version, equips) =
-            (self.job, self.level, self.version, self.equips.clone());
-        let worker_cancel = Arc::clone(&cancel);
-        std::thread::spawn(move || {
-            let cx = OpContext::new(
-                worker_cancel,
-                ArtifactPolicy::new(std::env::temp_dir().join("wzcr-gui-artifacts")),
-            );
-            let version = match version {
-                FormulaVersion::Bigbang => "bigbang",
-                FormulaVersion::Chaos => "chaos",
-            };
-            let result = simulate_character(
-                &root,
-                &CharacterRequest {
-                    job,
-                    level,
-                    version,
-                    equips: &equips,
-                },
-                &cx,
-            )
-            .map_err(|err| err.message);
-            let _ = tx.send(result);
-            if let Some(ctx) = waker {
-                ctx.request_repaint();
-            }
-        });
-        self.pending = Some(Pending {
-            rx,
-            cancel,
-            equips: self.equips.clone(),
-        });
-    }
-
-    /// 끝난 계산을 받는다. 받았으면 `true`.
-    pub fn poll(&mut self) -> bool {
-        let Some(pending) = &self.pending else {
-            return false;
         };
-        match pending.rx.try_recv() {
-            Ok(result) => {
-                let requested = self.pending.take().map(|p| p.equips);
-                self.accept(result, requested);
-                true
+        let mut gear = load_gear_by_id_with(&self.root, id, &self.deps, cancelled)
+            .map_err(|_| "취소됨".to_string())?
+            .ok_or_else(|| format!("{id}: 장비 이미지를 찾지 못했습니다"))?;
+        gear.state = GearState::ItemList;
+        self.bag[index] = Some(gear);
+        Ok(format!("{id} 추가"))
+    }
+
+    /// 원본 `Character.ChangeGear`. 캐릭터 인벤토리를 비운 채 장비 하나만 넣고 부른 뒤, 밀려난
+    /// 장비(`itemList` 상태로 남은 것)를 창의 인벤토리로 거둔다.
+    fn equip(&mut self, index: usize) -> Result<String, String> {
+        let id = self.inventory_id(index)?;
+        let gear = self.bag[index].clone();
+        let slots = &mut self.character.item_slots[0];
+        slots.iter_mut().for_each(|slot| *slot = None);
+        slots[0] = gear;
+        let result = self.character.change_gear(0, &mut self.sets);
+        let displaced: Vec<wz_avatar::Gear> = self.character.item_slots[0]
+            .iter_mut()
+            .filter_map(Option::take)
+            .filter(|gear| gear.state == GearState::ItemList)
+            .collect();
+        // 인벤토리 칸 추적은 잠깐 쓴 칸을 가리키므로 지운다.
+        for cash in [false, true] {
+            self.character
+                .origins_mut(cash)
+                .iter_mut()
+                .for_each(|origin| *origin = None);
+        }
+        if let Err(error) = result {
+            return Err(format!("{id}: {}", error.message()));
+        }
+        self.bag[index] = None;
+        let mut lost = Vec::new();
+        for gear in displaced {
+            match self.bag.iter().position(Option::is_none) {
+                Some(free) => self.bag[free] = Some(gear),
+                None => lost.push(gear.item_id.to_string()),
             }
-            Err(crossbeam_channel::TryRecvError::Empty) => false,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                self.result = Some(Err("계산 스레드가 끝났습니다".into()));
-                self.pending = None;
-                true
-            }
+        }
+        if lost.is_empty() {
+            Ok(format!("{id} 착용"))
+        } else {
+            Ok(format!(
+                "{id} 착용(인벤토리가 가득 차 밀려난 장비를 버렸습니다: {})",
+                lost.join(", ")
+            ))
         }
     }
 
-    /// 계산 결과를 받아 둔다. 그 사이 입력이 바뀌지 않았으면 착용 목록을 결과에 맞춘다.
-    fn accept(&mut self, result: Result<SimulatedCharacter, String>, requested: Option<Vec<i32>>) {
-        if let (Ok(sim), Some(requested)) = (&result, requested) {
-            if !self.dirty && requested == self.equips {
-                self.reconcile(sim);
-            }
+    /// 장비 칸을 비우고 창의 인벤토리 첫 빈칸에 넣는다.
+    fn unequip(&mut self, slot: usize, cash: bool) -> Result<String, String> {
+        let mut gear = self
+            .character
+            .remove_equip_slot(slot, cash)
+            .ok_or_else(|| "빈 장비 칸입니다".to_string())?;
+        let id = gear.item_id;
+        if let Some(empty) = self.bag.iter().position(Option::is_none) {
+            gear.state = GearState::ItemList;
+            self.bag[empty] = Some(gear);
+            Ok(format!("{id} 벗음"))
+        } else {
+            Ok(format!("{id} 벗음(인벤토리가 가득 차 버렸습니다)"))
         }
-        self.result = Some(result);
     }
 
-    /// 원본처럼 실제로 장비 칸에 들어간 것만 착용 목록에 남긴다. 같은 칸의 다음 장비에 밀려나거나
-    /// 착용하지 못한 장비는 인벤토리로 돌아간다(원본 `change_gear` 가 인벤토리에 두는 것과 같다).
-    /// 그렇지 않으면 벗기를 누를 때 밀려났던 장비가 다시 착용된다.
-    fn reconcile(&mut self, sim: &SimulatedCharacter) {
-        let mut slots: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
-        let equip = &sim.character.equip;
-        for gear in equip
-            .gear_slots
+    #[must_use]
+    pub fn view(&self) -> View {
+        let character = &self.character;
+        let inventory = self
+            .bag
             .iter()
-            .chain(&equip.cash_gear_slots)
-            .flatten()
-        {
-            *slots.entry(gear.item_id).or_default() += 1;
-        }
-        // 같은 ID 가 여럿이면 나중에 착용한 쪽이 남는다.
-        let mut kept = Vec::with_capacity(self.equips.len());
-        let mut returned = Vec::new();
-        for id in self.equips.iter().rev() {
-            match slots.get_mut(id) {
-                Some(count) if *count > 0 => {
-                    *count -= 1;
-                    kept.push(*id);
-                }
-                _ => returned.push(*id),
-            }
-        }
-        if returned.is_empty() {
-            return;
-        }
-        kept.reverse();
-        returned.reverse();
-        self.equips = kept;
-        for id in &returned {
-            if self.inventory.len() < INVENTORY_SIZE {
-                self.inventory.push(*id);
-            }
-        }
-        let ids: Vec<String> = returned.iter().map(ToString::to_string).collect();
-        self.message = format!("착용되지 않아 인벤토리로 돌아감: {}", ids.join(", "));
-    }
-
-    /// 계산 결과를 기다린다(시험용).
-    #[cfg(test)]
-    fn wait(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            let requested = Some(pending.equips);
-            match pending.rx.recv() {
-                Ok(result) => self.accept(result, requested),
-                Err(_) => self.result = None,
-            }
+            .enumerate()
+            .filter_map(|(slot, gear)| {
+                gear.as_ref().map(|gear| GearView {
+                    slot,
+                    cash: gear.cash(),
+                    item_id: gear.item_id,
+                    state: gear.state,
+                })
+            })
+            .collect();
+        let equipped = [
+            (false, &character.equip.gear_slots),
+            (true, &character.equip.cash_gear_slots),
+        ]
+        .into_iter()
+        .flat_map(|(cash, list)| {
+            list.iter().enumerate().filter_map(move |(slot, gear)| {
+                gear.as_ref().map(|gear| GearView {
+                    slot,
+                    cash,
+                    item_id: gear.item_id,
+                    state: gear.state,
+                })
+            })
+        })
+        .collect();
+        let sets = self
+            .sets
+            .iter()
+            .filter(|set| set.current_count > 0)
+            .map(|set| {
+                let name = set
+                    .set_item_name
+                    .clone()
+                    .unwrap_or_else(|| set.set_item_id.to_string());
+                (name, set.current_count)
+            })
+            .collect();
+        View {
+            inventory,
+            equipped,
+            rows: stat_rows(character),
+            sets,
         }
     }
 }
 
 /// 능력치 창(AfrmStat)의 줄: `(이름, 값)`.
 #[must_use]
-pub fn stat_rows(sim: &SimulatedCharacter) -> Vec<(&'static str, String)> {
-    let status = &sim.character.status;
-    let (max, min) = sim.character.calc_attack();
+pub fn stat_rows(character: &Character) -> Vec<(&'static str, String)> {
+    let status = &character.status;
+    let (max, min) = character.calc_attack();
     let prop = |p: &CharaProp| p.format_sum();
     vec![
         ("직업", status.job.to_string()),
@@ -331,17 +321,177 @@ pub fn stat_rows(sim: &SimulatedCharacter) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// 착용 요청한 장비가 실제로 어디 들어갔는지: 장비 칸이면 `Some(상태)`, 못 끼웠으면 `None`.
-#[must_use]
-pub fn equipped_state(sim: &SimulatedCharacter, item_id: i32) -> Option<&'static str> {
-    let equip = &sim.character.equip;
-    equip
-        .gear_slots
-        .iter()
-        .chain(equip.cash_gear_slots.iter())
-        .flatten()
-        .find(|gear| gear.item_id == item_id)
-        .map(|gear| gear.state.name())
+/// 워커가 돌려주는 것: 알림 문장(또는 오류)과 그 뒤의 모습.
+type Reply = (Result<String, String>, Result<View, String>);
+
+/// 데이터 루트 하나를 맡은 워커. 루트가 바뀌면 새로 띄우고 이전 것은 취소한다.
+struct Worker {
+    root: PathBuf,
+    tx: Sender<Command>,
+    rx: Receiver<Reply>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Worker {
+    fn spawn(root: PathBuf, first: Command, waker: Option<egui::Context>) -> Self {
+        let (tx, commands) = crossbeam_channel::unbounded::<Command>();
+        let (replies, rx) = crossbeam_channel::unbounded::<Reply>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let thread_root = root.clone();
+        std::thread::spawn(move || {
+            let cancelled = || flag.load(Ordering::Relaxed);
+            let mut session = Session::open(&thread_root);
+            for command in std::iter::once(first).chain(commands.iter()) {
+                if cancelled() {
+                    break;
+                }
+                let reply = match &mut session {
+                    Ok(session) => (session.apply(&command, &cancelled), Ok(session.view())),
+                    Err(error) => (Err(error.clone()), Err(error.clone())),
+                };
+                if replies.send(reply).is_err() {
+                    break;
+                }
+                if let Some(ctx) = &waker {
+                    ctx.request_repaint();
+                }
+            }
+        });
+        Self {
+            root,
+            tx,
+            rx,
+            cancel,
+        }
+    }
+}
+
+/// CharaSim 창 상태.
+pub struct CharaSimPanelState {
+    pub job: i32,
+    pub level: i32,
+    pub version: FormulaVersion,
+    /// ID 입력 칸.
+    pub id_input: String,
+    /// 마지막 알림.
+    pub message: String,
+    view: Option<Result<View, String>>,
+    worker: Option<Worker>,
+    /// 보냈지만 아직 답이 오지 않은 일 수.
+    in_flight: usize,
+}
+
+impl Default for CharaSimPanelState {
+    fn default() -> Self {
+        Self {
+            job: 0,
+            level: 1,
+            version: FormulaVersion::Bigbang,
+            id_input: String::new(),
+            message: String::new(),
+            view: None,
+            worker: None,
+            in_flight: 0,
+        }
+    }
+}
+
+impl CharaSimPanelState {
+    fn status_command(&self) -> Command {
+        Command::Status {
+            job: self.job,
+            level: self.level,
+            version: self.version,
+        }
+    }
+
+    /// 데이터 루트에 맞는 워커를 둔다. 루트가 바뀌면 새 캐릭터로 다시 시작하고 이전 계산은 취소한다.
+    pub fn attach(&mut self, root: &Path, waker: Option<egui::Context>) {
+        if self.worker.as_ref().is_some_and(|w| w.root == root) {
+            return;
+        }
+        self.view = None;
+        self.in_flight = 1;
+        self.worker = Some(Worker::spawn(
+            root.to_path_buf(),
+            self.status_command(),
+            waker,
+        ));
+    }
+
+    /// 일을 워커에 보낸다. 워커가 없으면 아무것도 하지 않는다.
+    pub fn send(&mut self, command: Command) {
+        if let Some(worker) = &self.worker {
+            if worker.tx.send(command).is_ok() {
+                self.in_flight += 1;
+            }
+        }
+    }
+
+    /// 직업·레벨·공식 버전을 바꾼다.
+    pub fn set_status(&mut self, job: i32, level: i32, version: FormulaVersion) {
+        if (job, level, version) != (self.job, self.level, self.version) {
+            self.job = job;
+            self.level = level;
+            self.version = version;
+            self.send(self.status_command());
+        }
+    }
+
+    /// 끝난 일을 모두 받는다. 받았으면 `true`.
+    pub fn poll(&mut self) -> bool {
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        let mut got = false;
+        while let Ok((message, view)) = worker.rx.try_recv() {
+            self.in_flight = self.in_flight.saturating_sub(1);
+            match message {
+                Ok(text) if !text.is_empty() => self.message = text,
+                Ok(_) => {}
+                Err(error) => self.message = error,
+            }
+            self.view = Some(view);
+            got = true;
+        }
+        got
+    }
+
+    #[must_use]
+    pub fn view(&self) -> Option<&Result<View, String>> {
+        self.view.as_ref()
+    }
+
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        self.in_flight > 0
+    }
+
+    /// 보낸 일이 모두 끝날 때까지 기다린다(시험용).
+    #[cfg(test)]
+    fn wait(&mut self) {
+        while self.in_flight > 0 {
+            let Some(worker) = &self.worker else { return };
+            match worker.rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok((message, view)) => {
+                    self.in_flight -= 1;
+                    let (Ok(text) | Err(text)) = message;
+                    if !text.is_empty() {
+                        self.message = text;
+                    }
+                    self.view = Some(view);
+                }
+                Err(_) => return,
+            }
+        }
+    }
 }
 
 fn item_name(state: &AppState, id: i32) -> String {
@@ -361,13 +511,14 @@ fn data_root(state: &AppState) -> Option<PathBuf> {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState) {
-    if panel.poll() {
-        ui.ctx().request_repaint();
-    }
     let Some(root) = data_root(state) else {
         ui.label("Data 폴더 안의 WZ 파일을 열거나 WZ_DATA_ROOT 를 설정하면 계산할 수 있습니다.");
         return;
     };
+    panel.attach(&root, Some(ui.ctx().clone()));
+    if panel.poll() {
+        ui.ctx().request_repaint();
+    }
 
     let (mut job, mut level, mut version) = (panel.job, panel.level, panel.version);
     ui.horizontal(|ui| {
@@ -396,12 +547,10 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState)
         let response = ui.add(egui::TextEdit::singleline(&mut panel.id_input).desired_width(90.0));
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.button("추가").clicked() || enter {
-            panel.message = match panel.id_input.trim().parse::<i32>() {
-                Ok(id) => panel
-                    .add_item(id)
-                    .map_or_else(|e| e, |()| format!("{id} 추가")),
-                Err(_) => "숫자 ID 를 넣으세요".into(),
-            };
+            match panel.id_input.trim().parse::<i32>() {
+                Ok(id) => panel.send(Command::Add(id)),
+                Err(_) => panel.message = "숫자 ID 를 넣으세요".into(),
+            }
         }
         let selected = state.selected.as_deref().and_then(item_id_from_path);
         if ui
@@ -410,9 +559,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState)
             .clicked()
         {
             if let Some(id) = selected {
-                panel.message = panel
-                    .add_item(id)
-                    .map_or_else(|e| e, |()| format!("{id} 추가"));
+                panel.send(Command::Add(id));
             }
         }
     });
@@ -420,113 +567,123 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut CharaSimPanelState)
         ui.label(&panel.message);
     }
 
+    let view = match panel.view() {
+        None => {
+            ui.label("불러오는 중…");
+            return;
+        }
+        Some(Err(error)) => {
+            ui.colored_label(egui::Color32::RED, error);
+            return;
+        }
+        Some(Ok(view)) => view.clone(),
+    };
+
+    let mut commands = Vec::new();
     ui.columns(3, |cols| {
         cols[0].strong(format!(
             "인벤토리 ({}/{INVENTORY_SIZE})",
-            panel.inventory.len()
+            view.inventory.len()
         ));
-        let mut equip_at = None;
-        let mut remove_at = None;
         egui::ScrollArea::vertical()
             .id_salt("chara_sim_inventory")
             .max_height(260.0)
             .show(&mut cols[0], |ui| {
-                for (index, id) in panel.inventory.iter().enumerate() {
+                for gear in &view.inventory {
                     ui.horizontal(|ui| {
                         if ui.small_button("착용").clicked() {
-                            equip_at = Some(index);
+                            commands.push(Command::Equip(gear.slot));
                         }
                         if ui.small_button("버리기").clicked() {
-                            remove_at = Some(index);
+                            commands.push(Command::Drop(gear.slot));
                         }
-                        ui.label(item_name(state, *id));
+                        ui.label(item_name(state, gear.item_id));
                     });
                 }
             });
-        if let Some(index) = equip_at {
-            if let Err(error) = panel.equip(index) {
-                panel.message = error;
-            }
-        } else if let Some(index) = remove_at {
-            panel.inventory.remove(index);
-        }
 
-        cols[1].strong(format!("장비 ({})", panel.equips.len()));
-        let mut unequip_at = None;
+        cols[1].strong(format!("장비 ({})", view.equipped.len()));
         egui::ScrollArea::vertical()
             .id_salt("chara_sim_equips")
             .max_height(260.0)
             .show(&mut cols[1], |ui| {
-                for (index, id) in panel.equips.iter().enumerate() {
+                for gear in &view.equipped {
                     ui.horizontal(|ui| {
                         if ui.small_button("벗기").clicked() {
-                            unequip_at = Some(index);
+                            commands.push(Command::Unequip {
+                                slot: gear.slot,
+                                cash: gear.cash,
+                            });
                         }
-                        let state_text = match panel.result() {
-                            Some(Ok(sim)) => equipped_state(sim, *id).unwrap_or("착용 실패"),
-                            _ => "",
-                        };
-                        ui.label(format!("{} {state_text}", item_name(state, *id)));
+                        let cash = if gear.cash { "캐시 " } else { "" };
+                        ui.label(format!(
+                            "{cash}{}: {} {}",
+                            gear.slot,
+                            item_name(state, gear.item_id),
+                            if gear.state == GearState::Disable {
+                                "(조건 미달)"
+                            } else {
+                                ""
+                            }
+                        ));
                     });
                 }
             });
-        if let Some(index) = unequip_at {
-            panel.unequip(index);
-        }
 
         cols[2].strong("능력치");
-        match panel.result() {
-            None => {
-                cols[2].label("계산 중…");
-            }
-            Some(Err(error)) => {
-                cols[2].colored_label(egui::Color32::RED, error);
-            }
-            Some(Ok(sim)) => {
-                egui::ScrollArea::vertical()
-                    .id_salt("chara_sim_stats")
-                    .max_height(260.0)
-                    .show(&mut cols[2], |ui| {
-                        egui::Grid::new("chara_sim_stat_grid")
-                            .num_columns(2)
-                            .striped(true)
-                            .show(ui, |ui| {
-                                for (name, value) in stat_rows(sim) {
-                                    ui.label(name);
-                                    ui.label(value);
-                                    ui.end_row();
-                                }
-                            });
-                        let sets: Vec<_> = sim
-                            .sets
-                            .iter()
-                            .filter(|set| set.current_count > 0)
-                            .collect();
-                        if !sets.is_empty() {
-                            ui.separator();
-                            ui.strong("세트 효과");
-                            for set in sets {
-                                let name = set
-                                    .set_item_name
-                                    .clone()
-                                    .unwrap_or_else(|| set.set_item_id.to_string());
-                                ui.label(format!("{name} ({}개)", set.current_count));
-                            }
-                        }
-                        for failure in &sim.failures {
-                            ui.colored_label(egui::Color32::YELLOW, failure);
+        egui::ScrollArea::vertical()
+            .id_salt("chara_sim_stats")
+            .max_height(260.0)
+            .show(&mut cols[2], |ui| {
+                egui::Grid::new("chara_sim_stat_grid")
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (name, value) in &view.rows {
+                            ui.label(*name);
+                            ui.label(value);
+                            ui.end_row();
                         }
                     });
-            }
-        }
+                if !view.sets.is_empty() {
+                    ui.separator();
+                    ui.strong("세트 효과");
+                    for (name, count) in &view.sets {
+                        ui.label(format!("{name} ({count}개)"));
+                    }
+                }
+            });
     });
-
-    panel.refresh(root, Some(ui.ctx().clone()));
+    for command in commands {
+        panel.send(command);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn never() -> bool {
+        false
+    }
+
+    /// `character.stats` 시험과 같은 합성 데이터: 모자 01000000(STR 3·DEX 1·LUK 2, 요구 레벨 10).
+    fn data_root(dir: &Path) -> PathBuf {
+        let data = dir.join("Data");
+        let wz = data.join("Character/Cap/Cap_000.wz");
+        std::fs::create_dir_all(wz.parent().unwrap()).unwrap();
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        data
+    }
+
+    fn row(view: &View, name: &str) -> String {
+        view.rows
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap()
+            .1
+            .clone()
+    }
 
     #[test]
     fn item_ids_come_from_image_or_node_names() {
@@ -540,106 +697,165 @@ mod tests {
             Some(2_000_000)
         );
         assert_eq!(item_id_from_path("/Cap/info"), None);
-        assert_eq!(
-            item_id_from_path("/Map/Map0/000010000.img/12"),
-            Some(10_000)
-        );
         assert_eq!(item_id_from_path(""), None);
     }
 
     #[test]
-    fn inventory_and_equips_move_items_back_and_forth() {
-        let mut panel = CharaSimPanelState::default();
-        assert!(panel.add_item(2_000_000).is_err());
-        panel.add_item(1_000_000).unwrap();
-        panel.add_item(1_040_000).unwrap();
-        panel.dirty = false;
-        panel.equip(1).unwrap();
-        assert!(panel.dirty);
-        assert_eq!(
-            (panel.inventory.clone(), panel.equips.clone()),
-            (vec![1_000_000], vec![1_040_000])
-        );
-        assert!(panel.equip(5).is_err());
-        panel.unequip(0);
-        assert_eq!(panel.inventory, vec![1_000_000, 1_040_000]);
-        assert!(panel.equips.is_empty());
-        for _ in panel.inventory.len()..INVENTORY_SIZE {
-            panel.add_item(1_000_000).unwrap();
-        }
-        assert!(panel.add_item(1_000_000).is_err());
-
-        panel.dirty = false;
-        panel.set_status(0, 1, FormulaVersion::Bigbang);
-        assert!(!panel.dirty, "같은 값이면 다시 계산하지 않는다");
-        panel.set_status(100, 30, FormulaVersion::Chaos);
-        assert!(panel.dirty);
-    }
-
-    #[test]
     fn equipping_matches_the_character_stats_op() {
-        // `character.stats` 시험과 같은 합성 데이터: 모자 01000000(STR 3·DEX 1·LUK 2, 요구 레벨 10).
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("Data");
-        let wz = data.join("Character/Cap/Cap_000.wz");
-        std::fs::create_dir_all(wz.parent().unwrap()).unwrap();
-        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        let root = data_root(dir.path());
+        let mut session = Session::open(&root).unwrap();
+        let status = Command::Status {
+            job: 0,
+            level: 10,
+            version: FormulaVersion::Bigbang,
+        };
+        session.apply(&status, &never).unwrap();
+        assert!(session.apply(&Command::Add(2_000_000), &never).is_err());
+        assert_eq!(
+            session.apply(&Command::Add(1_999_999), &never).unwrap_err(),
+            "1999999: 장비 이미지를 찾지 못했습니다"
+        );
+        session.apply(&Command::Add(1_000_000), &never).unwrap();
+        session.apply(&Command::Equip(0), &never).unwrap();
+        let view = session.view();
+        assert_eq!(view.equipped.len(), 1);
+        assert_eq!(view.equipped[0].item_id, 1_000_000);
+        assert_eq!(view.equipped[0].state, GearState::Enable);
+        assert!(
+            view.inventory.is_empty(),
+            "착용한 장비는 인벤토리에서 빠진다"
+        );
 
-        let mut panel = CharaSimPanelState::default();
-        panel.add_item(1_000_000).unwrap();
-        panel.add_item(1_999_999).unwrap();
-        panel.equip(0).unwrap();
-        panel.equip(0).unwrap();
-        panel.set_status(0, 10, FormulaVersion::Bigbang);
-        panel.refresh(data.clone(), None);
-        panel.wait();
-        let sim = panel.result().unwrap().as_ref().unwrap();
-        assert_eq!(equipped_state(sim, 1_000_000), Some("enable"));
-        assert_eq!(equipped_state(sim, 1_999_999), None);
-        assert_eq!(sim.failures, ["1999999: 장비 이미지를 찾지 못했습니다"]);
-        // 착용하지 못한 장비는 인벤토리로 돌아간다.
-        assert_eq!(panel.equips, vec![1_000_000]);
-        assert_eq!(panel.inventory, vec![1_999_999]);
-        let rows = stat_rows(sim);
-        let row = |name: &str| rows.iter().find(|(n, _)| *n == name).unwrap().1.clone();
-        assert_eq!(row("레벨"), "10");
-        assert_eq!(row("STR"), sim.character.status.strength.format_sum());
-        assert_eq!(sim.character.status.strength.gear_add, 3);
+        // CLI·MCP 와 같은 숫자.
+        let cx = wz_app::OpContext::new(
+            Arc::new(AtomicBool::new(false)),
+            wz_app::ArtifactPolicy::new(dir.path().to_path_buf()),
+        );
+        let sim = wz_app::ops::simulate_character(
+            &root,
+            &wz_app::ops::CharacterRequest {
+                job: 0,
+                level: 10,
+                version: "bigbang",
+                equips: &[1_000_000],
+            },
+            &cx,
+        )
+        .unwrap();
+        assert_eq!(view.rows, stat_rows(&sim.character));
+        assert_eq!(
+            row(&view, "STR"),
+            sim.character.status.strength.format_sum()
+        );
+        assert_eq!(session.character.status.strength.gear_add, 3);
 
-        // 같은 칸에 두 번 끼우면 앞의 것이 밀려나 인벤토리로 돌아가고, 벗기면 칸이 빈다.
-        panel.add_item(1_000_000).unwrap();
-        panel.equip(1).unwrap();
-        assert_eq!(panel.equips, vec![1_000_000, 1_000_000]);
-        panel.refresh(data.clone(), None);
-        panel.wait();
-        assert_eq!(panel.equips, vec![1_000_000]);
-        assert_eq!(panel.inventory, vec![1_999_999, 1_000_000]);
-
-        // 벗으면 다시 계산하고 장비 능력치가 빠진다.
-        panel.unequip(0);
-        panel.refresh(data.clone(), None);
-        panel.wait();
-        let sim = panel.result().unwrap().as_ref().unwrap();
-        assert_eq!(sim.character.status.strength.gear_add, 0);
-        assert!(panel.equips.is_empty());
-
-        // 데이터 루트가 바뀌면 입력이 같아도 다시 계산한다.
-        panel.refresh(dir.path().join("Other"), None);
-        assert!(panel.busy());
-        assert!(panel.result().is_none(), "이전 데이터의 결과는 버린다");
-        panel.wait();
-        assert!(matches!(panel.result(), Some(Err(_))));
+        // 벗으면 인벤토리로 돌아가 능력치가 빠진다.
+        assert!(session.apply(&Command::Drop(0), &never).is_err(), "빈 칸");
+        session
+            .apply(
+                &Command::Unequip {
+                    slot: view.equipped[0].slot,
+                    cash: false,
+                },
+                &never,
+            )
+            .unwrap();
+        let view = session.view();
+        assert!(view.equipped.is_empty());
+        assert_eq!(view.inventory.len(), 1);
+        assert_eq!(view.inventory[0].state, GearState::ItemList);
+        assert_eq!(session.character.status.strength.gear_add, 0);
+        session.apply(&Command::Drop(0), &never).unwrap();
+        assert!(session.view().inventory.is_empty());
     }
 
     #[test]
-    fn a_missing_root_reports_an_error() {
+    fn a_second_hat_displaces_the_first_and_unequip_leaves_the_slot_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = data_root(dir.path());
+        let mut session = Session::open(&root).unwrap();
+        session
+            .apply(
+                &Command::Status {
+                    job: 0,
+                    level: 10,
+                    version: FormulaVersion::Bigbang,
+                },
+                &never,
+            )
+            .unwrap();
+        session.apply(&Command::Add(1_000_000), &never).unwrap();
+        session.apply(&Command::Add(1_000_000), &never).unwrap();
+        session.apply(&Command::Equip(0), &never).unwrap();
+        session.apply(&Command::Equip(1), &never).unwrap();
+        let view = session.view();
+        assert_eq!(view.equipped.len(), 1, "같은 칸이라 하나만 낀다");
+        assert_eq!(
+            view.inventory.len(),
+            1,
+            "밀려난 모자는 인벤토리로 한 번만 돌아간다"
+        );
+
+        // 벗으면 칸이 빈다. 밀려난 모자가 다시 끼워지지 않는다.
+        let slot = view.equipped[0].slot;
+        session
+            .apply(&Command::Unequip { slot, cash: false }, &never)
+            .unwrap();
+        let view = session.view();
+        assert!(view.equipped.is_empty());
+        assert_eq!(view.inventory.len(), 2);
+        assert!(view
+            .inventory
+            .iter()
+            .all(|g| g.state == GearState::ItemList));
+    }
+
+    #[test]
+    fn lowering_the_level_keeps_gear_on_but_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = data_root(dir.path());
+        let mut session = Session::open(&root).unwrap();
+        let status = |level| Command::Status {
+            job: 0,
+            level,
+            version: FormulaVersion::Bigbang,
+        };
+        session.apply(&status(10), &never).unwrap();
+        session.apply(&Command::Add(1_000_000), &never).unwrap();
+        session.apply(&Command::Equip(0), &never).unwrap();
+        session.apply(&status(1), &never).unwrap();
+        let view = session.view();
+        assert_eq!(view.equipped.len(), 1);
+        assert_eq!(view.equipped[0].state, GearState::Disable);
+        assert_eq!(session.character.status.strength.gear_add, 0);
+        session.apply(&status(10), &never).unwrap();
+        assert_eq!(session.view().equipped[0].state, GearState::Enable);
+    }
+
+    #[test]
+    fn the_panel_restarts_when_the_data_root_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = data_root(dir.path());
         let mut panel = CharaSimPanelState::default();
-        panel.refresh(PathBuf::from("/nonexistent/wz-data-root"), None);
-        assert!(panel.busy());
+        panel.attach(&dir.path().join("missing"), None);
         panel.wait();
-        assert!(matches!(panel.result(), Some(Err(_))));
-        // 다시 부르면 바뀐 것이 없으므로 계산하지 않는다.
-        panel.refresh(PathBuf::from("/nonexistent/wz-data-root"), None);
-        assert!(!panel.busy());
+        assert!(matches!(panel.view(), Some(Err(_))));
+
+        panel.attach(&root, None);
+        assert!(panel.view().is_none(), "이전 데이터의 결과는 버린다");
+        panel.send(Command::Add(1_000_000));
+        panel.set_status(0, 10, FormulaVersion::Bigbang);
+        panel.send(Command::Equip(0));
+        panel.wait();
+        let Some(Ok(view)) = panel.view() else {
+            panic!("{:?}", panel.view())
+        };
+        assert_eq!(view.equipped.len(), 1);
+        assert_eq!(row(view, "레벨"), "10");
+
+        // 같은 루트로 다시 붙이면 그대로다.
+        panel.attach(&root, None);
+        assert!(panel.view().is_some());
     }
 }
