@@ -352,10 +352,16 @@ pub fn cmd_overlay(
         .map_err(|e| format!("장면 파일을 읽지 못했다: {}: {e}", spec_path.display()))?;
     let spec: wz_app::ops::OverlaySpec = serde_json::from_str(&text)
         .map_err(|e| format!("장면 파일이 올바르지 않다: {}: {e}", spec_path.display()))?;
+    let max_delay = match format {
+        "apng" => Some(wz_app::ops::OVERLAY_APNG_MAX_DELAY_MS),
+        "gif" => Some(wz_app::ops::OVERLAY_GIF_MAX_DELAY_MS),
+        _ => None,
+    };
     let result = wz_app::ops::render_overlay(
         &wz_app::Engine::default(),
         data_root,
         &spec,
+        max_delay,
         &super::ops::local_context(),
     )?;
     let render = &result.render;

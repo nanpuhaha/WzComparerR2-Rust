@@ -32,6 +32,10 @@ pub const DEFAULT_HITBOX_COLOR: [u8; 4] = [0, 255, 255, 255];
 pub const DEFAULT_HITBOX_ALPHA: i32 = 60;
 /// 원본 설정 `MinDelay` 기본값(ms).
 pub const DEFAULT_FRAME_DELAY: u32 = 30;
+/// APNG 프레임 지연 한도(ms, 16비트).
+pub const APNG_MAX_DELAY_MS: i64 = u16::MAX as i64;
+/// GIF 프레임 지연 한도(ms, 16비트 1/100초).
+pub const GIF_MAX_DELAY_MS: i64 = u16::MAX as i64 * 10;
 /// 한 장면의 층 수 한도.
 pub const MAX_LAYERS: usize = 64;
 
@@ -558,7 +562,9 @@ pub fn build_scene(
     Ok((scene, summaries))
 }
 
-/// 장면을 읽어 그린다(`anim.overlay`·`wz overlay` 가 함께 쓴다).
+/// 장면을 읽어 그린다(`anim.overlay`·`wz overlay` 가 함께 쓴다). `max_delay` 는 인코더가 담을
+/// 수 있는 프레임 지연(ms)이다([`APNG_MAX_DELAY_MS`]·[`GIF_MAX_DELAY_MS`]): 더 긴 구간은 같은 그림을
+/// 여러 프레임으로 나눈다.
 ///
 /// # Errors
 ///
@@ -567,6 +573,7 @@ pub fn render_overlay(
     engine: &Engine,
     root: &Path,
     spec: &OverlaySpec,
+    max_delay: Option<i64>,
     cx: &OpContext,
 ) -> Result<OverlayResult, AppError> {
     let (scene, layers) = build_scene(engine, root, spec, cx)?;
@@ -578,6 +585,7 @@ pub fn render_overlay(
         .unwrap_or([0; 4]);
     let options = RenderOptions {
         preferred_delay: i64::from(spec.frame_delay.unwrap_or(DEFAULT_FRAME_DELAY).max(1)),
+        max_delay,
         background,
         ..RenderOptions::default()
     };
@@ -692,7 +700,12 @@ impl Operation for AnimOverlay {
             frame_delay: input.frame_delay,
             background: input.background,
         };
-        let result = render_overlay(engine, Path::new(&input.root), &spec, cx)?;
+        let max_delay = if gif {
+            GIF_MAX_DELAY_MS
+        } else {
+            APNG_MAX_DELAY_MS
+        };
+        let result = render_overlay(engine, Path::new(&input.root), &spec, Some(max_delay), cx)?;
         let bytes = encode_overlay(&result.render, gif).map_err(AppError::internal)?;
         let animation = if gif {
             cx.artifacts().store(&bytes, "image/gif", "gif")?

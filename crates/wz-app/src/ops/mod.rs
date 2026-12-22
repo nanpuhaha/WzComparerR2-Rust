@@ -62,9 +62,11 @@ pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use overlay::{
     build_scene, encode_overlay, render_overlay, AnimOverlay, AnimOverlayInput, AnimOverlayOutput,
     HitboxInput, OverlayLayerInput, OverlayLayerSummary, OverlayResult, OverlaySpec,
+    APNG_MAX_DELAY_MS as OVERLAY_APNG_MAX_DELAY_MS,
     DEFAULT_FRAME_DELAY as OVERLAY_DEFAULT_FRAME_DELAY,
     DEFAULT_HITBOX_ALPHA as OVERLAY_DEFAULT_HITBOX_ALPHA,
-    DEFAULT_HITBOX_COLOR as OVERLAY_DEFAULT_HITBOX_COLOR, MAX_LAYERS as OVERLAY_MAX_LAYERS,
+    DEFAULT_HITBOX_COLOR as OVERLAY_DEFAULT_HITBOX_COLOR,
+    GIF_MAX_DELAY_MS as OVERLAY_GIF_MAX_DELAY_MS, MAX_LAYERS as OVERLAY_MAX_LAYERS,
 };
 pub use query::{
     infer_value_type, parse_prop_filter, query_nodes, NodeQuery, NodeQueryInput, NodeQueryOutput,

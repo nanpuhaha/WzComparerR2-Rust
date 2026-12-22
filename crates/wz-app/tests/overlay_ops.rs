@@ -40,6 +40,7 @@ fn animation_layer_reads_numbered_frames_and_fades() {
         &Engine::default(),
         &wz,
         &spec(json!({ "layers": [{ "path": "Effect.img/anim" }] })),
+        None,
         &cx(dir.path()),
     )
     .unwrap();
@@ -75,6 +76,7 @@ fn png_layer_offsets_and_hitbox_uses_auto_area() {
             ],
             "background": "#000000",
         })),
+        None,
         &cx(dir.path()),
     )
     .unwrap();
@@ -113,7 +115,7 @@ fn bad_layers_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let wz = data(dir.path());
     let run = |value: serde_json::Value| {
-        render_overlay(&Engine::default(), &wz, &spec(value), &cx(dir.path())).unwrap_err()
+        render_overlay(&Engine::default(), &wz, &spec(value), None, &cx(dir.path())).unwrap_err()
     };
     for (value, needle) in [
         (json!({ "layers": [] }), "층이 하나도"),
@@ -145,6 +147,40 @@ fn bad_layers_are_refused() {
     }
     let err = run(json!({ "layers": [{ "path": "Effect.img/nothing" }] }));
     assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn long_holds_are_split_for_the_encoder() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = data(dir.path());
+    let scene = spec(json!({ "layers": scene_layers() }));
+    let result = render_overlay(
+        &Engine::default(),
+        &wz,
+        &scene,
+        Some(wz_app::ops::OVERLAY_APNG_MAX_DELAY_MS),
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let delays: Vec<u32> = result.render.frames.iter().map(|f| f.delay_ms).collect();
+    assert_eq!(delays, vec![65535, 4465, 120]);
+    let out = Registry::builtin()
+        .dispatch(
+            &Engine::default(),
+            "anim.overlay",
+            json!({ "root": wz.to_str().unwrap(), "layers": scene_layers() }),
+            &cx(dir.path()),
+        )
+        .unwrap();
+    assert_eq!(out["delays_ms"], json!([65535, 4465, 120]));
+    assert_eq!(out["length_ms"], 70120);
+}
+
+fn scene_layers() -> serde_json::Value {
+    json!([
+        { "path": "Effect.img/icon", "png_delay": 70000 },
+        { "path": "Effect.img/icon", "offset": 70000, "x": 1 },
+    ])
 }
 
 #[test]
