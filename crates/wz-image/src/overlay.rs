@@ -884,6 +884,7 @@ impl OverlayScene {
         max_frames: usize,
     ) -> Result<Vec<i64>, OverlayError> {
         let too_long = OverlayError::TimelineTooLong { limit: max_frames };
+        // 프레임 N 개에는 경계 N+1 개가 든다. 점 검사는 마지막 경계를 세지 않는다.
         let preferred = preferred_delay.max(1);
         let max_delay = max_delay.map(|m| m.max(preferred));
         let max_length = self.max_length();
@@ -962,7 +963,7 @@ impl OverlayScene {
                         }
                         time = next;
                     }
-                    if points.len() > max_frames {
+                    if points.len() > max_frames.saturating_add(1) {
                         return Err(too_long);
                     }
                     cycle += content_length;
@@ -977,13 +978,13 @@ impl OverlayScene {
                     while t <= last - preferred {
                         boundaries.insert(t);
                         t += preferred;
-                        if boundaries.len() > max_frames {
+                        if boundaries.len() > max_frames.saturating_add(1) {
                             return Err(too_long);
                         }
                     }
                 }
             }
-            if boundaries.len() > max_frames {
+            if boundaries.len() > max_frames.saturating_add(1) {
                 return Err(too_long);
             }
         }
@@ -1116,8 +1117,15 @@ impl OverlayScene {
         for delay in timeline {
             let rgba = self.render_at(t, viewport, target, options.background);
             let delay_ms = delay.clamp(0, i64::from(u32::MAX)) as u32;
+            // 같은 그림을 합쳐도 인코더 최대 지연은 넘기지 않는다.
+            let fits = |prev: &RenderedFrame| {
+                options.max_delay.is_none_or(|max| {
+                    i64::from(prev.delay_ms) + i64::from(delay_ms)
+                        <= max.max(options.preferred_delay.max(1))
+                })
+            };
             match frames.last_mut() {
-                Some(prev) if prev.rgba == rgba => {
+                Some(prev) if prev.rgba == rgba && fits(prev) => {
                     prev.delay_ms = prev.delay_ms.saturating_add(delay_ms);
                 }
                 _ => {
@@ -1619,6 +1627,33 @@ mod tests {
         assert_eq!(scene.item_times(), vec![(0, 100), (150, 250)]);
         let tl = scene.gif_timeline(30, None, 1000).unwrap();
         assert_eq!(tl, vec![100, 50, 30, 30, 40]);
+    }
+
+    #[test]
+    fn timeline_limit_counts_frames_not_boundaries() {
+        let scene = OverlayScene::new(vec![layer(
+            vec![solid(1, 1, [255; 4], (0, 0), 100)],
+            opts(),
+        )]);
+        assert_eq!(scene.gif_timeline(30, None, 1).unwrap(), vec![300]);
+        assert!(scene.gif_timeline(30, Some(100), 2).is_err());
+        assert_eq!(scene.gif_timeline(30, Some(100), 3).unwrap(), vec![100; 3]);
+    }
+
+    #[test]
+    fn merging_keeps_the_max_delay() {
+        let scene = OverlayScene::new(vec![layer(
+            vec![solid(1, 1, [255; 4], (0, 0), 100)],
+            opts(),
+        )]);
+        let out = scene
+            .render(&RenderOptions {
+                max_delay: Some(100),
+                ..RenderOptions::default()
+            })
+            .unwrap();
+        let delays: Vec<u32> = out.frames.iter().map(|f| f.delay_ms).collect();
+        assert_eq!(delays, vec![100, 100, 100]);
     }
 
     #[test]
