@@ -336,6 +336,8 @@ pub struct AppState {
     pub openapi_region: String,
     pub openapi_mode: crate::async_io::openapi::OpenApiMode,
     pub openapi_status: String,
+    /// 아이템 ID(머리는 `120xx`) → 프리즘. OpenAPI 불러오기가 채운다(원본 `AvatarPart.PrismData`).
+    pub avatar_part_prisms: std::collections::BTreeMap<i32, wz_avatar::PrismData>,
     /// 마지막으로 받은 `LoadCode` 코드.
     pub openapi_codes: Vec<String>,
     pub openapi_rx: Option<
@@ -557,6 +559,7 @@ impl Default for AppState {
             openapi_mode: crate::async_io::openapi::OpenApiMode::default(),
             openapi_status: String::new(),
             openapi_codes: Vec::new(),
+            avatar_part_prisms: Default::default(),
             openapi_rx: None,
             avatar_body_skin: 2000,
             body_action: "stand1".into(),

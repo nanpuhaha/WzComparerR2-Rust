@@ -513,6 +513,18 @@ fn openapi_section(ui: &mut egui::Ui, state: &mut AppState) {
             if !state.openapi_status.is_empty() {
                 ui.label(&state.openapi_status);
             }
+            if !state.avatar_part_prisms.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "파츠별 프리즘 {}개 적용 중",
+                        state.avatar_part_prisms.len()
+                    ));
+                    if ui.button("파츠별 프리즘 지우기").clicked() {
+                        state.avatar_part_prisms.clear();
+                        async_io::load_avatar_with_equipment_input(state);
+                    }
+                });
+            }
             for code in &state.openapi_codes {
                 ui.label(egui::RichText::new(code).monospace().weak());
             }

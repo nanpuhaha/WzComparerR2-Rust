@@ -101,6 +101,7 @@ fn load_action_frames(state: &mut AppState, data_root: &std::path::Path) {
             &state.body_action,
             body_frames.len().max(1),
             mix,
+            state.avatar_part_prisms.get(&item_id),
         );
         if !frames.is_empty() {
             item_frames.push(frames);
@@ -265,6 +266,7 @@ pub fn load_avatar_with_equipment_input(state: &mut AppState) {
             effect_frame: state.effect_frame,
             custom_origins: parse_custom_origins(&state.custom_origin_input),
             body_action: Some(state.body_action.clone()),
+            prisms: state.avatar_part_prisms.clone(),
             body_frame: Some(state.body_frame),
             android_item: state.android_item.trim().parse::<i32>().ok(),
             chair: wz_avatar::ChairUserData {

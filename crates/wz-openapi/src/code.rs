@@ -237,6 +237,46 @@ fn origin_at(s: &str, at: usize) -> Option<(usize, CodeToken)> {
     boundary(s, i).then_some((i, CodeToken::CustomOrigin { index, x, y }))
 }
 
+/// `+<색>h<색조>s<채도>v<명도>[PB]` 프리즘 한 개(AvatarForm `LoadCode_ApplyPrism`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrismCode {
+    pub color_type: i32,
+    pub hue: i32,
+    pub saturation: i32,
+    pub brightness: i32,
+    /// `PB` — 순수 검정도 바꾼다.
+    pub pure_black: bool,
+}
+
+/// [`CodeToken::Gear::prism`] 원문을 나눈다. 첫째는 기본 프리즘, 둘째는 무기 이펙트 프리즘.
+/// 원본처럼 숫자가 `int` 범위를 넘는 조각은 건너뛴다.
+#[must_use]
+pub fn parse_prisms(prism: &str) -> Vec<PrismCode> {
+    let b = prism.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(end) = prism_at(b, at) {
+        let body = &prism[at + 1..end];
+        let pure_black = body.ends_with("PB");
+        let body = body.trim_end_matches("PB");
+        let nums: Vec<Option<i32>> = body
+            .split(['h', 's', 'v'])
+            .map(|n| n.parse::<i32>().ok())
+            .collect();
+        if let [Some(color_type), Some(hue), Some(saturation), Some(brightness)] = nums[..] {
+            out.push(PrismCode {
+                color_type,
+                hue,
+                saturation,
+                brightness,
+                pure_black,
+            });
+        }
+        at = end;
+    }
+    out
+}
+
 /// AvatarForm `LoadCode` 의 `Regex.Matches` — 앞에서부터 겹치지 않게 찾는다.
 ///
 /// 원본처럼 조각 시작을 가리지 않는다: `170-10-1` 에서는 끝의 `1` 만 잡힌다.
@@ -377,5 +417,30 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, vec![2000, 12000, 21041, 30020, 1002140]);
+    }
+
+    #[test]
+    fn prisms_split_default_and_weapon_effect() {
+        assert_eq!(
+            parse_prisms("+3h10s100v100+0h0s100v120PB"),
+            vec![
+                PrismCode {
+                    color_type: 3,
+                    hue: 10,
+                    saturation: 100,
+                    brightness: 100,
+                    pure_black: false
+                },
+                PrismCode {
+                    color_type: 0,
+                    hue: 0,
+                    saturation: 100,
+                    brightness: 120,
+                    pure_black: true
+                },
+            ]
+        );
+        assert!(parse_prisms("").is_empty());
+        assert!(parse_prisms("+99999999999h0s1v1").is_empty());
     }
 }
