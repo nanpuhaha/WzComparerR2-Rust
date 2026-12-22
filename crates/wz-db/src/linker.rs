@@ -140,6 +140,20 @@ pub struct StringRoots<'a> {
     pub reactor: Option<StringRoot<'a>>,
 }
 
+/// [`StringLinker::find_eqp_id_by_name`] 의 표 버전.
+#[must_use]
+pub fn find_eqp_id_by_name(eqp: &BTreeMap<i32, StringResult>, name: &str, gender: i32) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    eqp.iter()
+        .find(|(id, r)| {
+            r.name == name && (gender == 2 || ((gender + 1) & crate::get_cosmetic_gender(**id)) > 0)
+        })
+        .map(|(id, _)| id.to_string())
+        .unwrap_or_default()
+}
+
 /// WZ 문자열 테이블 인덱서 (`StringLinker.cs`).
 #[derive(Debug, Clone, Default)]
 pub struct StringLinker {
@@ -177,6 +191,16 @@ struct WorldArchiveEntry<'a> {
 impl StringLinker {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// AvatarForm `FindIDFromString` — `StringEqp` 에서 이름이 같은 첫 장비 ID(못 찾으면 빈 문자열).
+    ///
+    /// `gender` 2 는 성별을 보지 않고, 0·1 은 `(gender + 1) & GetCosmeticGender(id)` 로 거른다.
+    /// 원본 `Dictionary` 는 읽은 순서로 돌지만 여기 표는 ID 순이라, 이름과 성별이 모두
+    /// 같은 장비가 여럿이면 가장 작은 ID 를 고른다.
+    #[must_use]
+    pub fn find_eqp_id_by_name(&self, name: &str, gender: i32) -> String {
+        find_eqp_id_by_name(&self.string_eqp, name, gender)
     }
 
     /// 모든 테이블을 비운다 (`StringLinker.cs:709-734`).

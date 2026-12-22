@@ -3,6 +3,7 @@ pub mod avatar_render;
 pub mod canvas;
 pub mod file_dialog;
 pub mod map_loader;
+pub mod openapi;
 pub mod string_linker;
 pub mod tree;
 

@@ -1112,6 +1112,23 @@ fn load_frame_parts_at(
     Some((assembly.root_bone, parts))
 }
 
+/// 믹스 색의 헤어·얼굴 ID(C# `AvatarPart.LoadMixNodes`). 같은 색이거나 범위 밖이면 `None`.
+#[must_use]
+pub fn mix_variant_id(dir: &str, item_id: i32, mix_color: i32) -> Option<i32> {
+    if !(0..=8).contains(&mix_color) {
+        return None;
+    }
+    let (base_color, variant_id) = match dir {
+        "Hair" => (item_id % 10, item_id / 10 * 10 + mix_color),
+        "Face" => (
+            item_id / 100 % 10,
+            item_id / 1000 * 1000 + item_id % 100 + mix_color * 100,
+        ),
+        _ => return None,
+    };
+    (base_color != mix_color).then_some(variant_id)
+}
+
 /// Hair/Face 아이템의 믹스 컬러 변형을 로드해 `parts` 에 블렌드한다.
 ///
 /// C# `AvatarPart.LoadMixNodes` / `AvatarCanvas.MixBitmaps` 대응.
@@ -1123,26 +1140,12 @@ fn apply_mix_to_item(
     mix_color: i32,
     opacity: i32,
 ) {
-    if parts.is_empty() || opacity <= 0 || !(0..=8).contains(&mix_color) {
+    if parts.is_empty() || opacity <= 0 {
         return;
     }
-    let (base_color, variant_id) = match dir {
-        "Hair" => {
-            let base = item_id % 10;
-            (base, item_id / 10 * 10 + mix_color)
-        }
-        "Face" => {
-            let base = item_id / 100 % 10;
-            (
-                base,
-                item_id / 1000 * 1000 + item_id % 100 + mix_color * 100,
-            )
-        }
-        _ => return,
+    let Some(variant_id) = mix_variant_id(dir, item_id, mix_color) else {
+        return;
     };
-    if base_color == mix_color {
-        return;
-    }
     let image_name = format!("{:08}.img", variant_id);
     let Some((_, mix_parts)) =
         load_item_frame(archive, Some(&image_name), &["default", "stand1"], dir)
@@ -2510,6 +2513,37 @@ pub fn load_body_action_frames(
 }
 
 /// 장비 한 슬롯의 action 프레임을 로드한다 (GUI 액션 재생용).
+/// [`load_item_action_frames`] 에 헤어·얼굴 믹스(`색, 비율`)를 더한다.
+///
+/// 믹스 색 변형의 같은 동작 프레임을 읽어 프레임·파츠 순서대로 섞는다. 변형이 없거나
+/// 크기가 다른 파츠는 그대로 둔다.
+pub fn load_item_action_frames_mixed(
+    data_root: &std::path::Path,
+    slot: &str,
+    item_id: i32,
+    action: &str,
+    max_frames: usize,
+    mix: Option<(i32, i32)>,
+) -> Vec<Vec<AvatarPart>> {
+    let mut frames = load_item_action_frames(data_root, slot, item_id, action, max_frames);
+    let Some((color, opacity)) = mix.filter(|(_, o)| *o > 0) else {
+        return frames;
+    };
+    let Some(variant) = slot_dir_name(slot).and_then(|dir| mix_variant_id(dir, item_id, color))
+    else {
+        return frames;
+    };
+    let mixed = load_item_action_frames(data_root, slot, variant, action, max_frames);
+    for (frame, mix_frame) in frames.iter_mut().zip(mixed.iter()) {
+        for (base, mix) in frame.iter_mut().zip(mix_frame.iter()) {
+            if base.rgba.len() == mix.rgba.len() {
+                crate::mix_rgba8(&mut base.rgba, &mix.rgba, opacity);
+            }
+        }
+    }
+    frames
+}
+
 pub fn load_item_action_frames(
     data_root: &std::path::Path,
     slot: &str,
@@ -3699,8 +3733,9 @@ pub fn load_from_character_wz_with_skin(
         &["stand1", "stand", "alert"],
     )?;
 
-    if let Some((head_root, head_parts)) =
-        load_frame_parts(&arch, "00012000.img", &["front", "back"])
+    if let Some((head_root, head_parts)) = head_image_names(body_skin)
+        .iter()
+        .find_map(|head| load_frame_parts(&arch, head, &["front", "back"]))
     {
         root.skins.extend(head_root.skins);
         root.children.extend(head_root.children);
@@ -3770,6 +3805,23 @@ pub fn load_from_character_wz_with_skin(
     })
 }
 
+/// 몸 `20xx` 에 맞는 머리 `120xx` 를 먼저, 없으면 기본 머리 `12000` 을 쓴다.
+///
+/// 원본 AvatarForm 은 코드에 든 머리를 따로 붙이지만(`LoadCode` 의 `120xx`), 이 로더는 몸 ID 만
+/// 받으므로 같은 피부 번호의 머리를 짝지어 피부색이 어긋나지 않게 한다.
+#[must_use]
+pub fn head_image_names(body_skin: i32) -> Vec<String> {
+    let mut names = Vec::new();
+    if (2000..3000).contains(&body_skin) {
+        names.push(format!("{:08}.img", body_skin + 10_000));
+    }
+    let default = "00012000.img".to_string();
+    if !names.contains(&default) {
+        names.push(default);
+    }
+    names
+}
+
 /// 장비 슬롯 → 디렉토리 이름 매핑.
 pub fn slot_dir_name(slot: &str) -> Option<&'static str> {
     match slot {
@@ -3824,7 +3876,9 @@ pub fn item_id_to_slot(id: i32) -> Option<&'static str> {
         118 => Some("Emblem"),
         170 | 171 => Some("CashWeapon"),
         190 => Some("Saddle"),
-        130 | 131 | 132 | 133 | 134 | 136 | 137 | 138 | 140..=159 => Some("Weapon"),
+        // 121~129: 샤이닝 로드·소울 슈터·데스페라도·에너지소드·ESP 리미터·체인·건틀렛·부채 등
+        // (`look.rs` `WEAPONS_KMS` 와 같은 무기 분류).
+        121..=129 | 130 | 131 | 132 | 133 | 134 | 136 | 137 | 138 | 140..=159 => Some("Weapon"),
         _ => None,
     }
 }
@@ -4097,8 +4151,9 @@ pub fn load_avatar_with_equipment_and_mix(
             Some(emotion) => vec![emotion.as_str(), "front", "back"],
             None => vec!["front", "back"],
         };
-        if let Some((head_root, head_parts)) =
-            load_frame_parts(&arch, "00012000.img", &head_actions)
+        if let Some((head_root, head_parts)) = head_image_names(body_skin)
+            .iter()
+            .find_map(|head| load_frame_parts(&arch, head, &head_actions))
         {
             root.skins.extend(head_root.skins);
             root.children.extend(head_root.children);
@@ -4625,6 +4680,40 @@ pub fn load_avatar_with_equipment_and_mix(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn newer_weapon_categories_map_to_weapon() {
+        for id in [
+            1212000, 1222000, 1232000, 1242000, 1262000, 1272000, 1282000, 1292000,
+        ] {
+            assert_eq!(super::item_id_to_slot(id), Some("Weapon"), "{id}");
+        }
+        assert_eq!(super::item_id_to_slot(1302000), Some("Weapon"));
+        assert_eq!(super::item_id_to_slot(1112000), Some("Ring1"));
+    }
+
+    #[test]
+    fn mix_variant_ids_follow_load_mix_nodes() {
+        // 헤어는 끝자리, 얼굴은 백의 자리가 색.
+        assert_eq!(super::mix_variant_id("Hair", 30020, 7), Some(30027));
+        assert_eq!(super::mix_variant_id("Face", 21041, 3), Some(21341));
+        assert_eq!(super::mix_variant_id("Hair", 30027, 7), None);
+        assert_eq!(super::mix_variant_id("Hair", 30020, 9), None);
+        assert_eq!(super::mix_variant_id("Cap", 1002140, 1), None);
+    }
+
+    #[test]
+    fn head_follows_body_skin_then_default() {
+        assert_eq!(
+            super::head_image_names(2003),
+            vec!["00012003.img".to_string(), "00012000.img".to_string()]
+        );
+        assert_eq!(
+            super::head_image_names(2000),
+            vec!["00012000.img".to_string()]
+        );
+        assert_eq!(super::head_image_names(5), vec!["00012000.img".to_string()]);
+    }
+
     use super::*;
 
     /// 실제 게임 데이터가 있는 환경에서만 도는 테스트용 루트.

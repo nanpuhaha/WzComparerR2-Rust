@@ -33,6 +33,7 @@ impl eframe::App for PocApp {
         // 원본처럼 시작할 때 Setting.config 의 정렬 옵션을 읽는다.
         if self.options.ensure_loaded() {
             self.state.tree_sort = self.options.applied.tree_sort();
+            self.state.open_api_key = self.options.applied.open_api_key.clone();
         }
         // 스모크 모드
         if let Some(cfg) = self.smoke.clone() {
@@ -331,6 +332,7 @@ impl eframe::App for PocApp {
 
         if options::show(ui.ctx(), &mut self.options) {
             self.state.tree_sort = self.options.applied.tree_sort();
+            self.state.open_api_key = self.options.applied.open_api_key.clone();
         }
 
         if self.about_open {

@@ -54,6 +54,10 @@ fn respond(mut stream: TcpStream, status: u16, body: &str) {
     );
     stream.write_all(response.as_bytes()).unwrap();
     stream.flush().unwrap();
+    // 바로 닫으면 Windows 는 연결을 끊어(RST, os error 10054) 클라이언트가 응답을 못 읽을 수
+    // 있다. 쓰기 쪽만 닫아 FIN 을 보내고, 클라이언트가 닫을 때까지 읽어 버린다.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = std::io::copy(&mut stream, &mut std::io::sink());
 }
 
 fn has_key(r: &Recorded, key: &str) -> bool {

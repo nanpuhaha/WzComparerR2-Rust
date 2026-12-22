@@ -34,6 +34,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     if state.ring_auto_play && state.ring_frames.len() > 1 {
         repaint = true;
     }
+    if async_io::openapi::poll_openapi(state) {
+        repaint = true;
+    }
     if repaint {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(50));
@@ -117,6 +120,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 });
             }
         });
+    openapi_section(ui, state);
     if ui.button("Body 이미지 로드 (Character.wz)").clicked() {
         async_io::load_avatar_body(state);
     }
@@ -468,3 +472,49 @@ pub const AVATAR_SLOTS: [&str; 29] = [
     "Ring3",
     "Ring4",
 ];
+
+/// 원본 AvatarForm `btnAPI` 대화상자: 캐릭터 이름·리전·불러오기 기준.
+fn openapi_section(ui: &mut egui::Ui, state: &mut AppState) {
+    use async_io::openapi::OpenApiMode;
+    egui::CollapsingHeader::new("넥슨 OpenAPI에서 불러오기")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("캐릭터 이름:");
+                ui.text_edit_singleline(&mut state.openapi_name);
+                egui::ComboBox::from_id_salt("openapi_region")
+                    .selected_text(state.openapi_region.clone())
+                    .show_ui(ui, |ui| {
+                        for region in ["KMS", "MSEA", "TMS"] {
+                            ui.selectable_value(&mut state.openapi_region, region.into(), region);
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut state.openapi_mode, OpenApiMode::Look, "외형 기준");
+                ui.radio_value(
+                    &mut state.openapi_mode,
+                    OpenApiMode::Equipment,
+                    "장비창 기준 (String.wz 필요)",
+                );
+            });
+            let busy = state.openapi_rx.is_some();
+            if ui
+                .add_enabled(!busy, egui::Button::new("불러오기"))
+                .clicked()
+            {
+                async_io::openapi::start_openapi_import(state);
+            }
+            if state.open_api_key.trim().is_empty() {
+                ui.label(
+                    egui::RichText::new("키는 옵션 창의 \"넥슨 OpenAPI 키\"에서 넣습니다").weak(),
+                );
+            }
+            if !state.openapi_status.is_empty() {
+                ui.label(&state.openapi_status);
+            }
+            for code in &state.openapi_codes {
+                ui.label(egui::RichText::new(code).monospace().weak());
+            }
+        });
+}

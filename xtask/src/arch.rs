@@ -417,6 +417,8 @@ const RULES: &[Rule] = &[
             "wz-lua",
             "wz-config",
             "wz-network",
+            // 아바타 창의 OpenAPI 불러오기(#112). TLS 크레이트 없이 시스템 curl 을 쓴다.
+            "wz-openapi",
             "eframe",
             "egui",
             "glam",
