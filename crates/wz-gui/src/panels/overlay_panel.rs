@@ -610,22 +610,28 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
 
     ui.separator();
     // 원본 목록처럼 위 층이 위에 보인다.
+    // 층이 많아도 설정·그리기 단추가 밀려나지 않도록 목록은 높이를 정해 넘기게 한다.
     let mut clicked = None;
-    for index in (0..panel.layers.len()).rev() {
-        ui.horizontal(|ui| {
-            let mut visible = panel.layers[index].input.visible.unwrap_or(true);
-            if ui.checkbox(&mut visible, "").changed() {
-                panel.layers[index].input.visible = Some(visible);
-            }
-            let label = panel.layers[index].label();
-            if ui
-                .selectable_label(panel.selected == Some(index), label)
-                .clicked()
-            {
-                clicked = Some(index);
+    egui::ScrollArea::vertical()
+        .id_salt("overlay_layers")
+        .max_height(160.0)
+        .show(ui, |ui| {
+            for index in (0..panel.layers.len()).rev() {
+                ui.horizontal(|ui| {
+                    let mut visible = panel.layers[index].input.visible.unwrap_or(true);
+                    if ui.checkbox(&mut visible, "").changed() {
+                        panel.layers[index].input.visible = Some(visible);
+                    }
+                    let label = panel.layers[index].label();
+                    if ui
+                        .selectable_label(panel.selected == Some(index), label)
+                        .clicked()
+                    {
+                        clicked = Some(index);
+                    }
+                });
             }
         });
-    }
     if let Some(index) = clicked {
         panel.select(Some(index));
     }
@@ -698,7 +704,12 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
         let elapsed = preview.started.elapsed().as_millis() as u64;
         let index = frame_at(&delays, elapsed);
         if let Some(texture) = preview.textures.get(index) {
-            ui.add(egui::Image::new(texture).fit_to_original_size(1.0));
+            egui::ScrollArea::both()
+                .id_salt("overlay_preview")
+                .max_height(400.0)
+                .show(ui, |ui| {
+                    ui.add(egui::Image::new(texture).fit_to_original_size(1.0));
+                });
         }
         if preview.textures.len() > 1 {
             ui.ctx()
