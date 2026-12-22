@@ -304,8 +304,22 @@ impl UnityPanelState {
     /// 메인 트리에서 고른 Unity 마디를 연다(#172): 그 부모 목록으로 가서 고른다. 소리 조각 이름에는
     /// `/` 가 들 수 있어 짧은 부모부터 차례로 맞춰 본다. 찾았으면 true.
     pub fn reveal(&mut self, ctx: &egui::Context, path: &str) -> bool {
-        if self.source.is_none() {
+        let Some(source) = self.source.as_ref() else {
             return false;
+        };
+        if path.is_empty() {
+            // 맨 위 줄: 맨 위 목록을 보이고 앞서 고른 그림·소리는 놓는다.
+            let Ok(items) = unity_list_items(source, "") else {
+                return false;
+            };
+            self.items = items;
+            self.path = String::new();
+            self.selected = None;
+            self.selected_sound = false;
+            self.selected_fields.clear();
+            self.preview = None;
+            self.regions.clear();
+            return true;
         }
         let mut parents: Vec<&str> = path.match_indices('/').map(|(i, _)| &path[..i]).collect();
         parents.reverse();
@@ -640,5 +654,10 @@ mod tests {
         assert_eq!(state.path, "Character/00002000.img/stand");
         assert!(state.status.contains("1x2"), "{}", state.status);
         assert!(!state.reveal(&ctx, "Character/Nope.img"));
+        // 맨 위 줄은 맨 위 목록으로 가고, 앞서 고른 캔버스는 미리보기·저장 대상에서 빠진다.
+        assert!(state.reveal(&ctx, ""));
+        assert_eq!(state.path, "");
+        assert!(state.items.iter().any(|i| i.name == "Character"));
+        assert!(state.selected.is_none() && state.preview.is_none());
     }
 }
