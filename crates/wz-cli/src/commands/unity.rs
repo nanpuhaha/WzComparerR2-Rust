@@ -65,3 +65,23 @@ pub fn cmd_unity_image(
     println!("{} ({}x{})", out.display(), image.width, image.height);
     Ok(())
 }
+
+/// `wz unity-sound`: 소리 조각을 Ogg Vorbis 로 `out` 에 쓴다.
+pub fn cmd_unity_sound(
+    root: &Path,
+    path: &str,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let engine = wz_app::Engine::default();
+    let source = engine.unity_source(root)?;
+    let sound = wz_app::ops::unity_ogg(&source, path.trim_matches('/'))?;
+    std::fs::write(out, &sound.bytes)?;
+    println!(
+        "{} ({}ch {}Hz {}ms)",
+        out.display(),
+        sound.channels,
+        sound.frequency,
+        sound.duration_ms
+    );
+    Ok(())
+}

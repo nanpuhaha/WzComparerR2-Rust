@@ -273,6 +273,29 @@ impl ClassicSource {
         wzjs::parse(&self.mono_payload(&loc, key)?).map(Some)
     }
 
+    /// 원본 `CreateSound` 의 `DataProvider`: 묶음 `key` 의 조각 `clip` 을 Ogg Vorbis 로.
+    /// 소리는 AudioClip 이 가리키는 `.resource` 노드의 FSB5 다.
+    pub fn sound_ogg(&self, key: &str, clip: &str) -> Result<Vec<u8>> {
+        let loc = self
+            .catalog
+            .sound
+            .group(key)
+            .and_then(|g| g.clips.get(clip))
+            .copied()
+            .ok_or_else(|| unity_err!("소리 조각이 없다: {key}/{clip}"))?;
+        let info = self.audio_clip(&loc)?;
+        let bundle = &self.bundles[loc.bundle_index];
+        let node = bundle
+            .find_node(&info.resource_node)
+            .ok_or_else(|| unity_err!("오디오 자원을 찾지 못했다: {}", info.resource_node))?;
+        let size = usize::try_from(info.resource_size)
+            .ok()
+            .filter(|&s| s > 0 && s <= i32::MAX as usize)
+            .ok_or_else(|| unity_err!("오디오 자원 크기가 이상하다: {}", info.resource_size))?;
+        let fsb = bundle.read_node_range(node, info.resource_offset, size)?;
+        crate::audio::fsb5_to_ogg(&fsb)
+    }
+
     pub fn audio_clip(&self, loc: &EntryLocation) -> Result<AudioClipInfo> {
         parse_audio_clip(&self.read_entry(loc)?, true)
     }
@@ -395,6 +418,9 @@ mod tests {
             (2, 44100, 1500)
         );
         assert!(src.sound_clips("Sound/None.img").unwrap().is_none());
+        let ogg = src.sound_ogg("Sound/Bgm00.img", "GoPicnic").unwrap();
+        assert_eq!(&ogg[..4], b"OggS");
+        assert!(src.sound_ogg("Sound/Bgm00.img", "Nope").is_err());
         let bad = EntryLocation {
             bundle_index: 0,
             node_index: 0,

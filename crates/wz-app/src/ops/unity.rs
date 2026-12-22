@@ -145,7 +145,7 @@ pub struct UnityListInput {
 #[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityListItem {
     pub name: String,
-    /// `dir`(폴더), `image`(이미지), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).
+    /// `dir`(폴더), `image`(이미지), `sound`(소리 조각), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).
     pub kind: String,
     /// 이미지면 색인 오브젝트의 Unity 클래스(114 WZJS, 49 TextAsset, 83 소리).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +208,21 @@ pub fn unity_list(engine: &Engine, root: &Path, path: &str) -> Result<UnityListO
 ///
 /// 경로가 없거나 WZJS 를 풀지 못하면 [`AppError`].
 pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListItem>, AppError> {
+    // 소리 묶음(`Sound/Bgm00.img`)은 조각 목록.
+    if !source.catalog().entries.contains_key(path) {
+        if let Some(group) = source.catalog().sound.group(path) {
+            return Ok(group
+                .clips
+                .keys()
+                .map(|name| UnityListItem {
+                    name: name.clone(),
+                    kind: "sound".into(),
+                    class_id: Some(wz_unity::objects::class_id::AUDIO_CLIP),
+                    children: None,
+                })
+                .collect());
+        }
+    }
     if let Some((image_key, inner)) = source.catalog().split_image_prefix(path) {
         let node = wzjs_node(source, image_key, inner)?;
         return Ok(node
@@ -537,6 +552,108 @@ pub fn unity_png(
         width: image.width,
         height: image.height,
         bytes: wz_image::encode_png_rgba8(image.width, image.height, &image.rgba),
+    })
+}
+
+// ---------------------------------------------------------------- unity.sound
+
+/// `unity.sound` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnitySoundInput {
+    /// Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
+    pub root: String,
+    /// 소리 조각의 논리 가상 경로(`Sound/Bgm00.img/GoPicnic`).
+    pub path: String,
+}
+
+/// `unity.sound` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct UnitySoundOutput {
+    pub path: String,
+    pub channels: i32,
+    pub frequency: i32,
+    /// 길이(밀리초, AudioClip 값).
+    pub duration_ms: i32,
+    /// Ogg Vorbis. 작으면 응답 안에, 크면 산출물 디렉터리의 파일로.
+    pub ogg: Artifact,
+}
+
+/// `unity.sound`: AudioClip 의 FSB5 소리를 Ogg Vorbis 로 다시 싸서 돌려준다.
+#[derive(Debug)]
+pub struct UnitySound;
+
+impl Operation for UnitySound {
+    const NAME: &'static str = "unity.sound";
+    type Input = UnitySoundInput;
+    type Output = UnitySoundOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary:
+                "Classic World(Unity) 소리 조각을 Ogg Vorbis 로(작으면 Base64, 크면 산출물 파일)",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: UnitySoundInput,
+        cx: &OpContext,
+    ) -> Result<UnitySoundOutput, AppError> {
+        let source = engine.unity_source(Path::new(&input.root))?;
+        let path = norm(&input.path);
+        let sound = unity_ogg(&source, &path)?;
+        cx.check_cancelled()?;
+        let ogg = cx.artifacts().store(&sound.bytes, "audio/ogg", "ogg")?;
+        Ok(UnitySoundOutput {
+            path,
+            channels: sound.channels,
+            frequency: sound.frequency,
+            duration_ms: sound.duration_ms,
+            ogg,
+        })
+    }
+}
+
+/// [`unity_ogg`] 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnityOgg {
+    pub channels: i32,
+    pub frequency: i32,
+    pub duration_ms: i32,
+    /// Ogg Vorbis 파일 바이트.
+    pub bytes: Vec<u8>,
+}
+
+/// `unity.sound` 와 `wz unity-sound` 가 함께 쓰는 변환. `path` 는 `묶음/조각`.
+///
+/// # Errors
+///
+/// 소리 조각이 없거나 FSB5 를 다시 싸지 못하면 [`AppError`].
+pub fn unity_ogg(source: &ClassicSource, path: &str) -> Result<UnityOgg, AppError> {
+    let (key, clip) = path
+        .rsplit_once('/')
+        .filter(|(k, _)| source.catalog().sound.group(k).is_some())
+        .ok_or_else(|| AppError::not_found(format!("Unity 소리 조각이 없다: {path}")))?;
+    let info = source
+        .sound_clips(key)
+        .map_err(|e| AppError::invalid_input(e.to_string()))?
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| c.name == clip)
+        .ok_or_else(|| AppError::not_found(format!("Unity 소리 조각이 없다: {path}")))?;
+    let bytes = source
+        .sound_ogg(key, clip)
+        .map_err(|e| AppError::invalid_input(e.to_string()))?;
+    Ok(UnityOgg {
+        channels: info.channels,
+        frequency: info.frequency,
+        duration_ms: info.duration_ms,
+        bytes,
     })
 }
 
