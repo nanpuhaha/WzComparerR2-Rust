@@ -107,20 +107,21 @@ pub fn unity_easy_compare(
     let mut report = EasyReport::default();
     for category in &categories {
         cx.check_cancelled()?;
-        let build = |source: &ClassicSource| -> Result<EasyFile, AppError> {
+        let build = |source: &ClassicSource, side: i32| -> Result<EasyFile, AppError> {
             let mut node = EasyNode::new(category.clone());
             if top_level(source)?.iter().any(|c| c == category) {
                 node.children = Builder {
                     source,
                     pixels: opts.pixels,
+                    side,
                     cx,
                 }
                 .dir(category)?;
             }
             Ok(EasyFile::new(category.clone(), category.clone(), node))
         };
-        let new_file = build(&new_source)?;
-        let old_file = build(&old_source)?;
+        let new_file = build(&new_source, 1)?;
+        let old_file = build(&old_source, 0)?;
         easy_compare_files(&new_file, &old_file, out, &mut report, &easy, clock, None)
             .map_err(|err| AppError::internal(err.to_string()))?;
     }
@@ -178,6 +179,8 @@ fn categories(new: &ClassicSource, old: &ClassicSource) -> Result<Vec<String>, A
 struct Builder<'a> {
     source: &'a ClassicSource,
     pixels: bool,
+    /// 옛 쪽 0, 새 쪽 1. 읽지 못한 이미지의 지문에 넣어 두 쪽이 같아지지 않게 한다.
+    side: i32,
     cx: &'a OpContext,
 }
 
@@ -206,18 +209,41 @@ impl Builder<'_> {
                 children: self.dir(path)?,
                 ..EasyNode::new(item.name)
             },
-            "image" | "prefab" => {
-                let root = match (item.kind.as_str(), item.class_id) {
-                    ("prefab", _) => self.asset_root(path, &item.name)?,
-                    (_, Some(wz_unity::objects::class_id::MONO_BEHAVIOUR)) => {
-                        self.wzjs_root(path, &item.name)?
+            "prefab" => {
+                let root = self.asset_root(path, &item.name)?;
+                image_entry(item.name, Ok(root), self.side)
+            }
+            "image" => {
+                let content = match item.class_id {
+                    Some(wz_unity::objects::class_id::MONO_BEHAVIOUR) => {
+                        self.wzjs_root(path, &item.name)?.map(Some)
                     }
-                    (_, Some(wz_unity::objects::class_id::TEXT_ASSET)) => {
-                        self.text_root(path, &item.name)?
+                    Some(wz_unity::objects::class_id::TEXT_ASSET) => {
+                        self.text_root(path, &item.name)?.map(Some)
                     }
-                    _ => self.sound_root(path, &item.name)?,
+                    _ => Ok(None),
                 };
-                image_entry(item.name, root)
+                // 같은 열쇠의 소리 묶음은 항목 종류와 따로 본다(`unity.compare` 의 `compare_key`).
+                let has_group = self.source.catalog().sound.group(path).is_some();
+                let root = match (content, has_group) {
+                    (Err(err), _) => Err(err),
+                    (Ok(Some(mut root)), true) => self.sound_clips(path).map(|clips| {
+                        root.children.push(EasyNode {
+                            children: clips,
+                            ..EasyNode::new(SOUND_CHILD)
+                        });
+                        root
+                    }),
+                    (Ok(Some(root)), false) => Ok(root),
+                    (Ok(None), true) => self.sound_clips(path).map(|clips| EasyNode {
+                        children: clips,
+                        ..EasyNode::new(item.name.clone())
+                    }),
+                    (Ok(None), false) => {
+                        return Ok(self.raw_entry(path, item.name));
+                    }
+                };
+                image_entry(item.name, root, self.side)
             }
             // 프리팹 안 마디(설명 줄·캔버스).
             "info" => EasyNode {
@@ -234,22 +260,49 @@ impl Builder<'_> {
     }
 
     /// 프리팹 트리(원본 `UnityPrefabNodeInfo`).
-    fn asset_root(&self, path: &str, name: &str) -> Result<Option<EasyNode>, AppError> {
-        Ok(Some(EasyNode {
+    fn asset_root(&self, path: &str, name: &str) -> Result<EasyNode, AppError> {
+        Ok(EasyNode {
             children: self.dir(path)?,
             ..EasyNode::new(name)
-        }))
+        })
     }
 
-    /// WZJS 이미지. 읽지 못하면 원본처럼 안 트리 없이 다름으로 센다.
-    fn wzjs_root(&self, path: &str, name: &str) -> Result<Option<EasyNode>, AppError> {
+    /// WZJS 이미지. 읽지 못하면 안쪽 `Err` 로 그 까닭을 돌려준다(다름으로 센다).
+    fn wzjs_root(&self, path: &str, name: &str) -> Result<Result<EasyNode, String>, AppError> {
         self.cx.check_cancelled()?;
-        let Ok(tree) = self.source.tree(path) else {
-            return Ok(None);
+        let tree = match self.source.tree(path) {
+            Ok(tree) => tree,
+            Err(err) => return Ok(Err(err.to_string())),
         };
         let mut root = self.wzjs(&tree, path)?;
         root.name = name.to_owned();
-        Ok(Some(root))
+        Ok(Ok(root))
+    }
+
+    /// 묶음에도 WZJS 에도 들지 않은 항목(따로 둔 AudioClip 등)은 본문 바이트로 비교한다
+    /// (`unity.compare` 의 `compare_bytes`).
+    fn raw_entry(&self, path: &str, name: String) -> EasyNode {
+        let bytes = self
+            .source
+            .catalog()
+            .entries
+            .get(path)
+            .ok_or_else(|| format!("항목이 없다: {path}"))
+            .and_then(|loc| self.source.read_entry(loc).map_err(|err| err.to_string()));
+        match bytes {
+            Ok(bytes) => {
+                let mut hash = Fnv::default();
+                hash.write(&bytes);
+                EasyNode {
+                    value: Some(EasyValue::Image {
+                        size: hash.len as i64,
+                        checksum: hash.finish() as i32,
+                    }),
+                    ..EasyNode::new(name)
+                }
+            }
+            Err(err) => image_entry(name, Err(err), self.side),
+        }
     }
 
     fn wzjs(&self, node: &WzjsNode, path: &str) -> Result<EasyNode, AppError> {
@@ -268,8 +321,13 @@ impl Builder<'_> {
                 Some(NodeValue::Vector(super::unity_ws::round_vector(*x, *y)))
             }
         };
+        // 같은 이름의 형제는 첫 것만(가상 경로·`EasyNode::child` 가 닿는 마디와 같게).
+        let mut seen = std::collections::HashSet::new();
         let mut children = Vec::with_capacity(node.children.len());
         for child in &node.children {
+            if !seen.insert(child.name.as_str()) {
+                continue;
+            }
             children.push(self.wzjs(child, &format!("{path}/{}", child.name))?);
         }
         Ok(EasyNode {
@@ -280,58 +338,72 @@ impl Builder<'_> {
     }
 
     /// TextAsset 은 본문 한 마디.
-    fn text_root(&self, path: &str, name: &str) -> Result<Option<EasyNode>, AppError> {
-        let Ok(asset) = self.source.read_text_asset(path) else {
-            return Ok(None);
+    fn text_root(&self, path: &str, name: &str) -> Result<Result<EasyNode, String>, AppError> {
+        let asset = match self.source.read_text_asset(path) {
+            Ok(asset) => asset,
+            Err(err) => return Ok(Err(err.to_string())),
         };
         let body = String::from_utf8_lossy(&asset.script).into_owned();
-        Ok(Some(EasyNode {
+        Ok(Ok(EasyNode {
             children: vec![EasyNode::with_value("text", EasyValue::Value(text(body)))],
             ..EasyNode::new(name)
         }))
     }
 
-    /// 소리 묶음은 조각마다 한 마디(원본 `UnityAudioClipInfo` 비교 필드).
-    fn sound_root(&self, path: &str, name: &str) -> Result<Option<EasyNode>, AppError> {
-        let Ok(Some(clips)) = self.source.sound_clips(path) else {
-            return Ok(None);
-        };
-        Ok(Some(EasyNode {
-            children: clips
-                .into_iter()
-                .map(|clip| {
-                    let value = format!(
-                        "Sound {}ch {}Hz {}ms (자원 {} +{}B)",
-                        clip.channels,
-                        clip.frequency,
-                        clip.duration_ms,
-                        clip.resource_offset,
-                        clip.resource_size
-                    );
-                    EasyNode::with_value(clip.name, EasyValue::Value(text(value)))
-                })
-                .collect(),
-            ..EasyNode::new(name)
-        }))
+    /// 소리 묶음은 조각마다 한 마디(원본 `UnityAudioClipInfo` 비교 필드). 길이는 원본처럼
+    /// 반올림 전 `Length` 를 비교 값에 넣는다(밀리초는 보기용).
+    fn sound_clips(&self, path: &str) -> Result<Vec<EasyNode>, String> {
+        let clips = self
+            .source
+            .sound_clips(path)
+            .map_err(|err| err.to_string())?
+            .unwrap_or_default();
+        Ok(clips
+            .into_iter()
+            .map(|clip| {
+                let value = format!(
+                    "Sound {}ch {}Hz {}s ({}ms) (자원 {} +{}B)",
+                    clip.channels,
+                    clip.frequency,
+                    clip.length,
+                    clip.duration_ms,
+                    clip.resource_offset,
+                    clip.resource_size
+                );
+                EasyNode::with_value(clip.name, EasyValue::Value(text(value)))
+            })
+            .collect())
     }
 
-    /// 캔버스의 비교 값. 기본은 지역판 목록, `pixels` 면 크기와 픽셀 해시.
+    /// 캔버스의 비교 값. 기본은 지역판 목록, `pixels` 면 지역판마다 크기와 픽셀 해시까지
+    /// (`unity.compare` 의 `diff_canvas` 처럼 모든 지역판).
     fn canvas(&self, path: &str) -> Result<String, AppError> {
+        let regions = super::unity_regions(self.source, path);
+        let mut value = format!("Canvas [{}]", regions.join(","));
         if !self.pixels {
-            let regions = super::unity_regions(self.source, path);
-            return Ok(format!("Canvas [{}]", regions.join(",")));
+            return Ok(value);
         }
-        self.cx.check_cancelled()?;
-        Ok(match super::unity_rgba(self.source, path, None) {
-            Ok(Some(image)) => format!(
-                "Canvas {}x{} #{:016x}",
-                image.width,
-                image.height,
-                fnv1a(&image.rgba)
-            ),
-            Ok(None) => "Canvas (그림 없음)".to_owned(),
-            Err(_) => "Canvas (읽지 못함)".to_owned(),
-        })
+        let targets: Vec<Option<&str>> = if regions.is_empty() {
+            vec![None]
+        } else {
+            regions.iter().map(|r| Some(r.as_str())).collect()
+        };
+        for region in targets {
+            self.cx.check_cancelled()?;
+            let label = region.unwrap_or("-");
+            let shown = match super::unity_rgba(self.source, path, region) {
+                Ok(Some(image)) => format!(
+                    "{}x{}#{:016x}",
+                    image.width,
+                    image.height,
+                    fnv1a(&image.rgba)
+                ),
+                Ok(None) => "(그림 없음)".to_owned(),
+                Err(err) => format!("(읽지 못함: {err})"),
+            };
+            value.push_str(&format!(" {label}:{shown}"));
+        }
+        Ok(value)
     }
 }
 
@@ -339,21 +411,44 @@ fn text(value: impl Into<Arc<str>>) -> NodeValue {
     NodeValue::Str(value.into())
 }
 
+/// 같은 열쇠에 WZJS 와 소리 묶음이 함께 있을 때 조각들을 담는 마디.
+const SOUND_CHILD: &str = "_AudioClip";
+
 /// 이미지 항목. 같은지는 옮긴 트리의 지문으로 먼저 본다(원본 `UnityEntryPayloadEquals`·
-/// `HasSameSpriteReferences` 와 같은 자리). 트리를 읽지 못하면 다름으로 센다.
-fn image_entry(name: String, root: Option<EasyNode>) -> EasyNode {
-    let (size, checksum) = match &root {
-        Some(root) => {
+/// `HasSameSpriteReferences` 와 같은 자리). 읽지 못한 이미지는 쪽마다 다른 지문을 줘서
+/// 두 쪽 다 못 읽어도 같음으로 세지 않고(`unity.compare` 가 오류를 바뀜으로 내듯),
+/// 까닭은 안 트리에 한 마디로 보인다.
+fn image_entry(name: String, root: Result<EasyNode, String>, side: i32) -> EasyNode {
+    let (value, root) = match root {
+        Ok(root) => {
             let mut hash = Fnv::default();
-            fingerprint(root, &mut hash);
-            (hash.len as i64, hash.finish() as i32)
+            fingerprint(&root, &mut hash);
+            let value = EasyValue::Image {
+                size: hash.len as i64,
+                checksum: hash.finish() as i32,
+            };
+            (value, root)
         }
-        // 읽지 못한 쪽은 다른 쪽과 같아지지 않게 한다.
-        None => (-1, 0),
+        Err(err) => {
+            let root = EasyNode {
+                children: vec![EasyNode::with_value(
+                    "(읽지 못함)",
+                    EasyValue::Value(text(err)),
+                )],
+                ..EasyNode::new(name.clone())
+            };
+            (
+                EasyValue::Image {
+                    size: -1,
+                    checksum: side,
+                },
+                root,
+            )
+        }
     };
     EasyNode {
-        value: Some(EasyValue::Image { size, checksum }),
-        image_root: root.map(Box::new),
+        value: Some(value),
+        image_root: Some(Box::new(root)),
         ..EasyNode::new(name)
     }
 }
@@ -464,5 +559,20 @@ impl Operation for UnityEasyCompare {
             })
             .collect::<Result<Vec<_>, AppError>>()?;
         Ok(UnityEasyCompareOutput { pages, files })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_images_never_compare_equal() {
+        let old = image_entry("a.img".into(), Err("깨짐".into()), 0);
+        let new = image_entry("a.img".into(), Err("깨짐".into()), 1);
+        assert_ne!(old.value, new.value);
+        // 까닭은 안 트리에 보인다.
+        let root = new.image_root.unwrap();
+        assert_eq!(root.children[0].name, "(읽지 못함)");
     }
 }

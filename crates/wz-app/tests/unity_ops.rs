@@ -854,3 +854,76 @@ fn easy_compare_writes_an_html_report_for_classic_folders() {
     };
     assert_eq!((changed(false), changed(true)), (Some(0), Some(1)));
 }
+
+/// 두 표본을 `unity.easy_compare` 로 비교해 분류별 (바뀜, 더함, 뺌).
+fn easy_pages(
+    old: &wz_unity::sample::SampleSpec,
+    new: &wz_unity::sample::SampleSpec,
+    pixels: bool,
+) -> Vec<(String, u64, u64, u64)> {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    wz_unity::sample::write_sample(a.path(), old).unwrap();
+    wz_unity::sample::write_sample(b.path(), new).unwrap();
+    let out = call(
+        &Engine::default(),
+        "unity.easy_compare",
+        json!({ "old": a.path(), "new": b.path(), "pixels": pixels }),
+    )
+    .unwrap();
+    out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["kind"].as_str().unwrap().to_owned(),
+                p["changed"].as_u64().unwrap(),
+                p["added"].as_u64().unwrap(),
+                p["removed"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn page_changed(pages: &[(String, u64, u64, u64)], kind: &str) -> u64 {
+    pages.iter().find(|p| p.0 == kind).map_or(0, |p| p.1)
+}
+
+#[test]
+fn easy_compare_matches_unity_compare_on_regions_sounds_and_duplicates() {
+    use wz_unity::sample::SampleSpec;
+    let base = SampleSpec::default();
+    // 픽셀 비교에서도 지역판 목록과 모든 지역판을 본다.
+    let with_jp = SampleSpec {
+        extra_region: Some("JP"),
+        ..SampleSpec::default()
+    };
+    for pixels in [false, true] {
+        let pages = easy_pages(&base, &with_jp, pixels);
+        assert_eq!(page_changed(&pages, "Character"), 1, "{pixels} {pages:?}");
+    }
+    // WZJS 와 같은 열쇠의 소리 묶음도 비교한다.
+    let json = |clip_length| SampleSpec {
+        sound_json: true,
+        clip_length,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&json(1.5), &json(2.5), false);
+    assert_eq!(page_changed(&pages, "Sound"), 1, "{pages:?}");
+    // 길이는 밀리초로 반올림하기 전 값으로 비교한다.
+    let bare = |clip_length| SampleSpec {
+        clip_length,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&bare(1.5), &bare(1.5001), false);
+    assert_eq!(page_changed(&pages, "Sound"), 1, "{pages:?}");
+    let pages = easy_pages(&bare(1.5), &bare(1.5), false);
+    assert_eq!(page_changed(&pages, "Sound"), 0, "{pages:?}");
+    // 가려진 같은 이름 형제는 가상 경로처럼 보이지 않으니 바뀜으로 세지 않는다.
+    let dup = SampleSpec {
+        duplicate_info: true,
+        ..SampleSpec::default()
+    };
+    let pages = easy_pages(&base, &dup, false);
+    assert_eq!(page_changed(&pages, "Character"), 0, "{pages:?}");
+}
