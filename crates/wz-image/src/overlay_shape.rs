@@ -232,13 +232,17 @@ pub fn polygon_frames(
     if vertices.is_empty() {
         return Ok(Vec::new());
     }
-    let rx = vertices.iter().map(|v| v.0).min().unwrap_or(0);
-    let ry = vertices.iter().map(|v| v.1).min().unwrap_or(0);
-    let rw = i64::from(vertices.iter().map(|v| v.0).max().unwrap_or(0)) - i64::from(rx);
-    let rh = i64::from(vertices.iter().map(|v| v.1).max().unwrap_or(0)) - i64::from(ry);
+    // 좌표 차이는 i32 를 넘을 수 있어 i64 로 잰다.
+    let rx = vertices.iter().map(|v| i64::from(v.0)).min().unwrap_or(0);
+    let ry = vertices.iter().map(|v| i64::from(v.1)).min().unwrap_or(0);
+    let rw = vertices.iter().map(|v| i64::from(v.0)).max().unwrap_or(0) - rx;
+    let rh = vertices.iter().map(|v| i64::from(v.1)).max().unwrap_or(0) - ry;
+    if rw > 0 && rh > 0 {
+        check_size(rw, rh)?;
+    }
     let points: Vec<(f64, f64)> = vertices
         .iter()
-        .map(|v| (f64::from(v.0 - rx), f64::from(v.1 - ry)))
+        .map(|v| ((i64::from(v.0) - rx) as f64, (i64::from(v.1) - ry) as f64))
         .collect();
     let mut texture: Option<Vec<u8>> = None;
     let mut frames = Vec::new();
@@ -246,9 +250,10 @@ pub fn polygon_frames(
         if step.delay <= 0 {
             continue;
         }
+        let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         let origin = (
-            step.lt.0.saturating_neg().saturating_sub(rx),
-            step.lt.1.saturating_neg().saturating_sub(ry),
+            clamp(-i64::from(step.lt.0) - rx),
+            clamp(-i64::from(step.lt.1) - ry),
         );
         if rw <= 0 || rh <= 0 {
             frames.push(OverlayFrame::empty(origin, step.delay));
@@ -633,6 +638,11 @@ mod tests {
             hitbox_layer(&spec, None, 300, WHITE, 60).unwrap_err(),
             HitboxError::TooFewVertices
         );
+        spec.vertices = vec![(i32::MIN, 0), (i32::MAX, 0), (0, 1)];
+        assert!(matches!(
+            hitbox_layer(&spec, None, 300, WHITE, 60),
+            Err(HitboxError::TooLarge { .. })
+        ));
         spec.shape_type = ShapeType::Rectangle;
         spec.rect_lt = (0, 0);
         spec.rect_rb = (5000, 2);
