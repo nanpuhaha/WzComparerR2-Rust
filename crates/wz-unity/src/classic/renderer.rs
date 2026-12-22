@@ -1,0 +1,545 @@
+//! 원본 `Images/UnityImageRenderer`: WZJS 의 Canvas·UOL 마디 → 그림.
+//!
+//! 스프라이트시트는 WZSS(옛판) 또는 SpriteSheet `.asset`(새판) 색인 + 아틀라스 페이지
+//! Texture2D 로, 스프라이트셋은 스프라이트 목록 MonoBehaviour + Sprite 오브젝트로 된다.
+//! 목표 스프라이트가 든 아틀라스 페이지만 푼다. 원본은 PNG 바이트를 돌려주지만 여기서는
+//! RGBA 를 돌려주고 PNG 굽기는 부르는 쪽이 한다.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use super::image_index::{SetSpriteEntry, SheetEntry};
+use super::source::{lock, ClassicSource, IMAGE_CACHE_BYTES, IMAGE_CACHE_CAPACITY};
+use super::wzss::{cut_sprite, AtlasPage, WzssIndex, WzssUolLink};
+use super::{region_priority, Catalog, EntryLocation};
+use crate::error::{unity_err, Result};
+use crate::objects::{class_id, parse_sprite, parse_text_asset, parse_texture_2d, RectF};
+use crate::spritesheet::SpriteSheetAsset;
+use crate::texture::{crop_rgba, fetch_pixels, flip_vertical, RgbaImage};
+use crate::wzjs::{WzjsNode, WzjsValue};
+
+impl ClassicSource {
+    /// 원본 `GetImage`: canvas·uol 마디의 그림. 그림이 없으면 `None`.
+    /// `region` 이 없으면 원본 우선순위(Common·CN·TW·JP·KR)로 고른다.
+    pub fn image(&self, path: &str, region: Option<&str>) -> Result<Option<Arc<RgbaImage>>> {
+        let cache_key = format!("{}\0{path}", region.unwrap_or_default().to_uppercase());
+        if let Some(hit) = lock(&self.images).get(&cache_key) {
+            return Ok(Some(hit));
+        }
+        let Some(image) = self.image_uncached(path, region)? else {
+            return Ok(None);
+        };
+        let image = Arc::new(image);
+        if image.rgba.len() <= IMAGE_CACHE_BYTES {
+            lock(&self.images).insert(
+                &cache_key,
+                image.clone(),
+                |i| i.rgba.len(),
+                (IMAGE_CACHE_CAPACITY, IMAGE_CACHE_BYTES),
+            );
+        }
+        Ok(Some(image))
+    }
+
+    fn image_uncached(&self, path: &str, region: Option<&str>) -> Result<Option<RgbaImage>> {
+        // 스프라이트셋 소재(TW/UI/…, Common/UI/…)는 entries 에 없어 셋 열쇠 앞부분으로 맞춘다.
+        if let Some((set_key, set_inner)) = split_set_asset_prefix(&self.catalog, path) {
+            let asset = &self.catalog.image.set_assets[set_key];
+            return match pick_set_sprite(asset, set_inner) {
+                Some(entry) => self.render_set_sprite(entry).map(Some),
+                None => Ok(None),
+            };
+        }
+        let Some((image_key, inner)) = self.catalog.split_image_prefix(path) else {
+            return Ok(None);
+        };
+        // 그림은 Canvas 와 UOL 만 가진다. 색인을 찾기 전에 WZJS 트리로 먼저 좁힌다.
+        if !inner.is_empty() {
+            let tree = self.tree(image_key)?;
+            if !tree.find(inner).is_some_and(WzjsNode::is_image_capable) {
+                return Ok(None);
+            }
+        }
+        for candidate in sheet_candidates(image_key, inner) {
+            let Some(entry) = self.sheet(&candidate, region) else {
+                continue;
+            };
+            let per_image = candidate == image_key;
+            let mut image = self.render_sheet(entry, &candidate, image_key, inner, per_image)?;
+            if image.is_none() && !inner.is_empty() {
+                if let Some(common) = self.catalog.image.sheets_by_path[&candidate].get("COMMON") {
+                    if !std::ptr::eq(entry, common) {
+                        image =
+                            self.render_sheet(common, &candidate, image_key, inner, per_image)?;
+                    }
+                }
+            }
+            return Ok(image);
+        }
+        if let Some(asset) = self.catalog.image.set_assets.get(image_key) {
+            if let Some(entry) = pick_set_sprite(asset, inner) {
+                return self.render_set_sprite(entry).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    /// 원본 `GetImageRegions`: 그 그림이 있는 지역판(우선순위 순).
+    pub fn image_regions(&self, path: &str) -> Vec<String> {
+        if split_set_asset_prefix(&self.catalog, path).is_some() {
+            return Vec::new();
+        }
+        let Some((image_key, inner)) = self.catalog.split_image_prefix(path) else {
+            return Vec::new();
+        };
+        for candidate in sheet_candidates(image_key, inner) {
+            if let Some(variants) = self.catalog.image.sheets_by_path.get(&candidate) {
+                if !variants.is_empty() {
+                    return sorted_regions(variants.keys());
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    fn sheet(&self, key: &str, region: Option<&str>) -> Option<&SheetEntry> {
+        let variants = self.catalog.image.sheets_by_path.get(key)?;
+        let region = match region {
+            Some(r) => r.to_uppercase(),
+            None => sorted_regions(variants.keys()).into_iter().next()?,
+        };
+        variants.get(&region)
+    }
+
+    /// 원본 `RenderSheet`: 프레임 하나를 자른다. 대응을 모르면 이미지 뿌리만 첫 페이지 전체를 낸다.
+    fn render_sheet(
+        &self,
+        entry: &SheetEntry,
+        sheet_key: &str,
+        image_key: &str,
+        inner: &str,
+        per_image: bool,
+    ) -> Result<Option<RgbaImage>> {
+        let index = entry
+            .index_location
+            .ok_or_else(|| unity_err!("SpriteSheet 이미지 색인이 없다: {sheet_key}"))?;
+        // 원본은 WZSS 색인을 MonoBehaviour 로 읽는다. TextAsset(49)로 담긴 색인도 받는다.
+        let payload = if index.class_id == class_id::TEXT_ASSET {
+            parse_text_asset(&self.read_entry(&index)?, true)?.script
+        } else {
+            self.mono_payload(&index, sheet_key)?
+        };
+        let sprite = if entry.index_is_asset {
+            let asset = SpriteSheetAsset::parse(&payload)?;
+            if asset.path != sheet_key {
+                return Err(unity_err!(
+                    "SpriteSheet Asset 경로가 다르다: {} != {sheet_key}",
+                    asset.path
+                ));
+            }
+            let found = if inner.is_empty() {
+                None
+            } else {
+                frame_inner_candidates(inner)
+                    .iter()
+                    .find_map(|c| asset.sprite_for_node(c))
+            };
+            found.or_else(|| {
+                (!per_image && !inner.is_empty())
+                    .then(|| asset.first_sprite())
+                    .flatten()
+            })
+        } else {
+            let wzss = WzssIndex::parse(&payload)?;
+            // 옛 WZSS 는 마디 열쇠로 찾고, 몇몇 UOL 은 거꾸로 풀어야 한다.
+            let mut frame = if inner.is_empty() {
+                None
+            } else {
+                frame_inner_candidates(inner)
+                    .iter()
+                    .find_map(|c| wzss.frame_for_node(c))
+            };
+            if frame.is_none() {
+                if per_image && !inner.is_empty() {
+                    let tree = self.tree(image_key)?;
+                    frame = infer_frame_from_uol(&tree, inner, &wzss.uol_links);
+                } else if !wzss.rects.is_empty() {
+                    frame = Some(0);
+                }
+            }
+            frame.and_then(|f| wzss.sprite(f))
+        };
+
+        // 목표 스프라이트가 든 페이지만 푼다(프레임이 없으면 이미지 뿌리만 첫 페이지).
+        let wanted = sprite.map(|s| s.page);
+        let mut pages = Vec::new();
+        for &(page, loc) in &entry.atlas_pages {
+            let needed = match wanted {
+                Some(w) => page == w,
+                None => inner.is_empty() && pages.is_empty(),
+            };
+            if needed {
+                let (width, height, rgba) = self.texture_pixels(&loc)?;
+                pages.push(AtlasPage {
+                    index: page,
+                    width,
+                    height,
+                    rgba,
+                });
+            }
+        }
+        if let Some(sprite) = sprite {
+            return cut_sprite(&pages, sprite).map(Some);
+        }
+        if inner.is_empty() {
+            let mut page = pages
+                .into_iter()
+                .next()
+                .ok_or_else(|| unity_err!("스프라이트시트에 아틀라스 페이지가 없다"))?;
+            flip_vertical(&mut page.rgba, page.width, page.height)?;
+            return RgbaImage::new(page.width as u32, page.height as u32, page.rgba).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// 텍스처 하나를 RGBA(Unity 행 순서)로.
+    fn texture_pixels(&self, loc: &EntryLocation) -> Result<(i32, i32, Vec<u8>)> {
+        let data = self.read_entry(loc)?;
+        let texture = parse_texture_2d(&data, true)?;
+        let rgba = fetch_pixels(&self.bundles[loc.bundle_index], &texture, &data)?;
+        Ok((texture.width, texture.height, rgba))
+    }
+
+    /// 원본 `GetSheetAtlasPageCount`.
+    pub fn sheet_atlas_page_count(&self, sheet_key: &str) -> usize {
+        self.sheet(sheet_key, None)
+            .map_or(0, |e| e.atlas_pages.len())
+    }
+
+    /// 원본 `GetSheetAtlas`: 아틀라스 페이지 하나 전체.
+    pub fn sheet_atlas(&self, sheet_key: &str, page: usize) -> Result<Option<RgbaImage>> {
+        match self
+            .sheet(sheet_key, None)
+            .and_then(|e| e.atlas_pages.get(page))
+        {
+            Some((_, loc)) => self.render_atlas_page(loc),
+            None => Ok(None),
+        }
+    }
+
+    /// 원본 `RenderAtlasPage`. 빈 텍스처면 `None`.
+    pub fn render_atlas_page(&self, loc: &EntryLocation) -> Result<Option<RgbaImage>> {
+        let (width, height, mut rgba) = self.texture_pixels(loc)?;
+        if rgba.is_empty() {
+            return Ok(None);
+        }
+        flip_vertical(&mut rgba, width, height)?;
+        RgbaImage::new(width as u32, height as u32, rgba).map(Some)
+    }
+
+    /// 원본 `RenderSetSprite`: 스프라이트 사각형(아틀라스면 그 사각형)으로 자른다.
+    pub fn render_set_sprite(&self, entry: &SetSpriteEntry) -> Result<RgbaImage> {
+        let sprite = parse_sprite(&self.read_entry(&entry.sprite_location)?, true)?;
+        let (tw, th, rgba) = self.texture_pixels(&entry.texture_location)?;
+        let (x, y, width, height) = sprite_rect_to_pixels(entry.atlas_rect.unwrap_or(sprite.rect))?;
+        let mut cropped = crop_rgba(tw, th, &rgba, x, y, width, height)?;
+        flip_vertical(&mut cropped, width, height)?;
+        RgbaImage::new(width as u32, height as u32, cropped)
+    }
+}
+
+fn sorted_regions<'a>(keys: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut regions: Vec<String> = keys.cloned().collect();
+    regions.sort_by(|a, b| {
+        region_priority(a)
+            .cmp(&region_priority(b))
+            .then_with(|| a.cmp(b))
+    });
+    regions
+}
+
+/// 원본 `GetSheetCandidates`.
+fn sheet_candidates(image_key: &str, inner: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(3);
+    if !inner.is_empty() {
+        out.push(format!("{image_key}/{inner}"));
+        if let Some(slash) = image_key.rfind('/') {
+            out.push(format!("{}/{inner}", &image_key[..slash]));
+        }
+    }
+    out.push(image_key.to_string());
+    out
+}
+
+/// 원본 `GetFrameInnerCandidates`: 그대로, `/0` 붙인 것, `/0` 뗀 것, 그리고 지역 조각을 뺀 것.
+fn frame_inner_candidates(inner: &str) -> Vec<String> {
+    let mut out = vec![inner.to_string()];
+    if inner.is_empty() {
+        return out;
+    }
+    out.push(format!("{inner}/0"));
+    if let Some(stripped) = inner.strip_suffix("/0") {
+        out.push(stripped.to_string());
+    }
+    for i in 0..out.len() {
+        if let Some(s) = strip_region_segments(&out[i]) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+fn strip_region_segments(inner: &str) -> Option<String> {
+    let kept: Vec<&str> = inner.split('/').filter(|s| !is_region_segment(s)).collect();
+    let changed = kept.len() != inner.split('/').count();
+    (changed && !kept.is_empty()).then(|| kept.join("/"))
+}
+
+fn is_region_segment(segment: &str) -> bool {
+    ["CN", "TW", "KR", "JP", "COMMON"]
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(segment))
+}
+
+/// 원본 `TrySplitSetAssetPrefix`: 경로 앞에서부터 가장 긴 셋 열쇠.
+fn split_set_asset_prefix<'p>(catalog: &Catalog, path: &'p str) -> Option<(&'p str, &'p str)> {
+    let mut current = path;
+    loop {
+        if catalog.image.set_assets.contains_key(current) {
+            let rest = &path[current.len()..];
+            return Some((current, rest.strip_prefix('/').unwrap_or(rest)));
+        }
+        current = &current[..current.rfind('/')?];
+    }
+}
+
+/// 원본 `PickSetSprite`. 원본의 "아무 것이나 첫째"는 사전 순서에 기대므로 여기서는 이름 순 첫째다.
+fn pick_set_sprite<'a>(
+    asset: &'a HashMap<String, SetSpriteEntry>,
+    inner: &str,
+) -> Option<&'a SetSpriteEntry> {
+    let mut names: Vec<&String> = asset.keys().collect();
+    names.sort();
+    if inner.is_empty() {
+        return asset
+            .get("")
+            .or_else(|| names.first().and_then(|n| asset.get(*n)));
+    }
+    if let Some(found) = asset.get(inner) {
+        return Some(found);
+    }
+    let suffix = format!("/{inner}");
+    if let Some(n) = names.iter().find(|n| n.ends_with(&suffix)) {
+        return asset.get(*n);
+    }
+    let last = inner.rsplit('/').next().unwrap_or(inner);
+    if let Some(found) = asset.get(last) {
+        return Some(found);
+    }
+    names
+        .iter()
+        .find(|n| n.rsplit('/').next() == Some(last))
+        .and_then(|n| asset.get(*n))
+}
+
+/// 원본 `TryInferFrameFromUol`: WZSS 의 직접 Canvas 열쇠는 게임 고유 해시라 WZJSON 순서로
+/// 맞출 수 없다. 같은 원본 UOL 이 WZSS 에서 늘 한 프레임만 가리키면, 그 UOL 이 WZJSON 에서
+/// 가리키는 Canvas 를 풀어 정확한 대응을 얻는다. 후보가 꼭 하나일 때만.
+fn infer_frame_from_uol(root: &WzjsNode, target: &str, links: &[WzssUolLink]) -> Option<usize> {
+    let mut frames_by_uol: HashMap<&str, BTreeSet<Option<usize>>> = HashMap::new();
+    for link in links {
+        frames_by_uol
+            .entry(link.uol.as_str())
+            .or_default()
+            .insert(link.frame_index);
+    }
+    let mut candidates = BTreeSet::new();
+    // WZJSON 뿌리는 에셋 자체다. inner 는 뿌리 이름 없이 자식부터 센다.
+    for child in &root.children {
+        walk_uol(child, "", target, &frames_by_uol, &mut candidates);
+    }
+    (candidates.len() == 1)
+        .then(|| candidates.first().copied())
+        .flatten()
+}
+
+fn walk_uol(
+    node: &WzjsNode,
+    path: &str,
+    target: &str,
+    frames_by_uol: &HashMap<&str, BTreeSet<Option<usize>>>,
+    candidates: &mut BTreeSet<usize>,
+) {
+    let here = if path.is_empty() {
+        node.name.clone()
+    } else {
+        format!("{path}/{}", node.name)
+    };
+    if let WzjsValue::Uol(uol) = &node.value {
+        if resolve_uol_target(&here, uol).as_deref() == Some(target) {
+            if let Some(frames) = frames_by_uol.get(uol.as_str()) {
+                if frames.len() == 1 {
+                    candidates.extend(frames.iter().flatten().copied());
+                }
+            }
+        }
+    }
+    for child in &node.children {
+        walk_uol(child, &here, target, frames_by_uol, candidates);
+    }
+}
+
+/// 원본 `ResolveUolTarget`: UOL 은 그 속성의 부모 마디 기준이다.
+pub fn resolve_uol_target(source: &str, uol: &str) -> Option<String> {
+    let mut segments: Vec<&str> = source.split('/').filter(|p| !p.is_empty()).collect();
+    segments.pop()?;
+    for part in uol.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            p => segments.push(p),
+        }
+    }
+    Some(segments.join("/"))
+}
+
+/// 원본 `SpriteRectToPixels`: 사각형이 정수 픽셀이어야 한다(0.001 안쪽).
+fn sprite_rect_to_pixels(rect: RectF) -> Result<(i32, i32, i32, i32)> {
+    Ok((
+        exact_pixel(rect.x, "x", true)?,
+        exact_pixel(rect.y, "y", true)?,
+        exact_pixel(rect.width, "width", false)?,
+        exact_pixel(rect.height, "height", false)?,
+    ))
+}
+
+fn exact_pixel(value: f32, label: &str, allow_zero: bool) -> Result<i32> {
+    if !value.is_finite() || value < 0.0 || (!allow_zero && value == 0.0) {
+        return Err(unity_err!("스프라이트 사각형 {label} 이 이상하다: {value}"));
+    }
+    let rounded = value.round();
+    if (value - rounded).abs() > 0.001 || rounded > i32::MAX as f32 {
+        return Err(unity_err!(
+            "스프라이트 사각형 {label} 이 정수 픽셀이 아니다: {value}"
+        ));
+    }
+    Ok(rounded as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uol_targets_are_relative_to_the_parent() {
+        assert_eq!(
+            resolve_uol_target("a/b/c", "../d/0").as_deref(),
+            Some("a/d/0")
+        );
+        assert_eq!(resolve_uol_target("a/b", "./c").as_deref(), Some("a/c"));
+        assert_eq!(resolve_uol_target("a", "../../x"), None);
+        assert_eq!(resolve_uol_target("", "x"), None);
+    }
+
+    #[test]
+    fn frame_candidates_add_zero_and_strip_regions() {
+        assert_eq!(
+            frame_inner_candidates("KR/icon"),
+            ["KR/icon", "KR/icon/0", "icon", "icon/0"]
+        );
+        assert_eq!(frame_inner_candidates("a/0"), ["a/0", "a/0/0", "a"]);
+        assert_eq!(frame_inner_candidates(""), [""]);
+        assert_eq!(strip_region_segments("KR"), None);
+    }
+
+    #[test]
+    fn sheet_candidates_try_inner_then_sibling_then_image() {
+        assert_eq!(
+            sheet_candidates("UI/UIWindow.img", "Item/0"),
+            ["UI/UIWindow.img/Item/0", "UI/Item/0", "UI/UIWindow.img"]
+        );
+        assert_eq!(sheet_candidates("A.img", ""), ["A.img"]);
+    }
+
+    #[test]
+    fn sprite_rects_must_be_whole_pixels() {
+        let r = |x, y, w, h| RectF {
+            x,
+            y,
+            width: w,
+            height: h,
+        };
+        assert_eq!(
+            sprite_rect_to_pixels(r(1.0, 0.0, 2.0005, 3.0)).unwrap(),
+            (1, 0, 2, 3)
+        );
+        assert!(sprite_rect_to_pixels(r(0.5, 0.0, 2.0, 3.0)).is_err());
+        assert!(sprite_rect_to_pixels(r(0.0, 0.0, 0.0, 3.0)).is_err());
+        assert!(sprite_rect_to_pixels(r(f32::NAN, 0.0, 1.0, 1.0)).is_err());
+    }
+
+    #[test]
+    fn set_sprites_fall_back_by_suffix_and_last_segment() {
+        let loc = |n| EntryLocation {
+            bundle_index: 0,
+            node_index: 0,
+            absolute_offset: n,
+            byte_size: 1,
+            class_id: 213,
+        };
+        let e = |n| SetSpriteEntry {
+            sprite_location: loc(n),
+            texture_location: loc(n),
+            origin: None,
+            delay: 0,
+            atlas_rect: None,
+        };
+        let asset: HashMap<String, SetSpriteEntry> = [
+            ("btOK/normal/0".to_string(), e(1)),
+            ("icon".to_string(), e(2)),
+            ("z/last".to_string(), e(3)),
+        ]
+        .into_iter()
+        .collect();
+        let pick = |i| pick_set_sprite(&asset, i).map(|s| s.sprite_location.absolute_offset);
+        assert_eq!(pick("icon"), Some(2));
+        assert_eq!(pick("normal/0"), Some(1));
+        assert_eq!(pick("x/icon"), Some(2));
+        assert_eq!(pick("q/last"), Some(3));
+        assert_eq!(pick(""), Some(1), "이름 순 첫째");
+        assert_eq!(pick("nope"), None);
+    }
+
+    #[test]
+    fn uol_inference_needs_a_single_consistent_frame() {
+        use crate::wzjs::testing::{build, dir, leaf};
+        let tree = crate::wzjs::parse(&build(&dir(
+            "root",
+            vec![
+                dir("stand", vec![leaf("0", WzjsValue::Uol("../walk/0".into()))]),
+                dir("alert", vec![leaf("0", WzjsValue::Uol("../walk/1".into()))]),
+            ],
+        )))
+        .unwrap();
+        let link = |u: &str, f| WzssUolLink {
+            uol: u.into(),
+            frame_index: f,
+        };
+        let links = [
+            link("../walk/0", Some(4)),
+            link("../walk/1", Some(5)),
+            link("../walk/1", Some(6)),
+        ];
+        assert_eq!(infer_frame_from_uol(&tree, "walk/0", &links), Some(4));
+        assert_eq!(
+            infer_frame_from_uol(&tree, "walk/1", &links),
+            None,
+            "두 프레임이면 모른다"
+        );
+        assert_eq!(infer_frame_from_uol(&tree, "walk/2", &links), None);
+    }
+}

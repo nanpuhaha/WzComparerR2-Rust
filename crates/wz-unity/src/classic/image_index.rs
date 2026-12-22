@@ -25,7 +25,7 @@ const SET_PREFIX: &str = "assets/wzassets/spriteset/";
 /// 스프라이트시트 하나의 한 지역판.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SheetEntry {
-    /// 색인(`.wzspritesheet` TextAsset 또는 `.asset` MonoBehaviour).
+    /// 색인(`.wzspritesheet` WZSS 또는 `.asset` SpriteSheet, 원본은 둘 다 MonoBehaviour 로 읽는다).
     pub index_location: Option<EntryLocation>,
     pub index_is_asset: bool,
     /// 페이지 번호 → 텍스처. 번호 순.
