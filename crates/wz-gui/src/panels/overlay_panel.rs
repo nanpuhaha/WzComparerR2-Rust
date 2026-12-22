@@ -305,18 +305,19 @@ impl OverlayPanelState {
         Ok(())
     }
 
-    /// 고른 층을 아래 층과 합칠 수 있는지(원본 `CanMergeOverlayDown`: 둘 다 마스크 없음).
+    /// 고른 층을 아래 층과 합칠 수 있는지(원본 `CanMergeOverlayDown`: 둘 다 마스크 없음, Spine
+    /// 아님). 숨긴 층도 합치지 않는다.
     #[must_use]
     pub fn can_merge_selected(&self) -> bool {
         let Some(i) = self.selected else { return false };
-        let unmasked = |e: &LayerEntry| match &e.baked {
-            Some(b) => {
-                b.options.masking_type == wz_image::overlay::MaskingType::None
-                    && e.input.mask.as_deref().is_none_or(|m| m == "none")
-            }
-            None => e.input.mask.as_deref().is_none_or(|m| m == "none"),
+        let ok = |e: &LayerEntry| {
+            let unmasked = e.input.mask.as_deref().is_none_or(|m| m == "none")
+                && e.baked
+                    .as_ref()
+                    .is_none_or(|b| b.options.masking_type == wz_image::overlay::MaskingType::None);
+            unmasked && e.input.spine.is_none() && e.input.visible != Some(false)
         };
-        i > 0 && i < self.layers.len() && unmasked(&self.layers[i]) && unmasked(&self.layers[i - 1])
+        i > 0 && i < self.layers.len() && ok(&self.layers[i]) && ok(&self.layers[i - 1])
     }
 
     /// 합친 결과를 받아 두 층을 하나로 바꾼다. 아래 층의 루트를 쓴다.
@@ -325,9 +326,18 @@ impl OverlayPanelState {
             return;
         }
         let root = self.layers[upper - 1].root.clone();
+        // 설정 창이 구운 층의 실제 값(시작·길이·알파·끝 프레임)을 보이게 채운다.
+        let o = &layer.options;
+        let input = OverlayLayerInput {
+            offset: Some(o.ani_offset),
+            png_delay: Some(o.png_delay),
+            alpha: Some(o.alpha),
+            end_index: Some(o.ani_end_index),
+            ..OverlayLayerInput::default()
+        };
         self.layers[upper - 1] = LayerEntry {
             root,
-            input: OverlayLayerInput::default(),
+            input,
             baked: Some(Arc::new(layer)),
         };
         self.layers.remove(upper);
@@ -1256,6 +1266,13 @@ mod tests {
         assert_eq!(panel.layers.len(), 1);
         assert_eq!(panel.selected, Some(0));
         assert!(panel.layers[0].label().contains("anim+icon"));
+        // 설정 창은 구운 층의 실제 시작·길이를 보인다.
+        let baked = panel.layers[0].baked.clone().unwrap();
+        assert_eq!(panel.layers[0].input.offset, Some(baked.options.ani_offset));
+        assert_eq!(
+            panel.layers[0].input.png_delay,
+            Some(baked.options.png_delay)
+        );
         // 구운 층도 끌어 옮길 수 있다.
         panel.nudge_selected(4, -2);
         assert_eq!(
@@ -1282,6 +1299,24 @@ mod tests {
         let mut masked = entry("Effect.img/icon");
         masked.input.mask = Some("erase".into());
         panel.push(masked).unwrap();
+        assert!(!panel.can_merge_selected());
+        // 숨긴 층과 Spine 층도 합치지 않는다(원본 `CanMergeOverlayDown` 은 Spine 을 막는다).
+        let mut hidden = entry("Effect.img/icon");
+        hidden.input.visible = Some(false);
+        panel.push(hidden).unwrap();
+        assert!(!panel.can_merge_selected());
+        panel.push(entry("Effect.img/icon")).unwrap();
+        assert!(!panel.can_merge_selected(), "아래 층이 숨겨져 있다");
+        panel.layers[2].input.visible = Some(true);
+        assert!(panel.can_merge_selected());
+        panel
+            .push(spine_entry(
+                PathBuf::from("E.wz"),
+                "E.img/s".into(),
+                "a",
+                "",
+            ))
+            .unwrap();
         assert!(!panel.can_merge_selected());
         let multi = multi_frame_entry(PathBuf::from("E.wz"), "E.img/m".into(), "a".into());
         assert_eq!(multi.label(), "멀티프레임: m");

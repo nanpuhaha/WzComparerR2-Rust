@@ -861,10 +861,12 @@ impl OverlayScene {
     /// `CanMergeOverlayDown`: 위 층과 바로 아래 층이 모두 마스크 없는 층이어야 합친다.
     #[must_use]
     pub fn can_merge_down(&self, index: usize) -> bool {
+        // 숨긴 층은 합치지 않는다: 숨긴 그림이 합친 층에 섞여 다시 뗄 수 없게 된다.
         index > 0
             && index < self.layers.len()
-            && self.layers[index].options.masking_type == MaskingType::None
-            && self.layers[index - 1].options.masking_type == MaskingType::None
+            && [&self.layers[index], &self.layers[index - 1]]
+                .iter()
+                .all(|l| l.visible && l.options.masking_type == MaskingType::None)
     }
 
     /// `MergeOverlayDown`: `index` 층과 그 아래 층을 30ms 시간줄로 구워 프레임 층 하나로 바꾼다.
@@ -892,8 +894,6 @@ impl OverlayScene {
         let start = lower.options.ani_offset.min(upper.options.ani_offset);
         lower.options.ani_offset -= start;
         upper.options.ani_offset -= start;
-        lower.visible = true;
-        upper.visible = true;
         let name = format!("{}+{}", lower.name, upper.name);
         let sub = OverlayScene::new(vec![lower, upper]);
         let render = sub.render(&RenderOptions {
@@ -1542,6 +1542,20 @@ mod tests {
         assert_eq!(merged.item_times(), vec![(0, 100)]);
         let after = merged.render(&RenderOptions::default()).unwrap();
         assert_eq!(after.frames, before.frames);
+    }
+
+    #[test]
+    fn hidden_layers_do_not_merge() {
+        // 리뷰 #147: 숨긴 층을 합치면 숨긴 그림이 섞인다.
+        let mut scene = OverlayScene::new(vec![
+            layer(vec![solid(1, 1, [255, 0, 0, 255], (0, 0), 100)], opts()),
+            layer(vec![solid(1, 1, [0, 0, 255, 255], (0, 0), 100)], opts()),
+        ]);
+        scene.layers[1].visible = false;
+        assert!(!scene.can_merge_down(1));
+        assert!(scene.merge_down(1, &RenderOptions::default()).is_err());
+        scene.layers[1].visible = true;
+        assert!(scene.can_merge_down(1));
     }
 
     #[test]
