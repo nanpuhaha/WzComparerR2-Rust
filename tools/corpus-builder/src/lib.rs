@@ -2333,6 +2333,44 @@ pub fn overlay_pkg1() -> Vec<u8> {
     pkg1_with_images(&[("Effect.img", &body)])
 }
 
+/// 멀티프레임 노드(#139): `multi/0`·`multi/1` 마다 캔버스 `a`(빨강)·`b`(파랑), 프레임 지연은
+/// 노드의 `delay`(0 번은 -80, 1 번은 없음 → 120). `bad/1` 에는 `b` 가 없다.
+pub fn overlay_multi_pkg1() -> Vec<u8> {
+    let mut b = WzBuilder::new();
+    let root = b.root_property_begin();
+    let red = solid_texels(2, 2, [255, 0, 0, 255]);
+    let blue = solid_texels(2, 2, [0, 0, 255, 255]);
+    let canvas = |b: &mut WzBuilder, name: &str, texels: &[u8]| {
+        b.canvas_plain_with_props(name, 2, 2, texels, |p| {
+            p.vector2d("origin", 1, 1);
+            1
+        });
+    };
+    let multi = b.property_begin("multi");
+    let f0 = b.property_begin("0");
+    canvas(&mut b, "a", &red);
+    canvas(&mut b, "b", &blue);
+    b.value_int("delay", -80);
+    b.property_end(f0, 3);
+    let f1 = b.property_begin("1");
+    canvas(&mut b, "a", &blue);
+    canvas(&mut b, "b", &red);
+    b.property_end(f1, 2);
+    b.property_end(multi, 2);
+    let bad = b.property_begin("bad");
+    let g0 = b.property_begin("0");
+    canvas(&mut b, "a", &red);
+    canvas(&mut b, "b", &blue);
+    b.property_end(g0, 2);
+    let g1 = b.property_begin("1");
+    canvas(&mut b, "a", &red);
+    b.property_end(g1, 1);
+    b.property_end(bad, 2);
+    b.root_property_end(root, 2);
+    let body = b.into_vec();
+    pkg1_with_images(&[("Effect.img", &body)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

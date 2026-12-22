@@ -4095,6 +4095,14 @@
                       "null"
                     ]
                   },
+                  "multi_frame": {
+                    "default": null,
+                    "description": "`path` 가 멀티프레임 노드(번호 프레임마다 같은 이름의 캔버스들)면 고를 애니메이션 이름\n(원본 `MultiFrameAnimator.SelectedAnimationName`). 없는 이름이면 오류에 이름 목록이 나온다.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "name": {
                     "default": null,
                     "description": "층 이름(없으면 노드 이름, 범위는 \"범위\").",
@@ -4218,6 +4226,17 @@
                       "null"
                     ]
                   },
+                  "spine": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/SpineLayerInput"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "`path` 의 Spine 스켈레톤을 층으로(원본 `SpineLoader.Detect`). `spine` 기능 빌드에서만 그린다."
+                  },
                   "start_index": {
                     "default": null,
                     "format": "int32",
@@ -4247,6 +4266,29 @@
                     "format": "int32",
                     "type": [
                       "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "SpineLayerInput": {
+                "additionalProperties": false,
+                "description": "Spine 층 설정.",
+                "properties": {
+                  "animation": {
+                    "default": null,
+                    "description": "애니메이션 이름. 생략하면 첫 애니메이션.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "skin": {
+                    "default": null,
+                    "description": "스킨 이름. 생략하면 원본처럼 첫 스킨.",
+                    "type": [
+                      "string",
                       "null"
                     ]
                   }
