@@ -6,13 +6,14 @@
 //   트리 펼치기(`WzjsNodeBuilder`) → `wz_app::ops::unity_list_items` (`unity.list` 과 같다)
 //   캔버스 미리보기(`UnityCanvas`) → `UnitySource::image` (지역판 고르기 포함)
 //   PNG 저장 → `wz_app::ops::unity_png` (`unity.image` 와 같다)
+//   소리 Ogg 저장(`Wz_Sound` FSB5) → `wz_app::ops::unity_ogg` (`unity.sound` 와 같다)
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use rfd::FileDialog;
-use wz_app::ops::{unity_list_items, unity_png, UnityListItem, UnitySource};
+use wz_app::ops::{unity_list_items, unity_ogg, unity_png, UnityListItem, UnitySource};
 
 type OpenResult = Result<(Arc<UnitySource>, String), String>;
 
@@ -33,6 +34,8 @@ pub struct UnityPanelState {
     pub regions: Vec<String>,
     pub region: Option<String>,
     preview: Option<(egui::TextureHandle, u32, u32)>,
+    /// 고른 항목이 소리 조각인지.
+    pub selected_sound: bool,
     pub status: String,
 }
 
@@ -120,6 +123,7 @@ impl UnityPanelState {
                 self.items = items;
                 self.path = path;
                 self.selected = None;
+                self.selected_sound = false;
                 self.preview = None;
                 self.regions.clear();
             }
@@ -155,6 +159,27 @@ impl UnityPanelState {
             Ok(None) => self.status = format!("그림이 없다: {path}"),
             Err(e) => self.status = format!("그림을 풀지 못했다: {e}"),
         }
+    }
+
+    fn save_ogg(&mut self) {
+        let (Some(source), Some(path)) = (&self.source, &self.selected) else {
+            return;
+        };
+        let name = path.rsplit('/').next().unwrap_or("sound");
+        let Some(out) = FileDialog::new()
+            .set_file_name(format!("{name}.ogg"))
+            .add_filter("Ogg Vorbis", &["ogg"])
+            .save_file()
+        else {
+            return;
+        };
+        self.status = match unity_ogg(source, path)
+            .map_err(|e| e.to_string())
+            .and_then(|ogg| std::fs::write(&out, ogg.bytes).map_err(|e| e.to_string()))
+        {
+            Ok(()) => format!("저장함: {}", out.display()),
+            Err(e) => format!("저장하지 못했다: {e}"),
+        };
     }
 
     fn save_png(&mut self) {
@@ -248,6 +273,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
                     let label = match item.kind.as_str() {
                         "dir" => format!("📁 {}", item.name),
                         "image" => format!("🗎 {}", item.name),
+                        "sound" => format!("♪ {}", item.name),
                         kind => format!("{}  [{kind}]", item.name),
                     };
                     let selected = state.selected.as_deref() == Some(path.as_str());
@@ -280,6 +306,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
                 pick = state.selected.clone();
             }
         }
+        if state.selected_sound && ui.button("Ogg 저장…").clicked() {
+            state.save_ogg();
+        }
         if let Some((tex, w, h)) = &state.preview {
             ui.add(egui::Image::new(tex).max_width(320.0).max_height(320.0));
             ui.label(format!("{w}x{h}"));
@@ -295,6 +324,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
             .items
             .iter()
             .find(|i| child_path(&state.path, &i.name) == path);
+        state.selected_sound = item.is_some_and(|i| i.kind == "sound");
         if item.is_some_and(|i| has_picture(i) || i.kind == "image") {
             state.select(ui.ctx(), path);
         } else {

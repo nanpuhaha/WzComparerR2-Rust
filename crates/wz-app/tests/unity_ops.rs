@@ -192,3 +192,47 @@ fn missing_folders_are_not_found_and_sources_are_cached() {
     let d = engine.unity_source(std::path::Path::new(&root)).unwrap();
     assert!(!Arc::ptr_eq(&c, &d));
 }
+
+#[test]
+fn sound_groups_list_clips_and_export_ogg() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let list = call(
+        &engine,
+        "unity.list",
+        json!({ "root": root, "path": "Sound/Bgm00.img" }),
+    )
+    .unwrap();
+    assert_eq!(
+        list["items"],
+        json!([
+            { "name": "Field/Wind", "kind": "sound", "class_id": 83 },
+            { "name": "GoPicnic", "kind": "sound", "class_id": 83 }
+        ])
+    );
+    let out = call(
+        &engine,
+        "unity.sound",
+        json!({ "root": root, "path": "Sound/Bgm00.img/GoPicnic" }),
+    )
+    .unwrap();
+    assert_eq!(out["channels"], 2);
+    assert_eq!(out["frequency"], 44100);
+    assert_eq!(out["duration_ms"], 1500);
+    assert_eq!(out["ogg"]["mime"], "audio/ogg");
+    let nested = call(
+        &engine,
+        "unity.sound",
+        json!({ "root": root, "path": "Sound/Bgm00.img/Field/Wind" }),
+    )
+    .unwrap();
+    assert_eq!(nested["path"], "Sound/Bgm00.img/Field/Wind");
+    assert_eq!(nested["ogg"]["mime"], "audio/ogg");
+    let err = call(
+        &engine,
+        "unity.sound",
+        json!({ "root": root, "path": "Sound/Bgm00.img/Nope" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}

@@ -681,6 +681,17 @@ enum Command {
         out: PathBuf,
     },
 
+    /// Classic World(Unity) 소리 조각을 Ogg Vorbis 로 저장 (`unity.sound`)
+    UnitySound {
+        /// 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa`, 번들 폴더 어느 것이든)
+        root: PathBuf,
+        /// 소리 조각 논리 경로 (예: Sound/Bgm00.img/GoPicnic)
+        path: String,
+        /// 출력 Ogg 경로
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// Spine 애니메이션 노드 정보: 아틀라스·스켈레톤 짝, 버전, 페이지 (`spine.info` 연산과 같다)
     SpineInfo {
         /// 데이터 루트 폴더나 WZ 파일
@@ -2264,6 +2275,7 @@ fn run_cli() {
             region,
             out,
         } => commands::cmd_unity_image(&root, &path, region.as_deref(), &out),
+        Command::UnitySound { root, path, out } => commands::cmd_unity_sound(&root, &path, &out),
         Command::SpineInfo {
             data_root,
             path,

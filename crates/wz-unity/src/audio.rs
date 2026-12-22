@@ -392,17 +392,24 @@ pub fn fsb5_to_ogg(fsb: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-#[cfg(test)]
-mod tests {
+/// 시험용 FSB5 만들기(다른 크레이트 시험도 쓴다).
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
     use super::*;
 
+    /// 함께 넣은 setup 가운데 하나의 crc32.
+    pub fn any_setup_crc() -> u32 {
+        setups().keys().copied().min().unwrap_or_default()
+    }
+
     /// FSB5 하나: 샘플 머리(메타 u64 + VORBISDATA 조각) + 패킷들.
-    fn fsb(crc: u32, packets: &[Vec<u8>], total: u64) -> Vec<u8> {
+    pub fn fsb(crc: u32, packets: &[Vec<u8>], total: u64) -> Vec<u8> {
         fsb_with(1, 8, &[], crc, packets, total)
     }
 
     /// `version` 판, 주파수 번호 `freq_id`, VORBISDATA 앞에 붙일 조각 `extra`((종류, 값)).
-    fn fsb_with(
+    pub fn fsb_with(
         version: u32,
         freq_id: u64,
         extra: &[(u32, Vec<u8>)],
@@ -452,6 +459,13 @@ mod tests {
         out.extend_from_slice(&data);
         out
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use super::testing::{fsb, fsb_with};
 
     struct Page {
         flags: u8,
