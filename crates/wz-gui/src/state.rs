@@ -846,17 +846,22 @@ impl AppState {
     /// Classic World 폴더를 메인 트리에 붙인다(이미 붙어 있던 것은 갈아 끼운다). 읽어 둔 Unity 줄은
     /// 버리고 맨 위 줄을 펼친다.
     pub fn open_unity_tree(&mut self, root: std::path::PathBuf) {
-        let prefix = crate::async_io::UNITY_ROOT;
-        let stale = |path: &String| path == prefix || path.starts_with(&format!("{prefix}/"));
-        self.image_children.retain(|path, _| !stale(path));
-        self.pending_children.retain(|path| !stale(path));
-        self.expanded.retain(|path| !stale(path));
-        self.expanded.insert(prefix.to_owned());
+        self.forget_unity_rows();
+        self.expanded.insert(crate::async_io::UNITY_ROOT.to_owned());
         self.unity_tree = Some(root);
     }
 
     /// 메인 트리에서 Classic World 폴더를 뗀다.
     pub fn close_unity_tree(&mut self) {
+        self.forget_unity_rows();
+        self.unity_tree = None;
+        self.unity_reveal = None;
+    }
+
+    /// 읽어 둔 Unity 줄·펼침·고름을 버린다. 보이는 파일뿐 아니라 옆에 둔 파일의 화면 상태에도
+    /// Unity 줄이 함께 들어가므로(`park_active`), 폴더를 갈아 끼우면 거기서도 지운다. 그러지
+    /// 않으면 그 파일로 돌아갔을 때 옛 폴더의 자식이 새 폴더 밑에 되살아난다.
+    fn forget_unity_rows(&mut self) {
         let prefix = crate::async_io::UNITY_ROOT;
         let stale = |path: &String| path == prefix || path.starts_with(&format!("{prefix}/"));
         self.image_children.retain(|path, _| !stale(path));
@@ -865,8 +870,13 @@ impl AppState {
         if self.selected.as_ref().is_some_and(stale) {
             self.selected = None;
         }
-        self.unity_tree = None;
-        self.unity_reveal = None;
+        for parked in &mut self.parked {
+            parked.image_children.retain(|path, _| !stale(path));
+            parked.expanded.retain(|path| !stale(path));
+            if parked.selected.as_ref().is_some_and(stale) {
+                parked.selected = None;
+            }
+        }
     }
 
     pub fn select_path(&mut self, path: String) {
@@ -975,5 +985,34 @@ mod open_files_tests {
         state.close_all();
         assert!(state.open_files().is_empty());
         assert!(state.tree.is_none() && state.shared_archive.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn replacing_the_unity_folder_forgets_rows_kept_with_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = corpus_builder::canvas_img_body();
+        let paths: Vec<_> = ["a.wz", "b.wz"]
+            .iter()
+            .map(|n| {
+                let p = dir.path().join(n);
+                std::fs::write(&p, corpus_builder::pkg1_with_images(&[("x.img", &body)])).unwrap();
+                p
+            })
+            .collect();
+        let mut state = AppState::default();
+        load(&mut state, &paths[0]);
+        // 파일 a 를 보는 동안 옛 폴더의 Unity 줄을 읽고 골랐다.
+        state.open_unity_tree(dir.path().join("old"));
+        let row = format!("{}/Character", crate::async_io::UNITY_ROOT);
+        state.image_children.insert(row.clone(), Vec::new());
+        state.expanded.insert(row.clone());
+        state.select_path(row.clone());
+        // 파일 b 로 옮긴 뒤(a 의 화면 상태는 옆에 둔다) 다른 폴더를 붙이고 a 로 돌아온다.
+        load(&mut state, &paths[1]);
+        state.open_unity_tree(dir.path().join("new"));
+        assert!(state.activate_path(&paths[0]));
+        assert!(!state.image_children.contains_key(&row));
+        assert!(!state.expanded.contains(&row));
+        assert_eq!(state.selected, None);
     }
 }

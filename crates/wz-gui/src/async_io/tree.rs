@@ -442,7 +442,10 @@ pub fn navigate_history(state: &mut AppState, back: bool) {
         state.expanded.insert(a);
     }
     state.selected = Some(path.clone());
-    if path.ends_with(".img") {
+    if let Some(logical) = unity_logical_path(&path) {
+        // Unity 줄은 고를 때처럼 Unity 패널이 미리보기·저장 대상을 따라가게 한다.
+        state.unity_reveal = Some(logical.to_owned());
+    } else if path.ends_with(".img") {
         load_image_view(state, &path);
     }
 }
@@ -1188,6 +1191,15 @@ mod sort_cache_tests {
         );
         assert!(rows.contains(&"      info [val]".to_string()), "{rows:?}");
         assert!(rows.contains(&"      stand [prop]".to_string()), "{rows:?}");
+
+        // 뒤로 가기도 고를 때처럼 Unity 패널이 그 마디를 따라간다.
+        state.select_path(format!("{UNITY_ROOT}/Character"));
+        state.select_path(format!("{UNITY_ROOT}/Etc"));
+        state.unity_reveal = None;
+        navigate_history(&mut state, true);
+        assert_eq!(state.unity_reveal.as_deref(), Some("Character"));
+        navigate_history(&mut state, false);
+        assert_eq!(state.unity_reveal.as_deref(), Some("Etc"));
 
         // 다른 폴더를 붙이면 읽어 둔 줄은 버린다.
         state.open_unity_tree(dir.path().join("elsewhere"));
