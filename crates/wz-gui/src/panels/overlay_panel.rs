@@ -179,6 +179,23 @@ enum Done {
 struct Job {
     rx: Receiver<Done>,
     cancel: Arc<AtomicBool>,
+    /// 합치기면 시작할 때 층 목록의 지문. 결과가 왔을 때 층이 바뀌었으면 버린다.
+    merge_from: Option<Vec<String>>,
+}
+
+/// 층 목록의 지문: 루트·입력·구운 층(포인터)이 같으면 같다.
+fn fingerprint(layers: &[LayerEntry]) -> Vec<String> {
+    layers
+        .iter()
+        .map(|e| {
+            format!(
+                "{}|{:?}|{:?}",
+                e.root.display(),
+                e.input,
+                e.baked.as_ref().map(Arc::as_ptr)
+            )
+        })
+        .collect()
 }
 
 struct Preview {
@@ -357,7 +374,11 @@ impl OverlayPanelState {
                 ctx.request_repaint();
             }
         });
-        self.job = Some(Job { rx, cancel });
+        self.job = Some(Job {
+            rx,
+            cancel,
+            merge_from: Some(fingerprint(&self.layers)),
+        });
         self.message = "합치는 중…".into();
     }
 
@@ -414,14 +435,23 @@ impl OverlayPanelState {
                 ctx.request_repaint();
             }
         });
-        self.job = Some(Job { rx, cancel });
+        self.job = Some(Job {
+            rx,
+            cancel,
+            merge_from: None,
+        });
+    }
+
+    /// 합치는 일이 돌고 있다.
+    fn merging(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.merge_from.is_some())
     }
 
     /// 끝난 일을 받는다. 미리보기는 텍스처로 올린다.
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.job else { return };
         let Ok(done) = job.rx.try_recv() else { return };
-        self.job = None;
+        let merge_from = self.job.take().and_then(|j| j.merge_from);
         match done {
             Done::Preview(Ok(result)) => {
                 let render = &result.render;
@@ -456,8 +486,12 @@ impl OverlayPanelState {
                 });
             }
             Done::Merged(Ok((upper, layer))) => {
-                self.message = format!("합침: {}", layer.name);
-                self.apply_merge(upper, layer);
+                if merge_from.is_some_and(|from| from != fingerprint(&self.layers)) {
+                    self.message = "합치는 사이 층이 바뀌어 결과를 버렸다".into();
+                } else {
+                    self.message = format!("합침: {}", layer.name);
+                    self.apply_merge(upper, layer);
+                }
             }
             Done::Preview(Err(err)) | Done::Saved(Err(err)) | Done::Merged(Err(err)) => {
                 self.message = err;
@@ -705,10 +739,8 @@ fn hitbox_form(ui: &mut egui::Ui, draft: &mut HitboxDraft) {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) {
-    panel.poll(ui.ctx());
-    let busy = panel.busy();
-
+/// 층 더하기·목록·순서·설정. 합치는 동안에는 꺼 둔다.
+fn layer_controls(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState, busy: bool) {
     ui.horizontal(|ui| {
         let selection = state.archive_path.clone().zip(state.selected.clone());
         if ui
@@ -890,6 +922,15 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
         } = panel;
         layer_settings(ui, &mut layers[index].input, color_text);
     }
+}
+
+pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) {
+    panel.poll(ui.ctx());
+    let busy = panel.busy();
+
+    // 합치는 동안에는 층을 바꾸지 못하게 한다. 결과는 시작할 때의 층 번호로 들어가기 때문이다.
+    let merging = panel.merging();
+    ui.add_enabled_ui(!merging, |ui| layer_controls(ui, state, panel, busy));
 
     ui.separator();
     ui.horizontal(|ui| {
@@ -963,7 +1004,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut OverlayPanelState) 
     if let Some(delta) = drag_delta {
         panel.drag += delta;
     }
-    if drag_stopped {
+    if drag_stopped && !panel.merging() {
         let (dx, dy) = (panel.drag.x.round() as i32, panel.drag.y.round() as i32);
         panel.drag = egui::Vec2::ZERO;
         if (dx, dy) != (0, 0) && !panel.layers.is_empty() {
@@ -1142,6 +1183,42 @@ mod tests {
             Done::Saved(_) => panic!("저장이 아니다"),
             Done::Merged(_) => panic!("합치기가 아니다"),
         }
+    }
+
+    #[test]
+    fn merge_results_are_dropped_when_layers_change_meanwhile() {
+        // 리뷰 #147: 합치는 사이 순서가 바뀌면 결과를 넣지 않는다.
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Effect.wz");
+        std::fs::write(&wz, corpus_builder::overlay_pkg1()).unwrap();
+        let mut panel = OverlayPanelState::default();
+        for path in ["Effect.img/anim", "Effect.img/icon", "Effect.img/anim"] {
+            panel
+                .push(LayerEntry {
+                    root: wz.clone(),
+                    input: OverlayLayerInput {
+                        path: Some(path.into()),
+                        ..OverlayLayerInput::default()
+                    },
+                    baked: None,
+                })
+                .unwrap();
+        }
+        panel.select(Some(2));
+        panel.merge_selected(None);
+        assert!(panel.merging());
+        // 버튼은 꺼져 있지만, 바뀌었다고 치고 순서를 바꾼다.
+        panel.select(Some(0));
+        panel.move_selected(1);
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        while panel.job.is_some() && Instant::now() < deadline {
+            panel.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(panel.layers.len(), 3);
+        assert!(panel.layers.iter().all(|e| e.baked.is_none()));
+        assert!(panel.message.contains("버렸다"), "{}", panel.message);
     }
 
     #[test]

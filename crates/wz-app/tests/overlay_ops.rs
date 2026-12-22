@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 use wz_app::ops::{
-    merge_overlay_down, render_overlay, render_overlay_items, OverlayLayerInput, OverlaySpec,
-    SceneItem,
+    build_scene_items, merge_overlay_down, render_overlay, render_overlay_items, OverlayLayerInput,
+    OverlaySpec, SceneItem,
 };
 use wz_app::{ArtifactPolicy, Engine, ErrorCode, OpContext, Registry};
 
@@ -378,4 +378,59 @@ fn merging_down_keeps_the_picture() {
 
     // 맨 아래 층은 합칠 아래가 없다.
     assert!(merge_overlay_down(&engine, &items, 0, &cx(dir.path())).is_err());
+}
+
+#[test]
+fn multi_frame_layer_follows_uol_parts() {
+    // 리뷰 #147: `ring/2` 는 조각 아홉이 모두 UOL 이다. 따라가서 같은 이름으로 본다.
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("UI.wz");
+    std::fs::write(&wz, corpus_builder::chat_balloon_pkg1()).unwrap();
+    let result = render_overlay(
+        &Engine::default(),
+        &wz,
+        &spec(json!({ "layers": [{ "path": "ChatBalloon.img/ring", "multi_frame": "nw" }] })),
+        None,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let layer = &result.layers[0];
+    assert_eq!((layer.frames, layer.end_ms), (4, 150 + 150 + 90 + 120));
+    // 같은 그림이 이어지는 앞 세 프레임은 그리기에서 하나로 합쳐진다.
+    let frames = &result.render.frames;
+    assert_eq!(
+        frames.iter().map(|f| f.delay_ms).collect::<Vec<_>>(),
+        [390, 120]
+    );
+    let (w, h) = (result.render.width, result.render.height);
+    assert_eq!((w, h), (14, 14));
+    // `nw` 는 빨강 10, 마지막 프레임은 공유 조각(빨강 200).
+    assert_eq!(px(&frames[0].rgba, w, 0, 0)[0], 10);
+    assert_eq!(px(&frames[1].rgba, w, 0, 0)[0], 200);
+}
+
+#[test]
+fn merging_keeps_scene_derived_hitbox_lengths() {
+    // 리뷰 #147: 길이를 안 준 범위 층은 앞 장면 길이를 쓴다. 합칠 때도 같아야 한다.
+    let dir = tempfile::tempdir().unwrap();
+    let wz = data(dir.path());
+    let engine = Engine::default();
+    let inputs: Vec<OverlayLayerInput> = vec![
+        serde_json::from_value(json!({ "path": "Effect.img/anim" })).unwrap(),
+        serde_json::from_value(json!({ "path": "Effect.img/icon" })).unwrap(),
+        serde_json::from_value(json!({ "hitbox": { "lt": [0, 0], "rb": [2, 2] } })).unwrap(),
+    ];
+    let items: Vec<SceneItem<'_>> = inputs
+        .iter()
+        .map(|i| SceneItem::Input(wz.as_path(), i))
+        .collect();
+    let (scene, _) = build_scene_items(&engine, &items, &cx(dir.path())).unwrap();
+    let times = scene.item_times();
+    let span = times[1].1.max(times[2].1) - times[1].0.min(times[2].0);
+    assert!(
+        times[2].1 > times[1].1,
+        "범위 층이 앞 장면만큼 길다: {times:?}"
+    );
+    let merged = merge_overlay_down(&engine, &items, 2, &cx(dir.path())).unwrap();
+    assert_eq!(i64::from(merged.options.png_delay), span);
 }

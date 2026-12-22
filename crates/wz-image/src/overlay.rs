@@ -886,6 +886,9 @@ impl OverlayScene {
         }
         let mut lower = self.layers[index - 1].clone();
         let mut upper = self.layers[index].clone();
+        // `item_times` 처럼 음수 시작은 0 으로 본다. 그래야 합친 뒤 시간선이 같다.
+        lower.options.ani_offset = lower.options.ani_offset.max(0);
+        upper.options.ani_offset = upper.options.ani_offset.max(0);
         let start = lower.options.ani_offset.min(upper.options.ani_offset);
         lower.options.ani_offset -= start;
         upper.options.ani_offset -= start;
@@ -1518,6 +1521,26 @@ mod tests {
         assert_eq!(merged.item_times()[0], (40, 40 + 150));
         let after = merged.render(&RenderOptions::default()).unwrap();
         assert_eq!(after.viewport, before.viewport);
+        assert_eq!(after.frames, before.frames);
+    }
+
+    #[test]
+    fn merge_down_treats_negative_starts_like_the_timeline_does() {
+        // 리뷰 #147: 시작 -100 과 0 인 두 층은 같은 100ms 를 함께 산다.
+        let mut low = opts();
+        low.ani_offset = -100;
+        low.png_delay = 100;
+        let mut up = opts();
+        up.png_delay = 100;
+        let scene = OverlayScene::new(vec![
+            OverlayLayer::new("low", vec![solid(2, 2, [255, 0, 0, 255], (0, 0), 0)], low),
+            OverlayLayer::new("up", vec![solid(2, 2, [0, 0, 255, 255], (0, 0), 0)], up),
+        ]);
+        let before = scene.render(&RenderOptions::default()).unwrap();
+        let mut merged = scene.clone();
+        merged.merge_down(1, &RenderOptions::default()).unwrap();
+        assert_eq!(merged.item_times(), vec![(0, 100)]);
+        let after = merged.render(&RenderOptions::default()).unwrap();
         assert_eq!(after.frames, before.frames);
     }
 

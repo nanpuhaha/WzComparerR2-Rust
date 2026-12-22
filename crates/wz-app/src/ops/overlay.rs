@@ -421,17 +421,25 @@ fn load_source(
             };
             let mut child_path = target_path.clone();
             child_path.push(index.to_string());
-            let Some((frame_node, _)) = follow_uol(&located.root, child, child_path) else {
+            let Some((frame_node, frame_path)) = follow_uol(&located.root, child, child_path)
+            else {
                 break;
             };
             let delay = value_i32(wz_image::node_property(frame_node, "delay"))
                 .map_or(120, i32::saturating_abs);
-            let canvases: Vec<&Node> = frame_node
+            // 조각이 UOL 이어도 따라간다(원본 `Frame.CreateFromNode`). 이름은 원래 자식의 것.
+            let canvases: Vec<(String, &Node)> = frame_node
                 .object_children()
                 .iter()
-                .filter(|c| matches!(c.value, Some(ImageValue::Png(_))))
+                .filter_map(|c| {
+                    let mut part_path = frame_path.clone();
+                    part_path.push(c.name.to_string());
+                    let (canvas, _) = follow_uol(&located.root, c, part_path)?;
+                    matches!(canvas.value, Some(ImageValue::Png(_)))
+                        .then(|| (c.name.to_string(), canvas))
+                })
                 .collect();
-            let mut here: Vec<String> = canvases.iter().map(|c| c.name.to_string()).collect();
+            let mut here: Vec<String> = canvases.iter().map(|(n, _)| n.clone()).collect();
             here.sort();
             match &names {
                 None => names = Some(here),
@@ -442,7 +450,7 @@ fn load_source(
                 }
                 Some(_) => {}
             }
-            if let Some(canvas) = canvases.iter().find(|c| c.name.as_ref() == wanted) {
+            if let Some((_, canvas)) = canvases.iter().find(|(n, _)| n == wanted) {
                 if let Some(mut f) = decode(canvas) {
                     f.delay = delay;
                     frames.push(f);
@@ -876,17 +884,18 @@ pub fn merge_overlay_down(
             "층 {index} 아래에 합칠 층이 없다"
         )));
     }
-    let (mut scene, _) = build_scene_items(engine, &layers[index - 1..=index], cx)?;
+    // 위 층까지 전부 만든다: 길이를 안 준 범위 층은 그 앞 장면의 길이를 쓰기 때문이다.
+    let (mut scene, _) = build_scene_items(engine, &layers[..=index], cx)?;
     cx.check_cancelled()?;
     scene
-        .merge_down(1, &RenderOptions::default())
+        .merge_down(index, &RenderOptions::default())
         .map_err(|err| match err {
             OverlayError::CannotMerge { .. } => {
                 AppError::invalid_input("마스크 층은 합칠 수 없다(원본도 막는다)")
             }
             other => AppError::invalid_input(other.to_string()),
         })?;
-    Ok(scene.layers.remove(0))
+    Ok(scene.layers.remove(index - 1))
 }
 
 /// [`render_overlay_rooted`] 에 구운 층도 받는다.
