@@ -181,12 +181,16 @@ impl eframe::App for PocApp {
                         .add_enabled(!self.state.loading, egui::Button::new("닫기"))
                         .clicked()
                     {
-                        self.state.tree = None;
-                        self.state.archive = None;
-                        self.state.archive_path = None;
-                        self.state.reset_tree_view();
-                        *self.state.shared_archive.lock().unwrap() = None;
+                        self.state.close_active();
                         self.state.status = "닫힘".into();
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!self.state.loading, egui::Button::new("모두 닫기"))
+                        .clicked()
+                    {
+                        self.state.close_all();
+                        self.state.status = "모두 닫힘".into();
                         ui.close();
                     }
                     if ui.button("종료").clicked() {

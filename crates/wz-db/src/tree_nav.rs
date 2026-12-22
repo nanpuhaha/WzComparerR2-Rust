@@ -88,6 +88,84 @@ impl<T: Clone + PartialEq> HistoryList<T> {
     }
 }
 
+/// 문자열 검색 결과(ID, `StringResult.full_path`)가 가리킬 객체 노드 경로 후보
+/// (원본 `MainForm.detectObjPathByStringPath`).
+///
+/// 각 후보는 `[WZ 종류, 폴더…, 이미지, 이미지 안 경로…]` 다. 빈 조각은 "아무 폴더"다(장비 종류
+/// 폴더를 믿을 수 없을 때 원본이 덧붙이는 예비 경로). 모르는 문자열 이미지면 빈 목록이다.
+#[must_use]
+pub fn object_paths_for_string(id: &str, string_path: &str) -> Vec<Vec<String>> {
+    let parts: Vec<&str> = string_path.split(['/', '\\']).collect();
+    let pad = |width: usize| format!("{id:0>width$}");
+    let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<String>>();
+    let mut out = Vec::new();
+    match parts.first().copied().unwrap_or("") {
+        first @ ("Cash.img" | "Consume.img" | "Etc.img" | "Pet.img") => {
+            let kind = first.trim_end_matches(".img");
+            if first == "Pet.img" {
+                let pet = format!("{}.img", id.trim_start_matches('0'));
+                out.push(s(&["Item", kind, &pet]));
+            } else {
+                let id = pad(8);
+                let image = format!("{}.img", &id[..4.min(id.len())]);
+                out.push(s(&["Item", kind, &image, &id]));
+            }
+        }
+        // KMST1066
+        "Ins.img" => {
+            let id = pad(8);
+            for len in 4..=6 {
+                let image = format!("{}.img", &id[..len.min(id.len())]);
+                out.push(s(&["Item", "Install", &image, &id]));
+            }
+        }
+        "Eqp.img" => {
+            let image = format!("{}.img", pad(8));
+            let mut path = vec!["Character".to_owned()];
+            match parts.get(2).copied() {
+                Some("Taming") => path.push("TamingMob".to_owned()),
+                Some("Skin") | None => {}
+                Some(other) => path.push(other.to_owned()),
+            }
+            path.push(image.clone());
+            out.push(path);
+            // 원본: 종류 폴더가 자주 틀려서 "아무 폴더" 경로를 하나 더 둔다.
+            out.push(vec!["Character".to_owned(), String::new(), image]);
+        }
+        "Map.img" => {
+            let id = pad(9);
+            let group = format!("Map{}", &id[..1]);
+            out.push(s(&["Map", "Map", &group, &format!("{id}.img")]));
+        }
+        "Mob.img" => out.push(s(&["Mob", &format!("{}.img", pad(7))])),
+        "Npc.img" => out.push(s(&["Npc", &format!("{}.img", pad(7))])),
+        "Skill.img" => {
+            let id = pad(7);
+            let book = format!("{}.img", &id[..id.len() - 4]);
+            out.push(s(&["Skill", &book, "skill", &id]));
+            // KMST 새 스킬(80xxxxxx)은 앞 여섯 자리 이미지에 있다.
+            let is_new =
+                id.len() == 8 && id.starts_with("80") && id.bytes().all(|b| b.is_ascii_digit());
+            if is_new {
+                out.push(s(&["Skill", &format!("{}.img", &id[..6]), "skill", &id]));
+            }
+        }
+        "0910.img" => out.push(s(&["Item", "Special", "0910.img", id])),
+        "SetItemInfo.img" => out.push(s(&["Etc", "SetItemInfo.img", id])),
+        "QuestData" => out.push(s(&["Quest", "QuestData", &format!("{id}.img")])),
+        "QuestInfo.img" => out.push(s(&["Quest", "QuestInfo.img", id])),
+        "AchievementData" => out.push(s(&[
+            "Etc",
+            "Achievement",
+            "AchievementData",
+            &format!("{id}.img"),
+        ])),
+        "Reactor" => out.push(s(&["Reactor", &format!("{}.img", pad(7))])),
+        _ => {}
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +199,59 @@ mod tests {
 
         h.clear();
         assert_eq!(h.count(), 0);
+    }
+
+    #[test]
+    fn string_paths_map_to_objects_like_the_original() {
+        let p = |id: &str, path: &str| object_paths_for_string(id, path);
+        let v = |x: &[&str]| x.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            p("2000000", "Consume.img/2000000"),
+            vec![v(&["Item", "Consume", "0200.img", "02000000"])]
+        );
+        assert_eq!(
+            p("05000000", "Pet.img/5000000"),
+            vec![v(&["Item", "Pet", "5000000.img"])]
+        );
+        assert_eq!(
+            p("1302000", "Eqp.img\\Eqp\\Weapon\\1302000"),
+            vec![
+                v(&["Character", "Weapon", "01302000.img"]),
+                v(&["Character", "", "01302000.img"])
+            ]
+        );
+        assert_eq!(
+            p("1902000", "Eqp.img/Eqp/Taming/1902000")[0],
+            v(&["Character", "TamingMob", "01902000.img"])
+        );
+        assert_eq!(
+            p("100000000", "Map.img/victoria/100000000"),
+            vec![v(&["Map", "Map", "Map1", "100000000.img"])]
+        );
+        assert_eq!(
+            p("100100", "Mob.img/100100"),
+            vec![v(&["Mob", "0100100.img"])]
+        );
+        assert_eq!(
+            p("1001003", "Skill.img/1001003"),
+            vec![v(&["Skill", "100.img", "skill", "1001003"])]
+        );
+        assert_eq!(
+            p("80001000", "Skill.img/80001000"),
+            vec![
+                v(&["Skill", "8000.img", "skill", "80001000"]),
+                v(&["Skill", "800010.img", "skill", "80001000"])
+            ]
+        );
+        assert_eq!(p("3010000", "Ins.img/3010000").len(), 3);
+        assert_eq!(
+            p("1000", "QuestInfo.img/1000"),
+            vec![v(&["Quest", "QuestInfo.img", "1000"])]
+        );
+        assert_eq!(
+            p("2000000", "Reactor/2000000"),
+            vec![v(&["Reactor", "2000000.img"])]
+        );
+        assert!(p("1", "Unknown.img/1").is_empty());
     }
 }
