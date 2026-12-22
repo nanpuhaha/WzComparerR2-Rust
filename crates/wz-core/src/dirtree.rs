@@ -110,6 +110,108 @@ pub struct DirTree {
     pub blocks: Vec<DirBlock>,
 }
 
+impl DirTree {
+    /// `/A/B/x.img` 같은 경로의 엔트리 오프셋을 찾는다.
+    ///
+    /// `blocks` 는 깊이 우선 전위 순회 순서라서, 앞선 형제 디렉터리를
+    /// 건너뛸 때 그 **하위 트리 전체**의 블록 수만큼 커서를 옮겨야 한다.
+    /// 마지막 조각은 `.img` 를 빼고 적어도 맞는다.
+    pub fn find_offset(&self, path: &str) -> Option<u64> {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let (last, dirs) = segs.split_last()?;
+        let mut cursor = 0usize;
+        let mut block = &self.root;
+        let pick = |block: &DirBlock, seg: &str| {
+            block.entries.iter().position(|e| {
+                let name = e.name.as_deref();
+                name == Some(seg) || name.and_then(|n| n.strip_suffix(".img")) == Some(seg)
+            })
+        };
+        for (i, seg) in dirs.iter().chain(std::iter::once(last)).enumerate() {
+            let idx = pick(block, seg)?;
+            for e in &block.entries[..idx] {
+                if e.node_type == node_type::DIRECTORY {
+                    self.skip_subtree(&mut cursor, 0);
+                }
+            }
+            let entry = &block.entries[idx];
+            if i == dirs.len() {
+                return entry.offset;
+            }
+            if entry.node_type != node_type::DIRECTORY {
+                return None;
+            }
+            block = self.blocks.get(cursor)?;
+            cursor += 1;
+        }
+        None
+    }
+
+    /// `cursor` 의 블록과 그 아래 블록을 모두 건너뛴다.
+    fn skip_subtree(&self, cursor: &mut usize, depth: usize) {
+        let Some(block) = self.blocks.get(*cursor) else {
+            return;
+        };
+        *cursor += 1;
+        if depth > 256 {
+            return;
+        }
+        for e in &block.entries {
+            if e.node_type == node_type::DIRECTORY {
+                self.skip_subtree(cursor, depth + 1);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod find_offset_tests {
+    use super::*;
+
+    fn entry(node_type: u8, name: &str, offset: u64) -> RawEntry {
+        RawEntry {
+            node_type,
+            name: Some(Arc::from(name)),
+            name_ref: None,
+            data_len: 0,
+            cs32: 0,
+            file_pos: 0,
+            offset: Some(offset),
+        }
+    }
+
+    #[test]
+    fn skips_whole_subtree_of_earlier_sibling() {
+        // /A/A1/x.img, /B/b.img — blocks: [A, A1, B] (전위 순회).
+        let tree = DirTree {
+            root: DirBlock {
+                entries: vec![
+                    entry(node_type::DIRECTORY, "A", 1),
+                    entry(node_type::DIRECTORY, "B", 2),
+                ],
+            },
+            blocks: vec![
+                DirBlock {
+                    entries: vec![entry(node_type::DIRECTORY, "A1", 3)],
+                },
+                DirBlock {
+                    entries: vec![entry(node_type::IMAGE, "x.img", 100)],
+                },
+                DirBlock {
+                    entries: vec![entry(node_type::IMAGE, "b.img", 200)],
+                },
+            ],
+        };
+        assert_eq!(tree.find_offset("/A/A1/x.img"), Some(100));
+        assert_eq!(tree.find_offset("/B/b.img"), Some(200));
+        assert_eq!(tree.find_offset("B/b"), Some(200));
+        assert_eq!(tree.find_offset("/B"), Some(2));
+        assert_eq!(tree.find_offset("/B/x.img"), None);
+        assert_eq!(tree.find_offset("/A/A1/x.img/y"), None);
+        assert_eq!(tree.find_offset(""), None);
+    }
+}
+
 /// 파싱 설정.
 pub struct DirTreeContext<'a> {
     /// 감지된 컨테이너 (헤더 형식 판정에 쓴다).

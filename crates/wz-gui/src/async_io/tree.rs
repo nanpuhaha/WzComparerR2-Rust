@@ -705,6 +705,7 @@ mod nav_tests {
         state.select_path("/A/A1/x.img".into());
         state.select_path("/top.img/move/0".into());
         assert_eq!(state.history.prev_count(), 1);
+        state.expanded.clear();
         navigate_history(&mut state, true);
         assert_eq!(state.selected.as_deref(), Some("/A/A1/x.img"));
         assert!(state.expanded.contains("/A") && state.expanded.contains("/A/A1"));
@@ -713,6 +714,20 @@ mod nav_tests {
         assert!(state.expanded.contains("/top.img/move"));
         // 기록을 따라 움직여도 새 항목을 넣지 않는다.
         assert_eq!(state.history.count(), 2);
+    }
+
+    #[test]
+    fn query_paths_get_the_tree_form() {
+        // 검색 결과는 `Character/01000000.img` 처럼 앞 `/` 가 없다.
+        let mut state = state();
+        state.select_path("A/A1/x.img".into());
+        assert_eq!(state.selected.as_deref(), Some("/A/A1/x.img"));
+        assert!(state.expanded.contains("/A") && state.expanded.contains("/A/A1"));
+        state.select_path("/top.img".into());
+        state.expanded.clear();
+        navigate_history(&mut state, true);
+        assert_eq!(state.selected.as_deref(), Some("/A/A1/x.img"));
+        assert!(state.expanded.contains("/A/A1"));
     }
 
     #[test]

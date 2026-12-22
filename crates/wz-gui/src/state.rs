@@ -581,7 +581,16 @@ impl AppState {
     }
 
     /// 노드를 고르고 탐색 기록에 넣는다(`advTree3_AfterNodeSelect`).
+    /// 트리 행과 같은 `/A/B` 꼴로 맞추고, 보이도록 상위 노드를 펼친다.
     pub fn select_path(&mut self, path: String) {
+        let path = if path.starts_with('/') {
+            path
+        } else {
+            format!("/{path}")
+        };
+        for a in crate::async_io::ancestors(&path) {
+            self.expanded.insert(a);
+        }
         self.history.record(path.clone());
         self.selected = Some(path);
     }
