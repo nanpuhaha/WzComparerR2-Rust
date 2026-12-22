@@ -115,7 +115,11 @@ pub fn compare_cancellable(
                     && (old.catalog().sound.group(key).is_some()
                         || new.catalog().sound.group(key).is_some());
                 if sound_too {
-                    merge_changes(image, compare_sound_group(old, new, key, options))
+                    merge_changes(
+                        image,
+                        compare_sound_group(old, new, key, options),
+                        options.max_node_changes,
+                    )
                 } else {
                     image
                 }
@@ -127,12 +131,20 @@ pub fn compare_cancellable(
     Ok(out)
 }
 
-/// 같은 열쇠의 두 변화(WZJS 와 소리 묶음)를 하나로.
-fn merge_changes(a: Option<ImageChange>, b: Option<ImageChange>) -> Option<ImageChange> {
+/// 같은 열쇠의 두 변화(WZJS 와 소리 묶음)를 하나로. 합친 마디 수도 상한을 지킨다.
+fn merge_changes(
+    a: Option<ImageChange>,
+    b: Option<ImageChange>,
+    limit: usize,
+) -> Option<ImageChange> {
     match (a, b) {
         (Some(mut a), Some(b)) => {
             a.nodes.extend(b.nodes);
             a.truncated |= b.truncated;
+            if a.nodes.len() > limit {
+                a.nodes.truncate(limit);
+                a.truncated = true;
+            }
             a.error = a.error.or(b.error);
             Some(a)
         }
@@ -687,7 +699,25 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("Extra", ChangeKind::Added)]
         );
-        for d in [ds1, ds2] {
+        // WZJS 값과 조각이 함께 바뀌어도 상한 1 을 지킨다.
+        let (s3, ds3) = open(
+            "snd-c",
+            &SampleSpec {
+                sound_json: true,
+                extra_clip: true,
+                info: 8,
+                ..SampleSpec::default()
+            },
+        );
+        let one = CompareOptions {
+            pixels: false,
+            max_node_changes: 1,
+        };
+        let merged = compare(&s1, &s3, one).unwrap();
+        let snd = merged.iter().find(|c| c.key == "Sound/Bgm00.img").unwrap();
+        assert_eq!(snd.nodes.len(), 1);
+        assert!(snd.truncated);
+        for d in [ds1, ds2, ds3] {
             std::fs::remove_dir_all(d).unwrap();
         }
 

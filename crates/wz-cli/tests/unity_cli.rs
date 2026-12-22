@@ -63,6 +63,19 @@ fn unity_commands_list_and_export() {
         &root,
     );
     assert!(!missing.status.success());
+
+    let ogg = dir.path().join("bgm.ogg");
+    let text = ok(&wz(
+        &[
+            "unity-sound",
+            "Sound/Bgm00.img/GoPicnic",
+            "--out",
+            ogg.to_str().unwrap(),
+        ],
+        &root,
+    ));
+    assert!(text.ends_with("(2ch 44100Hz 1500ms)\n"), "{text}");
+    assert_eq!(&std::fs::read(&ogg).unwrap()[..4], b"OggS");
 }
 
 #[test]

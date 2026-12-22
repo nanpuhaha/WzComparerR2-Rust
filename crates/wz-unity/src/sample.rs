@@ -7,7 +7,8 @@ use std::path::Path;
 ///
 /// - `Character/00002000.img`: WZJS(`stand/0`·`walk/0` 캔버스, `info` = 7)
 /// - KR 스프라이트시트(WZSS, 2x2 RGBA32 페이지, 1x2 프레임 두 개)
-/// - `Sound/Bgm00.img` 의 `GoPicnic`(2채널 44.1kHz 1.5초)
+/// - `Sound/Bgm00.img` 의 `GoPicnic`·`Field/Wind`(같은 AudioClip, 2채널 44.1kHz 1.5초, 자원 노드
+///   `CAB-1.resource` 의 FSB5)
 /// - `Etc/Data` TextAsset(`{}`)
 ///
 /// # Errors
@@ -120,6 +121,12 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         [255, 255, 255, 255],
     ]
     .concat();
+    // 소리 자원: Vorbis 패킷 세 개짜리 FSB5(재생할 수는 없지만 Ogg 로 다시 쌀 수 있다).
+    let fsb = crate::audio::testing::fsb(
+        crate::audio::testing::any_setup_crc(),
+        &[vec![0; 8], vec![2; 8], vec![4; 8]],
+        1000,
+    );
     let mut clip = W::default();
     clip.string("GoPicnic")
         .i32(0)
@@ -137,7 +144,7 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         .align()
         .string("archive:/CAB-1/CAB-1.resource")
         .u64(0)
-        .u64(10)
+        .u64(fsb.len() as u64)
         .i32(2);
 
     let sheet_index = format!(
@@ -153,6 +160,8 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         (sheet_index.as_str(), 3),
         (sheet_page.as_str(), 4),
         ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
+        // 이름에 `/` 가 든 조각(같은 AudioClip).
+        ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Field/Wind.mp3", 5),
         ("Assets/WzAssets/Json/Etc/Data.json", 6),
     ];
     let mut container: Vec<(&str, i64)> = container
@@ -217,11 +226,18 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         &[],
     );
     let bytes = bundle(
-        &[NodeSpec {
-            name: "CAB-1",
-            flags: 4,
-            data: &file,
-        }],
+        &[
+            NodeSpec {
+                name: "CAB-1",
+                flags: 4,
+                data: &file,
+            },
+            NodeSpec {
+                name: "CAB-1.resource",
+                flags: 0,
+                data: &fsb,
+            },
+        ],
         256,
         true,
         false,

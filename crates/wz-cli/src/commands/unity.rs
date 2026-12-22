@@ -66,6 +66,26 @@ pub fn cmd_unity_image(
     Ok(())
 }
 
+/// `wz unity-sound`: 소리 조각을 Ogg Vorbis 로 `out` 에 쓴다.
+pub fn cmd_unity_sound(
+    root: &Path,
+    path: &str,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let engine = wz_app::Engine::default();
+    let source = engine.unity_source(root)?;
+    let sound = wz_app::ops::unity_ogg(&source, path.trim_matches('/'))?;
+    std::fs::write(out, &sound.bytes)?;
+    println!(
+        "{} ({}ch {}Hz {}ms)",
+        out.display(),
+        sound.channels,
+        sound.frequency,
+        sound.duration_ms
+    );
+    Ok(())
+}
+
 /// `wz unity-compare`: 두 Classic World 데이터의 이미지별 차이.
 pub fn cmd_unity_compare(
     old: &Path,

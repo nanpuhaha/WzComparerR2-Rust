@@ -681,6 +681,17 @@ enum Command {
         out: PathBuf,
     },
 
+    /// Classic World(Unity) 소리 조각을 Ogg Vorbis 로 저장 (`unity.sound`)
+    UnitySound {
+        /// 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa`, 번들 폴더 어느 것이든)
+        root: PathBuf,
+        /// 소리 조각 논리 경로 (예: Sound/Bgm00.img/GoPicnic)
+        path: String,
+        /// 출력 Ogg 경로
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// 두 Classic World(Unity) 데이터의 이미지별 차이 (`unity.compare`)
     UnityCompare {
         /// 옛 클라이언트 폴더
@@ -2278,6 +2289,7 @@ fn run_cli() {
             region,
             out,
         } => commands::cmd_unity_image(&root, &path, region.as_deref(), &out),
+        Command::UnitySound { root, path, out } => commands::cmd_unity_sound(&root, &path, &out),
         Command::UnityCompare {
             old,
             new,
