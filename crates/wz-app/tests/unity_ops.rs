@@ -956,3 +956,121 @@ fn easy_compare_matches_unity_compare_on_regions_sounds_and_duplicates() {
     let pages = easy_pages(&prefab([255, 255, 255, 255]), &prefab([9, 9, 9, 255]), true);
     assert_eq!(page_changed(&pages, "_Prefab"), 1, "{pages:?}");
 }
+
+/// 미니맵 한 장 분량을 담은 Classic World 폴더(#173). `icon` 은 프리팹 스프라이트 이름.
+fn minimap_sample(icon: &'static str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    wz_unity::sample::write_sample(
+        dir.path(),
+        &wz_unity::sample::SampleSpec {
+            prefab: true,
+            prefab_icon: icon,
+            minimap: true,
+            ..wz_unity::sample::SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let root = dir.path().display().to_string();
+    (dir, root)
+}
+
+#[test]
+fn minimap_renders_from_classic_folder_with_prefab_icons() {
+    let engine = Engine::default();
+    let (_dir, root) = minimap_sample("portal");
+    let out = call(
+        &engine,
+        "map.minimap",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    // 캔버스·프레임은 WZJS 스프라이트시트에서, 포털 아이콘은 `Map/MapHelper.img` 가 없어
+    // `UIMiniMap` 프리팹에서 읽는다.
+    assert_eq!(out["canvas"], json!([1, 2]), "{out}");
+    assert_eq!(out["icons"], 1, "{out}");
+    assert_eq!(out["missing_icons"], 0, "{out}");
+
+    // 프리팹에 그 열쇠의 스프라이트가 없으면 아이콘은 빠진 것으로 센다.
+    let (_dir, root) = minimap_sample("mark");
+    let out = call(
+        &engine,
+        "map.minimap",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (out["icons"].as_u64(), out["missing_icons"].as_u64()),
+        (Some(0), Some(1))
+    );
+}
+
+#[test]
+fn map_render_reads_classic_folder_images() {
+    let engine = Engine::default();
+    let (_dir, root) = minimap_sample("portal");
+    let out = call(
+        &engine,
+        "map.render",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    // 오브젝트 `acc/a/b/c/0` 은 `Map/Obj/acc.img` WZJS 와 그 스프라이트시트(1x2)에서 읽는다.
+    assert_eq!(out["counts"]["objects"], 1, "{out}");
+    assert_eq!(out["counts"]["missing"], 0, "{out}");
+    assert_eq!(
+        (out["width"].as_u64(), out["height"].as_u64()),
+        (Some(1), Some(2))
+    );
+}
+
+#[test]
+fn image_models_see_unity_canvas_sizes() {
+    let (_dir, root) = minimap_sample("mark");
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100100.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    // 1×1 `stand/0` 은 원본처럼 건너뛰고 `move/0` 의 실제 크기를 본다.
+    assert_eq!(frame["has_png"], true, "{out:#}");
+    assert_eq!((&frame["width"], &frame["height"]), (&json!(1), &json!(2)));
+    // `info/link` 가 가리키는 몬스터의 액션도 같은 Classic World 폴더에서 찾는다.
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100101.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    assert_eq!(out["model"]["link"], 100_100, "{out:#}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1), &json!(2)),
+        "{out:#}"
+    );
+    // 스프라이트가 없는 `stand/0` 은 그림 없는 마디로 보고 `move/0` 으로 넘어간다.
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100102.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    assert_eq!(frame["has_png"], true, "{out:#}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1), &json!(2)),
+        "{out:#}"
+    );
+    // 맵 모델은 그림을 풀지 않고 정보만 읽는다.
+    let out = call(
+        &engine,
+        "map.model",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Map/Map/Map0/000000000.img", "{out:#}");
+}

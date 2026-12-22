@@ -67,6 +67,12 @@ pub struct SampleSpec {
     pub duplicate_info: bool,
     /// `Character/00002000.img/pos` 에 소수 벡터 `(3.5, -2.5)` 를 둔다.
     pub fractional_vector: bool,
+    /// 프리팹 MonoBehaviour 가 가리키는 스프라이트 이름(미니맵 아이콘 열쇠가 된다).
+    pub prefab_icon: &'static str,
+    /// 맵 한 장 분량(#173): WZJS `Map/Map/Map0/000000000.img`(미니맵 캔버스·포털 하나·
+    /// 오브젝트 하나), 그 오브젝트의 `Map/Obj/acc.img`, `UI/UIWindow2.img`(미니맵 프레임 9-patch)와
+    /// 각각의 스프라이트시트. `Map/MapHelper.img` 는 없다.
+    pub minimap: bool,
 }
 
 impl Default for SampleSpec {
@@ -87,6 +93,8 @@ impl Default for SampleSpec {
             prefab: false,
             duplicate_info: false,
             fractional_vector: false,
+            prefab_icon: "mark",
+            minimap: false,
         }
     }
 }
@@ -228,6 +236,64 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
     if spec.prefab {
         container.push(("Assets/Prefabs/UI/UIMiniMap.prefab", 20));
     }
+    let map_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Map/Map/Map0/000000000.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let map_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Map/Map/Map0/000000000.img_0.png",
+        spec.sheet_region
+    );
+    let ui_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/UI/UIWindow2.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let ui_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/UI/UIWindow2.img_0.png",
+        spec.sheet_region
+    );
+    let obj_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Map/Obj/acc.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let obj_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Map/Obj/acc.img_0.png",
+        spec.sheet_region
+    );
+    let mob_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100100.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let mob_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100100.img_0.png",
+        spec.sheet_region
+    );
+    let bare_mob_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100102.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let bare_mob_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100102.img_0.png",
+        spec.sheet_region
+    );
+    if spec.minimap {
+        container.push(("Assets/WzAssets/Json/Map/Map/Map0/000000000.img.wzjson", 30));
+        container.push(("Assets/WzAssets/Json/UI/UIWindow2.img.wzjson", 31));
+        container.push((map_sheet_index.as_str(), 32));
+        container.push((map_sheet_page.as_str(), 4));
+        container.push((ui_sheet_index.as_str(), 33));
+        container.push((ui_sheet_page.as_str(), 4));
+        container.push(("Assets/WzAssets/Json/Map/Obj/acc.img.wzjson", 34));
+        container.push((obj_sheet_index.as_str(), 35));
+        container.push((obj_sheet_page.as_str(), 4));
+        container.push(("Assets/WzAssets/Json/Mob/0100100.img.wzjson", 36));
+        container.push((mob_sheet_index.as_str(), 37));
+        container.push((mob_sheet_page.as_str(), 4));
+        container.push(("Assets/WzAssets/Json/Mob/0100101.img.wzjson", 38));
+        container.push(("Assets/WzAssets/Json/Mob/0100102.img.wzjson", 39));
+        container.push((bare_mob_sheet_index.as_str(), 40));
+        container.push((bare_mob_sheet_page.as_str(), 4));
+    }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
     for (path, id) in container {
@@ -280,7 +346,7 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
             .pptr(0, 25);
         let mut sprite = W::default();
         sprite
-            .string("mark")
+            .string(spec.prefab_icon)
             .f32(0.0)
             .f32(0.0)
             .f32(1.0)
@@ -377,6 +443,153 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         },
     ];
     objects.extend(prefab_objects);
+    if spec.minimap {
+        let int = |name: &'static str, v: i32| leaf(name, WzjsValue::Int(v));
+        let map = wzjs(&wzdir(
+            "000000000.img",
+            vec![
+                wzdir("info", vec![int("version", 10)]),
+                wzdir(
+                    "0",
+                    vec![wzdir(
+                        "obj",
+                        vec![wzdir(
+                            "0",
+                            vec![
+                                leaf("oS", WzjsValue::String("acc".into())),
+                                leaf("l0", WzjsValue::String("a".into())),
+                                leaf("l1", WzjsValue::String("b".into())),
+                                leaf("l2", WzjsValue::String("c".into())),
+                                int("x", 0),
+                                int("y", 0),
+                                int("z", 0),
+                            ],
+                        )],
+                    )],
+                ),
+                wzdir(
+                    "miniMap",
+                    vec![
+                        int("width", 100),
+                        int("height", 200),
+                        int("centerX", 50),
+                        int("centerY", 100),
+                        int("mag", 0),
+                        leaf("canvas", WzjsValue::Canvas),
+                    ],
+                ),
+                wzdir(
+                    "portal",
+                    vec![wzdir(
+                        "0",
+                        vec![
+                            leaf("pn", WzjsValue::String("sp".into())),
+                            int("pt", 2),
+                            int("x", 0),
+                            int("y", 0),
+                        ],
+                    )],
+                ),
+            ],
+        ));
+        let parts = ["nw", "nw2", "n", "ne", "w", "e", "sw", "s", "se"];
+        let ui = wzjs(&wzdir(
+            "UIWindow2.img",
+            vec![wzdir(
+                "MiniMap",
+                vec![wzdir(
+                    "MaxMap",
+                    parts.iter().map(|p| leaf(p, WzjsValue::Canvas)).collect(),
+                )],
+            )],
+        ));
+        let map_sheet = crate::classic::wzss::testing::build(
+            "Map/Map/Map0/000000000.img",
+            &[("miniMap/canvas", r(0, 0))],
+            &[],
+        );
+        let frame_rects: Vec<(String, WzssRect)> = parts
+            .iter()
+            .map(|p| (format!("MiniMap/MaxMap/{p}"), r(1, 0)))
+            .collect();
+        let frame_refs: Vec<(&str, WzssRect)> = frame_rects
+            .iter()
+            .map(|(n, rect)| (n.as_str(), *rect))
+            .collect();
+        let ui_sheet = crate::classic::wzss::testing::build("UI/UIWindow2.img", &frame_refs, &[]);
+        let obj = wzjs(&wzdir(
+            "acc.img",
+            vec![wzdir(
+                "a",
+                vec![wzdir(
+                    "b",
+                    vec![wzdir("c", vec![leaf("0", WzjsValue::Canvas)])],
+                )],
+            )],
+        ));
+        let obj_sheet =
+            crate::classic::wzss::testing::build("Map/Obj/acc.img", &[("a/b/c/0", r(0, 0))], &[]);
+        // 몬스터: `stand/0` 은 1×1 자리표(원본은 건너뜀), `move/0` 이 1×2 실제 프레임.
+        let mob = wzjs(&wzdir(
+            "0100100.img",
+            vec![
+                wzdir("info", vec![int("level", 1)]),
+                wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
+                wzdir("move", vec![leaf("0", WzjsValue::Canvas)]),
+            ],
+        ));
+        let mob_sheet = crate::classic::wzss::testing::build(
+            "Mob/0100100.img",
+            &[
+                (
+                    "stand/0",
+                    WzssRect {
+                        x: 0,
+                        y: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                ),
+                ("move/0", r(1, 0)),
+            ],
+            &[],
+        );
+        // 액션 프레임 없이 `info/link` 로 위 몬스터를 가리키는 몬스터.
+        let linked = wzjs(&wzdir(
+            "0100101.img",
+            vec![wzdir("info", vec![int("level", 2), int("link", 100_100)])],
+        ));
+        // `stand/0` 캔버스에 스프라이트가 없는(시트에 없는) 몬스터. `move/0` 만 그림이 있다.
+        let bare = wzjs(&wzdir(
+            "0100102.img",
+            vec![
+                wzdir("info", vec![int("level", 3)]),
+                wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
+                wzdir("move", vec![leaf("0", WzjsValue::Canvas)]),
+            ],
+        ));
+        let bare_sheet =
+            crate::classic::wzss::testing::build("Mob/0100102.img", &[("move/0", r(1, 0))], &[]);
+        for (path_id, payload) in [
+            (39, bare),
+            (40, bare_sheet),
+            (38, linked),
+            (36, mob),
+            (37, mob_sheet),
+            (30, map),
+            (31, ui),
+            (32, map_sheet),
+            (33, ui_sheet),
+            (34, obj),
+            (35, obj_sheet),
+        ] {
+            objects.push(ObjSpec {
+                path_id,
+                class_id: 114,
+                data: mono(&payload),
+            });
+        }
+    }
     let file = serialized(&objects, false, &[]);
     let bytes = bundle(
         &[
