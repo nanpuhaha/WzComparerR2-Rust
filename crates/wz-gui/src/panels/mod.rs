@@ -15,6 +15,7 @@ pub mod patcher;
 pub mod query;
 pub mod skill_export;
 pub mod tree_panel;
+pub mod unity_panel;
 pub mod updater;
 pub mod viewport;
 pub mod world_archive;
