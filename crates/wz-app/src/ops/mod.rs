@@ -28,7 +28,8 @@ pub use archive::{
 };
 pub use balloon::{
     chat_balloon_ring, encode_frames, merge_ring, multi_frames, placements, ChatBalloonRing,
-    ChatBalloonRingInput, ChatBalloonRingOutput, MergeError, REQUIRED_PARTS,
+    ChatBalloonRingInput, ChatBalloonRingOutput, MergeError, MAX_PIXELS as BALLOON_MAX_PIXELS,
+    MAX_SIDE as BALLOON_MAX_SIDE, REQUIRED_PARTS,
 };
 pub use canvas::{
     anim_frames, anim_frames_in, export_png, export_png_in, CanvasExportPng, CanvasPixels, PngImage,
