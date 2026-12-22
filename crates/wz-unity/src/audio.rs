@@ -322,14 +322,20 @@ pub fn fsb5_to_ogg(fsb: &[u8]) -> Result<Vec<u8>> {
         .ok_or_else(|| unity_err!("모르는 vorbis setup crc32: {crc:08x}"))?;
     let flags = block_flags(setup.header, setup.seek_bit)?;
 
-    // u16 앞머리로 패킷을 나눈다(0·0xFFFF 는 끝).
+    // u16 앞머리로 패킷을 나눈다(0·0xFFFF 는 끝, 남은 데이터를 넘는 길이는 오류).
     let mut packets: Vec<&[u8]> = Vec::new();
     let mut cursor = data_offset;
     while cursor + 2 <= data_end {
         let len = usize::from(u16::from_le_bytes([fsb[cursor], fsb[cursor + 1]]));
         cursor += 2;
-        if len == 0 || len == 0xFFFF || cursor + len > data_end {
+        if len == 0 || len == 0xFFFF {
             break;
+        }
+        if cursor + len > data_end {
+            return Err(unity_err!(
+                "FSB5 vorbis 패킷이 잘렸다: 길이 {len}, 남은 {} 바이트",
+                data_end - cursor
+            ));
         }
         packets.push(&fsb[cursor..cursor + len]);
         cursor += len;
@@ -609,5 +615,17 @@ mod tests {
         let mut b = fsb(crc, &[vec![0; 4]], 10);
         b[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(fsb5_to_ogg(&b).is_err(), "데이터 크기가 넘친다");
+    }
+
+    #[test]
+    fn truncated_packet_is_an_error() {
+        let crc = *setups().keys().min().unwrap();
+        let mut b = fsb(crc, &[vec![0; 4], vec![2; 4]], 10);
+        assert!(fsb5_to_ogg(&b).is_ok());
+        // 두 번째 패킷 길이(끝 표식 2 + 패킷 4 + 길이 2 앞)를 남은 데이터보다 크게.
+        let at = b.len() - 2 - 4 - 2;
+        b[at..at + 2].copy_from_slice(&100u16.to_le_bytes());
+        let err = fsb5_to_ogg(&b).unwrap_err().to_string();
+        assert!(err.contains("잘렸다"), "{err}");
     }
 }

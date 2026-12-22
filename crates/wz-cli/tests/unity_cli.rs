@@ -106,3 +106,37 @@ fn unity_compare_prints_changes() {
         "추가 0 · 제거 0 · 변경 1\n~ Character/00002000.img [wzjs]\n    changed info: 7 → 9\n"
     );
 }
+
+#[test]
+fn unity_compare_pixels_flag_sees_pixel_only_changes() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    write_sample(&a, &SampleSpec::default()).unwrap();
+    write_sample(
+        &b,
+        &SampleSpec {
+            corner: [1, 2, 3, 255],
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let run = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .env("WZ_DAEMON", "off")
+            .arg("unity-compare")
+            .arg(&a)
+            .arg(&b)
+            .args(extra)
+            .output()
+            .unwrap();
+        ok(&out)
+    };
+    assert_eq!(run(&[]), "추가 0 · 제거 0 · 변경 0\n");
+    let text = run(&["--pixels"]);
+    assert!(
+        text.contains("~ Character/00002000.img [wzjs]") && text.contains("stand/0 [KR]"),
+        "{text}"
+    );
+}

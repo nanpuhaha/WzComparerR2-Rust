@@ -640,11 +640,16 @@ pub struct UnityOgg {
 }
 
 /// `묶음/조각` 을 나눈다. 조각 이름에 `/` 가 들어갈 수 있으므로(`Sound/Reactor.img/1000/0`)
-/// 앞에서부터 처음 맞는 묶음을 쓰고 나머지를 통째로 조각 이름으로 둔다.
+/// 앞에서부터 그 조각을 가진 처음 묶음을 쓰고 나머지를 통째로 조각 이름으로 둔다.
 fn split_sound_path<'p>(source: &ClassicSource, path: &'p str) -> Option<(&'p str, &'p str)> {
     path.match_indices('/').find_map(|(i, _)| {
         let (key, clip) = (&path[..i], &path[i + 1..]);
-        (!clip.is_empty() && source.catalog().sound.group(key).is_some()).then_some((key, clip))
+        let found = source
+            .catalog()
+            .sound
+            .group(key)
+            .is_some_and(|g| g.clips.contains_key(clip));
+        found.then_some((key, clip))
     })
 }
 
@@ -656,15 +661,9 @@ fn split_sound_path<'p>(source: &ClassicSource, path: &'p str) -> Option<(&'p st
 pub fn unity_ogg(source: &ClassicSource, path: &str) -> Result<UnityOgg, AppError> {
     let (key, clip) = split_sound_path(source, path)
         .ok_or_else(|| AppError::not_found(format!("Unity 소리 조각이 없다: {path}")))?;
-    let info = source
-        .sound_clips(key)
-        .map_err(|e| AppError::invalid_input(e.to_string()))?
-        .unwrap_or_default()
-        .into_iter()
-        .find(|c| c.name == clip)
-        .ok_or_else(|| AppError::not_found(format!("Unity 소리 조각이 없다: {path}")))?;
-    let bytes = source
-        .sound_ogg(key, clip)
+    // 요청한 조각만 읽는다(같은 묶음의 다른 조각이 깨져 있어도 내보낸다).
+    let (info, bytes) = source
+        .sound_clip_ogg(key, clip)
         .map_err(|e| AppError::invalid_input(e.to_string()))?;
     Ok(UnityOgg {
         channels: info.channels,
@@ -693,7 +692,7 @@ pub struct UnityCompareInput {
     /// 캔버스를 그림 픽셀로 비교(느리다). 끄면 지역판 목록만 본다.
     #[serde(default)]
     pub pixels: bool,
-    /// 이미지 하나에서 모으는 마디 변화 수 상한(기본 200).
+    /// 이미지 하나에서 모으는 마디 변화 수 상한(생략하면 `CompareOptions` 기본값 200).
     #[serde(default)]
     pub max_node_changes: Option<usize>,
 }
@@ -719,10 +718,9 @@ pub struct UnityImageChange {
     pub kind: &'static str,
     /// `wzjs`·`text`·`sound`·`object`.
     pub content: &'static str,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// 바뀐 마디(이미지가 통째로 더해지거나 빠지면 비어 있다).
     pub nodes: Vec<UnityNodeChange>,
     /// 마디 변화가 상한에서 잘렸는지.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// 읽지 못한 까닭(원본처럼 다름으로 센다).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -766,7 +764,9 @@ impl Operation for UnityCompare {
     ) -> Result<UnityCompareOutput, AppError> {
         let options = wz_unity::classic::compare::CompareOptions {
             pixels: input.pixels,
-            max_node_changes: input.max_node_changes.unwrap_or(200),
+            max_node_changes: input
+                .max_node_changes
+                .unwrap_or(UnityCompareOptions::default().max_node_changes),
         };
         unity_compare(
             engine,
@@ -790,12 +790,13 @@ pub fn unity_compare(
     options: wz_unity::classic::compare::CompareOptions,
     cx: &OpContext,
 ) -> Result<UnityCompareOutput, AppError> {
-    use wz_unity::classic::compare::{compare_cancellable, ChangeKind};
+    use wz_unity::classic::compare::{compare_summary, ChangeKind};
     cx.check_cancelled()?;
     let a = engine.unity_source(old)?;
     let b = engine.unity_source(new)?;
     cx.check_cancelled()?;
-    let all = compare_cancellable(&a, &b, options, &|| cx.is_cancelled())
+    // 이미지 변화는 상한까지만 메모리에 둔다(수는 끝까지 센다).
+    let summary = compare_summary(&a, &b, options, MAX_COMPARE_IMAGES, &|| cx.is_cancelled())
         .map_err(|e| AppError::invalid_input(e.to_string()))?;
     cx.check_cancelled()?;
     let kind = |k: ChangeKind| match k {
@@ -803,16 +804,9 @@ pub fn unity_compare(
         ChangeKind::Removed => "removed",
         ChangeKind::Changed => "changed",
     };
-    let count = |k: ChangeKind| all.iter().filter(|c| c.kind == k).count();
-    let (added, removed, changed) = (
-        count(ChangeKind::Added),
-        count(ChangeKind::Removed),
-        count(ChangeKind::Changed),
-    );
-    let truncated = all.len() > MAX_COMPARE_IMAGES;
-    let changes = all
+    let changes = summary
+        .changes
         .into_iter()
-        .take(MAX_COMPARE_IMAGES)
         .map(|c| UnityImageChange {
             path: c.key,
             kind: kind(c.kind),
@@ -832,11 +826,11 @@ pub fn unity_compare(
         })
         .collect();
     Ok(UnityCompareOutput {
-        added,
-        removed,
-        changed,
+        added: summary.added,
+        removed: summary.removed,
+        changed: summary.changed,
         changes,
-        truncated,
+        truncated: summary.truncated,
     })
 }
 

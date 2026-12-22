@@ -91,9 +91,24 @@ pub struct SoundClip {
     pub name: String,
     pub channels: i32,
     pub frequency: i32,
-    /// 원본처럼 `Length` 초를 밀리초로 반올림.
+    /// 원본처럼 `Length` 초를 밀리초로 반올림(보이기용).
     pub duration_ms: i32,
+    /// AudioClip 의 `Length` 초 원값(비교용).
+    pub length: f32,
+    pub resource_offset: u64,
     pub resource_size: u64,
+}
+
+fn sound_clip_of(name: &str, clip: &AudioClipInfo) -> SoundClip {
+    SoundClip {
+        name: name.to_string(),
+        channels: clip.channels,
+        frequency: clip.frequency,
+        duration_ms: (f64::from(clip.length) * 1000.0).round() as i32,
+        length: clip.length,
+        resource_offset: clip.resource_offset,
+        resource_size: clip.resource_size,
+    }
 }
 
 /// 논리 폴더 목록의 한 줄.
@@ -251,18 +266,25 @@ impl ClassicSource {
         group
             .clips
             .iter()
-            .map(|(name, loc)| {
-                let clip = self.audio_clip(loc)?;
-                Ok(SoundClip {
-                    name: name.clone(),
-                    channels: clip.channels,
-                    frequency: clip.frequency,
-                    duration_ms: (f64::from(clip.length) * 1000.0).round() as i32,
-                    resource_size: clip.resource_size,
-                })
-            })
+            .map(|(name, loc)| Ok(sound_clip_of(name, &self.audio_clip(loc)?)))
             .collect::<Result<Vec<_>>>()
             .map(Some)
+    }
+
+    /// 묶음 `key` 의 조각 `clip` 하나만 읽는다(다른 조각이 깨져 있어도 된다).
+    pub fn sound_clip(&self, key: &str, clip: &str) -> Result<Option<SoundClip>> {
+        let Some(loc) = self.clip_location(key, clip) else {
+            return Ok(None);
+        };
+        Ok(Some(sound_clip_of(clip, &self.audio_clip(&loc)?)))
+    }
+
+    fn clip_location(&self, key: &str, clip: &str) -> Option<EntryLocation> {
+        self.catalog
+            .sound
+            .group(key)
+            .and_then(|g| g.clips.get(clip))
+            .copied()
     }
 
     /// 묶음 설명(MonoBehaviour WZJS)이 있으면 그 트리.
@@ -276,24 +298,27 @@ impl ClassicSource {
     /// 원본 `CreateSound` 의 `DataProvider`: 묶음 `key` 의 조각 `clip` 을 Ogg Vorbis 로.
     /// 소리는 AudioClip 이 가리키는 `.resource` 노드의 FSB5 다.
     pub fn sound_ogg(&self, key: &str, clip: &str) -> Result<Vec<u8>> {
+        self.sound_clip_ogg(key, clip).map(|(_, ogg)| ogg)
+    }
+
+    /// [`Self::sound_ogg`] 와 같되 그 조각의 정보도 함께(AudioClip 은 한 번만 읽는다).
+    pub fn sound_clip_ogg(&self, key: &str, clip: &str) -> Result<(SoundClip, Vec<u8>)> {
         let loc = self
-            .catalog
-            .sound
-            .group(key)
-            .and_then(|g| g.clips.get(clip))
-            .copied()
+            .clip_location(key, clip)
             .ok_or_else(|| unity_err!("소리 조각이 없다: {key}/{clip}"))?;
         let info = self.audio_clip(&loc)?;
         let bundle = &self.bundles[loc.bundle_index];
         let node = bundle
             .find_node(&info.resource_node)
             .ok_or_else(|| unity_err!("오디오 자원을 찾지 못했다: {}", info.resource_node))?;
+        // 크기 상한은 `read_node_range` 가 노드 경계와 함께 본다.
         let size = usize::try_from(info.resource_size)
             .ok()
-            .filter(|&s| s > 0 && s <= i32::MAX as usize)
+            .filter(|&s| s > 0)
             .ok_or_else(|| unity_err!("오디오 자원 크기가 이상하다: {}", info.resource_size))?;
         let fsb = bundle.read_node_range(node, info.resource_offset, size)?;
-        crate::audio::fsb5_to_ogg(&fsb)
+        let ogg = crate::audio::fsb5_to_ogg(&fsb)?;
+        Ok((sound_clip_of(clip, &info), ogg))
     }
 
     pub fn audio_clip(&self, loc: &EntryLocation) -> Result<AudioClipInfo> {
@@ -418,8 +443,9 @@ mod tests {
         );
         assert_eq!(
             (clips[0].channels, clips[0].frequency, clips[0].duration_ms),
-            (2, 44100, 1500)
+            (1, 22050, 500)
         );
+        assert_eq!(clips[1].resource_offset, 16);
         assert!(src.sound_clips("Sound/None.img").unwrap().is_none());
         let ogg = src.sound_ogg("Sound/Bgm00.img", "GoPicnic").unwrap();
         assert_eq!(&ogg[..4], b"OggS");
@@ -432,6 +458,37 @@ mod tests {
             class_id: 0,
         };
         assert!(src.read_entry(&bad).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_clip_exports_even_when_a_sibling_is_broken() {
+        let dir = std::env::temp_dir().join(format!("wz-unity-broken-{}", std::process::id()));
+        crate::sample::write_sample(
+            &dir,
+            &crate::sample::SampleSpec {
+                broken_clip: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let src = ClassicSource::open(&dir).unwrap();
+        assert!(
+            src.sound_clips("Sound/Bgm00.img").is_err(),
+            "묶음 전체는 깨진 조각에서 멈춘다"
+        );
+        let (clip, ogg) = src.sound_clip_ogg("Sound/Bgm00.img", "GoPicnic").unwrap();
+        assert_eq!((clip.channels, clip.frequency), (2, 44100));
+        assert_eq!(&ogg[..4], b"OggS");
+        let wind = src
+            .sound_clip("Sound/Bgm00.img", "Field/Wind")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (wind.channels, wind.frequency, wind.duration_ms),
+            (1, 22050, 500)
+        );
+        assert!(src.sound_clip_ogg("Sound/Bgm00.img", "Broken").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
