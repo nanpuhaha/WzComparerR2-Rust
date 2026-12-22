@@ -32,6 +32,7 @@ mod image;
 pub use image::*;
 mod net;
 pub use net::*;
+pub mod openapi;
 mod ops;
 mod oracle;
 pub use ops::*;

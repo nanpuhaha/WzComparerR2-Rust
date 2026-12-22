@@ -1,0 +1,99 @@
+name: openapi-live
+
+# Nexon OpenAPI 성공 경로를 실제 서버로 확인한다(#112). CI(ci.yml)는 목 서버만 쓴다.
+#
+# - 키는 저장소 비밀 OPENAPI_TEST_KEY_1 ~ OPENAPI_TEST_KEY_8 에서만 읽는다.
+#   명령줄·로그·파일에 남기지 않고, `wz` 는 OPENAPI_KEY 환경 변수로 받는다.
+# - 조회할 캐릭터는 전날 종합 랭킹 1위(공개 데이터)로 고르고, 이름은 로그에서 가린다.
+# - 응답은 저장하지 않는다. 로그에는 개수와 빈 값 여부만 남긴다.
+# - 포크 PR 에는 비밀이 없으므로 건너뛴다.
+
+on:
+  workflow_dispatch:
+    inputs:
+      key_slot:
+        description: "쓸 비밀 번호 (OPENAPI_TEST_KEY_<n>)"
+        type: choice
+        default: "1"
+        options: ["1", "2", "3", "4", "5", "6", "7", "8"]
+  pull_request:
+    branches:
+      - main
+    paths:
+      - crates/wz-openapi/**
+      - crates/wz-cli/src/commands/openapi.rs
+      - .github/workflows/openapi-live.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openapi-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OPENAPI_KEY: ${{ secrets[format('OPENAPI_TEST_KEY_{0}', inputs.key_slot || '1')] }}
+    steps:
+      - name: Check key
+        id: key
+        run: |
+          if [ -z "$OPENAPI_KEY" ]; then
+            echo "비밀이 없어 건너뜀(포크 PR 이거나 등록 전)"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.key.outputs.present == 'true'
+
+      - name: Rust toolchain
+        if: steps.key.outputs.present == 'true'
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.key.outputs.present == 'true'
+        with:
+          key: openapi-live
+
+      - name: Build wz
+        if: steps.key.outputs.present == 'true'
+        run: cargo build -p wz-cli
+
+      - name: Pick a public ranking character
+        if: steps.key.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          day=$(TZ=Asia/Seoul date -d '-2 day' +%F)
+          name=$(curl -sS --fail-with-body -K - <<CFG | jq -r '.ranking[0].character_name // empty'
+          url = "https://open.api.nexon.com/maplestory/v1/ranking/overall?date=${day}"
+          header = "x-nxopen-api-key: ${OPENAPI_KEY}"
+          CFG
+          )
+          if [ -z "$name" ]; then echo "랭킹이 비었습니다"; exit 1; fi
+          echo "::add-mask::$name"
+          echo "WZ_LIVE_NAME=$name" >> "$GITHUB_ENV"
+
+      - name: open-api-fetch (character/basic)
+        if: steps.key.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          ./target/debug/wz open-api-fetch --name "$WZ_LIVE_NAME" --json > "$RUNNER_TEMP/basic.json"
+          jq -e '.character_level > 0 and (.character_image | test("look/[A-Z]+"))' "$RUNNER_TEMP/basic.json" > /dev/null
+          echo "basic: 레벨과 외형 코드가 있음"
+
+      - name: open-api-fetch --equip (GetAvatarResult2)
+        if: steps.key.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          ./target/debug/wz open-api-fetch --name "$WZ_LIVE_NAME" --equip --json > "$RUNNER_TEMP/equip.json"
+          jq -r '"items=\(.item_list | length) cash_base=\(.cash_base_item_list | length) cash_preset=\(.cash_preset) cash_preset_items=\(.cash_preset_item_list | length) hair=\(.hair_info.HairName != "") face=\(.face_info.FaceName != "") skin=\(.skin_info.SkinName != "")"' "$RUNNER_TEMP/equip.json"
+          jq -e '(.item_list | length) > 0 and (.item_list | all(test("^[0-9]+$"))) and .hair_info.HairName != "" and .skin_info.SkinName != ""' "$RUNNER_TEMP/equip.json" > /dev/null
+
+      - name: Remove responses
+        if: always()
+        run: rm -f "$RUNNER_TEMP/basic.json" "$RUNNER_TEMP/equip.json"

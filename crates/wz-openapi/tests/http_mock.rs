@@ -155,3 +155,69 @@ fn api_error_envelope_is_surfaced() {
         .request_line
         .starts_with("GET /maplestorysea/v1/id?"));
 }
+
+/// 원본 `GetAvatarResult2`: OCID 다음에 장비·캐시 장비·뷰티를 차례로 받아
+/// `LoadedAvatarData`를 만든다. 본문은 공개 DTO 필드 이름을 따른 합성 데이터다.
+#[test]
+fn loaded_avatar_reads_three_equipment_endpoints() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        vec![
+            serve_once(
+                &listener,
+                200,
+                include_str!("fixtures/synthetic_item_equipment_200.json"),
+            ),
+            serve_once(
+                &listener,
+                200,
+                include_str!("fixtures/synthetic_cashitem_equipment_200.json"),
+            ),
+            serve_once(
+                &listener,
+                200,
+                include_str!("fixtures/synthetic_beauty_equipment_200.json"),
+            ),
+        ]
+    });
+
+    let mut config = OpenApiConfig::new("mock-key", Region::Kms);
+    config.base_url = format!("http://{addr}");
+    let mut client = OpenApiClient::new(config, TcpTransport);
+    let loaded = client.loaded_avatar("ocid-123").unwrap();
+
+    assert_eq!(loaded.gender, 0);
+    assert_eq!(loaded.preset, 1);
+    // 아이콘 코드가 없는 항목은 원본처럼 건너뛴다.
+    assert_eq!(loaded.item_list, vec!["1002140", "1302000"]);
+    assert_eq!(loaded.cash_base_item_list, vec!["1003000"]);
+    // preset_no 2 → 프리셋2만.
+    assert_eq!(loaded.cash_preset, 2);
+    assert_eq!(loaded.cash_preset_item_list, vec!["1022000"]);
+    assert_eq!(loaded.hair_info["HairName"], "검은색 합성 헤어");
+    assert_eq!(loaded.hair_info["MixColor"], "빨간색");
+    assert_eq!(loaded.hair_info["MixRate"], "30");
+    assert_eq!(loaded.face_info["MixColor"], "");
+    assert_eq!(loaded.skin_info["Hue"], "10");
+    assert_eq!(loaded.skin_info["Saturation"], "-5");
+    assert_eq!(loaded.skin_info["Brightness"], "");
+
+    let recorded = server.join().unwrap();
+    let lines: Vec<_> = recorded.iter().map(|r| r.request_line.as_str()).collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /maplestory/v1/character/item-equipment?ocid=ocid-123 HTTP/1.1",
+            "GET /maplestory/v1/character/cashitem-equipment?ocid=ocid-123 HTTP/1.1",
+            "GET /maplestory/v1/character/beauty-equipment?ocid=ocid-123 HTTP/1.1",
+        ]
+    );
+    for r in &recorded {
+        assert!(r
+            .headers
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case("x-nxopen-api-key: mock-key")));
+    }
+}

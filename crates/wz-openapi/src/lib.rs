@@ -1,9 +1,12 @@
 //! `WzComparerR2.Common/OpenAPI` 중 네트워크 없이 검증 가능한 부분.
 //!
-//! 원본 `NexonOpenAPI.Utils`의 `Decrypt`, `CheckVer`, `GetItemID`를 옮겼다.
-//! API 키/HTTP 호출은 클라이언트 자격 증명이 필요해 대상에서 제외한다.
+//! 원본 `NexonOpenAPI.Utils`의 `Decrypt`, `CheckVer`, `GetItemID`와
+//! `GetAvatarResult2`(장비창 기준 불러오기)를 옮겼다. HTTP 전송은
+//! [`http::Transport`]로 분리해 이 크레이트는 소켓·TLS·프로세스를 직접 다루지 않는다
+//! (`http://` 목 서버용 [`http::TcpTransport`]만 예외).
 
 pub mod avatar;
+pub mod equipment;
 pub mod http;
 pub use http::{parse_api_error, ApiError, ApiErrorBody, HttpResponse, OpenApiConfig, Region};
 
