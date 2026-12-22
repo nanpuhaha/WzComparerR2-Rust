@@ -85,7 +85,7 @@
 | 기능 | 원본 | Rust | 상태 | 근거 / 연결 |
 |---|---|---|---|---|
 | DB2(아이템·맵·몹·스킬·NPC 등 표, 아이콘 뷰어) | `WzComparerR2.DB2` | `wz db2*`, GUI 카탈로그 | 구현됨 | `csharp-coverage.md`(실데이터 행 수 대조), `crates/wz-db/tests/db2_bin_parity.rs` |
-| Lua 콘솔 | `WzComparerR2.LuaConsole` | `wz-lua`, `wz lua-run`, GUI 콘솔·편집기 | 부분 | `crates/wz-db/tests/luaeditor_parity.rs`. 문법 강조 그리기 #109 |
+| Lua 콘솔 | `WzComparerR2.LuaConsole`(`FrmConsole`·`FrmLuaEditor`) | `wz-lua`, `wz lua-run`, GUI `LuaConsole (편집기·실행)` 패널: 칸 안 문법 색칠, 실행(F5)·중지(Shift+F5)·콘솔 초기화, 새로 만들기·열기·저장, 스크립트 폴더 기준 `require`, 한 줄 입력 | 구현됨 | `crates/wz-db/tests/luaeditor_parity.rs`, `wz-gui` `lua_console` 시험. 여러 탭·최근 문서 목록은 옮기지 않음(문서 하나) |
 | 채팅(Network) | `WzComparerR2.Network` | `wz-network`, `wz net-*`, GUI 패널 | 부분 | 계약 JSON·프레임 C# 대조, 루프백. 실서버 #112 |
 | 플러그인(.NET DLL 로드·리본 주입) | `WzComparerR2.PluginBase` | 탐색·메타데이터만(`wz plugin-files`·`plugin-metadata`) | 의도적 제외 | ADR-0008. `crates/wz-db/tests/plugin_metadata_parity.rs` |
 | 업데이터(실행 파일 교체) | `WzComparerR2.Updater` | `wz updater-plan`(계획·검증) | 의도적 제외 | ADR-0008 |
