@@ -599,6 +599,28 @@ fn unity_root_paths_follow_the_listing() {
         (&json!("Int"), &json!(7), &json!(0))
     );
 
+    // 깊이 끝의 이미지는 열지 않고(자식 수 없음), 한 단계 더 펼치면 안이 보인다.
+    let shallow = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character", "depth": 1 }),
+    )
+    .unwrap();
+    let img = &shallow["node"]["children"][1];
+    assert_eq!(img["name"], "00002000.img", "{shallow}");
+    assert!(img.get("child_count").is_none(), "{shallow}");
+    assert!(img.get("children").is_none(), "{shallow}");
+    let deeper = call(
+        &engine,
+        "node.get",
+        json!({ "root": root, "path": "Character", "depth": 2 }),
+    )
+    .unwrap();
+    assert_eq!(
+        deeper["node"]["children"][1]["children"][0]["name"], "stand",
+        "{deeper}"
+    );
+
     // 이미지·묶음 마디의 PNG 는 깊이 우선 첫 캔버스(시트 전체가 아니다).
     for path in ["Character/00002000.img", "Character/00002000.img/stand"] {
         let png = call(

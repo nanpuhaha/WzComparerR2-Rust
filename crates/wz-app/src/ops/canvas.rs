@@ -131,7 +131,13 @@ pub fn export_png(
         Located::Unity(at) => {
             let target = super::unity_ws::canvas_path(at)?.ok_or_else(no_canvas)?;
             let image = super::unity_rgba(&at.source, &target, None)?.ok_or_else(no_canvas)?;
-            (image.width, image.height, image.rgba.clone())
+            // 캐시가 든 `Arc` 의 버퍼를 그대로 빌려 인코딩한다(복사하지 않는다).
+            cx.check_cancelled()?;
+            return Ok(PngImage {
+                width: image.width,
+                height: image.height,
+                bytes: wz_image::encode_png_rgba8(image.width, image.height, &image.rgba),
+            });
         }
     };
     cx.check_cancelled()?;

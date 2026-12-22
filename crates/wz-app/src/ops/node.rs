@@ -357,6 +357,20 @@ fn view_at(
                     if !ex.take() {
                         break;
                     }
+                    // 깊이 끝의 디렉터리·이미지는 WZ 처럼 목록의 기본 정보만(열어서 세지 않는다).
+                    // 속성은 값과 자식 수가 목록 항목에 있어 그대로 본다.
+                    if depth == 1 && next.kind() != NodeKind::Property {
+                        let child = super::unity_ws::as_child(next);
+                        out.push(NodeView {
+                            name: child.name,
+                            kind: child.kind,
+                            value_type: child.value_type,
+                            value: None,
+                            child_count: child.children,
+                            children: None,
+                        });
+                        continue;
+                    }
                     let child_name = next
                         .item
                         .as_ref()
