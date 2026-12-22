@@ -56,7 +56,7 @@ fn writes_apng_gif_and_frames() {
         serde_json::from_slice(&std::fs::read(frames.join("frames.json")).unwrap()).unwrap();
     assert_eq!(summary["width"], 56);
     assert_eq!(summary["height"], 28);
-    assert_eq!(summary["delays_ms"], serde_json::json!([150, 150]));
+    assert_eq!(summary["delays_ms"], serde_json::json!([150, 150, 90, 120]));
     assert!(frames.join("frame_001.png").is_file());
 
     // 조각이 모자라면 원본 문구로 실패한다.

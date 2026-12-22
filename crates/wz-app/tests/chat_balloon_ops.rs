@@ -33,13 +33,21 @@ fn nine_parts_merge_into_one_frame_per_index() {
         &cx(dir.path()),
     )
     .unwrap();
-    // 프레임 1 은 UOL 로 프레임 0 을 다시 쓴다.
-    assert_eq!(frames.len(), 2);
+    // 프레임 1 은 UOL 로 프레임 0 을, 프레임 2 는 조각마다 UOL 로 프레임 0 의 조각을 쓴다.
+    // 프레임 3 은 UOL 두 번(`../shared/alias` → `0`)으로 `shared/0` 에 닿는다.
+    assert_eq!(frames.len(), 4);
     for frame in &frames {
         assert_eq!((frame.width, frame.height), (56, 28));
-        assert_eq!(frame.delay_ms, 150);
         assert_eq!((frame.origin.x, frame.origin.y), (0, 0));
     }
+    let delays: Vec<u32> = frames.iter().map(|f| f.delay_ms).collect();
+    assert_eq!(delays, [150, 150, 90, 120]);
+    assert_eq!(frames[2].rgba, frames[0].rgba);
+    assert_eq!(
+        &frames[3].rgba[..4],
+        [200, 0, 0, 255],
+        "ring/0 이 아니라 shared/0"
+    );
     let px = |x: usize, y: usize| &frames[0].rgba[(y * 56 + x) * 4..(y * 56 + x) * 4 + 4];
     // 원본 자리표는 w·c·e 도 y 0 에 둔다. 같은 origin 이면 c(50)가 위 줄을, e(60)가 오른쪽 끝을
     // 덮는다. 아래 줄은 s(80), 끝은 se(90).
@@ -63,10 +71,10 @@ fn the_op_returns_an_apng_and_refuses_missing_parts() {
             &cx(dir.path()),
         )
         .unwrap();
-    assert_eq!(out["frames"], 2);
+    assert_eq!(out["frames"], 4);
     assert_eq!(out["width"], 56);
     assert_eq!(out["height"], 28);
-    assert_eq!(out["delays_ms"], json!([150, 150]));
+    assert_eq!(out["delays_ms"], json!([150, 150, 90, 120]));
     assert_eq!(out["animation"]["mime"], "image/apng");
 
     let err = registry

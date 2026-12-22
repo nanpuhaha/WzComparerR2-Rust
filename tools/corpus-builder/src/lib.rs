@@ -2204,6 +2204,8 @@ pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
 /// * `ring/0`: 아홉 조각 `nw n ne w c e sw s se`(14x14, 조각마다 빨강 값 `10 * (순번 + 1)`,
 ///   origin `(0,0)`)과 `delay` 150.
 /// * `ring/1`: UOL `0`(같은 프레임을 다시 쓴다).
+/// * `ring/2`: 조각 아홉이 모두 `../0/<조각>` UOL, `delay` 90.
+/// * `ring/3`: UOL `../shared/alias` → `shared/alias` 는 UOL `0` → `shared/0`(아홉 조각 모두 빨강 200).
 /// * `broken/0`: `se` 가 빠진 여덟 조각.
 pub fn chat_balloon_pkg1() -> Vec<u8> {
     const PARTS: [&str; 9] = ["nw", "n", "ne", "w", "c", "e", "sw", "s", "se"];
@@ -2223,12 +2225,33 @@ pub fn chat_balloon_pkg1() -> Vec<u8> {
         b.property_end(frame, parts.len() + 1);
         if node == "ring" {
             b.uol("1", "0");
-            b.property_end(top, 2);
+            // 프레임 2: 조각 9개가 모두 `../0/<조각>` UOL 이다.
+            let two = b.property_begin("2");
+            for part in PARTS {
+                b.uol(part, &format!("../0/{part}"));
+            }
+            b.value_int("delay", 90);
+            b.property_end(two, PARTS.len() + 1);
+            // 프레임 3: `../shared/alias` → `shared/alias` 는 `0` (= `shared/0`).
+            b.uol("3", "../shared/alias");
+            b.property_end(top, 4);
         } else {
             b.property_end(top, 1);
         }
     }
-    b.root_property_end(root, 2);
+    let shared = b.property_begin("shared");
+    let zero = b.property_begin("0");
+    for part in PARTS {
+        let texels = solid_texels(14, 14, [200, 0, 0, 255]);
+        b.canvas_plain_with_props(part, 14, 14, &texels, |p| {
+            p.vector2d("origin", 0, 0);
+            1
+        });
+    }
+    b.property_end(zero, PARTS.len());
+    b.uol("alias", "0");
+    b.property_end(shared, 2);
+    b.root_property_end(root, 3);
     let body = b.into_vec();
     pkg1_with_images(&[("ChatBalloon.img", &body)])
 }

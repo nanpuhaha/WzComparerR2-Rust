@@ -27,6 +27,32 @@ pub const REQUIRED_PARTS: [&str; 9] = ["nw", "n", "ne", "w", "c", "e", "sw", "s"
 
 /// UOL 을 따라가는 최대 단계.
 const MAX_UOL_HOPS: usize = 16;
+/// 합친 프레임 한 변의 최대 픽셀.
+pub const MAX_SIDE: u32 = 4096;
+/// 합친 프레임의 최대 픽셀 수.
+pub const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+
+/// `node`(경로 `path`)가 UOL 이면 따라간다. 단계마다 그 UOL 노드의 부모를 기준으로 푼다.
+/// 풀지 못하거나 너무 길면 `None`.
+fn follow_uol<'n>(
+    root: &'n Node,
+    node: &'n Node,
+    path: Vec<String>,
+) -> Option<(&'n Node, Vec<String>)> {
+    let (mut node, mut path) = (node, path);
+    let mut hops = 0;
+    while let Some(ImageValue::Uol(uol)) = &node.value {
+        hops += 1;
+        if hops > MAX_UOL_HOPS {
+            return None;
+        }
+        path.pop();
+        let (resolved, resolved_path) = wz_avatar::chara_node::resolve_uol_path(root, &path, uol)?;
+        node = resolved;
+        path = resolved_path;
+    }
+    Some((node, path))
+}
 
 /// 원본 `placements`: 그릴 순서대로 `(조각, x, y)`. `head`·`arrow` 가 없으면 `n`·`s` 로 채운다.
 #[must_use]
@@ -64,20 +90,14 @@ pub fn multi_frames(
 ) -> Result<Option<BTreeMap<String, Vec<ExportFrame>>>, AppError> {
     let mut parts: BTreeMap<String, Vec<ExportFrame>> = BTreeMap::new();
     for index in 0.. {
-        let Some(mut frame) = workspace::named_child(target, &index.to_string()) else {
+        let Some(frame) = workspace::named_child(target, &index.to_string()) else {
             break;
         };
-        let mut hops = 0;
-        while let Some(ImageValue::Uol(uol)) = &frame.value {
-            hops += 1;
-            if hops > MAX_UOL_HOPS {
-                return Ok(None);
-            }
-            let Some(resolved) = wz_avatar::chara_node::resolve_uol(root, target_path, uol) else {
-                return Ok(None);
-            };
-            frame = resolved;
-        }
+        let mut frame_path = target_path.to_vec();
+        frame_path.push(index.to_string());
+        let Some((frame, frame_path)) = follow_uol(root, frame, frame_path) else {
+            return Ok(None);
+        };
         let delay = match wz_image::node_property(frame, "delay") {
             Some(ImageValue::Int(v)) => v.unsigned_abs(),
             Some(ImageValue::Short(v)) => u32::from(v.unsigned_abs()),
@@ -86,10 +106,16 @@ pub fn multi_frames(
         };
         let mut count = 0;
         for child in frame.object_children() {
-            if !matches!(child.value, Some(ImageValue::Png(_))) {
+            // 조각이 UOL 이어도 따라간다(원본 `Frame.CreateFromNode`). 이름은 원래 자식의 것.
+            let mut part_path = frame_path.clone();
+            part_path.push(child.name.to_string());
+            let Some((canvas, _)) = follow_uol(root, child, part_path) else {
+                continue;
+            };
+            if !matches!(canvas.value, Some(ImageValue::Png(_))) {
                 continue;
             }
-            let Some(mut decoded) = decode(child)? else {
+            let Some(mut decoded) = decode(canvas)? else {
                 continue;
             };
             decoded.delay_ms = delay;
@@ -114,6 +140,8 @@ pub enum MergeError {
     MissingParts,
     /// 그릴 조각끼리 프레임 수가 다르다.
     FrameCountMismatch,
+    /// 조각의 origin 이 너무 떨어져 합친 그림이 한도([`MAX_SIDE`]·[`MAX_PIXELS`])를 넘는다.
+    TooLarge,
 }
 
 /// 원본 `ShowChatBalloonRingOverlay`: 프레임마다 조각을 자리에 겹친다. 각 조각은 origin 에서
@@ -137,7 +165,7 @@ pub fn merge_ring(
     if layout.iter().any(|(key, _, _)| parts[*key].len() != count) {
         return Err(MergeError::FrameCountMismatch);
     }
-    Ok((0..count)
+    (0..count)
         .map(|index| {
             let placed: Vec<(&ExportFrame, i64, i64)> = layout
                 .iter()
@@ -153,11 +181,11 @@ pub fn merge_ring(
                 .collect();
             overlay(&placed, parts["nw"][index].delay_ms)
         })
-        .collect())
+        .collect()
 }
 
 /// 왼쪽 위 좌표가 주어진 그림들을 한 장에 차례로 겹친다(straight alpha, source-over).
-fn overlay(placed: &[(&ExportFrame, i64, i64)], delay_ms: u32) -> ExportFrame {
+fn overlay(placed: &[(&ExportFrame, i64, i64)], delay_ms: u32) -> Result<ExportFrame, MergeError> {
     let left = placed.iter().map(|(_, l, _)| *l).min().unwrap_or(0);
     let top = placed.iter().map(|(_, _, t)| *t).min().unwrap_or(0);
     let right = placed
@@ -170,8 +198,14 @@ fn overlay(placed: &[(&ExportFrame, i64, i64)], delay_ms: u32) -> ExportFrame {
         .map(|(f, _, t)| t + i64::from(f.height))
         .max()
         .unwrap_or(1);
-    let width = u32::try_from((right - left).max(1)).unwrap_or(1);
-    let height = u32::try_from((bottom - top).max(1)).unwrap_or(1);
+    // 멀리 떨어진 origin 으로 큰 버퍼를 만들지 않는다(map.render 처럼 한도를 둔다).
+    let width = u32::try_from((right - left).max(1)).map_err(|_| MergeError::TooLarge)?;
+    let height = u32::try_from((bottom - top).max(1)).map_err(|_| MergeError::TooLarge)?;
+    if width > MAX_SIDE || height > MAX_SIDE || u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(MergeError::TooLarge);
+    }
+    let origin_x = i32::try_from(-left).map_err(|_| MergeError::TooLarge)?;
+    let origin_y = i32::try_from(-top).map_err(|_| MergeError::TooLarge)?;
     let mut rgba = vec![0u8; width as usize * height as usize * 4];
     for (frame, l, t) in placed {
         let dx = (l - left) as usize;
@@ -190,16 +224,16 @@ fn overlay(placed: &[(&ExportFrame, i64, i64)], delay_ms: u32) -> ExportFrame {
             }
         }
     }
-    ExportFrame {
+    Ok(ExportFrame {
         width,
         height,
         rgba,
         origin: Vec2 {
-            x: i32::try_from(-left).unwrap_or(0),
-            y: i32::try_from(-top).unwrap_or(0),
+            x: origin_x,
+            y: origin_y,
         },
         delay_ms,
-    }
+    })
 }
 
 /// `chat_balloon.ring`·`wz chat-balloon-ring` 이 함께 쓰는 합치기. 결과는 프레임마다 origin 이
@@ -260,6 +294,9 @@ pub fn chat_balloon_ring(
             MergeError::FrameCountMismatch => {
                 format!("조각마다 프레임 수가 같아야 합니다: {path}")
             }
+            MergeError::TooLarge => format!(
+                "조각이 너무 떨어져 있어 합친 그림이 {MAX_SIDE}px·{MAX_PIXELS}픽셀 한도를 넘습니다: {path}"
+            ),
         })
     })
 }
@@ -456,5 +493,18 @@ mod tests {
             merge_ring(&parts).unwrap_err(),
             MergeError::FrameCountMismatch
         );
+    }
+
+    #[test]
+    fn far_apart_origins_are_refused_without_allocating() {
+        let mut parts = ring(1);
+        for (key, frames) in &mut parts {
+            let x = if key == "nw" { i32::MIN } else { i32::MAX };
+            frames[0] = solid(1, 1, (x, 0), [1, 0, 0, 255], 0);
+        }
+        assert_eq!(merge_ring(&parts).unwrap_err(), MergeError::TooLarge);
+        let mut parts = ring(1);
+        parts.get_mut("se").unwrap()[0] = solid(1, 1, (-(MAX_SIDE as i32), 0), [1, 0, 0, 255], 0);
+        assert_eq!(merge_ring(&parts).unwrap_err(), MergeError::TooLarge);
     }
 }
