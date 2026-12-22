@@ -60,10 +60,10 @@ pub use model::{
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use overlay::{
-    build_scene, build_scene_rooted, encode_overlay, render_overlay, render_overlay_rooted,
-    AnimOverlay, AnimOverlayInput, AnimOverlayOutput, HitboxInput, OverlayLayerInput,
-    OverlayLayerSummary, OverlayResult, OverlaySpec,
-    APNG_MAX_DELAY_MS as OVERLAY_APNG_MAX_DELAY_MS,
+    build_scene, build_scene_items, build_scene_rooted, encode_overlay, merge_overlay_down,
+    render_overlay, render_overlay_items, render_overlay_rooted, AnimOverlay, AnimOverlayInput,
+    AnimOverlayOutput, HitboxInput, OverlayLayerInput, OverlayLayerSummary, OverlayResult,
+    OverlaySpec, SceneItem, SpineLayerInput, APNG_MAX_DELAY_MS as OVERLAY_APNG_MAX_DELAY_MS,
     DEFAULT_FRAME_DELAY as OVERLAY_DEFAULT_FRAME_DELAY,
     DEFAULT_HITBOX_ALPHA as OVERLAY_DEFAULT_HITBOX_ALPHA,
     DEFAULT_HITBOX_COLOR as OVERLAY_DEFAULT_HITBOX_COLOR,
