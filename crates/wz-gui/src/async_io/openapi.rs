@@ -47,7 +47,8 @@ pub struct CodeImport {
 /// `LoadCode` 코드들을 GUI 장비 입력으로 바꾼다.
 ///
 /// 원본 `AvatarCanvas.AddPart` 처럼 같은 칸은 뒤 코드가 덮는다. 캐시 무기(`170x`)는 무기 칸을
-/// 덮고, 반지는 빈 Ring1~4 에 차례로, 넷이 다 차면 Ring1 을 덮는다.
+/// 덮고, 반지는 빈 Ring1~4 에 차례로, 넷이 다 차면 Ring1 을 덮는다. 한벌옷이 있으면 원본
+/// `LoadCode` 끝처럼 상의·하의는 뺀다.
 #[must_use]
 pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
     let mut out = CodeImport::default();
@@ -115,6 +116,11 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
             slots.insert(slot, (order, id));
             order += 1;
         }
+    }
+    // `LoadCode` 끝: 한벌옷이 있으면 상의·하의를 숨기고 한벌옷을 보인다(어느 쪽이 캐시든).
+    if slots.contains_key("Longcoat") {
+        slots.remove("Coat");
+        slots.remove("Pants");
     }
     let mut ordered: Vec<(usize, String, i32)> =
         slots.into_iter().map(|(s, (o, id))| (o, s, id)).collect();
@@ -482,5 +488,15 @@ mod tests {
                 ("Ring4".to_string(), 1112003),
             ]
         );
+    }
+
+    #[test]
+    fn overall_hides_top_and_bottom_like_load_code() {
+        // 장비 상·하의 위에 캐시 한벌옷.
+        let import = equipment_from_codes(&["1040002,1060002".to_string(), "1050000".to_string()]);
+        assert_eq!(import.equipment, vec![("Longcoat".to_string(), 1050000)]);
+        // 반대(장비 한벌옷 위 캐시 상·하의)도 원본은 한벌옷을 보인다.
+        let import = equipment_from_codes(&["1050000".to_string(), "1040002,1060002".to_string()]);
+        assert_eq!(import.equipment, vec![("Longcoat".to_string(), 1050000)]);
     }
 }
