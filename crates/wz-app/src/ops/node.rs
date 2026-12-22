@@ -675,14 +675,15 @@ impl Search {
         cx: &OpContext,
     ) -> Result<(), AppError> {
         cx.check_cancelled()?;
-        if let Some((node, is_image)) = super::unity_ws::wzjs_subtree(at)? {
-            if is_image {
-                if self.images_scanned >= self.max_images {
-                    self.truncated = true;
-                    return Ok(());
-                }
-                self.images_scanned += 1;
+        // 이미지 상한은 트리를 읽기 전에 본다(WZ 쪽이 `workspace::parse` 전에 보는 것과 같다).
+        if at.item.as_ref().is_some_and(|i| i.kind == "image") && super::unity_ws::is_wzjs(at) {
+            if self.images_scanned >= self.max_images {
+                self.truncated = true;
+                return Ok(());
             }
+            self.images_scanned += 1;
+        }
+        if let Some((node, _)) = super::unity_ws::wzjs_subtree(at)? {
             return self.walk_node(&node, path, cx);
         }
         for next in super::unity_ws::child_ats(at)? {

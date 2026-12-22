@@ -63,6 +63,8 @@ pub struct SampleSpec {
     pub prefab: bool,
     /// `Character/00002000.img` 에 같은 이름의 `info`(문자열 `dup`, 자식 하나)를 하나 더 둔다.
     pub duplicate_info: bool,
+    /// `Character/00002000.img/pos` 에 소수 벡터 `(3.5, -2.5)` 를 둔다.
+    pub fractional_vector: bool,
 }
 
 impl Default for SampleSpec {
@@ -81,6 +83,7 @@ impl Default for SampleSpec {
             clip_length: 1.5,
             prefab: false,
             duplicate_info: false,
+            fractional_vector: false,
         }
     }
 }
@@ -115,6 +118,9 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         wzdir("walk", vec![leaf("0", WzjsValue::Canvas)]),
         leaf("info", WzjsValue::Int(spec.info)),
     ];
+    if spec.fractional_vector {
+        character.push(leaf("pos", WzjsValue::Vector(3.5, -2.5)));
+    }
     if spec.duplicate_info {
         let mut dup = leaf("info", WzjsValue::String("dup".into()));
         dup.children.push(leaf("x", WzjsValue::Int(1)));

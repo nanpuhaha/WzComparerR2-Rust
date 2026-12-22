@@ -497,6 +497,7 @@ fn unity_root_paths_follow_the_listing() {
         dir.path(),
         &SampleSpec {
             duplicate_info: true,
+            fractional_vector: true,
             ..SampleSpec::default()
         },
     )
@@ -532,7 +533,53 @@ fn unity_root_paths_follow_the_listing() {
         .iter()
         .map(|c| c["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["stand", "walk", "info"]);
+    assert_eq!(names, ["stand", "walk", "info", "pos"]);
+    // 벡터는 원본 `WzjsParser` 처럼 가운데를 짝수 쪽으로 반올림한 정수(검색·XML 과 같다).
+    let pos = get("Character/00002000.img/pos").unwrap();
+    assert_eq!(pos["node"]["value"], json!({ "x": 4, "y": -2 }));
+    let found = call(
+        &engine,
+        "node.search",
+        json!({ "root": root, "path": "Character", "name": "pos" }),
+    )
+    .unwrap();
+    assert_eq!(
+        found["hits"][0]["value"],
+        json!({ "x": 4, "y": -2 }),
+        "{found}"
+    );
+    // 질의도 같은 이름이면 첫 것(정수 7)으로 본다.
+    let query = call(
+        &engine,
+        "node.query",
+        json!({ "root": root, "path": "Character", "name": "00002000", "props": ["info=7"] }),
+    )
+    .unwrap();
+    assert_eq!(query["results"].as_array().unwrap().len(), 1, "{query}");
+    // 검색은 상한에 닿으면 남은 WZJS 이미지(여기서는 `Sound/Bgm00.img`)를 읽지 않는다.
+    let two = tempfile::tempdir().unwrap();
+    write_sample(
+        two.path(),
+        &SampleSpec {
+            sound_json: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let capped = call(
+        &engine,
+        "node.search",
+        json!({ "root": two.path(), "name": "zzz", "max_images": 1 }),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            capped["images_scanned"].as_u64(),
+            capped["truncated"].as_bool()
+        ),
+        (Some(1), Some(true)),
+        "{capped}"
+    );
     let info = get("Character/00002000.img/info").unwrap();
     assert_eq!(
         (

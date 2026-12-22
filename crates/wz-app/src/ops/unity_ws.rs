@@ -175,7 +175,14 @@ pub(crate) fn value(at: &UnityAt) -> Option<Value> {
         _ => {
             let (image_key, inner) = at.source.catalog().split_image_prefix(&at.path)?;
             let tree = at.source.tree(image_key).ok()?;
-            value_json(&tree.find(inner)?.value)
+            match &tree.find(inner)?.value {
+                // WZ 가상 경로와 같은 정수 벡터(검색·XML 과 같은 값).
+                WzjsValue::Vector(x, y) => {
+                    let v = round_vector(*x, *y);
+                    Some(json!({ "x": v.x, "y": v.y }))
+                }
+                other => value_json(other),
+            }
         }
     }
 }
@@ -195,6 +202,11 @@ fn wzjs_location(at: &UnityAt) -> Option<(&str, &str)> {
         return None;
     }
     at.source.catalog().split_image_prefix(&at.path)
+}
+
+/// WZJS 이미지(MonoBehaviour)거나 그 안 마디인지.
+pub(crate) fn is_wzjs(at: &UnityAt) -> bool {
+    wzjs_location(at).is_some()
 }
 
 /// WZJS 이미지나 그 안 마디를 WZ 노드로 옮긴다(이름은 마디 이름). 그런 마디가 아니면 `None`.
@@ -263,6 +275,35 @@ pub(crate) fn canvas_path(at: &UnityAt) -> Result<Option<String>, AppError> {
     Ok(first(node, &mut rel).then(|| format!("{}/{}", at.path, rel.join("/"))))
 }
 
+/// 원본 `WzjsParser`: 벡터는 `Wz_Vector((int)Math.Round(x), (int)Math.Round(y))`(가운데는 짝수 쪽).
+/// 가상 경로(`node.get`·검색·XML·렌더)는 모두 이 값을 본다. `unity.*` 는 WZJS 값 그대로다.
+pub(crate) fn round_vector(x: f32, y: f32) -> Vec2 {
+    let round = |v: f32| {
+        let r = v.round_ties_even();
+        if r >= i32::MAX as f32 {
+            i32::MAX
+        } else if r <= i32::MIN as f32 {
+            i32::MIN
+        } else {
+            r as i32
+        }
+    };
+    Vec2 {
+        x: round(x),
+        y: round(y),
+    }
+}
+
+/// 같은 이름의 형제를 첫 것만 남긴다(가상 경로가 닿는 마디와 같게). `wz-db` Arena 는 같은 이름이면
+/// 마지막 것을 고르므로 질의에 넣기 전에 쓴다.
+pub(crate) fn keep_first_siblings(node: &mut Node) {
+    let mut seen = std::collections::HashSet::new();
+    node.children.retain(|c| seen.insert(c.name.clone()));
+    for child in &mut node.children {
+        keep_first_siblings(child);
+    }
+}
+
 /// WZJS 마디 → WZ 노드. 캔버스는 픽셀 없는 [`PngRef`] 표지다(그림은 경로로 따로 찾는다).
 /// 깊이는 WZJS 파서가 이미 [`wz_unity::wzjs::MAX_DEPTH`] 로 막는다.
 pub(crate) fn wzjs_to_node(node: &WzjsNode) -> Node {
@@ -287,10 +328,7 @@ pub(crate) fn wzjs_to_node(node: &WzjsNode) -> Node {
         WzjsValue::Double(v) => Some(ImageValue::Double(*v)),
         WzjsValue::String(v) => Some(ImageValue::Str(v.as_str().into())),
         WzjsValue::Uol(v) => Some(ImageValue::Uol(v.as_str().into())),
-        WzjsValue::Vector(x, y) => Some(ImageValue::Vector(Vec2 {
-            x: x.round() as i32,
-            y: y.round() as i32,
-        })),
+        WzjsValue::Vector(x, y) => Some(ImageValue::Vector(round_vector(*x, *y))),
     };
     Node {
         name: node.name.as_str().into(),

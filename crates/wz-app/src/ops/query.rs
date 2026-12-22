@@ -98,7 +98,8 @@ impl ArenaBuilder {
         cx: &OpContext,
     ) -> Result<(), AppError> {
         cx.check_cancelled()?;
-        let image = at.item.as_ref().is_some_and(|i| i.kind == "image");
+        let image =
+            at.item.as_ref().is_some_and(|i| i.kind == "image") && super::unity_ws::is_wzjs(at);
         if image {
             if self.images >= self.max_images {
                 self.truncated = true;
@@ -106,7 +107,8 @@ impl ArenaBuilder {
             }
             self.images += 1;
         }
-        if let Some((node, _)) = super::unity_ws::wzjs_subtree(at)? {
+        if let Some((mut node, _)) = super::unity_ws::wzjs_subtree(at)? {
+            super::unity_ws::keep_first_siblings(&mut node);
             self.arena.ingest_image_with_metadata(parent, &node);
             return Ok(());
         }
