@@ -17,6 +17,9 @@ use crate::{
 
 /// 한 번에 내보내는 WZJS 마디 수 상한.
 pub const MAX_DUMP_NODES: usize = 20_000;
+/// 내보내는 WZJS 깊이 상한. 마디마다 JSON 이 두 겹(객체·`children` 배열) 깊어지므로 serde_json
+/// 의 기본 재귀 한도(128)를 넘지 않게 한다(데몬 IPC 가 그 한도로 읽는다).
+pub const MAX_DUMP_DEPTH: u32 = 50;
 
 fn open(engine: &Engine, root: &str) -> Result<Arc<ClassicSource>, AppError> {
     engine.unity_source(Path::new(root))
@@ -93,27 +96,36 @@ impl Operation for UnityInfo {
         input: UnityRootInput,
         _: &OpContext,
     ) -> Result<UnityInfoOutput, AppError> {
-        let source = open(engine, &input.root)?;
-        let catalog = source.catalog();
-        let client = ClientInfo::resolve(&catalog.root_path);
-        let display_name = client.display_name();
-        Ok(UnityInfoOutput {
-            bundle_dir: catalog.root_path.display().to_string(),
-            client: UnityClient {
-                company_name: client.company_name,
-                product_name: client.product_name,
-                version: client.version,
-                display_name,
-            },
-            bundles: catalog.bundles.len(),
-            entries: catalog.entries.len(),
-            images: source.image_count(),
-            sound_groups: catalog.sound.keys().count(),
-            prefabs: catalog.prefabs.len(),
-            sprite_sheets: catalog.image.sheets_by_path.len(),
-            sprite_sets: catalog.image.set_assets.len(),
-        })
+        unity_info(engine, Path::new(&input.root))
     }
+}
+
+/// `unity.info` 와 `wz unity-info` 가 함께 쓰는 본체(경로를 그대로 받는다).
+///
+/// # Errors
+///
+/// 폴더를 열지 못하면 [`AppError`].
+pub fn unity_info(engine: &Engine, root: &Path) -> Result<UnityInfoOutput, AppError> {
+    let source = engine.unity_source(root)?;
+    let catalog = source.catalog();
+    let client = ClientInfo::resolve(&catalog.root_path);
+    let display_name = client.display_name();
+    Ok(UnityInfoOutput {
+        bundle_dir: catalog.root_path.display().to_string(),
+        client: UnityClient {
+            company_name: client.company_name,
+            product_name: client.product_name,
+            version: client.version,
+            display_name,
+        },
+        bundles: catalog.bundles.len(),
+        entries: catalog.entries.len(),
+        images: source.image_count(),
+        sound_groups: catalog.sound.keys().count(),
+        prefabs: catalog.prefabs.len(),
+        sprite_sheets: catalog.image.sheets_by_path.len(),
+        sprite_sets: catalog.image.set_assets.len(),
+    })
 }
 
 // ---------------------------------------------------------------- unity.list
@@ -174,14 +186,23 @@ impl Operation for UnityList {
         input: UnityListInput,
         _: &OpContext,
     ) -> Result<UnityListOutput, AppError> {
-        let source = open(engine, &input.root)?;
-        let path = norm(&input.path);
-        let items = list_items(&source, &path)?;
-        Ok(UnityListOutput { path, items })
+        unity_list(engine, Path::new(&input.root), &input.path)
     }
 }
 
-/// `unity.list` 의 본체. GUI 도 쓴다.
+/// `unity.list` 와 `wz unity-ls` 가 함께 쓰는 본체(경로를 그대로 받는다).
+///
+/// # Errors
+///
+/// 폴더를 열지 못하거나 경로가 없으면 [`AppError`].
+pub fn unity_list(engine: &Engine, root: &Path, path: &str) -> Result<UnityListOutput, AppError> {
+    let source = engine.unity_source(root)?;
+    let path = norm(path);
+    let items = list_items(&source, &path)?;
+    Ok(UnityListOutput { path, items })
+}
+
+/// `unity.list` 의 목록 부분. GUI 도 쓴다.
 ///
 /// # Errors
 ///
@@ -300,7 +321,7 @@ pub struct UnityDumpInput {
     pub root: String,
     /// 이미지나 그 안 마디의 논리 가상 경로(`Character/00002000.img/stand1`). TextAsset 은 원문.
     pub path: String,
-    /// 이 깊이까지만(0 이면 그 마디만). 생략하면 끝까지.
+    /// 이 깊이까지만(0 이면 그 마디만). 생략하거나 50 을 넘으면 50.
     #[serde(default)]
     pub max_depth: Option<u32>,
 }
@@ -330,7 +351,7 @@ pub struct UnityDumpOutput {
     pub text: Option<String>,
     /// 내보낸 마디 수.
     pub nodes: usize,
-    /// 마디 수 상한([`MAX_DUMP_NODES`])이나 깊이 때문에 잘렸는지.
+    /// 마디 수 상한([`MAX_DUMP_NODES`])이나 깊이([`MAX_DUMP_DEPTH`]) 때문에 잘렸는지.
     pub truncated: bool,
 }
 
@@ -379,20 +400,27 @@ impl Operation for UnityDump {
             .split_image_prefix(&path)
             .ok_or_else(|| AppError::not_found(format!("Unity 이미지가 없다: {path}")))?;
         let node = wzjs_node(&source, image_key, inner)?;
-        let mut budget = Budget {
-            left: MAX_DUMP_NODES,
-            truncated: false,
-        };
-        let tree = dump_node(&node, input.max_depth, &mut budget);
+        let (tree, nodes, truncated) = dump(&node, input.max_depth);
         cx.check_cancelled()?;
         Ok(UnityDumpOutput {
             path,
             tree: Some(tree),
             text: None,
-            nodes: MAX_DUMP_NODES - budget.left,
-            truncated: budget.truncated,
+            nodes,
+            truncated,
         })
     }
+}
+
+/// 깊이·마디 수 상한을 지켜 내보낸다. (트리, 마디 수, 잘렸는지)
+fn dump(node: &WzjsNode, max_depth: Option<u32>) -> (UnityNode, usize, bool) {
+    let mut budget = Budget {
+        left: MAX_DUMP_NODES,
+        truncated: false,
+    };
+    let depth = max_depth.unwrap_or(MAX_DUMP_DEPTH).min(MAX_DUMP_DEPTH);
+    let tree = dump_node(node, Some(depth), &mut budget);
+    (tree, MAX_DUMP_NODES - budget.left, budget.truncated)
 }
 
 struct Budget {
@@ -515,6 +543,41 @@ pub fn unity_png(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_chains_stop_at_a_depth_serde_can_read_back() {
+        let mut node = WzjsNode {
+            name: "leaf".into(),
+            type_tag: 6,
+            value: WzjsValue::Int(1),
+            path: None,
+            children: vec![],
+        };
+        for i in 0..200 {
+            node = WzjsNode {
+                name: format!("n{i}"),
+                type_tag: 2,
+                value: WzjsValue::SubTree,
+                path: None,
+                children: vec![node],
+            };
+        }
+        let (tree, nodes, truncated) = dump(&node, None);
+        assert!(truncated);
+        assert_eq!(nodes, MAX_DUMP_DEPTH as usize + 1);
+        let out = UnityDumpOutput {
+            path: "x".into(),
+            tree: Some(tree),
+            text: None,
+            nodes,
+            truncated,
+        };
+        let text = serde_json::to_string(&out).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back["nodes"], nodes);
+        let (_, _, truncated) = dump(&node, Some(10_000));
+        assert!(truncated, "요청한 깊이도 상한을 넘지 않는다");
+    }
 
     #[test]
     fn dump_respects_depth_and_budget() {

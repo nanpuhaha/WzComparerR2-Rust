@@ -5534,7 +5534,7 @@
       "properties": {
         "max_depth": {
           "default": null,
-          "description": "이 깊이까지만(0 이면 그 마디만). 생략하면 끝까지.",
+          "description": "이 깊이까지만(0 이면 그 마디만). 생략하거나 50 을 넘으면 50.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -5619,7 +5619,7 @@
           "description": "WZJS 트리(TextAsset 이면 없음)."
         },
         "truncated": {
-          "description": "마디 수 상한([`MAX_DUMP_NODES`])이나 깊이 때문에 잘렸는지.",
+          "description": "마디 수 상한([`MAX_DUMP_NODES`])이나 깊이([`MAX_DUMP_DEPTH`]) 때문에 잘렸는지.",
           "type": "boolean"
         }
       },

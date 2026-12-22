@@ -183,4 +183,12 @@ fn missing_folders_are_not_found_and_sources_are_cached() {
     engine.close_all();
     let c = engine.unity_source(std::path::Path::new(&root)).unwrap();
     assert!(!Arc::ptr_eq(&a, &c));
+    // 번들을 제자리에서 덮어쓰면(크기가 바뀐다) 다시 연다.
+    let bundle = std::path::Path::new(&root)
+        .join("StreamingAssets/aa/StandaloneWindows64/spritesheet_kr.bundle");
+    let mut bytes = std::fs::read(&bundle).unwrap();
+    bytes.extend_from_slice(&[0; 16]);
+    std::fs::write(&bundle, bytes).unwrap();
+    let d = engine.unity_source(std::path::Path::new(&root)).unwrap();
+    assert!(!Arc::ptr_eq(&c, &d));
 }
