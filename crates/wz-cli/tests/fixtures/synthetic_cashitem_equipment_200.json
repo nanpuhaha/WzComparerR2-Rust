@@ -1,0 +1,37 @@
+{
+  "date": null,
+  "character_gender": "남",
+  "character_class": "합성",
+  "character_look_mode": "0",
+  "preset_no": 2,
+  "cash_item_equipment_base": [
+    {
+      "cash_item_equipment_part": "모자",
+      "cash_item_equipment_slot": "모자",
+      "cash_item_name": "합성 캐시 모자",
+      "cash_item_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LFPBLHO"
+    }
+  ],
+  "cash_item_equipment_preset_1": [
+    {
+      "cash_item_equipment_slot": "얼굴장식",
+      "cash_item_name": "프리셋1",
+      "cash_item_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LFOALHO"
+    }
+  ],
+  "cash_item_equipment_preset_2": [
+    {
+      "cash_item_equipment_slot": "눈장식",
+      "cash_item_name": "프리셋2",
+      "cash_item_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LFNALHO"
+    }
+  ],
+  "cash_item_equipment_preset_3": [
+    {
+      "cash_item_equipment_slot": "귀고리",
+      "cash_item_name": "프리셋3",
+      "cash_item_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LFMALHO"
+    }
+  ],
+  "additional_cash_item_equipment_base": []
+}

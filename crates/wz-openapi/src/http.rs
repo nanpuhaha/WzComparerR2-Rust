@@ -196,6 +196,8 @@ pub enum ApiError {
     Status(u16, String),
     Json(String),
     Transport(TransportError),
+    /// 아이콘 코드가 아이템 ID로 풀리지 않음(원본은 예외).
+    Icon(crate::equipment::IconCodeError),
 }
 
 impl std::fmt::Display for ApiError {
@@ -205,6 +207,7 @@ impl std::fmt::Display for ApiError {
             ApiError::Status(code, body) => write!(f, "http {code}: {body}"),
             ApiError::Json(e) => write!(f, "json: {e}"),
             ApiError::Transport(e) => write!(f, "transport: {e}"),
+            ApiError::Icon(e) => write!(f, "{e}"),
         }
     }
 }
@@ -286,6 +289,50 @@ impl<T: Transport> OpenApiClient<T> {
     pub fn character_basic(&mut self, ocid: &str) -> Result<CharacterBasic, ApiError> {
         let url = self.config.url("/v1/character/basic", &[("ocid", ocid)]);
         self.parse(&url)
+    }
+
+    /// `/v1/character/item-equipment?ocid=`
+    pub fn item_equipment(
+        &mut self,
+        ocid: &str,
+    ) -> Result<crate::equipment::ItemEquipmentBody, ApiError> {
+        let url = self
+            .config
+            .url("/v1/character/item-equipment", &[("ocid", ocid)]);
+        self.parse(&url)
+    }
+
+    /// `/v1/character/cashitem-equipment?ocid=`
+    pub fn cash_item_equipment(
+        &mut self,
+        ocid: &str,
+    ) -> Result<crate::equipment::CashItemEquipmentBody, ApiError> {
+        let url = self
+            .config
+            .url("/v1/character/cashitem-equipment", &[("ocid", ocid)]);
+        self.parse(&url)
+    }
+
+    /// `/v1/character/beauty-equipment?ocid=`
+    pub fn beauty_equipment(
+        &mut self,
+        ocid: &str,
+    ) -> Result<crate::equipment::BeautyEquipmentBody, ApiError> {
+        let url = self
+            .config
+            .url("/v1/character/beauty-equipment", &[("ocid", ocid)]);
+        self.parse(&url)
+    }
+
+    /// 원본 `GetAvatarResult2` — 장비·캐시 장비·뷰티 세 요청을 차례로 보낸다.
+    pub fn loaded_avatar(
+        &mut self,
+        ocid: &str,
+    ) -> Result<crate::equipment::LoadedAvatarData, ApiError> {
+        let items = self.item_equipment(ocid)?;
+        let cash = self.cash_item_equipment(ocid)?;
+        let beauty = self.beauty_equipment(ocid)?;
+        crate::equipment::loaded_avatar(&items, &cash, &beauty).map_err(ApiError::Icon)
     }
 }
 

@@ -1,0 +1,35 @@
+{
+  "date": null,
+  "character_gender": "남",
+  "character_class": "합성",
+  "preset_no": 1,
+  "item_equipment": [
+    {
+      "item_equipment_part": "모자",
+      "item_equipment_slot": "모자",
+      "item_name": "합성 모자",
+      "item_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LFPAKDO",
+      "item_shape_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LFPAKDO"
+    },
+    {
+      "item_equipment_part": "한손검",
+      "item_equipment_slot": "무기",
+      "item_name": "합성 검",
+      "item_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LGPALHO",
+      "item_shape_icon": "https://open.api.nexon.com/static/maplestory/item/icon/LGPALHO"
+    },
+    {
+      "item_equipment_part": "반지",
+      "item_equipment_slot": "반지1",
+      "item_name": "아이콘 없음",
+      "item_icon": "https://example.invalid/no-code",
+      "item_shape_icon": ""
+    }
+  ],
+  "item_equipment_preset_1": [],
+  "item_equipment_preset_2": [],
+  "item_equipment_preset_3": [],
+  "title": null,
+  "dragon_equipment": [],
+  "mechanic_equipment": []
+}

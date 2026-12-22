@@ -490,7 +490,7 @@ enum Command {
         limit: usize,
     },
 
-    /// Nexon OpenAPI HTTP 요청 (OCID → character/basic)
+    /// Nexon OpenAPI HTTP 요청 (OCID → character/basic, --equip 이면 장비창 기준 아바타)
     OpenApiFetch {
         /// API 키 (없으면 OPENAPI_KEY 환경변수)
         #[arg(long)]
@@ -504,9 +504,12 @@ enum Command {
         /// 리전 (KMS/MSEA/TMS)
         #[arg(long, default_value = "KMS")]
         region: String,
-        /// 기본 URL (목 서버 테스트용)
+        /// 기본 URL (목 서버 테스트용). https 는 시스템 curl 로 보낸다
         #[arg(long, default_value = "https://open.api.nexon.com")]
         base_url: String,
+        /// 장비·캐시 장비·뷰티를 받아 원본 GetAvatarResult2 결과를 출력
+        #[arg(long)]
+        equip: bool,
         /// JSON 출력
         #[arg(long)]
         json: bool,
@@ -2147,15 +2150,17 @@ fn run_cli() {
             ocid,
             region,
             base_url,
+            equip,
             json,
-        } => commands::cmd_openapi_fetch(
-            key.as_deref(),
-            name.as_deref(),
-            ocid.as_deref(),
-            &region,
-            &base_url,
+        } => commands::openapi::cmd_openapi_fetch(commands::openapi::OpenApiFetchArgs {
+            key: key.as_deref(),
+            name: name.as_deref(),
+            ocid: ocid.as_deref(),
+            region: &region,
+            base_url: &base_url,
+            equip,
             json,
-        ),
+        }),
         Command::PixelFixture {
             wz,
             origin_wz,

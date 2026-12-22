@@ -1,0 +1,29 @@
+{
+  "date": null,
+  "character_gender": "남",
+  "character_class": "합성",
+  "character_hair": {
+    "hair_name": "검은색 합성 헤어",
+    "base_color": "검은색",
+    "mix_color": "빨간색",
+    "mix_rate": "30",
+    "freestyle_flag": null
+  },
+  "character_face": {
+    "face_name": "검은색 합성 얼굴",
+    "base_color": "검은색",
+    "mix_color": null,
+    "mix_rate": "0",
+    "freestyle_flag": null
+  },
+  "character_skin": {
+    "skin_name": "합성 피부",
+    "color_style": "색상",
+    "hue": 10,
+    "saturation": -5,
+    "brightness": null
+  },
+  "additional_character_hair": null,
+  "additional_character_face": null,
+  "additional_character_skin": null
+}
