@@ -5,6 +5,7 @@
 //! 스프라이트시트 에셋. WZJS(#150): WZ 트리를 담는 형식을 트리로. Classic 카탈로그와
 //! "Unity 폴더 열기"(#151)는 이 위에 쌓는다.
 
+pub mod audio;
 pub mod bundle;
 pub mod classic;
 pub mod error;
