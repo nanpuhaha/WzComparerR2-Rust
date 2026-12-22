@@ -350,6 +350,9 @@ mod tests {
     #[test]
     fn skill_mount_and_origin_are_reported_not_loaded() {
         let import = equipment_from_codes(&["s80001000,co0x1y-2,9999999".to_string()]);
+        assert!(equipment_from_codes(&["1212000".to_string()])
+            .equipment
+            .contains(&("Weapon".to_string(), 1212000)));
         assert!(import.equipment.is_empty());
         assert_eq!(
             import.skipped,

@@ -3842,7 +3842,9 @@ pub fn item_id_to_slot(id: i32) -> Option<&'static str> {
         118 => Some("Emblem"),
         170 | 171 => Some("CashWeapon"),
         190 => Some("Saddle"),
-        130 | 131 | 132 | 133 | 134 | 136 | 137 | 138 | 140..=159 => Some("Weapon"),
+        // 121~129: 샤이닝 로드·소울 슈터·데스페라도·에너지소드·ESP 리미터·체인·건틀렛·부채 등
+        // (`look.rs` `WEAPONS_KMS` 와 같은 무기 분류).
+        121..=129 | 130 | 131 | 132 | 133 | 134 | 136 | 137 | 138 | 140..=159 => Some("Weapon"),
         _ => None,
     }
 }
@@ -4644,6 +4646,17 @@ pub fn load_avatar_with_equipment_and_mix(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn newer_weapon_categories_map_to_weapon() {
+        for id in [
+            1212000, 1222000, 1232000, 1242000, 1262000, 1272000, 1282000, 1292000,
+        ] {
+            assert_eq!(super::item_id_to_slot(id), Some("Weapon"), "{id}");
+        }
+        assert_eq!(super::item_id_to_slot(1302000), Some("Weapon"));
+        assert_eq!(super::item_id_to_slot(1112000), Some("Ring1"));
+    }
+
     #[test]
     fn head_follows_body_skin_then_default() {
         assert_eq!(
