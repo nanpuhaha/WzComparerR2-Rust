@@ -852,4 +852,26 @@ fn image_models_see_unity_canvas_sizes() {
         (&json!(1), &json!(2)),
         "{out:#}"
     );
+    // 스프라이트가 없는 `stand/0` 은 그림 없는 마디로 보고 `move/0` 으로 넘어간다.
+    let out = call(
+        &engine,
+        "mob.model",
+        json!({ "root": root, "path": "Mob/0100102.img" }),
+    )
+    .unwrap();
+    let frame = &out["model"]["default"];
+    assert_eq!(frame["has_png"], true, "{out:#}");
+    assert_eq!(
+        (&frame["width"], &frame["height"]),
+        (&json!(1), &json!(2)),
+        "{out:#}"
+    );
+    // 맵 모델은 그림을 풀지 않고 정보만 읽는다.
+    let out = call(
+        &engine,
+        "map.model",
+        json!({ "root": root, "path": "Map/Map/Map0/000000000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["path"], "Map/Map/Map0/000000000.img", "{out:#}");
 }

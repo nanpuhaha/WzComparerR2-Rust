@@ -265,19 +265,15 @@ pub(crate) fn image_tree(at: &UnityAt) -> Result<Option<Node>, AppError> {
 
 /// [`image_tree`] 에 캔버스 크기까지 채운다. 모델 연산(몬스터·NPC)은 WZ 처럼 `PngRef` 의
 /// 너비·높이로 쓸 프레임을 고르므로, 표지(0×0) 대신 스프라이트시트의 실제 크기를 넣는다.
-/// 그림을 찾지 못한 캔버스는 0×0 으로 둔다.
+/// 그림(스프라이트)을 찾지 못한 캔버스는 값을 비워 그림 없는 마디로 둔다(프레임 고르기가
+/// 0×0 을 고르지 않고 다음 후보로 넘어가게). 같은 이름 형제는 첫 것만 남긴다.
 ///
 /// # Errors
 ///
 /// 트리를 읽지 못하면 [`AppError`].
 pub(crate) fn image_tree_sized(at: &UnityAt) -> Result<Option<Node>, AppError> {
     fn fill(source: &ClassicSource, path: &mut String, node: &mut Node) {
-        if let Some(ImageValue::Png(png)) = &mut node.value {
-            if let Ok(Some(image)) = super::unity::unity_rgba(source, path, None) {
-                png.width = i32::try_from(image.width).unwrap_or(i32::MAX);
-                png.height = i32::try_from(image.height).unwrap_or(i32::MAX);
-            }
-        }
+        size_canvas(source, path, node);
         for child in &mut node.children {
             let len = path.len();
             path.push('/');
@@ -289,11 +285,24 @@ pub(crate) fn image_tree_sized(at: &UnityAt) -> Result<Option<Node>, AppError> {
     let Some(mut node) = image_tree(at)? else {
         return Ok(None);
     };
-    // 가상 경로는 같은 이름이면 첫 것에 닿으므로 크기도 첫 것 기준으로 맞춘다.
     keep_first_siblings(&mut node);
     let mut path = at.path.clone();
     fill(&at.source, &mut path, &mut node);
     Ok(Some(node))
+}
+
+/// `node` 가 캔버스면 `path` 의 그림 크기를 넣고, 그림이 없으면 값을 비운다.
+pub(crate) fn size_canvas(source: &ClassicSource, path: &str, node: &mut Node) {
+    let Some(ImageValue::Png(png)) = &mut node.value else {
+        return;
+    };
+    match super::unity::unity_rgba(source, path, None) {
+        Ok(Some(image)) => {
+            png.width = i32::try_from(image.width).unwrap_or(i32::MAX);
+            png.height = i32::try_from(image.height).unwrap_or(i32::MAX);
+        }
+        _ => node.value = None,
+    }
 }
 
 /// 그림을 찾을 경로: 캔버스·UOL·열쇠 밖 그림 마디는 그 자신, WZJS 이미지나 묶음 마디는

@@ -265,6 +265,14 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         "Assets/WzAssets/SpriteSheet/{}/Mob/0100100.img_0.png",
         spec.sheet_region
     );
+    let bare_mob_sheet_index = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100102.img.wzspritesheet",
+        spec.sheet_region
+    );
+    let bare_mob_sheet_page = format!(
+        "Assets/WzAssets/SpriteSheet/{}/Mob/0100102.img_0.png",
+        spec.sheet_region
+    );
     if spec.minimap {
         container.push(("Assets/WzAssets/Json/Map/Map/Map0/000000000.img.wzjson", 30));
         container.push(("Assets/WzAssets/Json/UI/UIWindow2.img.wzjson", 31));
@@ -279,6 +287,9 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         container.push((mob_sheet_index.as_str(), 37));
         container.push((mob_sheet_page.as_str(), 4));
         container.push(("Assets/WzAssets/Json/Mob/0100101.img.wzjson", 38));
+        container.push(("Assets/WzAssets/Json/Mob/0100102.img.wzjson", 39));
+        container.push((bare_mob_sheet_index.as_str(), 40));
+        container.push((bare_mob_sheet_page.as_str(), 4));
     }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
@@ -545,7 +556,20 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
             "0100101.img",
             vec![wzdir("info", vec![int("level", 2), int("link", 100_100)])],
         ));
+        // `stand/0` 캔버스에 스프라이트가 없는(시트에 없는) 몬스터. `move/0` 만 그림이 있다.
+        let bare = wzjs(&wzdir(
+            "0100102.img",
+            vec![
+                wzdir("info", vec![int("level", 3)]),
+                wzdir("stand", vec![leaf("0", WzjsValue::Canvas)]),
+                wzdir("move", vec![leaf("0", WzjsValue::Canvas)]),
+            ],
+        ));
+        let bare_sheet =
+            crate::classic::wzss::testing::build("Mob/0100102.img", &[("move/0", r(1, 0))], &[]);
         for (path_id, payload) in [
+            (39, bare),
+            (40, bare_sheet),
             (38, linked),
             (36, mob),
             (37, mob_sheet),
