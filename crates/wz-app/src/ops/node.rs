@@ -683,7 +683,9 @@ impl Search {
             }
             self.images_scanned += 1;
         }
-        if let Some((node, _)) = super::unity_ws::wzjs_subtree(at)? {
+        if let Some((mut node, _)) = super::unity_ws::wzjs_subtree(at)? {
+            // 결과는 경로로 닿는 마디만(같은 이름이면 첫 것, `node.get` 과 같다).
+            super::unity_ws::keep_first_siblings(&mut node);
             return self.walk_node(&node, path, cx);
         }
         for next in super::unity_ws::child_ats(at)? {

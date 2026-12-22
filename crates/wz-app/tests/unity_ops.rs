@@ -548,6 +548,15 @@ fn unity_root_paths_follow_the_listing() {
         json!({ "x": 4, "y": -2 }),
         "{found}"
     );
+    // 검색도 경로로 닿는 첫 `info` 만 본다(가려진 문자열 `dup` 과 그 자식 `x` 는 나오지 않는다).
+    for (name, value) in [("info", Some("dup")), ("x", None)] {
+        let mut input = json!({ "root": root, "path": "Character", "name": name });
+        if let Some(value) = value {
+            input["value_contains"] = json!(value);
+        }
+        let hidden = call(&engine, "node.search", input).unwrap();
+        assert_eq!(hidden["hits"], json!([]), "{name}: {hidden}");
+    }
     // 질의도 같은 이름이면 첫 것(정수 7)으로 본다.
     let query = call(
         &engine,
