@@ -930,11 +930,13 @@ mod tests {
             return; // 환경 변수가 먼저라 이 시험의 뜻이 없다.
         }
         let dir = tempfile::tempdir().unwrap();
-        let mut state = AppState::default();
-        state.data_root = Some(dir.path().join("Old/Data"));
-        assert_eq!(data_root(&state), state.data_root);
+        let mut state = AppState {
+            data_root: Some(dir.path().join("Old/Data")),
+            ..AppState::default()
+        };
+        assert_eq!(super::data_root(&state), state.data_root);
         state.archive_path = Some(dir.path().join("New/Data/Character/Cap/Cap_000.wz"));
-        assert_eq!(data_root(&state), Some(dir.path().join("New/Data")));
+        assert_eq!(super::data_root(&state), Some(dir.path().join("New/Data")));
     }
 
     #[test]
