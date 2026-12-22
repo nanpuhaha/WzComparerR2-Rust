@@ -111,7 +111,7 @@ pub use loader::{
     load_from_character_wz, load_from_character_wz_with_skin, load_item_action_frames,
     load_item_action_frames_mixed, mix_variant_id, render_game_label, render_tooltip_bitmap,
     slot_dir_name, AvatarPart, ChairInfo, ChairUserData, CustomChairInfo, CustomChairType,
-    EffectFrames, GameLabel, LoadedAvatar, MixOptions,
+    EffectFrames, GameLabel, ItemFrameStyle, LoadedAvatar, MixOptions,
 };
 pub use map_model::{map_model_json, parse_map_id, MapModel, MapTooltipText, MiniMapIcon};
 pub use mix::mix_rgba8;
