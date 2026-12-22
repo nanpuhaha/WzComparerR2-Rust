@@ -364,7 +364,8 @@ fn compare_wzjs(
         is_cancelled: run.is_cancelled,
         out,
     };
-    diff_children(&mut cx, "", &a, &b);
+    // 뿌리 자체가 값이나 캔버스일 수 있으니 뿌리부터 비교한다.
+    diff_node(&mut cx, "", &a, &b);
     Ok(())
 }
 
@@ -580,6 +581,34 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wz-unity-cmp-{tag}-{}", std::process::id()));
         write_sample(&dir, spec).unwrap();
         (ClassicSource::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn root_value_is_compared() {
+        use crate::wzjs::testing::{build, leaf};
+        let (src, dir) = open("root", &SampleSpec::default());
+        let a = crate::wzjs::parse(&build(&leaf("", WzjsValue::Int(1)))).unwrap();
+        let b = crate::wzjs::parse(&build(&leaf("", WzjsValue::Int(2)))).unwrap();
+        let mut out = Collector {
+            changes: Vec::new(),
+            limit: 10,
+            truncated: false,
+            error: None,
+        };
+        let mut cx = TreeCx {
+            old: &src,
+            new: &src,
+            key: "Root.img",
+            pixels: false,
+            is_cancelled: &|| false,
+            out: &mut out,
+        };
+        diff_node(&mut cx, "", &a, &b);
+        assert_eq!(out.changes.len(), 1);
+        assert_eq!(out.changes[0].path, "");
+        assert_eq!(out.changes[0].old.as_deref(), Some("1"));
+        assert_eq!(out.changes[0].new.as_deref(), Some("2"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
