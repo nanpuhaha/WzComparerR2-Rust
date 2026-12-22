@@ -1,0 +1,17 @@
+[package]
+name = "wz-unity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 원본 `WzComparerR2.UnityLib`(#105): 메이플스토리 Classic World 의 Unity 데이터.
+# Unity 형식 의존(LZ4 등)은 이 크레이트 안에만 둔다.
+[dependencies]
+aes.workspace = true
+lz4_flex.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+
+# 워크스페이스 린트는 아직 상속하지 않는다(래칫, 이슈 #63).
+[lints]

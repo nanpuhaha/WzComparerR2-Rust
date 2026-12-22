@@ -48,6 +48,8 @@ deny = [
     # Spine Runtimes License 코드는 wz-spine(`runtime` 기능) 안에만 둔다(#111).
     { name = "rusty_spine", wrappers = ["wz-spine"] },
     { name = "wz-spine", wrappers = ["wz-app"] },
+    # Unity 번들 LZ4(#148)는 wz-unity 안에만 둔다.
+    { name = "lz4_flex", wrappers = ["wz-unity"] },
     # ADR-0007: 서비스 계층은 표면 크레이트만 쓴다. 표면 크레이트를 추가하는 PR 이 여기 넣는다.
     { name = "wz-app", wrappers = ["wz-cli", "wz-mcp", "wz-daemon"] },
     # MCP 는 wz-mcp 만 안다(#59). 다른 표면(CLI)은 wz-mcp 를 통해서만 쓴다.
