@@ -217,3 +217,72 @@ fn look_flag_reports_a_missing_look_code() {
         "GET /maplestory/v1/character/basic?ocid=ocid-3 HTTP/1.1"
     );
 }
+
+/// `--equip --string`: AvatarForm Type2 처럼 피부·얼굴·헤어 이름을 String WZ 에서 찾아
+/// 색상 자리를 바꾸고, 장비 목록과 함께 `LoadCode` 코드로 낸다.
+#[test]
+fn equip_with_string_wz_builds_type2_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let string_wz = dir.path().join("String.wz");
+    std::fs::write(&string_wz, corpus_builder::beauty_strings_pkg1()).unwrap();
+
+    let beauty = r#"{
+      "character_gender": "남",
+      "character_hair": {"hair_name": "검은색 합성 헤어", "base_color": "빨간색", "mix_color": "갈색", "mix_rate": "30"},
+      "character_face": {"face_name": "검은색 합성 얼굴", "base_color": "파란색", "mix_color": null, "mix_rate": "0"},
+      "character_skin": {"skin_name": "합성 피부", "color_style": null, "hue": null, "saturation": null, "brightness": null}
+    }"#;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        vec![
+            serve(&listener, 200, ITEMS),
+            serve(&listener, 200, CASH),
+            serve(&listener, 200, beauty),
+        ]
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args([
+            "open-api-fetch",
+            "--base-url",
+            &format!("http://{addr}"),
+            "--ocid",
+            "ocid-4",
+            "--equip",
+            "--string",
+        ])
+        .arg(&string_wz)
+        .arg("--json")
+        .env("OPENAPI_KEY", "mock-env-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json["avatar_codes"],
+        serde_json::json!([
+            // 얼굴: 여성용 21041 은 건너뛰고 23041, 셋째 자리를 파란색(1)으로.
+            // 헤어: 30020 의 다섯째 자리를 빨간색(1)으로, 믹스 갈색(7)*30.
+            "2003,23141,30021+7*30",
+            "1002140,1302000",
+            "1003000",
+            "1022000"
+        ])
+    );
+    assert_eq!(server.join().unwrap().len(), 3);
+}
+
+#[test]
+fn string_flag_requires_equip() {
+    let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["open-api-fetch", "--ocid", "x", "--string", "String.wz"])
+        .env("OPENAPI_KEY", "k")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}

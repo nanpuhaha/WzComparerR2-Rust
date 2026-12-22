@@ -513,6 +513,9 @@ enum Command {
         /// 캐릭터 이미지의 외형 코드를 풀어 원본 AvatarForm 외형 기준 코드를 출력
         #[arg(long)]
         look: bool,
+        /// --equip 와 함께: String WZ 로 피부·얼굴·헤어 이름을 ID 로 바꿔 장비창 기준 코드를 출력
+        #[arg(long, requires = "equip")]
+        string: Option<PathBuf>,
         /// JSON 출력
         #[arg(long)]
         json: bool,
@@ -2155,6 +2158,7 @@ fn run_cli() {
             base_url,
             equip,
             look,
+            string,
             json,
         } => commands::openapi::cmd_openapi_fetch(commands::openapi::OpenApiFetchArgs {
             key: key.as_deref(),
@@ -2164,6 +2168,7 @@ fn run_cli() {
             base_url: &base_url,
             equip,
             look,
+            string: string.as_deref(),
             json,
         }),
         Command::PixelFixture {
