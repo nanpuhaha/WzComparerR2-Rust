@@ -22,7 +22,7 @@
 | 분할 WZ(`_000`)·데이터 루트 가상 경로 | `Wz_Structure` | `wz-app` 작업 공간(`workspace.rs`) | 구현됨 | `crates/wz-app/tests/workspace.rs` |
 | MS 팩(`Data/Packs/*.ms`, v1·v2) | `Compatibility/Ms_File*`·`Ms_ImageV2` | `wz-core::ms` | 부분 | 합성 왕복 시험. 실측 nonce 검증 #27 |
 | Img 단독 열기 | `MainForm.openImg` | `WzArchive::open_img`(확장자 `.img` 면 `open` 이 고른다), 작업 공간의 폴더 안 `.img` 파일·`.img` 루트, `wz tree`·`export-png` 등, GUI 열기 대화상자 | 구현됨 | `crates/wz-app/tests/workspace.rs`·`crates/wz-cli/tests/export_cli.rs`(같은 본문을 WZ 팩 안과 비교). 실데이터 확인은 Windows |
-| Unity 폴더 열기 | `WzComparerR2.UnityLib` | `wz-unity`(UnityFS 번들·Addressable Shield·SerializedFile 까지) | 부분 | #105 를 #148~#152 로 나눔. #148: UnityFS v8(raw·LZ4, blocksInfo 앞·끝, 0x200 정렬), Addressable Shield(SHA-256 검증·AES-256-CBC), SerializedFile v22 표. #149: Texture2D·Sprite·SpriteAtlas·TextAsset·AudioClip·MonoScript·MonoBehaviour·AssetBundle 파서, 픽셀 풀기(Alpha8·RGB24·RGBA32·ARGB32·BGRA32·DXT5, `.resS` 스트림), 스프라이트시트 에셋. #150: WZJS(버전 4~6) 를 노드 트리로(값 형식 전부, 자식 순서·부모 검사, 에셋 경로 → WZ 종류). #151: Classic 카탈로그(번들 폴더 찾기·논리 경로·소리 묶음·프리팹·스프라이트시트/셋 색인), `ClassicSource`(WZJS 트리 캐시·TextAsset·소리 메타데이터·폴더 목록), 그림(WZSS·SpriteSheet asset·spriteset, 지역판·UOL 프레임 추정), 클라이언트 이름·버전, 연산 `unity.info`·`unity.list`·`unity.dump`·`unity.image`(CLI `wz unity-*`, MCP), GUI "Unity 폴더 열기" 패널. WZ 트리 뷰어 안에 섞어 보이기와 소리 재생(FSB5→Ogg, #152)은 아직. 실데이터 비교는 Windows |
+| Unity 폴더 열기 | `WzComparerR2.UnityLib` | `wz-unity`(UnityFS 번들·Addressable Shield·SerializedFile 까지) | 부분 | #105 를 #148~#152 로 나눔. #148: UnityFS v8(raw·LZ4, blocksInfo 앞·끝, 0x200 정렬), Addressable Shield(SHA-256 검증·AES-256-CBC), SerializedFile v22 표. #149: Texture2D·Sprite·SpriteAtlas·TextAsset·AudioClip·MonoScript·MonoBehaviour·AssetBundle 파서, 픽셀 풀기(Alpha8·RGB24·RGBA32·ARGB32·BGRA32·DXT5, `.resS` 스트림), 스프라이트시트 에셋. #150: WZJS(버전 4~6) 를 노드 트리로(값 형식 전부, 자식 순서·부모 검사, 에셋 경로 → WZ 종류). #151: Classic 카탈로그(번들 폴더 찾기·논리 경로·소리 묶음·프리팹·스프라이트시트/셋 색인), `ClassicSource`(WZJS 트리 캐시·TextAsset·소리 메타데이터·폴더 목록), 그림(WZSS·SpriteSheet asset·spriteset, 지역판·UOL 프레임 추정), 클라이언트 이름·버전, 연산 `unity.info`·`unity.list`·`unity.dump`·`unity.image`(CLI `wz unity-*`, MCP), GUI "Unity 폴더 열기" 패널. #152: FSB5→Ogg(`unity.sound`, `wz unity-sound --out`, GUI "Ogg 저장"). WZ 트리 뷰어 안에 섞어 보이기·프리팹·미니맵 Unity 경로는 #163. 실데이터 확인은 Windows |
 | `.patch` 확인·적용 | `Patcher/*`, `FrmPatcher` | `wz-core::patch` / `wz patch`, GUI 패처 패널 | 구현됨 | `wz-core::patch` 시험, #103 퍼징 |
 
 ## 뷰어
@@ -52,7 +52,7 @@
 |---|---|---|---|---|
 | WZ 비교(트리 차이) | `Comparer/WzFileComparer` | `wz-diff`, `archive.diff`, `wz diff`, GUI 비교 패널 | 구현됨 | `crates/wz-diff/tests/diffdata_parity.rs`(C# 대조) |
 | EasyComparer HTML 보고서 | `Comparer/EasyComparer` | `archive.easy_compare`, `wz easy-compare`(`--output-png`·`--output-added-img`·`--output-removed-img`·`--hash-png-file-name`), GUI 비교 패널 | 부분 | `crates/wz-diff/tests/easy_compare_parity.rs`(C# 참조 구현과 바이트 대조), `crates/wz-app/tests/easy_ops.rs`(PNG·MP3 이름·크기·상한). Base 분할 비교·`ResolvePngLink` 는 아직 없다 |
-| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | 없음 | 미구현 | #152 |
+| Unity 데이터 비교 | `EasyComparer.Unity`·`UnityFileComparer` | `wz-unity` `classic::compare`, 연산 `unity.compare`(CLI `wz unity-compare [--pixels]`, MCP) | 부분 | #152: 값·텍스트·소리 조각·캔버스 지역판(또는 픽셀) 비교, 이미지당 마디 상한·취소. HTML 보고서와 툴팁은 #163 |
 
 ## CharaSim
 
