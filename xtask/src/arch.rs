@@ -227,6 +227,8 @@ const RULES: &[Rule] = &[
             "wz-avatar",
             // Spine 감지·렌더(#111). 공식 런타임은 `spine` 기능일 때만 들어온다.
             "wz-spine",
+            // Unity Classic World 읽기(#151).
+            "wz-unity",
             "serde",
             "serde_json",
             "schemars",
@@ -328,6 +330,8 @@ const RULES: &[Rule] = &[
             "wz-daemon",
             "tempfile",
             "corpus-builder",
+            // 합성 Classic World 폴더(#151, 시험 전용 `testing` 기능).
+            "wz-unity",
             "wz-error",
             "wz-pool",
             "wz-core",

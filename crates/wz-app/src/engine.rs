@@ -76,7 +76,43 @@ pub struct Engine {
     generation: AtomicU64,
     hits: AtomicU64,
     misses: AtomicU64,
+    /// 연 Unity Classic World 폴더(#151). 번들 색인을 만드는 데 오래 걸려 몇 개만 들고 있는다.
+    unity: Mutex<Vec<UnitySlot>>,
 }
+
+#[derive(Debug)]
+struct UnitySlot {
+    dir: PathBuf,
+    fingerprint: Vec<BundleStamp>,
+    source: Arc<wz_unity::classic::ClassicSource>,
+    last_used: u64,
+}
+
+/// 번들 파일 하나의 이름·크기·수정 시각. 제자리 덮어쓰기(패치)를 알아챈다.
+type BundleStamp = (std::ffi::OsString, u64, Option<SystemTime>);
+
+/// 폴더의 `.bundle` 파일 도장(이름 순).
+fn bundle_fingerprint(dir: &Path) -> Vec<BundleStamp> {
+    let mut out: Vec<BundleStamp> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("bundle"))
+        })
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            Some((e.file_name(), meta.len(), meta.modified().ok()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Unity 폴더를 몇 개까지 들고 있을지.
+const MAX_UNITY_SOURCES: usize = 2;
 
 /// [`Engine::stats`] 결과.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -144,6 +180,63 @@ impl Engine {
         self.generation.fetch_add(1, Ordering::AcqRel);
         archives.clear();
         self.lock_strings().clear();
+        self.lock_unity().clear();
+    }
+
+    /// Unity Classic World 폴더를 연다(#151). 클라이언트 폴더·`_Data`·번들 폴더 어느 것이든
+    /// 받는다. 같은 번들 폴더이고 `.bundle` 파일들의 이름·크기·수정 시각이 그대로면 연 것을 재사용한다.
+    ///
+    /// # Errors
+    ///
+    /// 번들 폴더를 찾지 못하거나 번들을 읽지 못하면 [`AppError`].
+    pub fn unity_source(
+        &self,
+        root: &Path,
+    ) -> Result<Arc<wz_unity::classic::ClassicSource>, AppError> {
+        use wz_unity::classic::{Catalog, ClassicSource};
+        let dir = Catalog::resolve_bundle_directory(root)
+            .map_err(|err| AppError::not_found(err.to_string()))?;
+        let fingerprint = bundle_fingerprint(&dir);
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = self
+            .lock_unity()
+            .iter_mut()
+            .find(|s| s.dir == dir && s.fingerprint == fingerprint)
+        {
+            slot.last_used = tick;
+            return Ok(Arc::clone(&slot.source));
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        let source = Arc::new(
+            ClassicSource::open(&dir).map_err(|err| AppError::invalid_input(err.to_string()))?,
+        );
+        let mut slots = self.lock_unity();
+        if self.generation.load(Ordering::Acquire) == generation {
+            slots.retain(|s| s.dir != dir);
+            slots.push(UnitySlot {
+                dir,
+                fingerprint,
+                source: Arc::clone(&source),
+                last_used: tick,
+            });
+            while slots.len() > MAX_UNITY_SOURCES {
+                if let Some(oldest) = slots
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, s)| s.last_used)
+                    .map(|(i, _)| i)
+                {
+                    slots.remove(oldest);
+                }
+            }
+        }
+        Ok(source)
+    }
+
+    fn lock_unity(&self) -> MutexGuard<'_, Vec<UnitySlot>> {
+        self.unity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// `key`(데이터 루트와 가상 경로)와 `archives` 로 만든 문자열 테이블을 돌려준다. 같은 키·같은

@@ -2120,6 +2120,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4839,6 +4845,7 @@ dependencies = [
  "wz-image",
  "wz-pool",
  "wz-spine",
+ "wz-unity",
 ]
 
 [[package]]
@@ -5017,6 +5024,16 @@ name = "wz-spine"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "wz-unity"
+version = "0.2.0"
+dependencies = [
+ "aes",
+ "lz4_flex",
+ "md-5",
+ "sha2",
 ]
 
 [[package]]

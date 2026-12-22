@@ -22,6 +22,7 @@ mod spine;
 mod string;
 mod tooltip;
 mod tooltip_image;
+mod unity;
 
 pub use archive::{
     detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,
@@ -95,6 +96,13 @@ pub use tooltip_image::{
     TooltipImageItem, TooltipImageOutput, TooltipKind, TooltipResult, MAX_TOOLTIP_PATHS,
 };
 
+pub use unity::{
+    list_items as unity_list_items, unity_info, unity_list, unity_png, UnityDump, UnityDumpInput,
+    UnityDumpOutput, UnityImage, UnityImageInput, UnityImageOutput, UnityInfo, UnityInfoOutput,
+    UnityList, UnityListInput, UnityListItem, UnityListOutput, UnityNode, UnityRootInput,
+    MAX_DUMP_DEPTH, MAX_DUMP_NODES,
+};
+
 use crate::OpEntry;
 
 /// 내장 연산 전부. 순서는 `wz ops` 출력 순서다.
@@ -132,5 +140,9 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<CharacterStats>(),
     OpEntry::of::<ArchiveDiff>(),
     OpEntry::of::<ArchiveEasyCompare>(),
+    OpEntry::of::<UnityInfo>(),
+    OpEntry::of::<UnityList>(),
+    OpEntry::of::<UnityDump>(),
+    OpEntry::of::<UnityImage>(),
     OpEntry::of::<EngineStatsOp>(),
 ];

@@ -47,6 +47,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
 tempfile.workspace = true
 # 데몬 차분 테스트용 합성 WZ 파일.
 corpus-builder = { path = "../../tools/corpus-builder", version = "0.2.0" }
+# 합성 Classic World(Unity) 폴더(#151).
+wz-unity = { workspace = true, features = ["testing"] }
 
 [features]
 default = []

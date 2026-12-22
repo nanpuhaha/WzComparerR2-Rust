@@ -1,0 +1,194 @@
+//! `unity.*` 연산을 합성 Classic World 폴더로 확인한다(#151). 실제 게임 자산은 쓰지 않는다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use wz_app::{ArtifactPolicy, Engine, ErrorCode, OpContext, Registry};
+
+fn call(engine: &Engine, op: &str, input: Value) -> Result<Value, wz_app::AppError> {
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir().join("wz-app-unity-ops")),
+    );
+    Registry::builtin().dispatch(engine, op, input, &cx)
+}
+
+fn sample() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir
+        .path()
+        .join("Maple_Data")
+        .join("StreamingAssets")
+        .join("aa");
+    wz_unity::sample::write_classic_dir(&data.join("StandaloneWindows64")).unwrap();
+    std::fs::write(
+        dir.path().join("Maple_Data").join("app.info"),
+        "Nexon\nMaple\n",
+    )
+    .unwrap();
+    std::fs::write(data.join("settings.json"), r#"{"a":"catalog_1.2.3.hash"}"#).unwrap();
+    let root = dir.path().join("Maple_Data").display().to_string();
+    (dir, root)
+}
+
+#[test]
+fn info_reports_client_and_index_sizes() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let out = call(&engine, "unity.info", json!({ "root": root })).unwrap();
+    assert_eq!(out["client"]["display_name"], "Maple 1.2.3");
+    assert_eq!(out["client"]["company_name"], "Nexon");
+    assert_eq!(out["bundles"], 1);
+    assert_eq!(out["images"], 3);
+    assert_eq!(out["sound_groups"], 1);
+    assert_eq!(out["sprite_sheets"], 1);
+    assert!(out["bundle_dir"]
+        .as_str()
+        .unwrap()
+        .ends_with("StandaloneWindows64"));
+}
+
+#[test]
+fn list_walks_folders_then_wzjs_nodes() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let top = call(&engine, "unity.list", json!({ "root": root })).unwrap();
+    let names: Vec<&str> = top["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Character", "Etc", "Sound"]);
+    let chars = call(
+        &engine,
+        "unity.list",
+        json!({ "root": root, "path": "Character" }),
+    )
+    .unwrap();
+    assert_eq!(
+        chars["items"],
+        json!([{ "name": "00002000.img", "kind": "image", "class_id": 114 }])
+    );
+    let nodes = call(
+        &engine,
+        "unity.list",
+        json!({ "root": root, "path": "/Character/00002000.img/" }),
+    )
+    .unwrap();
+    assert_eq!(nodes["path"], "Character/00002000.img");
+    assert_eq!(
+        nodes["items"],
+        json!([
+            { "name": "stand", "kind": "sub", "children": 1 },
+            { "name": "walk", "kind": "sub", "children": 1 },
+            { "name": "info", "kind": "int", "children": 0 }
+        ])
+    );
+    let err = call(
+        &engine,
+        "unity.list",
+        json!({ "root": root, "path": "Nope" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    let err = call(
+        &engine,
+        "unity.list",
+        json!({ "root": root, "path": "Character/00002000.img/none" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn dump_gives_trees_and_text() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "unity.dump",
+        json!({ "root": root, "path": "Character/00002000.img" }),
+    )
+    .unwrap();
+    assert_eq!(out["nodes"], 6);
+    assert_eq!(out["truncated"], false);
+    assert_eq!(
+        out["tree"]["children"][2],
+        json!({ "name": "info", "kind": "int", "value": 7 })
+    );
+    let shallow = call(
+        &engine,
+        "unity.dump",
+        json!({ "root": root, "path": "Character/00002000.img", "max_depth": 0 }),
+    )
+    .unwrap();
+    assert_eq!(shallow["truncated"], true);
+    assert_eq!(shallow["nodes"], 1);
+    let text = call(
+        &engine,
+        "unity.dump",
+        json!({ "root": root, "path": "Etc/Data" }),
+    )
+    .unwrap();
+    assert_eq!(text["text"], "{}");
+    assert!(text.get("tree").is_none());
+}
+
+#[test]
+fn image_cuts_frames_into_png_artifacts() {
+    let (_dir, root) = sample();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "unity.image",
+        json!({ "root": root, "path": "Character/00002000.img/stand/0" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (out["width"].as_u64(), out["height"].as_u64()),
+        (Some(1), Some(2))
+    );
+    assert_eq!(out["regions"], json!(["KR"]));
+    assert_eq!(out["png"]["mime"], "image/png");
+    assert_eq!(out["png"]["location"]["kind"], "inline");
+    let err = call(
+        &engine,
+        "unity.image",
+        json!({ "root": root, "path": "Character/00002000.img/info" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    let err = call(
+        &engine,
+        "unity.image",
+        json!({ "root": root, "path": "Character/00002000.img/stand/0", "region": "JP" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn missing_folders_are_not_found_and_sources_are_cached() {
+    let engine = Engine::default();
+    let err = call(&engine, "unity.info", json!({ "root": "/no/such/unity" })).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    let (_dir, root) = sample();
+    let a = engine.unity_source(std::path::Path::new(&root)).unwrap();
+    let b = engine.unity_source(std::path::Path::new(&root)).unwrap();
+    assert!(Arc::ptr_eq(&a, &b));
+    engine.close_all();
+    let c = engine.unity_source(std::path::Path::new(&root)).unwrap();
+    assert!(!Arc::ptr_eq(&a, &c));
+    // 번들을 제자리에서 덮어쓰면(크기가 바뀐다) 다시 연다.
+    let bundle = std::path::Path::new(&root)
+        .join("StreamingAssets/aa/StandaloneWindows64/spritesheet_kr.bundle");
+    let mut bytes = std::fs::read(&bundle).unwrap();
+    bytes.extend_from_slice(&[0; 16]);
+    std::fs::write(&bundle, bytes).unwrap();
+    let d = engine.unity_source(std::path::Path::new(&root)).unwrap();
+    assert!(!Arc::ptr_eq(&c, &d));
+}

@@ -12,6 +12,10 @@ lz4_flex.workspace = true
 md-5.workspace = true
 sha2.workspace = true
 
+[features]
+# 다른 크레이트 시험용 합성 번들 만들기(`testing`·`sample`). 실데이터 없이 시험한다.
+testing = []
+
 [dev-dependencies]
 
 # 워크스페이스 린트는 아직 상속하지 않는다(래칫, 이슈 #63).

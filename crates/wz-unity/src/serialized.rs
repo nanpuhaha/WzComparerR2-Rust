@@ -276,8 +276,9 @@ fn skip_type_tree(r: &mut ByteReader<'_>, version: u32) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
     //! 시험용 SerializedFile v22 만들기(리틀 엔디언).
 
     pub struct ObjSpec {
@@ -333,7 +334,10 @@ pub(crate) mod testing {
             m.extend_from_slice(&o.path_id.to_le_bytes());
             m.extend_from_slice(&(*start as i64).to_le_bytes());
             m.extend_from_slice(&(o.data.len() as u32).to_le_bytes());
-            let ti = class_ids.iter().position(|&c| c == o.class_id).unwrap();
+            let ti = class_ids
+                .iter()
+                .position(|&c| c == o.class_id)
+                .unwrap_or_default();
             m.extend_from_slice(&(ti as i32).to_le_bytes());
         }
         m.extend_from_slice(&0i32.to_le_bytes()); // scriptTypes

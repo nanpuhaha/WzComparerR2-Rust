@@ -123,6 +123,16 @@ pub struct ClassicSource {
     pub(crate) images: Mutex<SmallLru<Arc<RgbaImage>>>,
 }
 
+impl std::fmt::Debug for ClassicSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClassicSource")
+            .field("root", &self.catalog.root_path)
+            .field("bundles", &self.bundles.len())
+            .field("entries", &self.catalog.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ClassicSource {
     /// 원본 `Open`: 폴더(클라이언트 루트·`_Data`·번들 폴더 어느 것이든)를 열어 카탈로그를 만든다.
     pub fn open(root: &Path) -> Result<Self> {
@@ -337,153 +347,13 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
-    /// 번들 하나짜리 시험 폴더: WZJS 이미지 하나, WZSS 시트(2x2 페이지, 프레임 2개), 소리 하나.
-    pub(crate) fn sample_source(tag: &str) -> (ClassicSource, std::path::PathBuf) {
+    fn sample_source(tag: &str) -> (ClassicSource, std::path::PathBuf) {
         sample_source_with(tag, false)
     }
 
-    /// `text_sheet` 이면 WZSS 색인을 TextAsset(49)로 담는다.
     fn sample_source_with(tag: &str, text_sheet: bool) -> (ClassicSource, std::path::PathBuf) {
-        use crate::bundle::testing::{build as bundle, NodeSpec};
-        use crate::objects::testing::{texture, W};
-        use crate::serialized::testing::{build as serialized, ObjSpec};
-        use crate::spritesheet::WzssRect;
-        use crate::texture::FORMAT_RGBA32;
-        use crate::wzjs::testing::{build as wzjs, dir, leaf};
-        use crate::wzjs::WzjsValue;
-
-        fn mono(payload: &[u8]) -> Vec<u8> {
-            let mut w = W::default();
-            w.pptr(0, 0)
-                .u8(1)
-                .align()
-                .pptr(0, 0)
-                .string("x")
-                .bytes(payload);
-            w.0
-        }
-        let tree = wzjs(&dir(
-            "00002000.img",
-            vec![
-                dir("stand", vec![leaf("0", WzjsValue::Canvas)]),
-                dir("walk", vec![leaf("0", WzjsValue::Canvas)]),
-                leaf("info", WzjsValue::Int(7)),
-            ],
-        ));
-        let r = |x, y| WzssRect {
-            x,
-            y,
-            width: 1,
-            height: 2,
-        };
-        let sheet = crate::classic::wzss::testing::build(
-            "Character/00002000.img",
-            &[("stand/0", r(0, 0)), ("walk/0", r(1, 0))],
-            &[],
-        );
-        // 2x2, 행은 Unity 순서(아래 행 먼저). 왼쪽 열 = 빨강(아래)·초록(위).
-        let pixels: Vec<u8> = [
-            [255, 0, 0, 255],
-            [0, 0, 255, 255],
-            [0, 255, 0, 255],
-            [255, 255, 255, 255],
-        ]
-        .concat();
-        let mut clip = W::default();
-        clip.string("GoPicnic")
-            .i32(0)
-            .i32(2)
-            .i32(44100)
-            .i32(16)
-            .f32(1.5)
-            .u8(0)
-            .u8(0)
-            .u8(0)
-            .align()
-            .i32(0)
-            .u8(0)
-            .u8(0)
-            .align()
-            .string("archive:/CAB-1/CAB-1.resource")
-            .u64(0)
-            .u64(10)
-            .i32(2);
-
-        let container = [
-            ("Assets/WzAssets/Json/Character/00002000.img.wzjson", 2),
-            (
-                "Assets/WzAssets/SpriteSheet/KR/Character/00002000.img.wzspritesheet",
-                3,
-            ),
-            (
-                "Assets/WzAssets/SpriteSheet/KR/Character/00002000.img_0.png",
-                4,
-            ),
-            ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
-            ("Assets/WzAssets/Json/Etc/Data.json", 6),
-        ];
-        let mut ab = W::default();
-        ab.string("data").i32(0).i32(container.len() as i32);
-        for (path, id) in container {
-            ab.string(path).i32(0).i32(1).pptr(0, id);
-        }
-        let mut text = W::default();
-        text.string("Data").u32(2).bytes(b"{}");
-        let file = serialized(
-            &[
-                ObjSpec {
-                    path_id: 1,
-                    class_id: 142,
-                    data: ab.0,
-                },
-                ObjSpec {
-                    path_id: 2,
-                    class_id: 114,
-                    data: mono(&tree),
-                },
-                ObjSpec {
-                    path_id: 3,
-                    class_id: if text_sheet { 49 } else { 114 },
-                    data: if text_sheet {
-                        let mut t = W::default();
-                        t.string("sheet").u32(sheet.len() as u32).bytes(&sheet);
-                        t.0
-                    } else {
-                        mono(&sheet)
-                    },
-                },
-                ObjSpec {
-                    path_id: 4,
-                    class_id: 28,
-                    data: texture("p0", 2, 2, FORMAT_RGBA32, Some(&pixels), None),
-                },
-                ObjSpec {
-                    path_id: 5,
-                    class_id: 83,
-                    data: clip.0,
-                },
-                ObjSpec {
-                    path_id: 6,
-                    class_id: 49,
-                    data: text.0,
-                },
-            ],
-            false,
-            &[],
-        );
-        let bytes = bundle(
-            &[NodeSpec {
-                name: "CAB-1",
-                flags: 4,
-                data: &file,
-            }],
-            256,
-            true,
-            false,
-        );
         let dir = std::env::temp_dir().join(format!("wz-unity-src-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("spritesheet_kr.bundle"), &bytes).unwrap();
+        crate::sample::write_classic_dir_with(&dir, text_sheet).unwrap();
         (ClassicSource::open(&dir).unwrap(), dir)
     }
 

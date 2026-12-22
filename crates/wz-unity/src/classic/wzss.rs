@@ -296,8 +296,9 @@ fn read_string_pool(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing {
     //! 시험용 WZSS 만들기.
 
     use super::compute_node_key;
@@ -332,7 +333,7 @@ pub(crate) mod testing {
         head[19] = path.len() as u32;
         let mut pre = Vec::new();
         pre.extend_from_slice(path.as_bytes());
-        let magic = 80 + pre.len();
+        // magic 위치 = 80 + 경로 길이.
         // WZSS 뒤 본문(위치는 magic 기준)
         let mut body = b"WZSS".to_vec();
         body.extend_from_slice(&[0; 4]);
@@ -370,7 +371,6 @@ pub(crate) mod testing {
         }
         let mut out: Vec<u8> = head.iter().flat_map(|v| v.to_le_bytes()).collect();
         out.extend_from_slice(&pre);
-        assert_eq!(out.len(), magic);
         out.extend_from_slice(&body);
         out
     }
