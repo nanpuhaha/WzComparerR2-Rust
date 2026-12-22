@@ -215,6 +215,13 @@ pub struct FileTree<'a> {
     pub archive: &'a Arc<WzArchive>,
 }
 
+/// 정렬한 디렉터리 순서의 열쇠: (파일, 디렉터리 경로, 정렬).
+pub type TreeSortKey = (
+    Option<std::path::PathBuf>,
+    String,
+    crate::panels::options::TreeSort,
+);
+
 pub struct AppState {
     pub archive: Option<Arc<WzArchive>>,
     pub archive_path: Option<std::path::PathBuf>,
@@ -438,6 +445,9 @@ pub struct AppState {
     pub search: String,
     /// 트리 디렉터리 정렬(옵션 창의 열 때 정렬·이미지 번호 정렬). 없으면 파일 순서.
     pub tree_sort: Option<crate::panels::options::TreeSort>,
+    /// 정렬한 디렉터리 순서: (파일, 디렉터리 경로, 정렬) → (항목 수, 순서). 매 화면마다 다시
+    /// 정렬하지 않도록 둔다. 항목 수가 바뀌면 다시 만든다.
+    pub tree_sort_cache: HashMap<TreeSortKey, (usize, Arc<Vec<usize>>)>,
 }
 
 impl Default for AppState {
@@ -631,6 +641,7 @@ impl Default for AppState {
             status: "WZ 파일을 열어 주세요 (Ctrl+O)".into(),
             search: String::new(),
             tree_sort: None,
+            tree_sort_cache: HashMap::new(),
         }
     }
 }

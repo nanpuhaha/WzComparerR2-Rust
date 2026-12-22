@@ -4,6 +4,8 @@
 // 워커 스레드가 결과를 채널로 보내고, UI 스레드는 `poll_load_result` 로
 // 매 프레임 폴링한다.
 
+use std::sync::Arc;
+
 use crossbeam_channel;
 
 use super::*;
@@ -141,14 +143,8 @@ fn build_block_rows(
                 .map_or_else(|| format!("<ref@{}>", e.file_pos), str::to_string)
         })
         .collect();
-    let order: Vec<usize> = match state.tree_sort {
-        Some(sort) => {
-            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-            crate::panels::options::sorted_order(&refs, sort)
-        }
-        None => (0..names.len()).collect(),
-    };
-    for index in order {
+    let order = sort_order(state, parent_path, &names);
+    for &index in order.iter() {
         let e = &block.entries[index];
         let name = &names[index];
         let path = format!("{parent_path}/{name}");
@@ -184,6 +180,25 @@ fn build_block_rows(
             build_node_rows(rows, state, depth + 1, &path);
         }
     }
+}
+
+/// 디렉터리 `parent_path` 의 항목 순서. 정렬이 켜져 있으면 처음 한 번 정렬해 두고 다시 쓴다.
+fn sort_order(state: &mut AppState, parent_path: &str, names: &[String]) -> Arc<Vec<usize>> {
+    let Some(sort) = state.tree_sort else {
+        return Arc::new((0..names.len()).collect());
+    };
+    let key = (state.archive_path.clone(), parent_path.to_string(), sort);
+    if let Some((len, order)) = state.tree_sort_cache.get(&key) {
+        if *len == names.len() {
+            return Arc::clone(order);
+        }
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let order = Arc::new(crate::panels::options::sorted_order(&refs, sort));
+    state
+        .tree_sort_cache
+        .insert(key, (names.len(), Arc::clone(&order)));
+    order
 }
 
 /// 이미지·속성 노드 `path` 의 자식 행. 아직 읽지 않았으면 워커에 맡기고 "불러오는 중" 행을 둔다.
@@ -994,5 +1009,37 @@ mod packs_queue_tests {
             state.open_queue.iter().cloned().collect::<Vec<_>>(),
             vec![std::path::PathBuf::from("b.mn"), later]
         );
+    }
+}
+
+#[cfg(test)]
+mod sort_cache_tests {
+    use super::*;
+    use crate::panels::options::TreeSort;
+
+    #[test]
+    fn sorted_orders_are_cached_per_directory_and_sort() {
+        let mut state = AppState::default();
+        let names: Vec<String> = ["10.img", "2.img"].map(String::from).to_vec();
+        assert_eq!(*sort_order(&mut state, "/Mob", &names), vec![0, 1]);
+        assert!(
+            state.tree_sort_cache.is_empty(),
+            "정렬이 꺼져 있으면 두지 않는다"
+        );
+        state.tree_sort = Some(TreeSort::Natural);
+        let first = sort_order(&mut state, "/Mob", &names);
+        assert_eq!(*first, vec![1, 0]);
+        let again = sort_order(&mut state, "/Mob", &names);
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "같은 디렉터리는 다시 정렬하지 않는다"
+        );
+        // 항목 수가 바뀌면 다시 만든다.
+        let more: Vec<String> = ["10.img", "2.img", "1.img"].map(String::from).to_vec();
+        assert_eq!(*sort_order(&mut state, "/Mob", &more), vec![2, 1, 0]);
+        state.tree_sort = Some(TreeSort::ImgId);
+        assert_eq!(state.tree_sort_cache.len(), 1);
+        sort_order(&mut state, "/Mob", &more);
+        assert_eq!(state.tree_sort_cache.len(), 2);
     }
 }

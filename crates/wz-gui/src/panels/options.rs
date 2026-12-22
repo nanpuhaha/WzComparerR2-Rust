@@ -23,7 +23,7 @@ pub const WZ_ENCODINGS: [(i32, &str); 7] = [
 ];
 
 /// 트리 디렉터리 정렬(원본 `Wz_Node.Nodes.Sort` / `SortByImgID`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TreeSort {
     /// `StrCmpLogicalW` 자연 정렬.
     Natural,
