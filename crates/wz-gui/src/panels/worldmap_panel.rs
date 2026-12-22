@@ -175,8 +175,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             let area_pos = egui::vec2(WORLDMAP_AREA_POS.0 as f32, WORLDMAP_AREA_POS.1 as f32);
             let logical = egui::vec2(raw.width as f32, raw.height as f32)
                 .max(area_pos + egui::vec2(WORLDMAP_AREA.0, WORLDMAP_AREA.1));
-            let (window, response) =
-                ui.allocate_exact_size(logical * display_scale, egui::Sense::click_and_drag());
+            let (window, _) = ui.allocate_exact_size(logical * display_scale, egui::Sense::hover());
             ui.painter_at(window).image(
                 border.id(),
                 egui::Rect::from_min_size(
@@ -186,10 +185,16 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-            (
-                egui::Rect::from_min_size(window.min + area_pos * display_scale, display_size),
-                response,
-            )
+            // 입력(호버·클릭·드래그)은 맵 영역에서만 받는다. 테두리·제목 줄 위에서 잘린 스팟이
+            // 눌리지 않게 한다.
+            let area =
+                egui::Rect::from_min_size(window.min + area_pos * display_scale, display_size);
+            let response = ui.interact(
+                area,
+                ui.id().with("worldmap_area"),
+                egui::Sense::click_and_drag(),
+            );
+            (area, response)
         }
         _ => ui.allocate_exact_size(display_size, egui::Sense::click_and_drag()),
     };
