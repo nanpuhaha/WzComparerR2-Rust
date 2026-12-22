@@ -15,7 +15,7 @@ use wz_db::{Arena, StringLinker, StringRoot, StringRoots};
 ///
 /// 현대 클라이언트는 `String_000.wz` 처럼 분할 파일을 쓰고, 구형은
 /// `String.wz` 하나를 쓴다. 둘 다 시도한다.
-fn find_wz(data_root: &Path, dir: &str, stems: &[&str]) -> Option<PathBuf> {
+pub(crate) fn find_wz(data_root: &Path, dir: &str, stems: &[&str]) -> Option<PathBuf> {
     let base = data_root.join(dir);
     stems
         .iter()

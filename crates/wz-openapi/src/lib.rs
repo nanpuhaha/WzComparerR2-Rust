@@ -2,10 +2,12 @@
 //!
 //! 원본 `NexonOpenAPI.Utils`의 `Decrypt`, `CheckVer`, `GetItemID`와
 //! `GetAvatarResult2`(장비창 기준 불러오기)를 옮겼다. HTTP 전송은
-//! [`http::Transport`]로 분리해 이 크레이트는 소켓·TLS·프로세스를 직접 다루지 않는다
-//! (`http://` 목 서버용 [`http::TcpTransport`]만 예외).
+//! [`http::Transport`]로 분리했다. TLS 크레이트는 쓰지 않는다: `https://` 는 시스템 `curl`
+//! 프로세스([`curl::CurlTransport`]), `http://` 목 서버는 [`http::TcpTransport`]로 보낸다.
 
 pub mod avatar;
+pub mod code;
+pub mod curl;
 pub mod equipment;
 pub mod http;
 pub mod look;

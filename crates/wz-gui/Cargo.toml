@@ -28,6 +28,8 @@ wz-diff = { path = "../../crates/wz-diff" }
 wz-lua = { path = "../../crates/wz-lua" }
 wz-config = { path = "../../crates/wz-config" }
 wz-network = { path = "../../crates/wz-network" }
+# 아바타 창의 OpenAPI 불러오기(원본 `btnAPI`, #112). HTTPS 는 시스템 curl 프로세스.
+wz-openapi = { path = "../../crates/wz-openapi" }
 eframe = { version = "0.37", features = ["wgpu"] }
 egui = "0.37"
 glam = "0.29"

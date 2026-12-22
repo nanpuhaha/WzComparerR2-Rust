@@ -4946,6 +4946,7 @@ dependencies = [
  "wz-image",
  "wz-lua",
  "wz-network",
+ "wz-openapi",
  "wz-pool",
  "wz-render",
 ]
@@ -4976,6 +4977,16 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "wz-openapi"
+version = "0.2.0"
+dependencies = [
+ "aes",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

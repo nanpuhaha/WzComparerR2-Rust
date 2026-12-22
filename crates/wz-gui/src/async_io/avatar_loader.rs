@@ -242,7 +242,7 @@ pub fn load_avatar_with_equipment_input(state: &mut AppState) {
     }
     match wz_avatar::load_avatar_with_equipment_and_mix(
         &data_root,
-        2000,
+        state.avatar_body_skin,
         &equipment,
         &wz_avatar::MixOptions {
             hair: state

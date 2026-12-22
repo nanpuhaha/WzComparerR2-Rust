@@ -1,260 +1,13 @@
 //! `wz open-api-fetch` — Nexon OpenAPI 성공 경로(#112).
 //!
-//! `https://` 는 OS에 들어 있는 `curl`로 보낸다(Windows 10 1803 이상, macOS,
-//! 대부분의 Linux). 원본은 .NET `HttpClient`(OS TLS)를 썼고, 여기서도 TLS 스택을
-//! 크레이트로 끌어오지 않는다. API 키는 명령줄 인자가 아니라 표준 입력의
-//! curl 설정(`-K -`)으로 넘겨 프로세스 목록에 보이지 않게 한다.
-//! `http://`(로컬 목 서버)는 `wz_openapi::http::TcpTransport`를 쓴다.
+//! 전송(시스템 `curl`·로컬 TCP)과 아바타 코드 만들기는 GUI 와 함께 쓰려고 `wz-openapi` 에 있다.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use wz_db::linker::StringResult;
-use wz_openapi::equipment::LoadedAvatarData;
-use wz_openapi::http::{
-    HttpResponse, OpenApiClient, OpenApiConfig, Region, TcpTransport, Transport, TransportError,
-};
-
-const STATUS_MARKER: &str = "\n__WZ_HTTP_STATUS__";
-
-/// 시스템 `curl`로 GET 한다.
-pub struct CurlTransport {
-    program: String,
-    timeout_secs: u32,
-}
-
-impl Default for CurlTransport {
-    fn default() -> Self {
-        Self {
-            program: std::env::var("WZ_CURL").unwrap_or_else(|_| "curl".to_string()),
-            timeout_secs: 30,
-        }
-    }
-}
-
-/// curl 설정 파일의 큰따옴표 값. `\` 와 `"` 만 이스케이프한다.
-fn quote(value: &str) -> Result<String, TransportError> {
-    if value.contains(['\r', '\n']) {
-        return Err(TransportError::Malformed("줄바꿈이 든 값".into()));
-    }
-    Ok(format!(
-        "\"{}\"",
-        value.replace('\\', "\\\\").replace('"', "\\\"")
-    ))
-}
-
-/// 표준 입력으로 넘길 curl 설정.
-pub fn curl_config(
-    url: &str,
-    headers: &[(String, String)],
-    timeout_secs: u32,
-) -> Result<String, TransportError> {
-    let mut config = String::new();
-    config.push_str(&format!("url = {}\n", quote(url)?));
-    for (name, value) in headers {
-        config.push_str(&format!(
-            "header = {}\n",
-            quote(&format!("{name}: {value}"))?
-        ));
-    }
-    config.push_str("silent\nshow-error\n");
-    config.push_str(&format!("max-time = {timeout_secs}\n"));
-    // 따옴표 안의 `\n` 은 curl 이 줄바꿈으로 읽는다(STATUS_MARKER 와 같은 값).
-    config.push_str("write-out = \"\\n__WZ_HTTP_STATUS__%{http_code}\"\n");
-    Ok(config)
-}
-
-/// curl 표준 출력(본문 + 표지 + 상태 코드)을 나눈다.
-pub fn split_curl_output(stdout: &[u8]) -> Result<HttpResponse, TransportError> {
-    let text = String::from_utf8_lossy(stdout);
-    let (body, status) = text
-        .rsplit_once(STATUS_MARKER)
-        .ok_or_else(|| TransportError::Malformed("curl 상태 코드가 없습니다".into()))?;
-    let status = status
-        .trim()
-        .parse::<u16>()
-        .map_err(|_| TransportError::Malformed(format!("curl 상태 코드: {status}")))?;
-    if status == 0 {
-        return Err(TransportError::Io("응답을 받지 못했습니다".into()));
-    }
-    Ok(HttpResponse {
-        status,
-        body: body.to_string(),
-    })
-}
-
-impl Transport for CurlTransport {
-    fn get(
-        &mut self,
-        url: &str,
-        headers: &[(String, String)],
-    ) -> Result<HttpResponse, TransportError> {
-        let config = curl_config(url, headers, self.timeout_secs)?;
-        let mut child = Command::new(&self.program)
-            // `-q` 는 첫 인자여야 한다: 사용자 `.curlrc`(include 등)가 응답 형식을 바꾸지 못하게.
-            .args(["-q", "-K", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                TransportError::Io(format!(
-                    "curl 을 실행할 수 없습니다({e}). curl 을 설치하거나 WZ_CURL 로 경로를 지정하세요"
-                ))
-            })?;
-        {
-            let mut stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| TransportError::Io("curl 표준 입력".into()))?;
-            stdin
-                .write_all(config.as_bytes())
-                .map_err(|e| TransportError::Io(e.to_string()))?;
-        }
-        let output = child
-            .wait_with_output()
-            .map_err(|e| TransportError::Io(e.to_string()))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(TransportError::Io(format!(
-                "curl 실패({}): {}",
-                output.status,
-                stderr.trim()
-            )));
-        }
-        split_curl_output(&output.stdout)
-    }
-}
-
-/// `http://` 는 TCP, 그 밖은 curl.
-pub enum AnyTransport {
-    Tcp(TcpTransport),
-    Curl(CurlTransport),
-}
-
-impl AnyTransport {
-    /// `WZ_OPENAPI_TRANSPORT=curl` 이면 `http://` 도 curl 로 보낸다(시험용).
-    pub fn for_base_url(base_url: &str) -> Self {
-        let force_curl = std::env::var("WZ_OPENAPI_TRANSPORT").is_ok_and(|v| v == "curl");
-        if base_url.starts_with("http://") && !force_curl {
-            AnyTransport::Tcp(TcpTransport)
-        } else {
-            AnyTransport::Curl(CurlTransport::default())
-        }
-    }
-}
-
-impl Transport for AnyTransport {
-    fn get(
-        &mut self,
-        url: &str,
-        headers: &[(String, String)],
-    ) -> Result<HttpResponse, TransportError> {
-        match self {
-            AnyTransport::Tcp(t) => t.get(url, headers),
-            AnyTransport::Curl(t) => t.get(url, headers),
-        }
-    }
-}
-
-/// `AvatarCanvas.HairColor`.
-pub const HAIR_COLORS: [&str; 8] = wz_db::cosmetic_eulo::HAIR_COLORS;
-/// `AvatarCanvas.FaceColor`.
-pub const FACE_COLORS: [&str; 8] = [
-    "검은색",
-    "파란색",
-    "빨간색",
-    "초록색",
-    "갈색",
-    "에메랄드",
-    "보라색",
-    "자수정",
-];
-
-/// C# `Array.IndexOf` — 없으면 -1.
-fn index_of(table: &[&str; 8], name: &str) -> i32 {
-    table
-        .iter()
-        .position(|c| *c == name)
-        .map_or(-1, |i| i as i32)
-}
-
-/// AvatarForm `FindIDFromString` — `StringEqp` 에서 이름이 같은 첫 장비.
-///
-/// `gender` 2 는 성별을 보지 않고, 0·1 은 `(gender + 1) & GetCosmeticGender(id)` 로 거른다.
-/// 원본 `Dictionary` 는 읽은 순서로 돌지만 여기 표는 ID 순이라, 이름과 성별이 모두
-/// 같은 장비가 여럿이면 가장 작은 ID 를 고른다.
-pub fn find_id_from_string(eqp: &BTreeMap<i32, StringResult>, name: &str, gender: i32) -> String {
-    if name.is_empty() {
-        return String::new();
-    }
-    eqp.iter()
-        .find(|(id, r)| {
-            r.name == name && (gender == 2 || ((gender + 1) & wz_db::get_cosmetic_gender(**id)) > 0)
-        })
-        .map(|(id, _)| id.to_string())
-        .unwrap_or_default()
-}
-
-/// C# `s.Remove(at, 1).Insert(at, value)` (ASCII 숫자 ID 에만 쓴다).
-fn replace_digit(id: &str, at: usize, value: i32) -> String {
-    format!("{}{}{}", &id[..at], value, &id[at + 1..])
-}
-
-/// AvatarForm `Type2`(장비창 기준)가 `LoadCode` 에 넘기는 코드들.
-///
-/// 첫 코드는 피부·얼굴·헤어(모드 0), 뒤는 비어 있지 않은 장비·캐시·프리셋 목록(모드 1)이다.
-pub fn equip_avatar_codes(
-    loaded: &LoadedAvatarData,
-    eqp: &BTreeMap<i32, StringResult>,
-) -> Result<Vec<String>, String> {
-    let info =
-        |map: &BTreeMap<String, String>, key: &str| map.get(key).cloned().unwrap_or_default();
-    let skin = find_id_from_string(eqp, &info(&loaded.skin_info, "SkinName"), 2);
-    let mut face = find_id_from_string(eqp, &info(&loaded.face_info, "FaceName"), loaded.gender);
-    let mut hair = find_id_from_string(eqp, &info(&loaded.hair_info, "HairName"), loaded.gender);
-    if skin.is_empty() {
-        return Err("캐릭터를 접속해서 갱신해주세요.".into());
-    }
-    if face.len() == 5 {
-        face = replace_digit(
-            &face,
-            2,
-            index_of(&FACE_COLORS, &info(&loaded.face_info, "BaseColor")),
-        );
-    }
-    if hair.len() == 5 {
-        hair = replace_digit(
-            &hair,
-            4,
-            index_of(&HAIR_COLORS, &info(&loaded.hair_info, "BaseColor")),
-        );
-    }
-    let mix = |table: &[&str; 8], map: &BTreeMap<String, String>| {
-        let color = info(map, "MixColor");
-        if color.is_empty() {
-            String::new()
-        } else {
-            format!("+{}*{}", index_of(table, &color), info(map, "MixRate"))
-        }
-    };
-    let mut codes = vec![format!(
-        "{skin},{face}{},{hair}{}",
-        mix(&FACE_COLORS, &loaded.face_info),
-        mix(&HAIR_COLORS, &loaded.hair_info)
-    )];
-    for list in [
-        &loaded.item_list,
-        &loaded.cash_base_item_list,
-        &loaded.cash_preset_item_list,
-    ] {
-        if !list.is_empty() {
-            codes.push(list.join(","));
-        }
-    }
-    Ok(codes)
-}
+use wz_openapi::code::equip_avatar_codes;
+use wz_openapi::curl::AnyTransport;
+use wz_openapi::http::{OpenApiClient, OpenApiConfig, Region};
 
 fn load_string_eqp(path: &Path) -> Result<BTreeMap<i32, StringResult>, Box<dyn std::error::Error>> {
     let archive = wz_core::WzArchive::open(path)?;
@@ -333,7 +86,11 @@ pub fn cmd_openapi_fetch(args: OpenApiFetchArgs<'_>) -> Result<(), Box<dyn std::
         let loaded = client.loaded_avatar(&ocid)?;
         let codes = eqp
             .as_ref()
-            .map(|eqp| equip_avatar_codes(&loaded, eqp))
+            .map(|eqp| {
+                equip_avatar_codes(&loaded, |name, gender| {
+                    wz_db::linker::find_eqp_id_by_name(eqp, name, gender)
+                })
+            })
             .transpose()?;
         if args.json {
             let mut value = serde_json::to_value(&loaded)?;
@@ -388,75 +145,34 @@ pub fn cmd_openapi_fetch(args: OpenApiFetchArgs<'_>) -> Result<(), Box<dyn std::
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn config_quotes_values_and_keeps_key_off_argv() {
-        let config = curl_config(
-            "https://open.api.nexon.com/maplestory/v1/id?character_name=a%22b",
-            &[("x-nxopen-api-key".into(), "k\"e\\y".into())],
-            30,
-        )
-        .unwrap();
-        assert!(config.contains(
-            "url = \"https://open.api.nexon.com/maplestory/v1/id?character_name=a%22b\"\n"
-        ));
-        assert!(config.contains("header = \"x-nxopen-api-key: k\\\"e\\\\y\"\n"));
-        assert!(config.contains("write-out = \"\\n__WZ_HTTP_STATUS__%{http_code}\"\n"));
-    }
-
-    #[test]
-    fn config_rejects_line_breaks() {
-        assert!(curl_config("https://x/\nheader = evil", &[], 30).is_err());
-        assert!(curl_config("https://x/", &[("a".into(), "b\r\nc".into())], 30).is_err());
-    }
-
-    fn eqp(rows: &[(i32, &str)]) -> BTreeMap<i32, StringResult> {
-        rows.iter()
-            .map(|(id, name)| {
-                (
-                    *id,
-                    StringResult {
-                        name: (*name).to_string(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn type2_needs_a_known_skin() {
-        let loaded = LoadedAvatarData::default();
+    fn hair_colours_match_the_string_table() {
         assert_eq!(
-            equip_avatar_codes(&loaded, &eqp(&[])).unwrap_err(),
-            "캐릭터를 접속해서 갱신해주세요."
+            wz_openapi::code::HAIR_COLORS,
+            wz_db::cosmetic_eulo::HAIR_COLORS
         );
     }
 
     #[test]
-    fn unknown_colour_inserts_minus_one_like_array_index_of() {
-        let mut loaded = LoadedAvatarData {
-            gender: 1,
-            ..Default::default()
-        };
-        loaded.skin_info.insert("SkinName".into(), "피부".into());
-        loaded.face_info.insert("FaceName".into(), "얼굴".into());
-        loaded.face_info.insert("BaseColor".into(), "없는색".into());
-        loaded.face_info.insert("MixColor".into(), "자수정".into());
-        loaded.face_info.insert("MixRate".into(), "50".into());
-        let codes = equip_avatar_codes(&loaded, &eqp(&[(2000, "피부"), (21041, "얼굴")])).unwrap();
-        // 얼굴 셋째 자리가 "-1" 로 바뀌고, 믹스 자수정은 FaceColor 7. 헤어는 찾지 못해 빈칸.
-        assert_eq!(codes, vec!["2000,21-141+7*50,".to_string()]);
-    }
-
-    #[test]
-    fn splits_body_and_status() {
-        let out = b"{\"ocid\":\"a\"}\n__WZ_HTTP_STATUS__200";
-        let response = split_curl_output(out).unwrap();
-        assert_eq!(response.status, 200);
-        assert_eq!(response.body, "{\"ocid\":\"a\"}");
-        assert!(split_curl_output(b"no marker").is_err());
-        assert!(split_curl_output(b"\n__WZ_HTTP_STATUS__000").is_err());
+    fn finds_smallest_id_of_matching_gender() {
+        use std::collections::BTreeMap;
+        use wz_db::linker::{find_eqp_id_by_name, StringResult};
+        let eqp: BTreeMap<i32, StringResult> = [(21041, "얼굴"), (20041, "얼굴"), (2000, "피부")]
+            .into_iter()
+            .map(|(id, name)| {
+                (
+                    id,
+                    StringResult {
+                        name: name.to_string(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+        // 20041 은 남자(성별 0), 21041 은 여자(1) 얼굴.
+        assert_eq!(find_eqp_id_by_name(&eqp, "얼굴", 1), "21041");
+        assert_eq!(find_eqp_id_by_name(&eqp, "얼굴", 0), "20041");
+        assert_eq!(find_eqp_id_by_name(&eqp, "얼굴", 2), "20041");
+        assert_eq!(find_eqp_id_by_name(&eqp, "", 2), "");
     }
 }
