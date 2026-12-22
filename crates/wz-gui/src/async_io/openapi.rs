@@ -46,12 +46,13 @@ pub struct CodeImport {
 
 /// `LoadCode` 코드들을 GUI 장비 입력으로 바꾼다.
 ///
-/// 원본 `AddPart` 처럼 같은 칸은 뒤 코드가 덮는다. 반지는 나온 순서대로 Ring1~4 에 넣는다.
+/// 원본 `AvatarCanvas.AddPart` 처럼 같은 칸은 뒤 코드가 덮는다. 캐시 무기(`170x`)는 무기 칸을
+/// 덮고, 반지는 빈 Ring1~4 에 차례로, 넷이 다 차면 Ring1 을 덮는다.
 #[must_use]
 pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
     let mut out = CodeImport::default();
     let mut slots: BTreeMap<String, (usize, i32)> = BTreeMap::new();
-    let mut rings: Vec<i32> = Vec::new();
+    let mut rings: [Option<i32>; 4] = [None; 4];
     let mut order = 0usize;
     for code in codes {
         for token in parse_load_code(code) {
@@ -96,9 +97,14 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
                 }
                 _ => match wz_avatar::item_id_to_slot(id) {
                     Some("Ring1") => {
-                        rings.push(id);
+                        match rings.iter_mut().find(|r| r.is_none()) {
+                            Some(free) => *free = Some(id),
+                            None => rings[0] = Some(id),
+                        }
                         continue;
                     }
+                    // `GearType.cashWeapon: this.Weapon = part`.
+                    Some("CashWeapon") => "Weapon".to_string(),
                     Some(slot) => slot.to_string(),
                     None => {
                         out.skipped.push(id.to_string());
@@ -114,8 +120,10 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
         slots.into_iter().map(|(s, (o, id))| (o, s, id)).collect();
     ordered.sort_by_key(|(o, _, _)| *o);
     out.equipment = ordered.into_iter().map(|(_, s, id)| (s, id)).collect();
-    for (i, id) in rings.into_iter().take(4).enumerate() {
-        out.equipment.push((format!("Ring{}", i + 1), id));
+    for (i, id) in rings.into_iter().enumerate() {
+        if let Some(id) = id {
+            out.equipment.push((format!("Ring{}", i + 1), id));
+        }
     }
     out
 }
@@ -318,8 +326,8 @@ mod tests {
                 ("Pants".to_string(), 1060002),
                 ("Shoes".to_string(), 1072001),
                 ("Shield".to_string(), 1092030),
-                ("Weapon".to_string(), 1302000),
-                ("CashWeapon".to_string(), 1702000),
+                // 캐시 무기가 무기 칸을 덮는다(자리는 처음 나온 곳이 아니라 나중 순서).
+                ("Weapon".to_string(), 1702000),
                 ("Ring1".to_string(), 1112000),
                 ("Ring2".to_string(), 1112001),
             ]
@@ -451,6 +459,24 @@ mod tests {
                 ("Weapon".to_string(), 1302000),
                 ("Cap".to_string(), 1003000),
                 ("EyeAccessory".to_string(), 1022000),
+            ]
+        );
+    }
+
+    #[test]
+    fn rings_fill_free_slots_then_replace_the_first_like_add_part() {
+        let codes = vec![
+            "1112000,1112001,1112002,1112003".to_string(),
+            "1112100,1112101".to_string(),
+        ];
+        let import = equipment_from_codes(&codes);
+        assert_eq!(
+            import.equipment,
+            vec![
+                ("Ring1".to_string(), 1112101),
+                ("Ring2".to_string(), 1112001),
+                ("Ring3".to_string(), 1112002),
+                ("Ring4".to_string(), 1112003),
             ]
         );
     }
