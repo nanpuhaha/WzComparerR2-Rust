@@ -8,7 +8,7 @@
 use crate::state::AppState;
 use std::collections::BTreeMap;
 use std::path::Path;
-use wz_openapi::code::{equip_avatar_codes, parse_load_code, CodeToken};
+use wz_openapi::code::{equip_avatar_codes, parse_load_code, parse_prisms, CodeToken, PrismCode};
 use wz_openapi::curl::AnyTransport;
 use wz_openapi::http::{OpenApiClient, OpenApiConfig, Region};
 
@@ -29,6 +29,11 @@ pub struct OpenApiFetched {
     pub codes: Vec<String>,
     /// `Type1` 외형 코드 버전을 모르면 그 버전(원본은 불러온 뒤 알린다).
     pub unknown_version: Option<i32>,
+    /// `Type1` 의 무기 동작(0·1 한손, 2 두손, 3 건). 원본은 몸 동작 `stand`/`walk` 의 손을 바꾼다.
+    pub weapon_motion_type: Option<u8>,
+    /// `Type1` 의 귀 모양·표정 얼굴장식. 이 창에는 아직 그 설정이 없어 상태 줄에만 알린다.
+    pub ear_type: Option<u8>,
+    pub emotion_face_acc: Option<String>,
 }
 
 /// 코드에서 뽑은 GUI 장비 입력.
@@ -40,7 +45,11 @@ pub struct CodeImport {
     pub equipment: Vec<(String, i32)>,
     pub hair_mix: Option<(i32, i32)>,
     pub face_mix: Option<(i32, i32)>,
-    /// 이 창이 아직 그리지 못하는 조각(프리즘·사용자 원점·탈것 스킬·모르는 ID).
+    /// 아이템(머리는 `120xx`) ID → 기본 프리즘(`LoadCode_ApplyPrism` 첫째).
+    pub prisms: Vec<(i32, PrismCode)>,
+    /// `co<n>x<x>y<y>` → (n, x, y).
+    pub custom_origins: Vec<(i32, i32, i32)>,
+    /// 이 창이 아직 그리지 못하는 조각(무기 이펙트 프리즘·탈것 스킬·모르는 ID).
     pub skipped: Vec<String>,
 }
 
@@ -66,14 +75,12 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
                     prism,
                 } => (id, skill, mix, prism),
                 CodeToken::CustomOrigin { index, x, y } => {
-                    out.skipped.push(format!("co{index}x{x}y{y}"));
+                    out.custom_origins.retain(|(i, _, _)| *i != index);
+                    out.custom_origins.push((index, x, y));
                     continue;
                 }
             };
             let Some(id) = id else { continue };
-            if !prism.is_empty() {
-                out.skipped.push(format!("{id}{prism}"));
-            }
             if skill {
                 out.skipped.push(format!("s{id}"));
                 continue;
@@ -81,6 +88,15 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
             // `-1` 같은 빈 자리에서 잡힌 작은 숫자는 어떤 칸도 아니다.
             if id < 1000 {
                 continue;
+            }
+            let prisms = parse_prisms(&prism);
+            if let Some(first) = prisms.first() {
+                out.prisms.retain(|(i, _)| *i != id);
+                out.prisms.push((id, *first));
+            }
+            if prisms.len() >= 2 && is_weapon_id(id) {
+                // 무기 이펙트 프리즘(`PrismDataType.WeaponEffect`): 이 창은 무기 이펙트를 따로 그리지 않는다.
+                out.skipped.push(format!("{id}{prism}"));
             }
             let (part, slot): (&'static str, &'static str) = match id / 10_000 {
                 0 if id / 1000 == 2 => {
@@ -99,6 +115,9 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
                 }
                 // 카타라(134x)는 보조무기 칸(`Gear.IsSubWeapon`)이지만 그림은 Weapon 폴더에 있다.
                 134 => ("SubWeapon", "Weapon"),
+                // 의자(`gearID / 10000 == 301 || gearID / 1000 == 5204`).
+                301 => ("Chair", "Chair"),
+                _ if id / 1000 == 5204 => ("Chair", "Chair"),
                 _ => match wz_avatar::item_id_to_slot(id) {
                     Some("Ring1") => {
                         match rings.iter_mut().find(|r| r.is_none()) {
@@ -139,6 +158,27 @@ pub fn equipment_from_codes(codes: &[String]) -> CodeImport {
         }
     }
     out
+}
+
+/// `Gear.IsWeapon || IsCashWeapon` 에 해당하는 ID 분류(`item_id_to_slot` 의 무기 칸).
+fn is_weapon_id(id: i32) -> bool {
+    matches!(
+        wz_avatar::item_id_to_slot(id),
+        Some("Weapon" | "CashWeapon")
+    ) || id / 10_000 == 134
+}
+
+/// `Type1` 무기 동작에 맞춰 `stand`·`walk` 몸 동작의 손(1·2)을 고른다. 다른 동작은 그대로.
+#[must_use]
+pub fn body_action_for_motion(current: &str, motion: u8) -> String {
+    let hand = if motion == 2 { 2 } else { 1 };
+    if current.starts_with("walk") {
+        format!("walk{hand}")
+    } else if current.starts_with("stand") {
+        format!("stand{hand}")
+    } else {
+        current.to_string()
+    }
 }
 
 fn region_of(name: &str) -> Region {
@@ -193,6 +233,9 @@ fn fetch(
             Ok(OpenApiFetched {
                 codes: vec![code],
                 unknown_version: look.unknown_ver.then_some(look.version),
+                weapon_motion_type: Some(look.weapon_motion_type),
+                ear_type: Some(look.ear_type),
+                emotion_face_acc: Some(look.emotion_face_acc.clone()).filter(|s| !s.is_empty()),
             })
         }
         OpenApiMode::Equipment => {
@@ -204,6 +247,9 @@ fn fetch(
             Ok(OpenApiFetched {
                 codes,
                 unknown_version: None,
+                weapon_motion_type: None,
+                ear_type: None,
+                emotion_face_acc: None,
             })
         }
     }
@@ -294,6 +340,32 @@ fn apply_fetched(state: &mut AppState, fetched: &OpenApiFetched) {
         .collect::<Vec<_>>()
         .join(",");
     state.openapi_codes = fetched.codes.clone();
+    state.avatar_part_prisms = import
+        .prisms
+        .iter()
+        .map(|(id, p)| {
+            (
+                *id,
+                wz_avatar::PrismData {
+                    color_type: p.color_type,
+                    hue: p.hue,
+                    saturation: p.saturation,
+                    brightness: p.brightness,
+                    convert_pure_black: p.pure_black,
+                },
+            )
+        })
+        .collect();
+    // 원본 `CustomOrigin[id]` — 로더의 사용자 원점 입력은 ID 로 찾는다.
+    state.custom_origin_input = import
+        .custom_origins
+        .iter()
+        .map(|(i, x, y)| format!("{i}:{x},{y}"))
+        .collect::<Vec<_>>()
+        .join(";");
+    if let Some(motion) = fetched.weapon_motion_type {
+        state.body_action = body_action_for_motion(&state.body_action, motion);
+    }
     // 안드로이드 덮어쓰기가 남아 있으면 불러온 캐릭터 대신 안드로이드가 그려진다.
     state.android_item.clear();
     let mut status = format!("불러옴: 장비 {}개", import.equipment.len());
@@ -302,6 +374,22 @@ fn apply_fetched(state: &mut AppState, fetched: &OpenApiFetched) {
             " · 아직 못 그리는 코드 {}개({})",
             import.skipped.len(),
             import.skipped.join(", ")
+        ));
+    }
+    if !import.prisms.is_empty() {
+        status.push_str(&format!(" · 프리즘 {}개", import.prisms.len()));
+    }
+    let mut not_here = Vec::new();
+    if let Some(ear) = fetched.ear_type.filter(|e| *e != 0) {
+        not_here.push(format!("귀 모양 {ear}"));
+    }
+    if let Some(acc) = &fetched.emotion_face_acc {
+        not_here.push(format!("표정 얼굴장식 {acc}"));
+    }
+    if !not_here.is_empty() {
+        status.push_str(&format!(
+            " · 이 창에 설정이 없어 적용 안 함: {}",
+            not_here.join(", ")
         ));
     }
     if let Some(version) = fetched.unknown_version {
@@ -345,7 +433,20 @@ mod tests {
                 ("Ring2".to_string(), 1112001),
             ]
         );
-        assert_eq!(import.skipped, vec!["12003+0h0s100v100".to_string()]);
+        assert!(import.skipped.is_empty());
+        assert_eq!(
+            import.prisms,
+            vec![(
+                12003,
+                PrismCode {
+                    color_type: 0,
+                    hue: 0,
+                    saturation: 100,
+                    brightness: 100,
+                    pure_black: false
+                }
+            )]
+        );
     }
 
     #[test]
@@ -369,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn skill_mount_and_origin_are_reported_not_loaded() {
+    fn skill_mount_is_reported_and_origin_is_kept() {
         let import = equipment_from_codes(&["s80001000,co0x1y-2,9999999".to_string()]);
         assert!(equipment_from_codes(&["1212000".to_string()])
             .equipment
@@ -377,12 +478,9 @@ mod tests {
         assert!(import.equipment.is_empty());
         assert_eq!(
             import.skipped,
-            vec![
-                "s80001000".to_string(),
-                "co0x1y-2".to_string(),
-                "9999999".to_string()
-            ]
+            vec!["s80001000".to_string(), "9999999".to_string()]
         );
+        assert_eq!(import.custom_origins, vec![(0, 1, -2)]);
     }
 
     /// 목 서버로 이름→ocid→장비 세 곳→String WZ→코드→장비 입력까지 한 번에.
@@ -521,5 +619,36 @@ mod tests {
         // 방패와 카타라는 같은 보조무기 칸이라 뒤가 덮는다.
         let import = equipment_from_codes(&["1092030,1342000".to_string()]);
         assert_eq!(import.equipment, vec![("Weapon".to_string(), 1342000)]);
+    }
+
+    #[test]
+    fn weapon_effect_prism_is_reported_and_chairs_map() {
+        let import =
+            equipment_from_codes(
+                &["1302000+1h10s100v100+2h20s100v100,3010000,5204000".to_string()],
+            );
+        assert_eq!(import.prisms.len(), 1);
+        assert_eq!(import.prisms[0].0, 1302000);
+        assert_eq!(import.prisms[0].1.color_type, 1);
+        assert_eq!(
+            import.skipped,
+            vec!["1302000+1h10s100v100+2h20s100v100".to_string()]
+        );
+        // 의자는 같은 칸: 뒤가 덮는다.
+        assert_eq!(
+            import.equipment,
+            vec![
+                ("Weapon".to_string(), 1302000),
+                ("Chair".to_string(), 5204000)
+            ]
+        );
+    }
+
+    #[test]
+    fn weapon_motion_picks_the_hand() {
+        assert_eq!(body_action_for_motion("stand1", 2), "stand2");
+        assert_eq!(body_action_for_motion("walk2", 1), "walk1");
+        assert_eq!(body_action_for_motion("walk1", 3), "walk1");
+        assert_eq!(body_action_for_motion("jump", 2), "jump");
     }
 }

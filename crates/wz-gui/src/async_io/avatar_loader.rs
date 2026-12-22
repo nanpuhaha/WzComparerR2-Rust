@@ -79,6 +79,7 @@ fn load_action_frames(state: &mut AppState, data_root: &std::path::Path) {
         16,
     );
     let equipment = parse_equipment(&state.avatar_equipment_input);
+    let custom_origins = parse_custom_origins(&state.custom_origin_input);
     let mut item_frames = Vec::new();
     for (slot, item_id) in equipment {
         if matches!(slot.as_str(), "Chair" | "Taming" | "Effect") {
@@ -100,7 +101,11 @@ fn load_action_frames(state: &mut AppState, data_root: &std::path::Path) {
             item_id,
             &state.body_action,
             body_frames.len().max(1),
-            mix,
+            &wz_avatar::ItemFrameStyle {
+                mix,
+                prism: state.avatar_part_prisms.get(&item_id),
+                custom_origins: &custom_origins,
+            },
         );
         if !frames.is_empty() {
             item_frames.push(frames);
@@ -265,6 +270,7 @@ pub fn load_avatar_with_equipment_input(state: &mut AppState) {
             effect_frame: state.effect_frame,
             custom_origins: parse_custom_origins(&state.custom_origin_input),
             body_action: Some(state.body_action.clone()),
+            prisms: state.avatar_part_prisms.clone(),
             body_frame: Some(state.body_frame),
             android_item: state.android_item.trim().parse::<i32>().ok(),
             chair: wz_avatar::ChairUserData {

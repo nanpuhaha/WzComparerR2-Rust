@@ -106,12 +106,12 @@ pub use item::{item_base_type, item_model_json, parse_item_id, CoreSpecNode, Ite
 pub use item_tooltip_canvas::{render_item_tooltip, ItemTooltipSpec};
 pub use job_name::{get_fifth_job_name, get_job_name};
 pub use loader::{
-    draw_order, item_id_to_slot, load_avatar_with_equipment, load_avatar_with_equipment_and_mix,
-    load_body_action_frames, load_equipment_item, load_from_character_wz,
-    load_from_character_wz_with_skin, load_item_action_frames, load_item_action_frames_mixed,
-    mix_variant_id, render_game_label, render_tooltip_bitmap, slot_dir_name, AvatarPart, ChairInfo,
-    ChairUserData, CustomChairInfo, CustomChairType, EffectFrames, GameLabel, LoadedAvatar,
-    MixOptions,
+    draw_order, head_ids, item_id_to_slot, load_avatar_with_equipment,
+    load_avatar_with_equipment_and_mix, load_body_action_frames, load_equipment_item,
+    load_from_character_wz, load_from_character_wz_with_skin, load_item_action_frames,
+    load_item_action_frames_mixed, mix_variant_id, render_game_label, render_tooltip_bitmap,
+    slot_dir_name, AvatarPart, ChairInfo, ChairUserData, CustomChairInfo, CustomChairType,
+    EffectFrames, GameLabel, ItemFrameStyle, LoadedAvatar, MixOptions,
 };
 pub use map_model::{map_model_json, parse_map_id, MapModel, MapTooltipText, MiniMapIcon};
 pub use mix::mix_rgba8;

@@ -2513,32 +2513,59 @@ pub fn load_body_action_frames(
 }
 
 /// 장비 한 슬롯의 action 프레임을 로드한다 (GUI 액션 재생용).
-/// [`load_item_action_frames`] 에 헤어·얼굴 믹스(`색, 비율`)를 더한다.
+/// [`load_item_action_frames_mixed`] 가 프레임에 거는 것.
+#[derive(Debug, Clone, Copy)]
+pub struct ItemFrameStyle<'a> {
+    /// 헤어·얼굴 믹스(색, 비율).
+    pub mix: Option<(i32, i32)>,
+    pub prism: Option<&'a crate::PrismData>,
+    /// 사용자 원점(ID → 점).
+    pub custom_origins: &'a std::collections::BTreeMap<String, crate::Point>,
+}
+
+/// [`load_item_action_frames`] 에 헤어·얼굴 믹스(`색, 비율`)·프리즘·사용자 원점(ID → 점)을 더한다.
 ///
 /// 믹스 색 변형의 같은 동작 프레임을 읽어 프레임·파츠 순서대로 섞는다. 변형이 없거나
-/// 크기가 다른 파츠는 그대로 둔다.
+/// 크기가 다른 파츠는 그대로 둔다. 프리즘이 있으면 그 뒤에 건다.
 pub fn load_item_action_frames_mixed(
     data_root: &std::path::Path,
     slot: &str,
     item_id: i32,
     action: &str,
     max_frames: usize,
-    mix: Option<(i32, i32)>,
+    style: &ItemFrameStyle<'_>,
 ) -> Vec<Vec<AvatarPart>> {
-    let mut frames = load_item_action_frames(data_root, slot, item_id, action, max_frames);
-    let Some((color, opacity)) = mix.filter(|(_, o)| *o > 0) else {
-        return frames;
-    };
-    let Some(variant) = slot_dir_name(slot).and_then(|dir| mix_variant_id(dir, item_id, color))
-    else {
-        return frames;
-    };
-    let mixed = load_item_action_frames(data_root, slot, variant, action, max_frames);
-    for (frame, mix_frame) in frames.iter_mut().zip(mixed.iter()) {
-        for (base, mix) in frame.iter_mut().zip(mix_frame.iter()) {
-            if base.rgba.len() == mix.rgba.len() {
-                crate::mix_rgba8(&mut base.rgba, &mix.rgba, opacity);
+    let custom_origins = style.custom_origins;
+    let mut frames =
+        load_item_action_frames_at(data_root, slot, item_id, action, max_frames, custom_origins);
+    let variant = style
+        .mix
+        .filter(|(_, o)| *o > 0)
+        .and_then(|(color, opacity)| {
+            slot_dir_name(slot)
+                .and_then(|dir| mix_variant_id(dir, item_id, color))
+                .map(|id| (id, opacity))
+        });
+    if let Some((variant, opacity)) = variant {
+        let mixed = load_item_action_frames_at(
+            data_root,
+            slot,
+            variant,
+            action,
+            max_frames,
+            custom_origins,
+        );
+        for (frame, mix_frame) in frames.iter_mut().zip(mixed.iter()) {
+            for (base, mix) in frame.iter_mut().zip(mix_frame.iter()) {
+                if base.rgba.len() == mix.rgba.len() {
+                    crate::mix_rgba8(&mut base.rgba, &mix.rgba, opacity);
+                }
             }
+        }
+    }
+    if let Some(prism) = style.prism {
+        for part in frames.iter_mut().flatten() {
+            part.apply_prism(prism);
         }
     }
     frames
@@ -2550,6 +2577,25 @@ pub fn load_item_action_frames(
     item_id: i32,
     action: &str,
     max_frames: usize,
+) -> Vec<Vec<AvatarPart>> {
+    load_item_action_frames_at(
+        data_root,
+        slot,
+        item_id,
+        action,
+        max_frames,
+        &std::collections::BTreeMap::new(),
+    )
+}
+
+/// [`load_item_action_frames`] 에 사용자 원점(ID → 점)을 건다.
+fn load_item_action_frames_at(
+    data_root: &std::path::Path,
+    slot: &str,
+    item_id: i32,
+    action: &str,
+    max_frames: usize,
+    custom_origins: &std::collections::BTreeMap<String, crate::Point>,
 ) -> Vec<Vec<AvatarPart>> {
     let Some(dir) = slot_dir_name(slot) else {
         return Vec::new();
@@ -2621,13 +2667,15 @@ pub fn load_item_action_frames(
                     } else {
                         format!("{part_slot}_{}", layer.name)
                     };
+                    let (position, origin) =
+                        layer_with_custom_origin(layer, &custom_origin, custom_origins);
                     AvatarPart {
                         slot: name,
                         width: layer.canvas.w,
                         height: layer.canvas.h,
                         rgba: layer.canvas.rgba.clone(),
-                        position: layer.pos,
-                        origin: layer.origin,
+                        position,
+                        origin,
                         z_index: layer.z_int.unwrap_or(0),
                         z: layer.z.clone(),
                         custom_origin_map: custom_origin.clone(),
@@ -3527,6 +3575,27 @@ fn load_effect_item(
     })
 }
 
+/// 고른 사용자 원점(ID → 점)이 이 층(캔버스 자식 이름)에 걸리면 위치·원점을 바꾼다.
+///
+/// C# `AvatarCanvas.CreateFrameLayers` 는 `CustomOriginMap[childName]` 의 ID 가 `CustomOrigin`
+/// 에 있으면 그 점을 원점으로 쓴다. 위치는 `뼈 + 오프셋 - 원점` 이라 원점 차이만큼 옮긴다.
+fn layer_with_custom_origin(
+    layer: &crate::frame_layers::FrameLayer,
+    map: &std::collections::BTreeMap<String, String>,
+    selected: &std::collections::BTreeMap<String, crate::Point>,
+) -> (crate::Point, crate::Point) {
+    match map.get(&layer.name).and_then(|id| selected.get(id)) {
+        Some(origin) => (
+            crate::Point::new(
+                layer.pos.x + layer.origin.x - origin.x,
+                layer.pos.y + layer.origin.y - origin.y,
+            ),
+            *origin,
+        ),
+        None => (layer.pos, layer.origin),
+    }
+}
+
 /// `info/customOrigin` 의 자식들에서 `WZ child name → custom origin ID` 맵을 만든다.
 fn parse_custom_origin(node: &ImageNode) -> std::collections::BTreeMap<String, String> {
     use wz_core::image::ImageValue;
@@ -3561,7 +3630,14 @@ fn load_item_frame(
     action_names: &[&str],
     slot: &str,
 ) -> Option<(Bone, Vec<AvatarPart>)> {
-    load_item_frame_at(archive, image_name, action_names, slot, None)
+    load_item_frame_at(
+        archive,
+        image_name,
+        action_names,
+        slot,
+        None,
+        &std::collections::BTreeMap::new(),
+    )
 }
 
 /// [`load_item_frame`] 에 프레임 번호를 더한 것. `frame` 은 찾은 동작이 `action_names[0]`
@@ -3573,6 +3649,7 @@ fn load_item_frame_at(
     action_names: &[&str],
     slot: &str,
     frame: Option<usize>,
+    custom_origins: &std::collections::BTreeMap<String, crate::Point>,
 ) -> Option<(Bone, Vec<AvatarPart>)> {
     use wz_core::image::ImageValue;
 
@@ -3629,13 +3706,15 @@ fn load_item_frame_at(
             } else {
                 format!("{base_slot}_{}", layer.name)
             };
+            let (position, origin) =
+                layer_with_custom_origin(layer, &custom_origin, custom_origins);
             AvatarPart {
                 slot: name,
                 width: layer.canvas.w,
                 height: layer.canvas.h,
                 rgba: layer.canvas.rgba.clone(),
-                position: layer.pos,
-                origin: layer.origin,
+                position,
+                origin,
                 z_index: layer.z_int.unwrap_or(0),
                 z: layer.z.clone(),
                 custom_origin_map: custom_origin.clone(),
@@ -3811,15 +3890,23 @@ pub fn load_from_character_wz_with_skin(
 /// 받으므로 같은 피부 번호의 머리를 짝지어 피부색이 어긋나지 않게 한다.
 #[must_use]
 pub fn head_image_names(body_skin: i32) -> Vec<String> {
-    let mut names = Vec::new();
+    head_ids(body_skin)
+        .into_iter()
+        .map(|id| format!("{id:08}.img"))
+        .collect()
+}
+
+/// [`head_image_names`] 의 ID.
+#[must_use]
+pub fn head_ids(body_skin: i32) -> Vec<i32> {
+    let mut ids = Vec::new();
     if (2000..3000).contains(&body_skin) {
-        names.push(format!("{:08}.img", body_skin + 10_000));
+        ids.push(body_skin + 10_000);
     }
-    let default = "00012000.img".to_string();
-    if !names.contains(&default) {
-        names.push(default);
+    if !ids.contains(&12_000) {
+        ids.push(12_000);
     }
-    names
+    ids
 }
 
 /// 장비 슬롯 → 디렉토리 이름 매핑.
@@ -3957,6 +4044,9 @@ pub struct MixOptions {
     pub body_frame: Option<usize>,
     /// Android 장비 item ID. 지정 시 `Etc/Android`의 basic/costume으로 아바타를 조립한다.
     pub android_item: Option<i32>,
+    /// 아이템 ID → 프리즘(C# `AvatarPart.PrismData`, `LoadCode` 의 `+<색>h<색조>s<채도>v<명도>`).
+    /// 머리는 머리 ID(`120xx`)로 찾는다.
+    pub prisms: std::collections::BTreeMap<i32, crate::PrismData>,
 }
 
 fn android_id_for_item(data_root: &std::path::Path, item_id: i32) -> Option<i32> {
@@ -4151,10 +4241,16 @@ pub fn load_avatar_with_equipment_and_mix(
             Some(emotion) => vec![emotion.as_str(), "front", "back"],
             None => vec!["front", "back"],
         };
-        if let Some((head_root, head_parts)) = head_image_names(body_skin)
-            .iter()
-            .find_map(|head| load_frame_parts(&arch, head, &head_actions))
+        if let Some((head_id, (head_root, mut head_parts))) =
+            head_ids(body_skin).into_iter().find_map(|id| {
+                load_frame_parts(&arch, &format!("{id:08}.img"), &head_actions).map(|f| (id, f))
+            })
         {
+            if let Some(prism) = mix.prisms.get(&head_id) {
+                for part in &mut head_parts {
+                    part.apply_prism(prism);
+                }
+            }
             root.skins.extend(head_root.skins);
             root.children.extend(head_root.children);
             parts.extend(head_parts);
@@ -4437,9 +4533,14 @@ pub fn load_avatar_with_equipment_and_mix(
             };
             // 몸에 동작·프레임을 주었으면 장비도 같은 프레임을 쓴다.
             let frame = mix.body_action.as_ref().and(mix.body_frame);
-            if let Some((mut item_root, mut item_parts)) =
-                load_item_frame_at(&archive, Some(&image_name), &actions, &part_slot, frame)
-            {
+            if let Some((mut item_root, mut item_parts)) = load_item_frame_at(
+                &archive,
+                Some(&image_name),
+                &actions,
+                &part_slot,
+                frame,
+                &mix.custom_origins,
+            ) {
                 item_parts.retain(|part| !part.slot.contains("icon"));
                 if item_parts.is_empty() {
                     continue;
@@ -4451,6 +4552,12 @@ pub fn load_avatar_with_equipment_and_mix(
                 };
                 if let Some((color, opacity)) = mix_setting {
                     apply_mix_to_item(&archive, *item_id, dir, &mut item_parts, color, opacity);
+                }
+                // C# 은 믹스한 비트맵에 프리즘을 건다.
+                if let Some(prism) = mix.prisms.get(item_id) {
+                    for part in &mut item_parts {
+                        part.apply_prism(prism);
+                    }
                 }
                 apply_custom_origin_map(&mut item_root, &item_parts, &mix.custom_origins);
                 merge_bone_tree(&mut root, item_root);
@@ -4699,6 +4806,36 @@ mod tests {
         assert_eq!(super::mix_variant_id("Hair", 30027, 7), None);
         assert_eq!(super::mix_variant_id("Hair", 30020, 9), None);
         assert_eq!(super::mix_variant_id("Cap", 1002140, 1), None);
+    }
+
+    #[test]
+    fn custom_origin_moves_the_layer_by_the_origin_difference() {
+        let layer = crate::frame_layers::FrameLayer {
+            name: "default".into(),
+            canvas: crate::frame_layers::ResolvedCanvas {
+                w: 1,
+                h: 1,
+                sha256: String::new(),
+                rgba: vec![0; 4],
+            },
+            origin: crate::Point::new(10, 20),
+            pos: crate::Point::new(-10, -20),
+            z: None,
+            z_int: None,
+            outlink: None,
+        };
+        let map = [("default".to_string(), "0".to_string())].into();
+        let picked = [("0".to_string(), crate::Point::new(4, 5))].into();
+        assert_eq!(
+            super::layer_with_custom_origin(&layer, &map, &picked),
+            (crate::Point::new(-4, -5), crate::Point::new(4, 5))
+        );
+        // 다른 ID 를 고르면 그대로.
+        let other = [("1".to_string(), crate::Point::new(4, 5))].into();
+        assert_eq!(
+            super::layer_with_custom_origin(&layer, &map, &other),
+            (layer.pos, layer.origin)
+        );
     }
 
     #[test]
