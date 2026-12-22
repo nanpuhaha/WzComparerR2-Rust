@@ -63,7 +63,8 @@ impl MapRect {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MapRenderInput {
-    /// 데이터 루트 폴더(`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다).
+    /// 데이터 루트 폴더(`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다). Classic World(Unity)
+    /// 클라이언트 폴더도 된다(WZJS 이미지와 스프라이트시트).
     pub root: String,
     /// 맵 이미지 가상 경로(`Map/Map/Map1/100000000.img`).
     pub path: String,
@@ -117,8 +118,18 @@ pub(super) struct Sprite {
 
 /// 파싱한 이미지 하나.
 pub(super) struct LoadedImage {
-    archive: Arc<WzArchive>,
+    pixels: Pixels,
     pub(super) root: Node,
+}
+
+/// 캔버스 픽셀을 어디서 푸는지.
+enum Pixels {
+    Wz(Arc<WzArchive>),
+    /// Classic World(Unity) WZJS 이미지(#173). 캔버스는 스프라이트시트에서 `key/안 경로` 로 찾는다.
+    Unity {
+        source: Arc<wz_unity::classic::ClassicSource>,
+        key: String,
+    },
 }
 
 fn too_large(err: map_scene::SceneTooLarge) -> AppError {
@@ -156,10 +167,26 @@ impl<'a> Resources<'a> {
         let loaded = match soft(self.ws.resolve(self.engine, path, self.cx))? {
             Some(Located::Image(image)) => soft(workspace::parse(&image))?.map(|root| {
                 Arc::new(LoadedImage {
-                    archive: Arc::clone(&image.archive),
+                    pixels: Pixels::Wz(Arc::clone(&image.archive)),
                     root,
                 })
             }),
+            Some(Located::Unity(at)) => {
+                // 가상 경로·그림 찾기(`WzjsNode::find`)는 같은 이름이면 첫 것에 닿으므로, 정보도
+                // 첫 것에서 읽게 형제를 정리한다(`named_child` 는 마지막 것을 고른다).
+                soft(super::unity_ws::image_tree(&at))?
+                    .flatten()
+                    .map(|mut root| {
+                        super::unity_ws::keep_first_siblings(&mut root);
+                        Arc::new(LoadedImage {
+                            pixels: Pixels::Unity {
+                                source: Arc::clone(&at.source),
+                                key: at.path.clone(),
+                            },
+                            root,
+                        })
+                    })
+            }
             _ => None,
         };
         self.images
@@ -189,20 +216,28 @@ impl<'a> Resources<'a> {
         let Some(loaded) = self.image(image)? else {
             return Ok(None);
         };
-        let Some((canvas, png)) = find_canvas(&loaded.root, inner) else {
+        let Some((canvas, png, path)) = find_canvas(&loaded.root, inner) else {
             return Ok(None);
         };
-        let Some((width, height, rgba)) = soft(
-            CanvasPixels::with_root(
-                self.engine,
-                Arc::clone(&loaded.archive),
-                &loaded.root,
-                Some(self.ws.root()),
-                self.cx,
-            )
-            .decode(canvas, png),
-        )?
-        else {
+        let decoded = match &loaded.pixels {
+            Pixels::Wz(archive) => soft(
+                CanvasPixels::with_root(
+                    self.engine,
+                    Arc::clone(archive),
+                    &loaded.root,
+                    Some(self.ws.root()),
+                    self.cx,
+                )
+                .decode(canvas, png),
+            )?,
+            Pixels::Unity { source, key } => {
+                let full = format!("{key}/{}", path.join("/"));
+                soft(super::unity_rgba(source, &full, None))?
+                    .flatten()
+                    .map(|image| (image.width, image.height, image.rgba.clone()))
+            }
+        };
+        let Some((width, height, rgba)) = decoded else {
             return Ok(None);
         };
         let origin = match wz_image::node_property(canvas, "origin") {
@@ -235,7 +270,8 @@ pub(super) fn int_value(value: &ImageValue) -> Option<i32> {
 }
 
 /// `root` 아래 `inner` 경로를 따라간다. 도중의 UOL 은 그 부모 기준으로 푼다.
-fn find_canvas<'n>(root: &'n Node, inner: &[&str]) -> Option<(&'n Node, &'n PngRef)> {
+/// 캔버스 마디와 UOL 을 푼 뒤의 이미지 안 경로도 돌려준다(Unity 그림은 그 경로로 찾는다).
+fn find_canvas<'n>(root: &'n Node, inner: &[&str]) -> Option<(&'n Node, &'n PngRef, Vec<String>)> {
     let mut path: Vec<String> = Vec::new();
     let mut node = root;
     for segment in inner.iter().filter(|s| !s.is_empty()) {
@@ -256,11 +292,12 @@ fn find_canvas<'n>(root: &'n Node, inner: &[&str]) -> Option<(&'n Node, &'n PngR
         }
     }
     match &node.value {
-        Some(ImageValue::Png(png)) => Some((node, png)),
+        Some(ImageValue::Png(png)) => Some((node, png, path)),
         _ => {
             let first = workspace::named_child(node, "0")?;
+            path.push("0".to_owned());
             match &first.value {
-                Some(ImageValue::Png(png)) => Some((first, png)),
+                Some(ImageValue::Png(png)) => Some((first, png, path)),
                 _ => None,
             }
         }
@@ -680,8 +717,13 @@ mod tests {
                 ),
             ],
         );
-        let (_, found) = find_canvas(&root, &["a", "b", "link1"]).expect("chain resolves");
+        let (_, found, path) = find_canvas(&root, &["a", "b", "link1"]).expect("chain resolves");
         assert_eq!(found.width, 7);
+        // Unity 그림은 UOL 을 푼 경로로 찾는다.
+        assert_eq!(path, ["c", "0"]);
+        // 캔버스가 아닌 마디는 그 아래 `0`.
+        let (_, _, path) = find_canvas(&root, &["c"]).expect("first frame");
+        assert_eq!(path, ["c", "0"]);
         assert!(find_canvas(&root, &["loop", "x"]).is_none());
     }
 }

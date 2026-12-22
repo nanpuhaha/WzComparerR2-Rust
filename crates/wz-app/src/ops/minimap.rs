@@ -5,11 +5,16 @@
 //! 크기·맵 영역·캔버스 스크롤·아이콘 자리는 GUI 미니맵과 같은 `wz_db::map_ui` 계산을 쓰고,
 //! 아이콘 분류는 `wz_db::minimap_icons`(원본 `AfterLoadMap`) 를 쓴다. 제목은 게임 폰트로 쓰며
 //! 원본 GDI+ 굵은 글씨와 같은 픽셀은 목표로 하지 않는다(ADR-0008).
+//!
+//! 데이터 루트가 Classic World(Unity) 폴더면 맵·프레임은 WZJS 이미지로 읽고, 아이콘은
+//! `Map/MapHelper.img/minimap` 이 없을 때 원본처럼 `UIMiniMap` 프리팹에서 읽는다(#173).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use wz_core::image::Node;
+use wz_db::map_scene::SceneSprite;
 use wz_db::map_ui::{
     layout_nine_patch, minimap_icon_rect, minimap_layout, minimap_map_region, world_to_canvas,
     NinePart, NinePatchSizes, MAP_UI_FONT_SIZE, MINIMAP_AREA_ALPHA, MINIMAP_LABEL_PADDING_RIGHT,
@@ -17,6 +22,7 @@ use wz_db::map_ui::{
 };
 use wz_db::minimap_icons::{build_icons, MinimapIconKind, NpcIconInfo};
 use wz_db::MapData;
+use wz_unity::classic::ClassicSource;
 
 use super::canvas::{soft, PngImage};
 use super::map::{int_value, Resources, Sprite};
@@ -30,12 +36,17 @@ use crate::{
 const FRAME_IMAGE: &str = "UI/UIWindow2.img";
 /// 지도 마크·미니맵 아이콘이 있는 이미지.
 const HELPER_IMAGE: &str = "Map/MapHelper.img";
+/// 원본 `UIMiniMap3.LoadWzResource`: `Map/MapHelper.img/minimap` 이 없으면(Classic World 데이터)
+/// 미니맵 프리팹의 첫 MonoBehaviour 가 가리키는 스프라이트를 같은 열쇠 이름으로 쓴다.
+const PREFAB_ICONS: &str = "_Prefab/UI/UIMiniMap.prefab/UIMiniMap/_Components/1";
 
 /// `map.minimap` 입력.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MinimapRenderInput {
     /// 데이터 루트 폴더(`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다).
+    /// Classic World(Unity) 클라이언트 폴더도 된다: `Map/MapHelper.img/minimap` 이 없으면 아이콘은
+    /// `UIMiniMap` 프리팹에서 읽는다.
     pub root: String,
     /// 맵 이미지 가상 경로(`Map/Map/Map1/100000000.img`).
     pub path: String,
@@ -98,6 +109,42 @@ pub struct RenderedMinimap {
     pub map_name: Option<String>,
     pub names_drawn: bool,
     pub mark: bool,
+}
+
+/// 아이콘을 Unity 프리팹에서 읽어야 하면 그 데이터(`Map/MapHelper.img/minimap` 이 없고
+/// 데이터 루트가 Classic World 일 때). 아니면 `None`(WZ `MapHelper` 에서 읽는다).
+fn prefab_icons(
+    engine: &Engine,
+    ws: &Workspace,
+    res: &Resources<'_>,
+    cx: &OpContext,
+) -> Result<Option<Arc<ClassicSource>>, AppError> {
+    if !ws.is_unity() {
+        return Ok(None);
+    }
+    let helper = res.image(HELPER_IMAGE)?;
+    if helper.is_some_and(|image| workspace::named_child(&image.root, "minimap").is_some()) {
+        return Ok(None);
+    }
+    cx.check_cancelled()?;
+    soft(engine.unity_source(ws.root()))
+}
+
+/// 프리팹 아이콘 하나(`<PREFAB_ICONS>/<열쇠>`). 아이콘은 크기만 쓰므로 원점은 0 이다.
+fn prefab_icon(source: &ClassicSource, key: &[String]) -> Result<Option<Arc<Sprite>>, AppError> {
+    let path = format!("{PREFAB_ICONS}/{}", key.join("/"));
+    let Some(image) = soft(super::unity_rgba(source, &path, None))?.flatten() else {
+        return Ok(None);
+    };
+    Ok(Some(Arc::new(Sprite {
+        info: SceneSprite {
+            width: i32::try_from(image.width).unwrap_or(0),
+            height: i32::try_from(image.height).unwrap_or(0),
+            origin: (0, 0),
+            z: 0,
+        },
+        rgba: image.rgba.clone(),
+    })))
 }
 
 fn inner(parts: &[&str]) -> Vec<String> {
@@ -235,7 +282,6 @@ pub fn render_minimap(
 ) -> Result<RenderedMinimap, AppError> {
     let root = std::path::Path::new(&input.root);
     let ws = Workspace::open(root)?;
-    ws.require_wz("map.minimap")?;
     let res = Resources::new(engine, cx, &ws);
     let Some(image) = res.image(&input.path)? else {
         return Err(AppError::not_found(format!(
@@ -384,14 +430,25 @@ pub fn render_minimap(
     let icons = build_icons(&map, &|id| npc_cache.get(&id).copied().flatten(), &|id| {
         mob_cache.get(&id).copied().flatten()
     });
+    let prefab = prefab_icons(engine, &ws, &res, cx)?;
     let (mut drawn, mut missing) = (0, 0);
+    // 프리팹 아이콘은 그림마다 아틀라스를 다시 풀므로, 같은 열쇠는 한 번만 읽는다(없음도 기억).
+    let mut prefab_cache: HashMap<Vec<String>, Option<Arc<Sprite>>> = HashMap::new();
     for icon in &icons {
-        let texture = match icon.kind {
-            MinimapIconKind::Mob(index) => res.sprite(
-                HELPER_IMAGE,
-                &inner(&["minimap", "mob", &index.to_string()]),
-            )?,
-            kind => res.sprite(HELPER_IMAGE, &inner(&["minimap", kind.resource_key()]))?,
+        let key = match icon.kind {
+            MinimapIconKind::Mob(index) => vec!["mob".to_owned(), index.to_string()],
+            kind => vec![kind.resource_key().to_owned()],
+        };
+        let texture = match &prefab {
+            Some(source) => match prefab_cache.get(&key) {
+                Some(cached) => cached.clone(),
+                None => {
+                    let texture = prefab_icon(source, &key)?;
+                    prefab_cache.insert(key, texture.clone());
+                    texture
+                }
+            },
+            None => res.sprite(HELPER_IMAGE, &[vec!["minimap".to_owned()], key].concat())?,
         };
         let Some(texture) = texture else {
             missing += 1;

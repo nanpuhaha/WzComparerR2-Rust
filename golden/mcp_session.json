@@ -2895,7 +2895,7 @@
                 "description": "그릴 월드 사각형. 생략하면 맵의 `VRLeft`…`VRBottom`, 없으면 오브젝트·타일이 차지하는 범위."
               },
               "root": {
-                "description": "데이터 루트 폴더(`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다).",
+                "description": "데이터 루트 폴더(`Map/Tile`·`Map/Obj`·`Map/Back` 을 함께 읽는다). Classic World(Unity)\n클라이언트 폴더도 된다(WZJS 이미지와 스프라이트시트).",
                 "type": "string"
               }
             },
@@ -3120,7 +3120,7 @@
                 "type": "string"
               },
               "root": {
-                "description": "데이터 루트 폴더(`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다).",
+                "description": "데이터 루트 폴더(`UI`·`Map/MapHelper.img`·`String`·`Npc`·`Mob` 과 게임 폰트를 함께 읽는다).\nClassic World(Unity) 클라이언트 폴더도 된다: `Map/MapHelper.img/minimap` 이 없으면 아이콘은\n`UIMiniMap` 프리팹에서 읽는다.",
                 "type": "string"
               }
             },
