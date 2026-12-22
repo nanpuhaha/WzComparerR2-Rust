@@ -236,6 +236,43 @@ fn overlay(placed: &[(&ExportFrame, i64, i64)], delay_ms: u32) -> Result<ExportF
     })
 }
 
+/// 모든 프레임을 한 캔버스로 맞출 때(origin 기준 합집합)도 한도 안인지 본다. 프레임마다는 작아도
+/// origin 이 프레임끼리 크게 움직이면 합친 캔버스가 터무니없이 커질 수 있다.
+///
+/// # Errors
+///
+/// 한도를 넘으면 [`MergeError::TooLarge`].
+pub fn check_canvas(frames: &[ExportFrame]) -> Result<(), MergeError> {
+    let left = frames
+        .iter()
+        .map(|f| -i64::from(f.origin.x))
+        .min()
+        .unwrap_or(0);
+    let top = frames
+        .iter()
+        .map(|f| -i64::from(f.origin.y))
+        .min()
+        .unwrap_or(0);
+    let right = frames
+        .iter()
+        .map(|f| -i64::from(f.origin.x) + i64::from(f.width))
+        .max()
+        .unwrap_or(1);
+    let bottom = frames
+        .iter()
+        .map(|f| -i64::from(f.origin.y) + i64::from(f.height))
+        .max()
+        .unwrap_or(1);
+    let (width, height) = ((right - left).max(1), (bottom - top).max(1));
+    if width > i64::from(MAX_SIDE)
+        || height > i64::from(MAX_SIDE)
+        || u64::try_from(width * height).map_or(true, |n| n > MAX_PIXELS)
+    {
+        return Err(MergeError::TooLarge);
+    }
+    Ok(())
+}
+
 /// `chat_balloon.ring`·`wz chat-balloon-ring` 이 함께 쓰는 합치기. 결과는 프레임마다 origin 이
 /// 있는 그림이다(한 캔버스로 맞추기는 [`wz_image::compose_anim_frames`]).
 ///
@@ -286,7 +323,9 @@ pub fn chat_balloon_ring(
         ))
     })?;
     cx.check_cancelled()?;
-    merge_ring(&parts).map_err(|err| {
+    merge_ring(&parts)
+        .and_then(|frames| check_canvas(&frames).map(|()| frames))
+        .map_err(|err| {
         AppError::invalid_input(match err {
             MergeError::MissingParts => format!(
                 "필수 멀티프레임(nw, n, ne, w, c, e, sw, s, se)이 모두 있어야 합니다: {path}"
@@ -310,6 +349,8 @@ pub fn encode_frames(frames: &[ExportFrame], gif: bool) -> Result<(u32, u32, Vec
     if frames.is_empty() {
         return Err("프레임이 없다".into());
     }
+    check_canvas(frames)
+        .map_err(|_| format!("합친 캔버스가 {MAX_SIDE}px·{MAX_PIXELS}픽셀 한도를 넘는다"))?;
     let (width, height, composed) = wz_image::compose_anim_frames(frames);
     let anim: Vec<wz_image::AnimFrame<'_>> = composed
         .iter()
@@ -506,5 +547,17 @@ mod tests {
         let mut parts = ring(1);
         parts.get_mut("se").unwrap()[0] = solid(1, 1, (-(MAX_SIDE as i32), 0), [1, 0, 0, 255], 0);
         assert_eq!(merge_ring(&parts).unwrap_err(), MergeError::TooLarge);
+    }
+
+    #[test]
+    fn frames_that_move_far_apart_are_refused_as_one_canvas() {
+        let near = solid(14, 14, (1_000_000_000, 0), [1, 0, 0, 255], 0);
+        let far = solid(14, 14, (-1_000_000_000, 0), [1, 0, 0, 255], 0);
+        assert_eq!(check_canvas(std::slice::from_ref(&near)), Ok(()));
+        assert_eq!(
+            check_canvas(&[near.clone(), far.clone()]),
+            Err(MergeError::TooLarge)
+        );
+        assert!(encode_frames(&[near, far], false).is_err());
     }
 }
