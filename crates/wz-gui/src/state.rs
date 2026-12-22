@@ -215,6 +215,10 @@ pub struct FileTree<'a> {
     pub archive: &'a Arc<WzArchive>,
 }
 
+/// 정렬한 디렉터리 순서의 열쇠: (연 아카이브 하나의 주소, 디렉터리 경로, 정렬). 같은 경로를
+/// 닫고 다시 열면 새 아카이브라 열쇠가 바뀐다.
+pub type TreeSortKey = (usize, String, crate::panels::options::TreeSort);
+
 pub struct AppState {
     pub archive: Option<Arc<WzArchive>>,
     pub archive_path: Option<std::path::PathBuf>,
@@ -436,6 +440,11 @@ pub struct AppState {
     pub load_rx: Option<crossbeam_channel::Receiver<LoadMsg>>,
     pub status: String,
     pub search: String,
+    /// 트리 디렉터리 정렬(옵션 창의 열 때 정렬·이미지 번호 정렬). 없으면 파일 순서.
+    pub tree_sort: Option<crate::panels::options::TreeSort>,
+    /// 정렬한 디렉터리 순서: (파일, 디렉터리 경로, 정렬) → (항목 수, 순서). 매 화면마다 다시
+    /// 정렬하지 않도록 둔다. 항목 수가 바뀌면 다시 만든다.
+    pub tree_sort_cache: HashMap<TreeSortKey, (usize, Arc<Vec<usize>>)>,
 }
 
 impl Default for AppState {
@@ -628,6 +637,8 @@ impl Default for AppState {
             load_rx: None,
             status: "WZ 파일을 열어 주세요 (Ctrl+O)".into(),
             search: String::new(),
+            tree_sort: None,
+            tree_sort_cache: HashMap::new(),
         }
     }
 }
@@ -778,6 +789,11 @@ impl AppState {
 
     /// 보이는 파일을 닫고, 남은 파일이 있으면 그 자리의 파일을 보인다.
     pub fn close_active(&mut self) {
+        // 닫는 아카이브의 정렬 순서는 다시 쓰지 않는다.
+        if let Some(archive) = &self.archive {
+            let id = Arc::as_ptr(archive) as usize;
+            self.tree_sort_cache.retain(|key, _| key.0 != id);
+        }
         let slot = self.active_slot;
         self.clear_active();
         if !self.parked.is_empty() {
@@ -793,6 +809,7 @@ impl AppState {
     pub fn close_all(&mut self) {
         self.parked.clear();
         self.open_queue.clear();
+        self.tree_sort_cache.clear();
         self.clear_active();
         self.active_slot = 0;
     }
