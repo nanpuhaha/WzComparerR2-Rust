@@ -47,6 +47,10 @@ pub struct SampleSpec {
     pub with_text: bool,
     /// 스프라이트시트의 지역판(`KR`).
     pub sheet_region: &'static str,
+    /// `Sound/Bgm00.img` 를 WZJS 항목으로도 올린다(소리 묶음과 같은 열쇠).
+    pub sound_json: bool,
+    /// 소리 묶음에 조각 `Extra` 를 더한다(같은 AudioClip).
+    pub extra_clip: bool,
 }
 
 impl Default for SampleSpec {
@@ -58,6 +62,8 @@ impl Default for SampleSpec {
             data_text: b"{}",
             with_text: true,
             sheet_region: "KR",
+            sound_json: false,
+            extra_clip: false,
         }
     }
 }
@@ -149,10 +155,16 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         ("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/GoPicnic.mp3", 5),
         ("Assets/WzAssets/Json/Etc/Data.json", 6),
     ];
-    let container: Vec<(&str, i64)> = container
+    let mut container: Vec<(&str, i64)> = container
         .into_iter()
         .filter(|(_, id)| spec.with_text || *id != 6)
         .collect();
+    if spec.sound_json {
+        container.push(("Assets/WzAssets/Json/Sound/Bgm00.img.wzjson", 2));
+    }
+    if spec.extra_clip {
+        container.push(("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Extra.mp3", 5));
+    }
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
     for (path, id) in container {

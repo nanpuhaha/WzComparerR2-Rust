@@ -1,0 +1,334 @@
+// wz-gui — Unity Classic World 패널(#151).
+// 원본 `Wzjs_Structure`(메인 창 "Unity 폴더 열기") 의 탐색 부분을 따로 된 패널로 옮긴 것이다.
+//
+// 워크플로 대조 (원본 → Rust):
+//   폴더 고르기 → `Wzjs_Structure.Open` → `wz_app::Engine::unity_source` (뒤 스레드)
+//   트리 펼치기(`WzjsNodeBuilder`) → `wz_app::ops::unity_list_items` (`unity.list` 과 같다)
+//   캔버스 미리보기(`UnityCanvas`) → `UnitySource::image` (지역판 고르기 포함)
+//   PNG 저장 → `wz_app::ops::unity_png` (`unity.image` 와 같다)
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
+
+use rfd::FileDialog;
+use wz_app::ops::{unity_list_items, unity_png, UnityListItem, UnitySource};
+
+type OpenResult = Result<(Arc<UnitySource>, String), String>;
+
+/// 패널 상태.
+#[derive(Default)]
+pub struct UnityPanelState {
+    engine: Arc<wz_app::Engine>,
+    source: Option<Arc<UnitySource>>,
+    pending: Option<Receiver<OpenResult>>,
+    /// 클라이언트 이름·버전 한 줄.
+    pub info: String,
+    /// 보고 있는 논리 경로(빈 문자열이면 맨 위).
+    pub path: String,
+    pub items: Vec<UnityListItem>,
+    /// 고른 항목의 논리 경로.
+    pub selected: Option<String>,
+    /// 고른 항목의 지역판과 지금 보는 지역판(`None` 이면 원본 우선순위).
+    pub regions: Vec<String>,
+    pub region: Option<String>,
+    preview: Option<(egui::TextureHandle, u32, u32)>,
+    pub status: String,
+}
+
+/// `base` 아래 `name`.
+pub fn child_path(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_string()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+/// 한 단계 위(맨 위면 그대로).
+pub fn parent_path(path: &str) -> String {
+    path.rsplit_once('/')
+        .map(|(p, _)| p.to_string())
+        .unwrap_or_default()
+}
+
+/// 들어갈 수 있는 항목(폴더·이미지·자식 있는 마디).
+pub fn is_container(item: &UnityListItem) -> bool {
+    matches!(item.kind.as_str(), "dir" | "image") || item.children.unwrap_or(0) > 0
+}
+
+/// 그림이 있을 수 있는 항목(캔버스·UOL).
+pub fn has_picture(item: &UnityListItem) -> bool {
+    matches!(item.kind.as_str(), "canvas" | "uol")
+}
+
+impl UnityPanelState {
+    /// 폴더를 뒤 스레드에서 연다. 번들 색인을 만드는 데 오래 걸릴 수 있다.
+    pub fn open(&mut self, root: PathBuf) {
+        let engine = Arc::clone(&self.engine);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let result = engine
+                .unity_source(&root)
+                .map(|source| {
+                    let info = wz_unity_info_line(&source);
+                    (source, info)
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(result);
+        });
+        self.pending = Some(rx);
+        self.status = "Unity 폴더를 여는 중…".into();
+    }
+
+    /// 뒤 스레드 결과를 받는다.
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.pending else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok((source, info))) => {
+                self.pending = None;
+                self.source = Some(source);
+                self.info = info;
+                self.status = "열림".into();
+                self.navigate(String::new());
+            }
+            Ok(Err(e)) => {
+                self.pending = None;
+                self.status = format!("열지 못했다: {e}");
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                self.status = "여는 스레드가 멈췄다".into();
+            }
+        }
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// `path` 로 들어가 목록을 다시 읽는다.
+    pub fn navigate(&mut self, path: String) {
+        let Some(source) = &self.source else {
+            return;
+        };
+        match unity_list_items(source, &path) {
+            Ok(items) => {
+                self.items = items;
+                self.path = path;
+                self.selected = None;
+                self.preview = None;
+                self.regions.clear();
+            }
+            Err(e) => self.status = format!("목록을 읽지 못했다: {e}"),
+        }
+    }
+
+    /// 항목을 고르고, 그림이 있으면 미리보기를 만든다.
+    fn select(&mut self, ctx: &egui::Context, path: String) {
+        self.selected = Some(path.clone());
+        self.preview = None;
+        let Some(source) = &self.source else {
+            return;
+        };
+        self.regions = source.image_regions(&path);
+        if self
+            .region
+            .as_ref()
+            .is_some_and(|r| !self.regions.contains(r))
+        {
+            self.region = None;
+        }
+        match source.image(&path, self.region.as_deref()) {
+            Ok(Some(image)) => {
+                let ci = egui::ColorImage::from_rgba_unmultiplied(
+                    [image.width as usize, image.height as usize],
+                    &image.rgba,
+                );
+                let tex = ctx.load_texture("unity_preview", ci, egui::TextureOptions::NEAREST);
+                self.preview = Some((tex, image.width, image.height));
+                self.status = format!("{path} ({}x{})", image.width, image.height);
+            }
+            Ok(None) => self.status = format!("그림이 없다: {path}"),
+            Err(e) => self.status = format!("그림을 풀지 못했다: {e}"),
+        }
+    }
+
+    fn save_png(&mut self) {
+        let (Some(source), Some(path)) = (&self.source, &self.selected) else {
+            return;
+        };
+        let name = path.rsplit('/').next().unwrap_or("image");
+        let Some(out) = FileDialog::new()
+            .set_file_name(format!("{name}.png"))
+            .add_filter("PNG", &["png"])
+            .save_file()
+        else {
+            return;
+        };
+        self.status = match unity_png(source, path, self.region.as_deref())
+            .map_err(|e| e.to_string())
+            .and_then(|png| std::fs::write(&out, png.bytes).map_err(|e| e.to_string()))
+        {
+            Ok(()) => format!("저장함: {}", out.display()),
+            Err(e) => format!("저장하지 못했다: {e}"),
+        };
+    }
+}
+
+fn wz_unity_info_line(source: &UnitySource) -> String {
+    let catalog = source.catalog();
+    let client = wz_app::ops::unity_client_info(source);
+    format!(
+        "{} · 번들 {} · 이미지 {}",
+        client.unwrap_or_else(|| "이름 없는 클라이언트".into()),
+        catalog.bundles.len(),
+        source.image_count()
+    )
+}
+
+/// 메뉴의 "Unity 폴더 열기".
+pub fn pick_and_open(state: &mut UnityPanelState) {
+    if let Some(dir) = FileDialog::new().pick_folder() {
+        state.open(dir);
+    }
+}
+
+pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
+    state.poll(ui.ctx());
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!state.is_loading(), egui::Button::new("Unity 폴더 열기…"))
+            .clicked()
+        {
+            pick_and_open(state);
+        }
+        if state.is_loading() {
+            ui.spinner();
+        }
+        ui.label(&state.info);
+    });
+    if !state.status.is_empty() {
+        ui.label(&state.status);
+    }
+    if state.source.is_none() {
+        ui.label(
+            "메이플스토리 월드 Classic World 클라이언트 폴더(또는 StreamingAssets/aa)를 고른다.",
+        );
+        return;
+    }
+
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!state.path.is_empty(), egui::Button::new("⬆ 위로"))
+            .clicked()
+        {
+            let up = parent_path(&state.path);
+            state.navigate(up);
+        }
+        ui.monospace(if state.path.is_empty() {
+            "/"
+        } else {
+            &state.path
+        });
+    });
+
+    let mut go: Option<String> = None;
+    let mut pick: Option<String> = None;
+    ui.columns(2, |cols| {
+        egui::ScrollArea::vertical()
+            .id_salt("unity_items")
+            .max_height(360.0)
+            .show(&mut cols[0], |ui| {
+                for item in &state.items {
+                    let path = child_path(&state.path, &item.name);
+                    let label = match item.kind.as_str() {
+                        "dir" => format!("📁 {}", item.name),
+                        "image" => format!("🗎 {}", item.name),
+                        kind => format!("{}  [{kind}]", item.name),
+                    };
+                    let selected = state.selected.as_deref() == Some(path.as_str());
+                    let resp = ui.selectable_label(selected, label);
+                    if resp.double_clicked() && is_container(item) {
+                        go = Some(path);
+                    } else if resp.clicked() {
+                        pick = Some(path);
+                    }
+                }
+            });
+        let ui = &mut cols[1];
+        if let Some(path) = &state.selected {
+            ui.monospace(path);
+        }
+        if !state.regions.is_empty() {
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label("지역판");
+                changed |= ui
+                    .selectable_value(&mut state.region, None, "자동")
+                    .changed();
+                for r in state.regions.clone() {
+                    changed |= ui
+                        .selectable_value(&mut state.region, Some(r.clone()), r)
+                        .changed();
+                }
+            });
+            if changed {
+                pick = state.selected.clone();
+            }
+        }
+        if let Some((tex, w, h)) = &state.preview {
+            ui.add(egui::Image::new(tex).max_width(320.0).max_height(320.0));
+            ui.label(format!("{w}x{h}"));
+            if ui.button("PNG 저장…").clicked() {
+                state.save_png();
+            }
+        }
+    });
+    if let Some(path) = go {
+        state.navigate(path);
+    } else if let Some(path) = pick {
+        let item = state
+            .items
+            .iter()
+            .find(|i| child_path(&state.path, &i.name) == path);
+        if item.is_some_and(|i| has_picture(i) || i.kind == "image") {
+            state.select(ui.ctx(), path);
+        } else {
+            state.selected = Some(path);
+            state.preview = None;
+            state.regions.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: &str, children: Option<usize>) -> UnityListItem {
+        UnityListItem {
+            name: "x".into(),
+            kind: kind.into(),
+            class_id: None,
+            children,
+        }
+    }
+
+    #[test]
+    fn paths_and_item_kinds() {
+        assert_eq!(child_path("", "Character"), "Character");
+        assert_eq!(child_path("Character", "a.img"), "Character/a.img");
+        assert_eq!(parent_path("Character/a.img/stand"), "Character/a.img");
+        assert_eq!(parent_path("Character"), "");
+        assert!(is_container(&item("dir", None)));
+        assert!(is_container(&item("sub", Some(2))));
+        assert!(!is_container(&item("int", Some(0))));
+        assert!(has_picture(&item("canvas", Some(0))));
+        assert!(has_picture(&item("uol", Some(0))));
+        assert!(!has_picture(&item("sub", Some(1))));
+    }
+}

@@ -108,12 +108,62 @@ pub fn compare_cancellable(
         let change = match (old_keys.get(key), new_keys.get(key)) {
             (Some(&c), None) => Some(whole(key, ChangeKind::Removed, c)),
             (None, Some(&c)) => Some(whole(key, ChangeKind::Added, c)),
-            (Some(&oc), Some(&nc)) => compare_image(old, new, key, oc, nc, options, &run),
+            (Some(&oc), Some(&nc)) => {
+                let image = compare_image(old, new, key, oc, nc, options, &run);
+                // 같은 열쇠에 WZJS 항목과 소리 묶음이 함께 있으면 소리 묶음도 따로 본다.
+                let sound_too = oc != class_id::AUDIO_CLIP
+                    && (old.catalog().sound.group(key).is_some()
+                        || new.catalog().sound.group(key).is_some());
+                if sound_too {
+                    merge_changes(image, compare_sound_group(old, new, key, options))
+                } else {
+                    image
+                }
+            }
             (None, None) => None,
         };
         out.extend(change);
     }
     Ok(out)
+}
+
+/// 같은 열쇠의 두 변화(WZJS 와 소리 묶음)를 하나로.
+fn merge_changes(a: Option<ImageChange>, b: Option<ImageChange>) -> Option<ImageChange> {
+    match (a, b) {
+        (Some(mut a), Some(b)) => {
+            a.nodes.extend(b.nodes);
+            a.truncated |= b.truncated;
+            a.error = a.error.or(b.error);
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    }
+}
+
+/// 소리 묶음만 따로 비교한다(옛·새 어느 쪽엔 묶음이 없으면 조각이 모두 더해지거나 빠진다).
+fn compare_sound_group(
+    old: &ClassicSource,
+    new: &ClassicSource,
+    key: &str,
+    options: CompareOptions,
+) -> Option<ImageChange> {
+    let mut collector = Collector {
+        changes: Vec::new(),
+        limit: options.max_node_changes,
+        truncated: false,
+        error: None,
+    };
+    let mut change = whole(key, ChangeKind::Changed, class_id::AUDIO_CLIP);
+    if let Err(e) = compare_sound_clips(old, new, key, &mut collector) {
+        change.error = Some(e.to_string());
+        return Some(change);
+    }
+    if collector.changes.is_empty() && !collector.truncated {
+        return None;
+    }
+    change.nodes = collector.changes;
+    change.truncated = collector.truncated;
+    Some(change)
 }
 
 /// 한 번 비교하는 동안 함께 쓰는 것.
@@ -444,7 +494,7 @@ fn show(value: &WzjsValue) -> String {
     }
 }
 
-fn compare_sound(
+fn compare_sound_clips(
     old: &ClassicSource,
     new: &ClassicSource,
     key: &str,
@@ -492,6 +542,16 @@ fn compare_sound(
         let len = |v: &Option<Vec<u8>>| v.as_ref().map(|v| format!("설명 {} 바이트", v.len()));
         out.push("(설명)".into(), ChangeKind::Changed, len(&ma), len(&mb));
     }
+    Ok(())
+}
+
+fn compare_sound(
+    old: &ClassicSource,
+    new: &ClassicSource,
+    key: &str,
+    out: &mut Collector,
+) -> Result<()> {
+    compare_sound_clips(old, new, key, out)?;
     // 소리 묶음이 entries 에도 있으면 그 바이트도 본다.
     if old.catalog().entries.contains_key(key) || new.catalog().entries.contains_key(key) {
         compare_bytes(old, new, key, out)?;
@@ -599,6 +659,37 @@ mod tests {
         assert_eq!(paths, ["stand/0", "walk/0"]);
         assert_eq!(regions[0].nodes[0].new.as_deref(), Some("지역판 JP"));
         std::fs::remove_dir_all(dj).unwrap();
+
+        // 같은 열쇠에 WZJS 와 소리 묶음이 함께 있으면 둘 다 본다.
+        let (s1, ds1) = open(
+            "snd-a",
+            &SampleSpec {
+                sound_json: true,
+                ..SampleSpec::default()
+            },
+        );
+        let (s2, ds2) = open(
+            "snd-b",
+            &SampleSpec {
+                sound_json: true,
+                extra_clip: true,
+                ..SampleSpec::default()
+            },
+        );
+        let sound = compare(&s1, &s2, CompareOptions::default()).unwrap();
+        assert_eq!(sound.len(), 1);
+        assert_eq!(sound[0].key, "Sound/Bgm00.img");
+        assert_eq!(
+            sound[0]
+                .nodes
+                .iter()
+                .map(|n| (n.path.as_str(), n.kind))
+                .collect::<Vec<_>>(),
+            [("Extra", ChangeKind::Added)]
+        );
+        for d in [ds1, ds2] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
 
         // 한쪽에만 있는 이미지.
         let (c, dc) = open(

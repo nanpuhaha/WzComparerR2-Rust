@@ -8,7 +8,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use wz_unity::classic::{ClassicSource, ClientInfo, ListEntry};
+use wz_unity::classic::{ClientInfo, ListEntry};
+
+/// 연 Classic World 폴더. GUI 가 wz-unity 에 직접 기대지 않도록 다시 내보낸다.
+pub use wz_unity::classic::ClassicSource as UnitySource;
+use wz_unity::classic::ClassicSource;
 use wz_unity::wzjs::{WzjsNode, WzjsValue};
 
 use crate::{
@@ -98,6 +102,12 @@ impl Operation for UnityInfo {
     ) -> Result<UnityInfoOutput, AppError> {
         unity_info(engine, Path::new(&input.root))
     }
+}
+
+/// 클라이언트 "이름 버전"(원본 `Wzjs_Structure.ClientVersion` 표시). 없으면 `None`.
+#[must_use]
+pub fn unity_client_info(source: &ClassicSource) -> Option<String> {
+    ClientInfo::resolve(&source.catalog().root_path).display_name()
 }
 
 /// `unity.info` 와 `wz unity-info` 가 함께 쓰는 본체(경로를 그대로 받는다).
