@@ -9,6 +9,7 @@ use crate::reader::ByteReader;
 
 /// 원본 `UnityClassIds`.
 pub mod class_id {
+    pub const GAME_OBJECT: i32 = 1;
     pub const TEXTURE_2D: i32 = 28;
     pub const TEXT_ASSET: i32 = 49;
     pub const AUDIO_CLIP: i32 = 83;

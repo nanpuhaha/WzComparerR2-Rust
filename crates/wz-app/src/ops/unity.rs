@@ -163,6 +163,9 @@ pub struct UnityListItem {
     /// WZJS 마디면 자식 수.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<usize>,
+    /// 프리팹 GameObject·컴포넌트(`kind` = `info`)의 설명 줄(원본 `UnityPrefabNodeInfo`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 /// `unity.list` 출력.
@@ -218,6 +221,14 @@ pub fn unity_list(engine: &Engine, root: &Path, path: &str) -> Result<UnityListO
 ///
 /// 경로가 없거나 WZJS 를 풀지 못하면 [`AppError`].
 pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListItem>, AppError> {
+    // 원본 `WzjsNodeBuilder` 가 열쇠 밖에 만드는 마디(`_Prefab`·`_SpriteSheet`·`_SpriteSet`).
+    if wz_unity::classic::assets::is_asset_path(path) {
+        let children = source
+            .asset_children(path)
+            .map_err(|err| AppError::not_found(err.to_string()))?
+            .unwrap_or_default();
+        return Ok(children.into_iter().map(asset_item).collect());
+    }
     // 소리 묶음(`Sound/Bgm00.img`)은 조각 목록.
     if !source.catalog().entries.contains_key(path) {
         if let Some(group) = source.catalog().sound.group(path) {
@@ -229,6 +240,7 @@ pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListIte
                     kind: "sound".into(),
                     class_id: Some(wz_unity::objects::class_id::AUDIO_CLIP),
                     children: None,
+                    fields: Vec::new(),
                 })
                 .collect());
         }
@@ -243,6 +255,7 @@ pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListIte
                 kind: kind_name(&c.value).to_string(),
                 class_id: None,
                 children: Some(c.children.len()),
+                fields: Vec::new(),
             })
             .collect());
     }
@@ -255,12 +268,14 @@ pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListIte
                 kind: "dir".into(),
                 class_id: None,
                 children: None,
+                fields: Vec::new(),
             },
             ListEntry::Image { name, class_id } => UnityListItem {
                 name,
                 kind: "image".into(),
                 class_id: Some(class_id),
                 children: None,
+                fields: Vec::new(),
             },
         })
         .collect();
@@ -268,6 +283,23 @@ pub fn list_items(source: &ClassicSource, path: &str) -> Result<Vec<UnityListIte
         return Err(AppError::not_found(format!("Unity 경로가 없다: {path}")));
     }
     Ok(items)
+}
+
+fn asset_item(child: wz_unity::classic::assets::AssetChild) -> UnityListItem {
+    use wz_unity::classic::assets::AssetKind;
+    let kind = match child.kind {
+        AssetKind::Folder => "dir",
+        AssetKind::Prefab => "prefab",
+        AssetKind::Info(_) => "info",
+        AssetKind::Canvas => "canvas",
+    };
+    UnityListItem {
+        name: child.name,
+        kind: kind.into(),
+        class_id: None,
+        children: child.children,
+        fields: child.fields,
+    }
 }
 
 fn wzjs_node(
@@ -487,8 +519,12 @@ pub struct UnityImageInput {
     /// Classic World 클라이언트 폴더(`<Client>_Data`, `StreamingAssets/aa` 이나 번들 폴더도 된다).
     pub root: String,
     /// 캔버스·UOL 마디나 스프라이트셋의 논리 가상 경로(`Character/00002000.img/stand1/0/body`).
+    /// 원본 트리의 열쇠 밖 그림도 된다: 프리팹(`_Prefab/UI/UIMiniMap.prefab/…/mark`,
+    /// `_Prefab/_Texture2D/<파일>/<이름 [PathID]>`), 시트 아틀라스(`Character/_SpriteSheet/00002000.img`),
+    /// 셋 페이지(`UI/_SpriteSet/…`).
     pub path: String,
-    /// 지역판(`KR`·`JP`·`TW`·`CN`·`Common`). 생략하면 원본 우선순위.
+    /// 지역판(`KR`·`JP`·`TW`·`CN`·`Common`). 생략하면 원본 우선순위. 시트 아틀라스는 `KR/0` 처럼
+    /// 지역/페이지, 셋 페이지는 번호.
     #[serde(default)]
     pub region: Option<String>,
 }
@@ -535,7 +571,7 @@ impl Operation for UnityImage {
         cx.check_cancelled()?;
         let png = cx.artifacts().store(&image.bytes, "image/png", "png")?;
         Ok(UnityImageOutput {
-            regions: source.image_regions(&path),
+            regions: unity_regions(&source, &path),
             path,
             width: image.width,
             height: image.height,
@@ -554,15 +590,42 @@ pub fn unity_png(
     path: &str,
     region: Option<&str>,
 ) -> Result<super::PngImage, AppError> {
-    let image = source
-        .image(path, region)
-        .map_err(|err| AppError::invalid_input(err.to_string()))?
+    let image = unity_rgba(source, path, region)?
         .ok_or_else(|| AppError::not_found(format!("그림이 없는 Unity 경로다: {path}")))?;
     Ok(super::PngImage {
         width: image.width,
         height: image.height,
         bytes: wz_image::encode_png_rgba8(image.width, image.height, &image.rgba),
     })
+}
+
+/// 그림 마디의 RGBA. 열쇠 밖 그림(프리팹 Texture2D·Sprite, 시트 아틀라스, 셋 페이지)은 `region` 이
+/// 페이지 이름이다(시트 `KR/0`, 셋 `0`). GUI 도 쓴다.
+///
+/// # Errors
+///
+/// 풀지 못하면 [`AppError`].
+pub fn unity_rgba(
+    source: &ClassicSource,
+    path: &str,
+    region: Option<&str>,
+) -> Result<Option<Arc<wz_unity::texture::RgbaImage>>, AppError> {
+    let image = if wz_unity::classic::assets::is_asset_path(path) {
+        source.asset_canvas(path, region).map(|i| i.map(Arc::new))
+    } else {
+        source.image(path, region)
+    };
+    image.map_err(|err| AppError::invalid_input(err.to_string()))
+}
+
+/// 그림 마디의 지역판(열쇠 밖 그림은 페이지 이름). 없으면 빈 목록. GUI 도 쓴다.
+#[must_use]
+pub fn unity_regions(source: &ClassicSource, path: &str) -> Vec<String> {
+    if wz_unity::classic::assets::is_asset_path(path) {
+        source.asset_canvas_pages(path).unwrap_or_default()
+    } else {
+        source.image_regions(path)
+    }
 }
 
 // ---------------------------------------------------------------- unity.sound
