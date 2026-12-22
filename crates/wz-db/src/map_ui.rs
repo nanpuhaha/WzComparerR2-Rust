@@ -311,6 +311,10 @@ pub const MINIMAP_LABEL_PADDING_RIGHT: f32 = 6.0;
 /// 지도 마크 위치(`imgMapMark`).
 pub const MINIMAP_MARK_POS: (i32, i32) = (7, 17);
 
+/// 월드맵 창 안 맵 영역 위치(`Canvas.SetLeft(mapArea, 7)`, `SetTop(mapArea, 44)`). 창 배경은
+/// `UIWindow2.img/WorldMap/Border/0` 을 늘리지 않고 그린다(`Stretch.None`).
+pub const WORLDMAP_AREA_POS: (i32, i32) = (7, 44);
+
 /// 원본 맵 UI 글꼴 크기(`MapRenderResourceKey.DefaultFontSize`).
 pub const MAP_UI_FONT_SIZE: f32 = 12.0;
 

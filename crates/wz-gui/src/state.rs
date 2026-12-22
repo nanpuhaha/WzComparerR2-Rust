@@ -109,6 +109,8 @@ pub struct WorldMapTextures {
     pub links: Vec<Option<egui::TextureHandle>>,
     pub paths: Vec<Option<egui::TextureHandle>>,
     pub cur_pos: Option<egui::TextureHandle>,
+    /// 창 배경(`WorldMap/Border/0`).
+    pub border: Option<egui::TextureHandle>,
     pub quest_bases: Vec<Option<egui::TextureHandle>>,
     pub fogs: Vec<Option<egui::TextureHandle>>,
 }

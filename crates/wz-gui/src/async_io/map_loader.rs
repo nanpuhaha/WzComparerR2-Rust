@@ -201,6 +201,7 @@ pub fn find_worldmap_for_map(root: &std::path::Path, map_id: i32) -> Option<Stri
 struct WorldMapResources {
     map_images: std::collections::BTreeMap<i32, crate::worldmap::WorldMapTexture>,
     cur_pos: Option<crate::worldmap::WorldMapTexture>,
+    border: Option<crate::worldmap::WorldMapTexture>,
     display_names: std::collections::HashMap<String, String>,
 }
 
@@ -222,7 +223,20 @@ fn load_worldmap_resources(root: &std::path::Path) -> WorldMapResources {
         }
     }
     resources.display_names = load_worldmap_display_names(root);
+    resources.border = load_worldmap_border(root);
     resources
+}
+
+/// 월드맵 창 배경 `UIWindow2.img/WorldMap/Border/0`(원본 `UIWorldMap` 의 `canvasBackTexture`).
+/// `WorldMap` 이름이 여러 번 나오므로 `Border` 를 가진 노드를 고른다.
+fn load_worldmap_border(root: &std::path::Path) -> Option<crate::worldmap::WorldMapTexture> {
+    let (ui, source) = find_image_in_dir(&root.join("UI"), "UIWindow2.img")?;
+    let node = ui
+        .object_children()
+        .iter()
+        .filter(|child| child.name.as_ref() == "WorldMap")
+        .find_map(|child| helper_path(child, &["Border", "0"]))?;
+    worldmap_texture(root, node, &source)
 }
 
 /// `UIWorldMap.LoadWzResource` 의 `combo:worldSearch`/`regionSearch*` 이름 사전.
@@ -516,6 +530,7 @@ fn parse_worldmap_node_with(
         fogs,
         map_images: resources.map_images.clone(),
         cur_pos: resources.cur_pos.clone(),
+        border: resources.border.clone(),
     }
 }
 

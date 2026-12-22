@@ -118,5 +118,6 @@ base_origin=(320,240)`, 스팟 7개, `mapImage` 50종, `curPos` 존재를 확인
   늘이기). 아이콘 분류는 GUI 와 같은 `wz_db::minimap_icons`(GUI `minimap.rs` 에서 옮김)다. 카메라가 없으므로
   캔버스가 맵 영역보다 크면 `center`(생략하면 미니맵 가운데)가 보이게 민다.
 - GUI: 프레임이 있으면 창 전체를 그리고 그 안에 기존 맵 영역을 둔다.
-- 월드맵 창 프레임(`UIWorldMap`)은 아직 그리지 않는다. 같은 `layout_nine_patch` 로 붙일 수 있다.
+- 월드맵 창: 원본은 9-patch 가 아니라 `UIWindow2.img/WorldMap/Border/0` 한 장을 늘리지 않고 깔고 맵 영역을
+  `(7, 44)` 에 둔다(`WORLDMAP_AREA_POS`). GUI 월드맵도 데이터에 이 그림이 있으면 같은 자리로 그린다. 콤보박스·버튼은 egui 위젯이다.
 - 실데이터(`UI_000.wz` 의 `MaxMap` 조각 크기·위치, 제목 자리)는 Windows 세션에서 확인한다.
