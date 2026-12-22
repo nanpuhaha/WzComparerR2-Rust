@@ -1,4 +1,4 @@
-//! 공식 Spine 런타임(`rusty_spine`, Spine 4.2)으로 포즈를 계산해 [`crate::raster`] 로 그린다.
+//! 공식 Spine 런타임(`rusty_spine` 0.7, Spine 4.1)으로 포즈를 계산해 [`crate::raster`] 로 그린다.
 //!
 //! 이 모듈은 Spine Runtimes License 를 따르는 코드를 부른다. 기능 `runtime` 을 켠 빌드에만
 //! 들어간다(`docs/spine.md`).
@@ -12,7 +12,7 @@ use std::sync::{Arc, Once};
 
 use rusty_spine::controller::SkeletonController;
 use rusty_spine::{
-    AnimationStateData, Atlas, BlendMode, Physics, SkeletonBinary, SkeletonData, SkeletonJson,
+    AnimationStateData, Atlas, BlendMode, SkeletonBinary, SkeletonData, SkeletonJson,
 };
 
 use crate::raster::{Blend, Canvas, Mesh, Texture};
@@ -118,7 +118,7 @@ pub struct Rendered {
 
 /// 아틀라스와 스켈레톤 데이터를 읽는다. `version` 은 [`crate::detect`] 로 읽은 데이터 버전이다.
 ///
-/// 바이너리는 런타임과 같은 4.2 만 넘긴다. 옮겨 온 C 런타임은 형식이 다른 바이너리에서 null
+/// 바이너리는 런타임과 같은 [`crate::RUNTIME_VERSION`] 만 넘긴다. 옮겨 온 C 런타임은 형식이 다른 바이너리에서 null
 /// 포인터를 읽어 프로세스를 멈출(abort) 수 있다(데몬도 함께 죽는다). JSON 은 파서가 먼저 검사한다.
 ///
 /// # Errors
@@ -130,9 +130,13 @@ pub fn load(
     format: SkelFormat,
     version: &str,
 ) -> Result<Skeleton, String> {
-    if format == SkelFormat::Binary && !version.starts_with("4.2.") {
+    let same_minor = version
+        .strip_prefix(crate::RUNTIME_VERSION)
+        .is_some_and(|rest| rest.starts_with('.'));
+    if format == SkelFormat::Binary && !same_minor {
         return Err(format!(
-            "바이너리 스켈레톤은 런타임과 같은 4.2 만 읽는다(데이터 {version})"
+            "바이너리 스켈레톤은 런타임과 같은 {} 만 읽는다(데이터 {version})",
+            crate::RUNTIME_VERSION
         ));
     }
     install_callbacks();
@@ -232,7 +236,7 @@ impl Skeleton {
 
         let mut frames: Vec<Vec<Piece>> = Vec::with_capacity(count);
         for i in 0..count {
-            controller.update(if i == 0 { 0.0 } else { step }, Physics::Update);
+            controller.update(if i == 0 { 0.0 } else { step });
             frames.push(
                 controller
                     .renderables()
@@ -347,7 +351,7 @@ mod tests {
 
     const ATLAS: &str = "page.png\nsize: 4,4\nfilter: Nearest,Nearest\nbox\nbounds: 0,0,4,4\n";
     const JSON: &str = r#"{
-        "skeleton": { "spine": "4.2.0" },
+        "skeleton": { "spine": "4.1.0" },
         "bones": [ { "name": "root" } ],
         "slots": [ { "name": "s", "bone": "root", "attachment": "box" } ],
         "skins": [ { "name": "default", "attachments": { "s": { "box": { "width": 4, "height": 4 } } } } ],
@@ -358,7 +362,7 @@ mod tests {
 
     /// 4000x4000 상자(10프레임이면 600 MiB 가 넘는다).
     const BIG_JSON: &str = r#"{
-        "skeleton": { "spine": "4.2.0" },
+        "skeleton": { "spine": "4.1.0" },
         "bones": [ { "name": "root" } ],
         "slots": [ { "name": "s", "bone": "root", "attachment": "box" } ],
         "skins": [ { "name": "default", "attachments": { "s": { "box": { "width": 4000, "height": 4000 } } } } ],
@@ -367,8 +371,9 @@ mod tests {
 
     #[test]
     fn renders_a_moving_box() {
-        let skeleton = load(ATLAS, JSON.as_bytes(), SkelFormat::Json, "4.2.0");
-        assert!(load(ATLAS, &[0; 16], SkelFormat::Binary, "4.1.24").is_err());
+        let skeleton = load(ATLAS, JSON.as_bytes(), SkelFormat::Json, "4.1.0");
+        assert!(load(ATLAS, &[0; 16], SkelFormat::Binary, "4.2.24").is_err());
+        assert!(load(ATLAS, &[0; 16], SkelFormat::Binary, "4.10.0").is_err());
         let Ok(skeleton) = skeleton else {
             unreachable!("{skeleton:?}");
         };
@@ -419,7 +424,7 @@ mod tests {
             max_side: 1 << 20,
             ..options.clone()
         };
-        let Ok(big) = load(ATLAS, BIG_JSON.as_bytes(), SkelFormat::Json, "4.2.0") else {
+        let Ok(big) = load(ATLAS, BIG_JSON.as_bytes(), SkelFormat::Json, "4.1.0") else {
             unreachable!();
         };
         let err = big.render(&huge, &textures).map_err(|e| e.to_string());

@@ -52,7 +52,7 @@ fn info_pairs_atlas_and_skeleton_like_the_original() {
         "Effect/Spine.img/v4",
     ] {
         let out = info(dir.path(), &root, path);
-        assert_eq!(out["version"], "4.2.0", "{path}");
+        assert_eq!(out["version"], "4.1.0", "{path}");
         assert_eq!(out["major"], 4);
         assert_eq!(out["format"], "json");
         assert_eq!(out["atlas"], "v4/box.atlas");
@@ -64,12 +64,12 @@ fn info_pairs_atlas_and_skeleton_like_the_original() {
 
     // KMST 1172: 공용 이름 `atlas` 와 이름만 있는 바이너리.
     let out = info(dir.path(), &root, "Effect/Spine.img/shared/box");
-    assert_eq!(out["version"], "4.1.24");
+    assert_eq!(out["version"], "4.2.24");
     assert_eq!(out["format"], "binary");
     assert_eq!(out["atlas"], "shared/atlas");
     if cfg!(feature = "spine") {
-        // 4.2 가 아닌 바이너리는 런타임에 넘기지 않는다.
-        assert!(out["load_error"].as_str().unwrap().contains("4.2"), "{out}");
+        // 런타임(4.1)과 다른 바이너리는 넘기지 않는다.
+        assert!(out["load_error"].as_str().unwrap().contains("4.1"), "{out}");
     }
     // 런타임이 읽지 못하니 그릴 수 없다.
     assert_eq!(out["renderable"], false);

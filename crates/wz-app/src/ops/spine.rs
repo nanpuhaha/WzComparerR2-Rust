@@ -4,7 +4,7 @@
 //! (`*.json`·`*.skel`·이름만 있는 바이너리) 노드를 고르면 형제 노드에서 짝을 찾고, KMST 1172
 //! 이후의 공용 이름 `atlas` 도 본다. 경로가 둘을 담은 노드를 가리키면 그 안 첫 `*.atlas` 를 쓴다.
 //!
-//! 그리기는 `wz-spine` 의 `runtime` 기능(공식 런타임, Spine 4.2)이 켜진 빌드만 한다. 이 기능은
+//! 그리기는 `wz-spine` 의 `runtime` 기능(공식 런타임 `rusty_spine` 0.7, Spine 4.1)이 켜진 빌드만 한다. 이 기능은
 //! Spine Runtimes License 를 따르므로 기본으로 꺼져 있다(`docs/spine.md`). 2.x 데이터는 아직
 //! 그리지 못한다.
 
@@ -67,7 +67,7 @@ pub struct SpineAnimation {
 /// `spine.info` 출력.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct SpineInfoOutput {
-    /// 데이터의 Spine 버전(`4.2.18`).
+    /// 데이터의 Spine 버전(`4.1.19`).
     pub version: String,
     /// 주 버전.
     pub major: u32,
@@ -80,7 +80,7 @@ pub struct SpineInfoOutput {
     pub pages: Vec<SpinePage>,
     /// 이 빌드에 Spine 런타임이 있는지(`spine` 기능).
     pub runtime: bool,
-    /// 런타임이 읽는 버전(`4.2`).
+    /// 런타임이 읽는 버전(`4.1`).
     pub runtime_version: Option<String>,
     /// 이 빌드가 그릴 수 있는지.
     pub renderable: bool,
@@ -413,7 +413,7 @@ pub fn spine_info(
         })
         .collect();
     let (animations, skins, load_error, loaded) = runtime_listing(&source);
-    // 런타임이 실제로 읽어야 그릴 수 있다(4.2 가 아닌 바이너리 등은 못 그린다).
+    // 런타임이 실제로 읽어야 그릴 수 있다(런타임과 다른 버전의 바이너리 등은 못 그린다).
     let renderable = wz_spine::runtime_available() && source.major == 4 && loaded;
     Ok(SpineInfoOutput {
         version: source.version.clone(),

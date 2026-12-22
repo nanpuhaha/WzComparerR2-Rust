@@ -40,7 +40,7 @@ fn spine_info_reports_the_pair() {
         String::from_utf8_lossy(&output.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["version"], "4.2.0");
+    assert_eq!(json["version"], "4.1.0");
     assert_eq!(json["atlas"], "v4/box.atlas");
     assert_eq!(json["runtime"], cfg!(feature = "spine"));
 }

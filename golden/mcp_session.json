@@ -3433,7 +3433,7 @@
                 "type": "boolean"
               },
               "runtime_version": {
-                "description": "런타임이 읽는 버전(`4.2`).",
+                "description": "런타임이 읽는 버전(`4.1`).",
                 "type": [
                   "string",
                   "null"
@@ -3450,7 +3450,7 @@
                 "type": "array"
               },
               "version": {
-                "description": "데이터의 Spine 버전(`4.2.18`).",
+                "description": "데이터의 Spine 버전(`4.1.19`).",
                 "type": "string"
               }
             },

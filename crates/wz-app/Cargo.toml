@@ -30,7 +30,7 @@ sha2.workspace = true
 
 [features]
 default = []
-# 공식 Spine 런타임(rusty_spine, Spine 4.2)으로 `spine.render` 를 그린다. Spine Runtimes License 를
+# 공식 Spine 런타임(rusty_spine 0.7, Spine 4.1)으로 `spine.render` 를 그린다. Spine Runtimes License 를
 # 따르므로 기본으로 끈다(#111, docs/spine.md).
 spine = ["wz-spine/runtime"]
 
