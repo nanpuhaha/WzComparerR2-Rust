@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::source::ClassicSource;
+use super::source::{ClassicSource, SoundClip};
 use crate::error::Result;
 use crate::objects::class_id;
 use crate::wzjs::{WzjsNode, WzjsValue};
@@ -173,8 +173,9 @@ fn compare_key(
     };
     let has_group =
         old.catalog().sound.group(key).is_some() || new.catalog().sound.group(key).is_some();
-    let sound = if has_group {
-        compare_sound_group(old, new, key, options)
+    // 소리 묶음에 들어가기 전에도 취소를 본다(묶음 안에서는 조각마다 본다).
+    let sound = if has_group && !(run.is_cancelled)() {
+        compare_sound_group(old, new, key, options, run.is_cancelled)
     } else {
         None
     };
@@ -228,14 +229,15 @@ fn compare_sound_group(
     new: &ClassicSource,
     key: &str,
     options: CompareOptions,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Option<ImageChange> {
     let mut collector = Collector::new(options.max_node_changes);
     let mut change = whole(key, ChangeKind::Changed, class_id::AUDIO_CLIP);
-    if let Err(e) = compare_sound_clips(old, new, key, &mut collector) {
+    // 읽다 실패해도 이미 찾은 조각 변화와 잘림 표시는 남긴다.
+    if let Err(e) = compare_sound_clips(old, new, key, is_cancelled, &mut collector) {
         change.error = Some(e.to_string());
-        return Some(change);
     }
-    if collector.changes.is_empty() && !collector.truncated {
+    if collector.changes.is_empty() && !collector.truncated && change.error.is_none() {
         return None;
     }
     change.nodes = collector.changes;
@@ -545,13 +547,15 @@ fn diff_canvas(cx: &mut TreeCx<'_>, inner: &str) {
     if !cx.pixels {
         return;
     }
-    // 목록이 달라도 두 쪽에 다 있는 지역판은 픽셀까지 본다.
+    // 목록이 달라도 두 쪽에 다 있는 지역판은 픽셀까지 본다(순서는 옛 목록대로).
     let regions: Vec<Option<&str>> = if ra.is_empty() && rb.is_empty() {
         vec![None]
     } else {
+        let in_new: HashSet<&str> = rb.iter().map(String::as_str).collect();
         ra.iter()
-            .filter(|r| rb.contains(r))
-            .map(|r| Some(r.as_str()))
+            .map(String::as_str)
+            .filter(|r| in_new.contains(r))
+            .map(Some)
             .collect()
     };
     for region in regions {
@@ -606,42 +610,53 @@ fn compare_sound_clips(
     old: &ClassicSource,
     new: &ClassicSource,
     key: &str,
+    is_cancelled: &dyn Fn() -> bool,
     out: &mut Collector,
 ) -> Result<()> {
-    // 원본 AudioClip 비교: 채널·주파수·`Length` 원값·자원 위치·크기. 보이기는 따로.
-    type Clip = ((i32, i32, u32, u64, u64), String);
-    let clips = |s: &ClassicSource| -> Result<BTreeMap<String, Clip>> {
-        Ok(s.sound_clips(key)?
+    // 원본 `UnityFileComparer.CompareData` 의 AudioClip 비교: 채널·주파수·`Length`(반올림 전
+    // 값을 `==` 로)·자원 위치·크기. 오디오 본문은 비교하지 않는다. 보이는 문자열은 바뀐 조각만 만든다.
+    fn same(a: &SoundClip, b: &SoundClip) -> bool {
+        a.channels == b.channels
+            && a.frequency == b.frequency
+            && a.length == b.length
+            && a.resource_offset == b.resource_offset
+            && a.resource_size == b.resource_size
+    }
+    fn shown(c: &SoundClip) -> Option<String> {
+        Some(format!(
+            "{}ch {}Hz {}s @{} {}B",
+            c.channels, c.frequency, c.length, c.resource_offset, c.resource_size
+        ))
+    }
+    let names = |s: &ClassicSource| -> BTreeSet<String> {
+        s.catalog()
+            .sound
+            .group(key)
+            .map(|g| g.clips.keys().cloned().collect())
             .unwrap_or_default()
-            .into_iter()
-            .map(|c| {
-                let id = (
-                    c.channels,
-                    c.frequency,
-                    c.length.to_bits(),
-                    c.resource_offset,
-                    c.resource_size,
-                );
-                let shown = format!(
-                    "{}ch {}Hz {}s @{} {}B",
-                    c.channels, c.frequency, c.length, c.resource_offset, c.resource_size
-                );
-                (c.name, (id, shown))
-            })
-            .collect())
     };
-    let a = clips(old)?;
-    let b = clips(new)?;
-    for name in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
-        match (a.get(name), b.get(name)) {
-            (Some(x), None) => out.push(name.clone(), ChangeKind::Removed, Some(x.1.clone()), None),
-            (None, Some(y)) => out.push(name.clone(), ChangeKind::Added, None, Some(y.1.clone())),
-            (Some(x), Some(y)) if x.0 != y.0 => out.push(
-                name.clone(),
-                ChangeKind::Changed,
-                Some(x.1.clone()),
-                Some(y.1.clone()),
-            ),
+    let (na, nb) = (names(old), names(new));
+    for name in na.union(&nb) {
+        // 조각마다 AudioClip 을 읽으므로 그 앞에서 취소를 본다.
+        if is_cancelled() {
+            return Ok(());
+        }
+        let a = if na.contains(name) {
+            old.sound_clip(key, name)?
+        } else {
+            None
+        };
+        let b = if nb.contains(name) {
+            new.sound_clip(key, name)?
+        } else {
+            None
+        };
+        match (&a, &b) {
+            (Some(x), None) => out.push(name.clone(), ChangeKind::Removed, shown(x), None),
+            (None, Some(y)) => out.push(name.clone(), ChangeKind::Added, None, shown(y)),
+            (Some(x), Some(y)) if !same(x, y) => {
+                out.push(name.clone(), ChangeKind::Changed, shown(x), shown(y));
+            }
             _ => {}
         }
     }
@@ -931,6 +946,87 @@ mod tests {
         let v = |x: f32, y: f32| WzjsValue::Vector(x, y);
         assert!(same_value(&v(10.25, 20.0), &v(10.375, 20.0)));
         assert!(!same_value(&v(10.75, 20.0), &v(10.25, 20.0)));
+        // C# Math.Round 은 짝수로 반올림한다(10.5 → 10, 11.5 → 12).
+        assert!(same_value(&v(10.5, 20.0), &v(10.0, 20.0)));
+        assert!(!same_value(&v(10.5, 20.0), &v(11.0, 20.0)));
+        assert!(same_value(&v(11.5, 20.0), &v(12.0, 20.0)));
+    }
+
+    #[test]
+    fn clip_length_sign_of_zero_is_not_a_change() {
+        let (a, da) = open(
+            "zero-a",
+            &SampleSpec {
+                clip_length: 0.0,
+                ..SampleSpec::default()
+            },
+        );
+        let (b, db) = open(
+            "zero-b",
+            &SampleSpec {
+                clip_length: -0.0,
+                ..SampleSpec::default()
+            },
+        );
+        assert!(compare(&a, &b, CompareOptions::default())
+            .unwrap()
+            .is_empty());
+        for d in [da, db] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn summary_counts_past_the_image_limit() {
+        let (a, da) = open("sum-a", &SampleSpec::default());
+        let (b, db) = open(
+            "sum-b",
+            &SampleSpec {
+                info: 8,
+                data_text: b"{\"x\":1}",
+                ..SampleSpec::default()
+            },
+        );
+        let opts = CompareOptions::default();
+        let one = compare_summary(&a, &b, opts, 1, &|| false).unwrap();
+        let two = compare_summary(&a, &b, opts, 2, &|| false).unwrap();
+        assert_eq!((one.changed, two.changed), (2, 2));
+        assert_eq!((one.changes.len(), one.truncated), (1, true));
+        assert_eq!((two.changes.len(), two.truncated), (2, false));
+        for d in [da, db] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn sound_group_checks_cancel_and_keeps_errors() {
+        let (a, da) = open("sg-a", &SampleSpec::default());
+        let (b, db) = open(
+            "sg-b",
+            &SampleSpec {
+                extra_clip: true,
+                ..SampleSpec::default()
+            },
+        );
+        let key = "Sound/Bgm00.img";
+        let opts = CompareOptions::default();
+        assert!(compare_sound_group(&a, &b, key, opts, &|| false).is_some());
+        assert!(
+            compare_sound_group(&a, &b, key, opts, &|| true).is_none(),
+            "취소되면 조각을 읽지 않는다"
+        );
+        let (c, dc) = open(
+            "sg-c",
+            &SampleSpec {
+                broken_clip: true,
+                ..SampleSpec::default()
+            },
+        );
+        let broken = compare_sound_group(&a, &c, key, opts, &|| false).unwrap();
+        assert!(broken.error.is_some());
+        for d in [da, db, dc] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

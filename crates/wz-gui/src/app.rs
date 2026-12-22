@@ -181,6 +181,18 @@ impl eframe::App for PocApp {
         async_io::poll_ops(&mut self.state, ui.ctx());
         // 접힌 패널에서도 Unity 폴더 열기 결과를 받는다(메뉴에서 연 경우).
         self.unity.poll(ui.ctx());
+        // Unity PNG·Ogg 저장 중에 창을 닫으면 저장이 끝날 때까지 미룬다(파일이 반쯤 남지 않게).
+        let close_requested = ui.ctx().input(|i| i.viewport().close_requested());
+        match self.unity.close_decision(close_requested) {
+            unity_panel::CloseDecision::Proceed => {}
+            unity_panel::CloseDecision::Hold => {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            unity_panel::CloseDecision::CloseNow => {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
 
         egui::Panel::top("menubar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {

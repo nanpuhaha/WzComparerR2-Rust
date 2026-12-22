@@ -18,6 +18,34 @@ use wz_app::ops::{unity_list_items, unity_ogg, unity_png, UnityListItem, UnitySo
 type OpenResult = Result<(Arc<UnitySource>, String), String>;
 type SaveResult = Result<PathBuf, String>;
 
+/// 저장을 기다리는 동안 다시 그리는 간격.
+const SAVE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// [`UnityPanelState::close_decision`] 의 답.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseDecision {
+    /// 하던 대로(닫기 요청이 없거나 저장이 없다).
+    Proceed,
+    /// 저장이 끝날 때까지 닫기를 취소한다.
+    Hold,
+    /// 미뤄 둔 닫기를 이제 한다.
+    CloseNow,
+}
+
+/// 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 쓰다 멈춰도 기존 파일이 반쯤 바뀌지 않는다.
+fn write_replacing(out: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = out
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = out.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, out));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// 패널 상태.
 #[derive(Default)]
 pub struct UnityPanelState {
@@ -26,6 +54,10 @@ pub struct UnityPanelState {
     pending: Option<Receiver<OpenResult>>,
     /// 뒤 스레드에서 돌고 있는 PNG·Ogg 저장.
     saving: Option<Receiver<SaveResult>>,
+    /// 저장 결과 한 줄. 폴더 열기 상태(`status`)와 따로 둬서 서로 덮어쓰지 않는다.
+    pub save_status: String,
+    /// 창 닫기를 저장이 끝날 때까지 미뤘는지.
+    close_pending: bool,
     /// 클라이언트 이름·버전 한 줄.
     pub info: String,
     /// 보고 있는 논리 경로(빈 문자열이면 맨 위).
@@ -120,15 +152,18 @@ impl UnityPanelState {
         match rx.try_recv() {
             Ok(result) => {
                 self.saving = None;
-                self.status = match result {
+                self.save_status = match result {
                     Ok(out) => format!("저장함: {}", out.display()),
                     Err(e) => format!("저장하지 못했다: {e}"),
                 };
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint(),
+            // 큰 PNG 를 쓰는 동안 매 프레임 다시 그리지 않는다.
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(SAVE_POLL);
+            }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.saving = None;
-                self.status = "저장 스레드가 멈췄다".into();
+                self.save_status = "저장 스레드가 멈췄다".into();
             }
         }
     }
@@ -148,17 +183,33 @@ impl UnityPanelState {
         let shown = out.display().to_string();
         std::thread::spawn(move || {
             let result = make()
-                .and_then(|bytes| std::fs::write(&out, bytes).map_err(|e| e.to_string()))
+                .and_then(|bytes| write_replacing(&out, &bytes).map_err(|e| e.to_string()))
                 .map(|()| out);
             let _ = tx.send(result);
         });
         self.saving = Some(rx);
-        self.status = format!("저장하는 중… {shown}");
+        self.save_status = format!("저장하는 중… {shown}");
+    }
+
+    /// 창 닫기 요청을 받았을 때. 저장 중이면 끝날 때까지 미루고, 끝나면 닫으라고 알린다.
+    pub fn close_decision(&mut self, close_requested: bool) -> CloseDecision {
+        if self.is_saving() {
+            if close_requested {
+                self.close_pending = true;
+                self.save_status = "저장이 끝나면 닫는다…".into();
+                return CloseDecision::Hold;
+            }
+            return CloseDecision::Proceed;
+        }
+        if std::mem::take(&mut self.close_pending) {
+            return CloseDecision::CloseNow;
+        }
+        CloseDecision::Proceed
     }
 
     /// 저장 대화상자를 띄운다(취소하면 `None`, 아무것도 만들지 않는다).
-    fn ask_save_path(path: &str, fallback: &str, filter: &str, ext: &str) -> Option<PathBuf> {
-        let name = path.rsplit('/').next().unwrap_or(fallback);
+    fn ask_save_path(path: &str, filter: &str, ext: &str) -> Option<PathBuf> {
+        let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
         FileDialog::new()
             .set_file_name(format!("{name}.{ext}"))
             .add_filter(filter, &[ext])
@@ -221,7 +272,7 @@ impl UnityPanelState {
         let (Some(source), Some(path)) = (self.source.clone(), self.selected.clone()) else {
             return;
         };
-        let Some(out) = Self::ask_save_path(&path, "sound", "Ogg Vorbis", "ogg") else {
+        let Some(out) = Self::ask_save_path(&path, "Ogg Vorbis", "ogg") else {
             return;
         };
         self.start_save(out, move || {
@@ -235,7 +286,7 @@ impl UnityPanelState {
         let (Some(source), Some(path)) = (self.source.clone(), self.selected.clone()) else {
             return;
         };
-        let Some(out) = Self::ask_save_path(&path, "image", "PNG", "png") else {
+        let Some(out) = Self::ask_save_path(&path, "PNG", "png") else {
             return;
         };
         let region = self.region.clone();
@@ -281,6 +332,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut UnityPanelState) {
     });
     if !state.status.is_empty() {
         ui.label(&state.status);
+    }
+    if !state.save_status.is_empty() {
+        ui.label(&state.save_status);
     }
     if state.source.is_none() {
         ui.label(
@@ -437,15 +491,63 @@ mod tests {
         });
         // 변환이 끝나기 전에는 창이 돌아오고 저장 단추가 잠긴다.
         assert!(state.is_saving());
-        assert!(state.status.starts_with("저장하는 중"));
+        assert!(state.save_status.starts_with("저장하는 중"));
         go.send(()).unwrap();
         wait_save(&mut state, &ctx);
-        assert!(state.status.starts_with("저장함"), "{}", state.status);
+        assert!(
+            state.save_status.starts_with("저장함"),
+            "{}",
+            state.save_status
+        );
         assert_eq!(std::fs::read(&out).unwrap(), b"OggS");
 
         state.start_save(dir.path().join("y.ogg"), || Err("깨진 조각".into()));
         wait_save(&mut state, &ctx);
-        assert_eq!(state.status, "저장하지 못했다: 깨진 조각");
+        assert_eq!(state.save_status, "저장하지 못했다: 깨진 조각");
         assert!(!dir.path().join("y.ogg").exists());
+        // 임시 파일이 남지 않는다.
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(left.len(), 1);
+    }
+
+    #[test]
+    fn save_error_survives_a_finished_folder_open() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = UnityPanelState::default();
+        state.start_save(dir.path().join("z.png"), || Err("못 씀".into()));
+        let (tx, rx) = channel();
+        tx.send(Err::<(Arc<UnitySource>, String), String>(
+            "없는 폴더".into(),
+        ))
+        .unwrap();
+        state.pending = Some(rx);
+        wait_save(&mut state, &ctx);
+        assert_eq!(state.save_status, "저장하지 못했다: 못 씀");
+        assert!(state.status.starts_with("열지 못했다"), "{}", state.status);
+    }
+
+    #[test]
+    fn closing_waits_for_the_save() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("w.ogg");
+        std::fs::write(&out, b"old").unwrap();
+        let mut state = UnityPanelState::default();
+        assert_eq!(state.close_decision(true), CloseDecision::Proceed);
+        let (go, wait) = channel::<()>();
+        state.start_save(out.clone(), move || {
+            let _ = wait.recv();
+            Ok(b"new".to_vec())
+        });
+        assert_eq!(state.close_decision(true), CloseDecision::Hold);
+        assert_eq!(state.close_decision(false), CloseDecision::Proceed);
+        // 저장이 끝나기 전에는 기존 파일이 그대로다.
+        assert_eq!(std::fs::read(&out).unwrap(), b"old");
+        go.send(()).unwrap();
+        wait_save(&mut state, &ctx);
+        assert_eq!(state.close_decision(false), CloseDecision::CloseNow);
+        assert_eq!(state.close_decision(false), CloseDecision::Proceed);
+        assert_eq!(std::fs::read(&out).unwrap(), b"new");
     }
 }
