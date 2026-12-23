@@ -160,7 +160,7 @@ fn tooltip_text(
     linker: &StringLinker,
     kind: TooltipKind,
     path: &str,
-    show_delay: bool,
+    delays: Option<&ActionDelays>,
     cx: &OpContext,
 ) -> Result<TooltipText, AppError> {
     let root = ws.root();
@@ -220,8 +220,8 @@ fn tooltip_text(
             // `lines` 첫 줄은 이름이라 제목과 겹친다. 원본처럼 레벨 줄 다음에 설명을 둔다.
             let mut lines: Vec<String> = tooltip.lines.into_iter().skip(1).collect();
             lines.extend(tooltip.desc.filter(|d| !d.is_empty()));
-            if show_delay {
-                lines.extend(delay_lines(engine, ws, &node, cx)?);
+            if let Some(delays) = delays {
+                lines.extend(delay_lines(engine, ws, &node, delays, cx)?);
             }
             Ok(TooltipText {
                 title: tooltip.name,
@@ -232,7 +232,15 @@ fn tooltip_text(
         TooltipKind::Quest => {
             let quest = match quest_info_entry(engine, ws, path, cx)? {
                 // 구형 배치: `Quest/QuestInfo.img/<ID>`(원본 `SaveQuestTooltip` 의 대안 경로).
-                Some((image, id)) => wz_avatar::quest_from_info_node(&image, id, None),
+                // 보상은 따로 `Quest/Act.img/<ID>/1` 에 있어, `QuestInfo.img` 와 같은 `Workspace` 경로
+                // 해석으로 찾는다(루트의 `Quest.wz` 도 가상 `Quest/` 폴더로 본다).
+                Some((image, id)) => {
+                    let lookup = WorkspaceLookup::new(engine, ws, cx);
+                    let quest = wz_avatar::quest_from_info_node(&image, id, Some(&lookup));
+                    // 보상 찾기 중의 취소는 "보상 없음" 으로 보이므로 그림을 만들기 전에 다시 본다.
+                    cx.check_cancelled()?;
+                    quest
+                }
                 None => {
                     let (node, _) = load_image(engine, root, path, cx)?;
                     wz_avatar::Quest::create_from_node(&node, &[], &node, None, None)
@@ -292,6 +300,70 @@ fn tooltip_text(
     }
 }
 
+/// `Workspace` 의 경로 해석으로 다른 노드를 찾는 [`wz_avatar::WzLookup`]. 루트의 `Quest.wz` 처럼
+/// `Workspace` 가 여는 배치를 본다. 거기서 못 찾으면 데이터 루트 폴더의 [`wz_avatar::DataRootLookup`]
+/// (그룹 폴더 아래 WZ 팩을 이미지 이름으로 찾는다)로 다시 찾는다. 그래서 `Quest/Act.wz` 처럼 이미지가
+/// 따로 팩에 있어(`Workspace` 는 `Quest/Act/` 폴더로 연다) 경로가 맞지 않아도 찾는다.
+struct WorkspaceLookup<'a> {
+    engine: &'a Engine,
+    ws: &'a Workspace,
+    cx: &'a OpContext,
+    /// 데이터 루트가 폴더일 때만(처음 쓸 때 만든다).
+    fallback: std::cell::OnceCell<Option<wz_avatar::DataRootLookup>>,
+}
+
+impl<'a> WorkspaceLookup<'a> {
+    fn new(engine: &'a Engine, ws: &'a Workspace, cx: &'a OpContext) -> Self {
+        Self {
+            engine,
+            ws,
+            cx,
+            fallback: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn fallback(&self) -> Option<&wz_avatar::DataRootLookup> {
+        self.fallback
+            .get_or_init(|| {
+                let root = self.ws.root();
+                root.is_dir().then(|| wz_avatar::DataRootLookup::new(root))
+            })
+            .as_ref()
+    }
+
+    fn node(&self, path: &str) -> Option<Node> {
+        use wz_avatar::WzLookup as _;
+        match self.ws.resolve(self.engine, path, self.cx) {
+            Ok(Located::Node { node, .. }) => Some(node),
+            Ok(Located::Image(image)) => workspace::parse(&image).ok(),
+            // 취소는 호출자가 다시 본다. 다시 찾지 않는다.
+            Err(err) if err.code == ErrorCode::Cancelled => None,
+            _ => self.fallback()?.find_node(path),
+        }
+    }
+}
+
+impl wz_avatar::WzLookup for WorkspaceLookup<'_> {
+    fn find_png(&self, path: &str) -> Option<wz_core::image::PngRef> {
+        match self.node(path)?.value {
+            Some(ImageValue::Png(png)) => Some(png),
+            _ => None,
+        }
+    }
+
+    fn find_image(&self, path: &str) -> Option<Node> {
+        match self.ws.resolve(self.engine, path, self.cx) {
+            Ok(Located::Image(image)) => workspace::parse(&image).ok(),
+            Err(err) if err.code == ErrorCode::Cancelled => None,
+            _ => self.fallback()?.find_image(path),
+        }
+    }
+
+    fn find_node(&self, path: &str) -> Option<Node> {
+        self.node(path)
+    }
+}
+
 /// 경로가 `…/QuestInfo.img/<ID>` 면 그 이미지의 루트 노드와 ID.
 fn quest_info_entry(
     engine: &Engine,
@@ -315,6 +387,68 @@ fn quest_info_entry(
     }
 }
 
+/// 한 데이터 루트의 동작 딜레이(`Character/00002000.img/<동작>`). 처음 물을 때 이미지를 한 번만 읽어
+/// 동작 이름마다 딜레이를 적어 둔다(`wz easy-compare` 툴팁 그림처럼 스킬을 많이 그릴 때).
+/// 읽지 못하면 그 오류도 적어 두어 스킬마다 다시 읽지 않는다(취소는 적지 않는다).
+#[derive(Default)]
+pub(crate) struct ActionDelays {
+    map: std::cell::OnceCell<Result<std::collections::HashMap<String, i64>, AppError>>,
+}
+
+impl ActionDelays {
+    fn delay(
+        &self,
+        engine: &Engine,
+        ws: &Workspace,
+        name: &str,
+        cx: &OpContext,
+    ) -> Result<i64, AppError> {
+        let map = load_once(&self.map, || load_action_delays(engine, ws, cx))?;
+        Ok(map.get(name).copied().unwrap_or(0))
+    }
+}
+
+/// 한 번 읽어 결과를 `cell` 에 둔다. 읽기 오류도 둬서 다시 읽지 않지만(데이터 루트는 그대로라 다시
+/// 읽어도 같다), 취소는 데이터가 아니라 그 호출의 상태라 두지 않는다. 그래서 취소된 뒤 같은 값으로
+/// 다시 부르면 처음부터 읽는다. 툴팁 그림의 딜레이 표·장비 분류가 함께 쓴다.
+pub(crate) fn load_once<T>(
+    cell: &std::cell::OnceCell<Result<T, AppError>>,
+    load: impl FnOnce() -> Result<T, AppError>,
+) -> Result<&T, AppError> {
+    if cell.get().is_none() {
+        match load() {
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            loaded => {
+                // 한 스레드에서만 쓰므로 위에서 비어 있던 칸이 그대로 비어 있다.
+                let _ = cell.set(loaded);
+            }
+        }
+    }
+    match cell.get() {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(err)) => Err(err.clone()),
+        None => Err(AppError::internal("한 번 읽은 값을 두지 못했다")),
+    }
+}
+
+/// `Character/00002000.img` 의 동작마다 딜레이. 이미지가 없으면 빈 표.
+fn load_action_delays(
+    engine: &Engine,
+    ws: &Workspace,
+    cx: &OpContext,
+) -> Result<std::collections::HashMap<String, i64>, AppError> {
+    let image = match ws.resolve(engine, "Character/00002000.img", cx) {
+        Ok(Located::Image(image)) => image,
+        Ok(_) => return Ok(std::collections::HashMap::new()),
+        Err(err) if err.code == ErrorCode::NotFound => return Ok(std::collections::HashMap::new()),
+        Err(err) => return Err(err),
+    };
+    let root = workspace::parse(&image)?;
+    Ok(workspace::node_children(&root)
+        .map(|action| (action.name.to_string(), action_delay(action)))
+        .collect())
+}
+
 /// 원본 `SkillTooltipRender2.ShowDelay`: 스킬 `action` 의 동작마다 `[딜레이] <동작>: <ms> ms`.
 /// 딜레이는 `Character/00002000.img/<동작>` 프레임 `delay` 절댓값의 합(`CharaSimLoader.GetActionDelay`),
 /// 동작이 없으면 0 이다. 레벨마다 다른 `action` 식은 읽지 않는다.
@@ -322,6 +456,7 @@ fn delay_lines(
     engine: &Engine,
     ws: &Workspace,
     skill: &Node,
+    delays: &ActionDelays,
     cx: &OpContext,
 ) -> Result<Vec<String>, AppError> {
     let Some(actions) = workspace::named_child(skill, "action") else {
@@ -337,29 +472,24 @@ fn delay_lines(
             continue;
         }
         seen.push(name);
-        let delay = match ws.resolve(engine, &format!("Character/00002000.img/{name}"), cx) {
-            Ok(Located::Node { node, .. }) => action_delay(&node),
-            Ok(_) => 0,
-            Err(err) if err.code == ErrorCode::NotFound => 0,
-            Err(err) => return Err(err),
-        };
+        let delay = delays.delay(engine, ws, name, cx)?;
         lines.push(format!("[딜레이] {name}: {delay} ms"));
     }
     Ok(lines)
 }
 
-/// 동작 노드의 프레임 `delay` 절댓값 합.
+/// 동작 노드의 프레임 `delay` 절댓값 합. 깨진 데이터의 큰 값도 넘치지 않게 포화한다.
 fn action_delay(action: &Node) -> i64 {
     workspace::node_children(action)
         .filter_map(|frame| workspace::named_child(frame, "delay"))
         .map(|delay| match &delay.value {
-            Some(ImageValue::Short(v)) => i64::from(*v).abs(),
-            Some(ImageValue::Int(v)) => i64::from(*v).abs(),
-            Some(ImageValue::Long(v)) => v.abs(),
-            Some(ImageValue::Str(v)) => v.trim().parse::<i64>().map_or(0, i64::abs),
+            Some(ImageValue::Short(v)) => i64::from(*v).saturating_abs(),
+            Some(ImageValue::Int(v)) => i64::from(*v).saturating_abs(),
+            Some(ImageValue::Long(v)) => v.saturating_abs(),
+            Some(ImageValue::Str(v)) => v.trim().parse::<i64>().map_or(0, i64::saturating_abs),
             _ => 0,
         })
-        .sum()
+        .fold(0i64, i64::saturating_add)
 }
 
 /// `tooltip.image` 와 `wz tooltip-images` 가 함께 쓰는 렌더. 경로마다 결과를 받은 순서대로 돌려준다.
@@ -393,7 +523,7 @@ pub fn tooltip_images(
         let normalized = workspace::split_path(path)
             .map(|s| s.join("/"))
             .unwrap_or_else(|_| path.clone());
-        let result = match tooltip_bitmap(engine, &ws, &linker, input.kind, path, false, cx) {
+        let result = match tooltip_bitmap(engine, &ws, &linker, input.kind, path, None, cx) {
             Ok(bitmap) => {
                 // 그리지 못하는 이유는 폰트가 없는 것뿐이고, 그러면 모든 경로가 실패하므로 연산 오류다.
                 let bitmap = bitmap.ok_or_else(font_missing)?;
@@ -425,7 +555,7 @@ pub(crate) struct TooltipBitmap {
     pub rgba: Vec<u8>,
 }
 
-/// 경로 하나의 툴팁을 그린다. 게임 폰트가 없으면 `Ok(None)`. `show_delay` 면 스킬 툴팁에 동작
+/// 경로 하나의 툴팁을 그린다. 게임 폰트가 없으면 `Ok(None)`. `delays` 를 주면 스킬 툴팁에 동작
 /// 딜레이 줄을 더한다(원본 비교 툴팁처럼).
 pub(crate) fn tooltip_bitmap(
     engine: &Engine,
@@ -433,10 +563,10 @@ pub(crate) fn tooltip_bitmap(
     linker: &StringLinker,
     kind: TooltipKind,
     path: &str,
-    show_delay: bool,
+    delays: Option<&ActionDelays>,
     cx: &OpContext,
 ) -> Result<Option<TooltipBitmap>, AppError> {
-    let mut text = tooltip_text(engine, ws, linker, kind, path, show_delay, cx)?;
+    let mut text = tooltip_text(engine, ws, linker, kind, path, delays, cx)?;
     // 렌더러는 한 줄에 줄바꿈을 그리지 않으므로 여러 줄 설명은 미리 나눈다.
     text.lines = physical_lines(text.lines);
     Ok(
@@ -522,7 +652,24 @@ impl Operation for TooltipImage {
 
 #[cfg(test)]
 mod tests {
-    use super::physical_lines;
+    use super::{load_once, physical_lines};
+    use crate::{AppError, ErrorCode};
+
+    /// 읽기 오류는 두어 다시 읽지 않고, 취소는 두지 않아 다음 호출이 처음부터 읽는다(#209 리뷰).
+    #[test]
+    fn load_once_keeps_errors_but_not_cancellation() {
+        let cell = std::cell::OnceCell::new();
+        let err = load_once::<i32>(&cell, || Err(AppError::cancelled())).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Cancelled);
+        assert!(cell.get().is_none());
+        assert_eq!(*load_once(&cell, || Ok(7)).unwrap(), 7);
+        assert_eq!(*load_once(&cell, || panic!("다시 읽었다")).unwrap(), 7);
+
+        let broken = std::cell::OnceCell::new();
+        let first = load_once::<i32>(&broken, || Err(AppError::internal("깨짐"))).unwrap_err();
+        let again = load_once::<i32>(&broken, || panic!("다시 읽었다")).unwrap_err();
+        assert_eq!(first.message, again.message);
+    }
 
     #[test]
     fn multiline_descriptions_become_separate_lines() {

@@ -42,6 +42,9 @@ GUI:
 cargo build --manifest-path crates/wz-gui/Cargo.toml
 ```
 
+미리 빌드한 `wz`·`wz-gui`(Windows·Linux·macOS)는 Actions 의 `release-binaries` 워크플로 산출물로
+받을 수 있다([docs/release-binaries.md](docs/release-binaries.md)). 버전 태그·릴리스는 아직 없다.
+
 ## 게임 데이터 설정
 
 소스에 절대 경로를 하드코딩하지 않습니다. 실제 WZ 파일을 읽는 테스트와 GUI

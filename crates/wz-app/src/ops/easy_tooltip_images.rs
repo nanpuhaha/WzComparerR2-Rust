@@ -57,7 +57,7 @@ pub struct EasyTooltipImages {
     pub missing: usize,
     /// 그릴 렌더러가 없어 건너뛴 ID 수(NPC·업적).
     pub unsupported: usize,
-    /// 산출물 상한으로 쓰지 않은 그림 수.
+    /// 건너뛴 ID 수: 산출물 상한에 닿았거나, 같은 ID 가 두 번 나왔거나, 같은 이름 파일이 이미 있다.
     pub skipped: usize,
     /// 그리지 못한 ID 수(원본 `ExceptionTooltipIDs`).
     pub failed: usize,
@@ -72,7 +72,7 @@ pub struct EasyTooltipImages {
     /// 없고 위 수에는 들어간다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action_skills: Vec<i32>,
-    /// 그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html` 링크).
+    /// 그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html`·타입 페이지 링크).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -152,6 +152,20 @@ impl Kind {
         }
     }
 
+    /// `kinds` 에서 골랐는지.
+    fn selected(self, kinds: &wz_diff::TooltipKinds) -> bool {
+        match self {
+            Kind::Skill => kinds.skill,
+            Kind::Item => kinds.item,
+            Kind::Gear => kinds.gear,
+            Kind::Map => kinds.map,
+            Kind::Mob => kinds.mob,
+            Kind::Npc => kinds.npc,
+            Kind::Quest => kinds.quest,
+            Kind::Achievement => kinds.achievement,
+        }
+    }
+
     fn ids(self, ids: &EasyTooltipIds) -> &[i32] {
         match self {
             Kind::Skill => &ids.skill,
@@ -217,8 +231,20 @@ struct Side {
     name: &'static str,
     ws: Workspace,
     linker: std::sync::Arc<StringLinker>,
-    /// 장비 이미지 이름 → 경로(`Character` 아래 분류를 처음 찾을 때 한 번 만든다).
-    gear: std::cell::OnceCell<std::collections::HashMap<String, String>>,
+    /// `Character` 아래 장비 분류(처음 장비를 찾을 때 한 번 읽는다). 분류마다 이미지 이름도 처음
+    /// 볼 때 한 번 읽는다.
+    gear: std::cell::OnceCell<Result<Vec<GearCategory>, AppError>>,
+    /// 동작 딜레이(스킬 그림의 딜레이 줄).
+    delays: super::tooltip_image::ActionDelays,
+}
+
+/// `Character` 아래 장비 분류 하나.
+struct GearCategory {
+    name: String,
+    /// 분류 자리에 바로 있는 이미지(`Character/01302000.img`).
+    image: bool,
+    /// 이 분류의 이미지 이름. 읽지 못했으면 그 오류(다시 열지 않는다, 취소는 저장하지 않는다).
+    images: std::cell::OnceCell<Result<std::collections::HashSet<String>, AppError>>,
 }
 
 /// 열어 확인한 두 데이터 루트. 비교·HTML 쓰기 전에 [`TooltipSides::open`] 으로 열어, 루트·폰트·
@@ -226,6 +252,8 @@ struct Side {
 pub struct TooltipSides {
     /// 그릴 종류가 없으면(NPC·업적만) 열지 않는다.
     sides: Option<Box<[Side; 2]>>,
+    /// 연 종류. [`save_tooltip_images`] 는 이 밖의 ID 를 그리지도 세지도 않는다.
+    kinds: wz_diff::TooltipKinds,
 }
 
 impl std::fmt::Debug for TooltipSides {
@@ -253,7 +281,10 @@ impl TooltipSides {
         let drawable =
             kinds.skill || kinds.item || kinds.gear || kinds.map || kinds.mob || kinds.quest;
         if !drawable {
-            return Ok(Self { sides: None });
+            return Ok(Self {
+                sides: None,
+                kinds: *kinds,
+            });
         }
         let open = |name: &'static str, root: &Path| -> Result<Side, AppError> {
             let ws = Workspace::open(root)?;
@@ -270,10 +301,12 @@ impl TooltipSides {
                 ws,
                 linker,
                 gear: std::cell::OnceCell::new(),
+                delays: super::tooltip_image::ActionDelays::default(),
             })
         };
         Ok(Self {
             sides: Some(Box::new([open("새", roots.new)?, open("옛", roots.old)?])),
+            kinds: *kinds,
         })
     }
 }
@@ -293,14 +326,20 @@ impl EasyTooltipImages {
 }
 
 /// `ids` 의 툴팁을 `sides` 에서 그려 `out` 아래 `<종류> 툴팁{_n}/` 에 쓴다. `budget` 이 있으면
-/// 그 남은 몫 안에서만 쓴다. 쓴 폴더는 `out/index.html` 이 있으면 그 끝에 링크로 단다(이미 단
-/// 링크 절은 바꾼다). 링크를 달지 못하면 `warnings` 에 적고 집계는 그대로 돌려준다.
+/// 그 남은 몫 안에서만 쓴다. 쓴 폴더는 `out/index.html` 과 이번 비교가 쓴 페이지(`pages`, `out` 바로
+/// 안의 파일 이름. 경로 조각이 하나가 아니면 건너뛰고 `warnings` 에 적는다)가 있으면 그 끝에 링크로 단다(이미 단 링크 절은 바꾼다). 그래서 같은 출력 폴더에 다시
+/// 비교해 인덱스가 바뀌어도, 지난 페이지(`String_1.html`)는 제 툴팁 폴더를 가리킨다. 링크를 달지
+/// 못하면 `warnings` 에 적고 집계는 그대로 돌려준다.
+///
+/// `ids` 는 `sides` 를 연 종류([`TooltipSides::open`] 의 `kinds`)로 모은 것이어야 한다. 그 밖의 종류
+/// ID 는 그리지도 세지도 않는다.
 ///
 /// 바뀐 동작(`changed_actions`)이 있으면 원본 `UpdateActionChanges` 처럼 두 쪽 `Skill` 에서 그
 /// 동작을 쓰는 스킬을 찾아 스킬 ID 에 더하고(`action_skills`), 스킬 그림에 동작 딜레이 줄을 적는다
 /// (원본 비교의 `ShowDelay`). 한 쪽 스캔이 실패하면 `warnings` 에 적고 나머지를 그린다.
 ///
-/// 모든 ID 는 `written`·`missing`·`unsupported`·`skipped`·`failed` 중 정확히 하나에 들어간다.
+/// 고른 종류의 ID 는 모두 `written`·`missing`·`unsupported`·`skipped`·`failed` 중 정확히 하나에
+/// 들어간다(고르지 않은 종류의 ID 는 어디에도 세지 않는다).
 /// 한쪽만 그리지 못해도 그 ID 는 실패다(반쪽 그림에 `추가`·`삭제` 를 적으면 틀린 말이 된다).
 ///
 /// # Errors
@@ -311,40 +350,39 @@ pub fn save_tooltip_images(
     sides: &TooltipSides,
     ids: &EasyTooltipIds,
     out: &Path,
+    pages: &[&str],
     budget: Option<TooltipBudget>,
     cx: &OpContext,
 ) -> Result<EasyTooltipImages, AppError> {
     let mut counts = EasyTooltipImages::default();
     let mut ids = ids.clone();
-    if let Some(sides) = &sides.sides {
-        if !ids.changed_actions.is_empty() {
-            for side in sides.iter() {
-                match skills_using_actions(engine, &side.ws, &ids.changed_actions, cx) {
-                    Ok(found) => {
-                        for id in found {
-                            if !ids.skill.contains(&id) {
-                                ids.skill.push(id);
-                                counts.action_skills.push(id);
-                            }
-                        }
-                    }
-                    Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
-                    Err(err) => counts.warnings.push(format!(
-                        "{} 쪽 바뀐 동작을 쓰는 스킬을 찾지 못했다: {}",
-                        side.name, err.message
-                    )),
-                }
-            }
-        }
-    }
     let (mut files, mut bytes) = budget.map_or((0, 0), |b| (b.files, b.bytes));
     let over = |files: usize, bytes: u64| {
         budget.is_some_and(|b| files >= b.limits.max_files || bytes >= b.limits.max_bytes)
     };
+    // 상한에 이미 닿았으면 하나도 그리지 않으므로, 바뀐 동작을 쓰는 스킬도 찾지 않는다.
+    let scan = sides.kinds.skill && !ids.changed_actions.is_empty() && !over(files, bytes);
+    if let (Some(opened), true) = (&sides.sides, scan) {
+        for side in opened.iter() {
+            let (found, errors) = skills_using_actions(engine, &side.ws, &ids.changed_actions, cx)?;
+            for id in found {
+                if !ids.skill.contains(&id) {
+                    ids.skill.push(id);
+                    counts.action_skills.push(id);
+                }
+            }
+            for err in errors {
+                counts.warnings.push(format!(
+                    "{} 쪽 바뀐 동작을 쓰는 스킬을 다 찾지 못했다: {}",
+                    side.name, err.message
+                ));
+            }
+        }
+    }
     let suffix = fresh_suffix(out);
     for kind in Kind::ALL {
         let list = kind.ids(&ids);
-        if list.is_empty() {
+        if list.is_empty() || !kind.selected(&sides.kinds) {
             continue;
         }
         let (Some(renderer), Some(sides)) = (kind.renderer(), &sides.sides) else {
@@ -408,7 +446,10 @@ pub fn save_tooltip_images(
                 (Some(one), None) | (None, Some(one)) => size(one),
                 (None, None) => (0, 0),
             };
-            let framed = (joined.0, joined.1 + u64::from(LABEL_BAND_MAX));
+            let framed = (
+                joined.0.max(u64::from(LABEL_WIDTH_MAX)),
+                joined.1 + u64::from(LABEL_BAND_MAX),
+            );
             if !fits(framed.0, framed.1) {
                 counts.fail(
                     kind,
@@ -470,11 +511,25 @@ pub fn save_tooltip_images(
             }
         }
     }
-    if let Err(err) = link_folders(out, &counts.folders) {
-        counts.warnings.push(format!(
-            "index.html 에 툴팁 폴더 링크를 달지 못했다: {}",
-            err.message
-        ));
+    for page in std::iter::once("index.html").chain(pages.iter().copied()) {
+        // 출력 폴더 바로 안의 파일 이름만 받는다(`../x.html` 같은 이름이 폴더 밖 파일을 고치지 않게).
+        // 이름만 본다: 출력 폴더 안에 미리 둔 심볼릭 링크는 `index.html` 처럼 그대로 따라간다.
+        let mut parts = Path::new(page).components();
+        if !matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        ) {
+            counts.warnings.push(format!(
+                "{page} 는 출력 폴더 안의 파일 이름이 아니라 링크를 달지 않았다"
+            ));
+            continue;
+        }
+        if let Err(err) = link_folders(&out.join(page), &counts.folders) {
+            counts.warnings.push(format!(
+                "{page} 에 툴팁 폴더 링크를 달지 못했다: {}",
+                err.message
+            ));
+        }
     }
     Ok(counts)
 }
@@ -482,16 +537,16 @@ pub fn save_tooltip_images(
 /// 툴팁 링크 절의 시작.
 const LINKS_OPEN: &str = "<p class=\"tooltips\">";
 
-/// `index.html` 끝에 이번 비교의 툴팁 폴더 링크 절을 단다. 이미 절이 있으면 바꾼다(다시 불러도
-/// 쌓이지 않는다). 같은 출력 폴더에 다시 비교하면 새 인덱스가 새 페이지(`String_1.html`)를
-/// 가리키듯 툴팁도 이번 폴더(`몬스터 툴팁_1`)를 가리킨다. 인덱스가 없으면 아무것도 하지 않는다.
-fn link_folders(out: &Path, folders: &[String]) -> Result<(), AppError> {
-    let index = out.join("index.html");
+/// 보고서 페이지(`index.html`·타입 페이지) 끝에 이번 비교의 툴팁 폴더 링크 절을 단다. 이미 절이
+/// 있으면 바꾼다(다시 불러도 쌓이지 않는다). 같은 출력 폴더에 다시 비교하면 새 인덱스가 새
+/// 페이지(`String_1.html`)를 가리키듯 툴팁도 이번 폴더(`몬스터 툴팁_1`)를 가리키고, 지난 페이지는
+/// 지난 폴더를 그대로 가리킨다. 페이지가 없으면 아무것도 하지 않는다.
+fn link_folders(index: &Path, folders: &[String]) -> Result<(), AppError> {
     if folders.is_empty() || !index.is_file() {
         return Ok(());
     }
     let io = |err: std::io::Error| AppError::internal(format!("{}: {err}", index.display()));
-    let html = std::fs::read_to_string(&index).map_err(io)?;
+    let html = std::fs::read_to_string(index).map_err(io)?;
     let links: Vec<String> = folders
         .iter()
         .map(|folder| {
@@ -513,7 +568,7 @@ fn link_folders(out: &Path, folders: &[String]) -> Result<(), AppError> {
     } else {
         format!("{html}{section}")
     };
-    std::fs::write(&index, html).map_err(io)
+    std::fs::write(index, html).map_err(io)
 }
 
 /// 이번 비교의 툴팁 폴더 꼬리. 어느 종류의 `<종류> 툴팁` 도 없으면 빈 문자열, 있으면 모든 종류에
@@ -592,15 +647,16 @@ fn render_side(
             }
         }
         Renderer::Tooltip(tooltip_kind) => {
-            // 원본 비교 툴팁은 스킬 동작 딜레이를 적는다(`ShowDelay = true`).
-            let show_delay = tooltip_kind == TooltipKind::Skill;
+            // 원본 비교 툴팁은 스킬 동작 딜레이를 적는다(`ShowDelay = true`). 딜레이는 쪽마다 한
+            // 번 읽은 표에서 찾는다.
+            let delays = (tooltip_kind == TooltipKind::Skill).then_some(&side.delays);
             tooltip_bitmap(
                 engine,
                 &side.ws,
                 &side.linker,
                 tooltip_kind,
                 &path,
-                show_delay,
+                delays,
                 cx,
             )?
             .ok_or_else(|| AppError::not_found("게임 폰트를 찾지 못했다"))?
@@ -637,7 +693,7 @@ fn locate(
         Kind::Skill => skill_books(id)
             .iter()
             .flat_map(|image| {
-                ["Skill", "Skill001", "Skill002", "Skill003"]
+                SKILL_DIRS
                     .iter()
                     .map(move |dir| format!("{dir}/{image}/skill/{id:07}"))
             })
@@ -659,12 +715,21 @@ fn locate(
         ],
         Kind::Npc | Kind::Achievement => return Ok(None),
     };
+    // 후보 하나를 읽지 못해도(깨진 `Skill` 팩) 다른 후보(`Skill001`)에서 찾으면 그것을 돌려준다.
+    // 바뀐 동작 스캔도 깨진 팩을 건너뛰고 찾으므로 둘이 맞는다. 끝까지 못 찾았는데 읽지 못한 후보가
+    // 있으면 "없음" 이 아니라 그 오류다. 취소는 곧바로 돌려준다.
+    let mut unreadable: Option<AppError> = None;
     for path in candidates {
-        if find(engine, ws, &path, cx)?.is_some() {
-            return Ok(Some(path));
+        match find(engine, ws, &path, cx) {
+            Ok(Some(_)) => return Ok(Some(path)),
+            Ok(None) => {}
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) => {
+                unreadable.get_or_insert(err);
+            }
         }
     }
-    Ok(None)
+    unreadable.map_or(Ok(None), Err)
 }
 
 /// 아이템 노드. 후보 책마다 이름이 꼭 맞는 노드를 먼저 찾고, 없으면 그 책 안에서 이름 앞뒤 공백을
@@ -737,73 +802,123 @@ fn skill_books(id: i32) -> Vec<String> {
 }
 
 /// 원본 `SaveGearTooltip`: `Character` 아래 분류(이름에 `canvas` 가 든 것은 빼고)마다
-/// `<ID:08>.img` 를 찾는다. 분류 자리에 바로 이미지가 있어도 된다. 분류 목록과 그 안의 이미지
-/// 이름은 처음 찾을 때 한 번만 읽어 둔다(앞 분류의 같은 이름이 이긴다).
+/// `<ID:08>.img` 를 찾는다. 분류 자리에 바로 이미지가 있어도 된다. 분류 목록은 처음 찾을 때 한 번,
+/// 분류마다 이미지 이름은 처음 볼 때 한 번 읽어 둔다(둘 다에 있으면 앞 분류가 이긴다). 장비 ID 는
+/// 분류마다 앞자리가 달라(`0130` 무기, `0100` 모자 …) 한 분류에만 있으므로, 읽지 못한 분류가 앞에
+/// 있든 뒤에 있든 다른 분류에서 찾으면 그것을 돌려준다. 끝까지 못 찾았는데 읽지 못한 분류가 있으면
+/// "없음" 이 아니라 그 오류다. 취소는 저장하지 않는다([`super::tooltip_image::load_once`]).
 fn locate_gear(
     engine: &Engine,
     side: &Side,
     id: i32,
     cx: &OpContext,
 ) -> Result<Option<String>, AppError> {
-    if side.gear.get().is_none() {
-        let index = gear_index(engine, &side.ws, cx)?;
-        // 한 스레드에서만 쓰므로 위에서 비어 있던 칸이 그대로 비어 있다.
-        let _ = side.gear.set(index);
-    }
-    Ok(side
-        .gear
-        .get()
-        .and_then(|index| index.get(&format!("{id:08}.img")).cloned()))
-}
-
-/// `Character` 아래 장비 이미지 이름 → 경로.
-fn gear_index(
-    engine: &Engine,
-    ws: &Workspace,
-    cx: &OpContext,
-) -> Result<std::collections::HashMap<String, String>, AppError> {
-    let mut index = std::collections::HashMap::new();
-    let Some(character) = find(engine, ws, "Character", cx)? else {
-        return Ok(index);
-    };
-    for category in workspace::children(&character)? {
+    let categories =
+        super::tooltip_image::load_once(&side.gear, || gear_categories(engine, &side.ws, cx))?;
+    let want = format!("{id:08}.img");
+    let mut unreadable: Option<AppError> = None;
+    for category in categories {
         cx.check_cancelled()?;
-        if category.name.to_lowercase().contains("canvas") {
+        if category.image {
+            if category.name == want {
+                return Ok(Some(format!("Character/{}", category.name)));
+            }
             continue;
         }
-        if category.kind == NodeKind::Image {
-            index
-                .entry(category.name.clone())
-                .or_insert_with(|| format!("Character/{}", category.name));
-            continue;
-        }
-        let Some(dir) = find(engine, ws, &format!("Character/{}", category.name), cx)? else {
-            continue;
-        };
-        for image in workspace::children(&dir)? {
-            if image.kind == NodeKind::Image {
-                index
-                    .entry(image.name.clone())
-                    .or_insert_with(|| format!("Character/{}/{}", category.name, image.name));
+        let images = super::tooltip_image::load_once(&category.images, || {
+            category_images(engine, &side.ws, &category.name, cx)
+        });
+        match images {
+            Ok(images) if images.contains(&want) => {
+                return Ok(Some(format!("Character/{}/{want}", category.name)));
+            }
+            Ok(_) => {}
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) => {
+                unreadable.get_or_insert(err);
             }
         }
     }
-    Ok(index)
+    unreadable.map_or(Ok(None), Err)
 }
 
-/// 원본 `UpdateActionChanges`: `Skill/<숫자>.img/skill/<ID>/action/*` 값이 `actions` 에 든 스킬.
+/// `Character` 아래 장비 분류(이름에 `canvas` 가 든 것은 뺀다).
+fn gear_categories(
+    engine: &Engine,
+    ws: &Workspace,
+    cx: &OpContext,
+) -> Result<Vec<GearCategory>, AppError> {
+    let Some(character) = find(engine, ws, "Character", cx)? else {
+        return Ok(Vec::new());
+    };
+    Ok(workspace::children(&character)?
+        .into_iter()
+        .filter(|category| !category.name.to_lowercase().contains("canvas"))
+        .map(|category| GearCategory {
+            image: category.kind == NodeKind::Image,
+            name: category.name,
+            images: std::cell::OnceCell::new(),
+        })
+        .collect())
+}
+
+/// 장비 분류 하나의 이미지 이름.
+fn category_images(
+    engine: &Engine,
+    ws: &Workspace,
+    category: &str,
+    cx: &OpContext,
+) -> Result<std::collections::HashSet<String>, AppError> {
+    let Some(dir) = find(engine, ws, &format!("Character/{category}"), cx)? else {
+        return Ok(std::collections::HashSet::new());
+    };
+    Ok(workspace::children(&dir)?
+        .into_iter()
+        .filter(|image| image.kind == NodeKind::Image)
+        .map(|image| image.name)
+        .collect())
+}
+
+/// 스킬 책이 있는 폴더. 그림을 찾는 [`locate`] 와 같은 목록이다.
+const SKILL_DIRS: [&str; 4] = ["Skill", "Skill001", "Skill002", "Skill003"];
+
+/// 원본 `UpdateActionChanges`: `<스킬 폴더>/<숫자>.img/skill/<ID>/action/*` 값이 `actions` 에 든 스킬.
+/// 원본은 `Skill` 만 보지만, 분할 팩(`Skill001`~`Skill003`)에만 있는 스킬도 그림을 찾는 쪽과 같이
+/// 본다.
+///
+/// 한 폴더를 읽지 못해도 다른 폴더에서 찾은 스킬은 그대로 돌려주고, 그 오류는 따로 돌려준다(취소만
+/// `Err`).
 fn skills_using_actions(
     engine: &Engine,
     ws: &Workspace,
     actions: &[String],
     cx: &OpContext,
-) -> Result<Vec<i32>, AppError> {
-    let skill_dir = match ws.resolve(engine, "Skill", cx) {
+) -> Result<(Vec<i32>, Vec<AppError>), AppError> {
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for dir in SKILL_DIRS {
+        match skills_using_actions_in(engine, ws, dir, actions, &mut out, cx) {
+            Ok(()) => {}
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) => errors.push(err),
+        }
+    }
+    Ok((out, errors))
+}
+
+fn skills_using_actions_in(
+    engine: &Engine,
+    ws: &Workspace,
+    dir: &str,
+    actions: &[String],
+    out: &mut Vec<i32>,
+    cx: &OpContext,
+) -> Result<(), AppError> {
+    let skill_dir = match ws.resolve(engine, dir, cx) {
         Ok(at) => at,
-        Err(err) if err.code == ErrorCode::NotFound => return Ok(Vec::new()),
+        Err(err) if err.code == ErrorCode::NotFound => return Ok(()),
         Err(err) => return Err(err),
     };
-    let mut out = Vec::new();
     for image in workspace::children(&skill_dir)? {
         cx.check_cancelled()?;
         let numbered = image
@@ -814,7 +929,7 @@ fn skills_using_actions(
             continue;
         }
         let Located::Node { node: skills, .. } =
-            (match ws.resolve(engine, &format!("Skill/{}/skill", image.name), cx) {
+            (match ws.resolve(engine, &format!("{dir}/{}/skill", image.name), cx) {
                 Ok(at) => at,
                 Err(err) if err.code == ErrorCode::NotFound => continue,
                 Err(err) => return Err(err),
@@ -837,7 +952,7 @@ fn skills_using_actions(
             }
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// 옛 그림을 왼쪽, 새 그림을 오른쪽에(원본 `SaveTooltip` 의 `변경`).
@@ -864,6 +979,8 @@ fn side_by_side(old: &Picture, new: &Picture) -> Picture {
 /// (`typePicH`)에 바로 적지만, 이 렌더러는 그 자리에 아이콘·제목을 그리므로 겹치지 않게 띠를 둔다.
 /// 글자 띠 높이의 넉넉한 위 한계(11px 글자 + 여백). 크기 검사에 쓴다.
 const LABEL_BAND_MAX: u32 = 64;
+/// 글자 띠 너비의 넉넉한 위 한계(두 글자 + 여백). 아주 좁은 그림은 띠 너비로 넓어진다.
+const LABEL_WIDTH_MAX: u32 = 128;
 
 /// 글자를 그리지 못하면 `None`(폰트는 [`TooltipSides::open`] 이 확인하므로 드물다). 띠 없는 그림을
 /// `_변경` 이름으로 쓰지 않도록 그 ID 는 실패로 센다.
@@ -932,11 +1049,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = dir.path().join("index.html");
         // 인덱스가 없으면 아무것도 하지 않는다.
-        link_folders(dir.path(), &["스킬 툴팁".to_owned()]).unwrap();
+        link_folders(&index, &["스킬 툴팁".to_owned()]).unwrap();
         assert!(!index.exists());
         std::fs::write(&index, "<html><body><p>x</p>\n</body></html>").unwrap();
-        link_folders(dir.path(), &["스킬 툴팁".to_owned()]).unwrap();
-        link_folders(dir.path(), &["몬스터 툴팁_1".to_owned()]).unwrap();
+        link_folders(&index, &["스킬 툴팁".to_owned()]).unwrap();
+        link_folders(&index, &["몬스터 툴팁_1".to_owned()]).unwrap();
         let html = std::fs::read_to_string(&index).unwrap();
         assert_eq!(html.matches(LINKS_OPEN).count(), 1, "{html}");
         assert!(

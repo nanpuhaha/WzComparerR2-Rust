@@ -23,6 +23,24 @@ pub enum TooltipKindName {
     Achievement,
 }
 
+impl TooltipKindName {
+    /// 직렬화 이름(`skill`·`gear` …). CLI 출력도 이 이름을 쓴다.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Skill => "skill",
+            Self::Item => "item",
+            Self::Gear => "gear",
+            Self::Map => "map",
+            Self::Mob => "mob",
+            Self::Npc => "npc",
+            Self::Quest => "quest",
+            Self::Achievement => "achievement",
+        }
+    }
+}
+
 impl FromStr for TooltipKindName {
     type Err = String;
 
@@ -137,7 +155,26 @@ impl EasyTooltipIds {
 
 #[cfg(test)]
 mod tests {
-    use super::EasyTooltipIds;
+    use super::{EasyTooltipIds, TooltipKindName};
+
+    /// `as_str` 는 직렬화 이름·`FromStr` 이 받는 이름과 같다.
+    #[test]
+    fn kind_names_match_the_serialized_names() {
+        for kind in [
+            TooltipKindName::All,
+            TooltipKindName::Skill,
+            TooltipKindName::Item,
+            TooltipKindName::Gear,
+            TooltipKindName::Map,
+            TooltipKindName::Mob,
+            TooltipKindName::Npc,
+            TooltipKindName::Quest,
+            TooltipKindName::Achievement,
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+            assert_eq!(kind.as_str().parse::<TooltipKindName>().unwrap(), kind);
+        }
+    }
 
     /// 빈 꼬리표·동작은 응답에서 빠지므로 출력 스키마도 그 셋을 필수로 두지 않는다. 빈 응답이
     /// 스키마의 필수 필드를 모두 담는지 본다.
