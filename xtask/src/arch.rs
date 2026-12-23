@@ -150,6 +150,8 @@ const RULES: &[Rule] = &[
             "thiserror",
             "md-5",
             "flate2",
+            // 원본 툴팁 ID 정규식(EasyComparer.TooltipRegex.cs)을 그대로 쓴다(#174).
+            "regex",
         ],
         forbidden_source: NOT_IN_DOMAIN,
     },

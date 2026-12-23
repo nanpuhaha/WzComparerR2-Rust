@@ -1076,3 +1076,47 @@ fn image_models_see_unity_canvas_sizes() {
     .unwrap();
     assert_eq!(out["path"], "Map/Map/Map0/000000000.img", "{out:#}");
 }
+
+/// `unity.easy_compare` 가 원본 `CollectUnityTooltipIDs` 처럼 펼친 이미지에서 툴팁 ID 를 모은다(#174).
+#[test]
+fn unity_easy_compare_collects_tooltip_ids() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    write_sample(old.path(), &SampleSpec::default()).unwrap();
+    write_sample(
+        new.path(),
+        &SampleSpec {
+            minimap: true,
+            ..SampleSpec::default()
+        },
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let run = |extra: serde_json::Value| {
+        let mut input = json!({ "old": old.path(), "new": new.path() });
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        call(&engine, "unity.easy_compare", input).unwrap()
+    };
+    // 더해진 몬스터·맵 이미지를 펼치면 그 ID 를 모은다.
+    let out = run(json!({ "output_added_img": true, "tooltips": ["mob", "map"] }));
+    let ids = &out["tooltip_ids"];
+    assert_eq!(ids["mob"], json!([100100, 100101, 100102]), "{out}");
+    assert_eq!(ids["map"], json!([0]), "{out}");
+    assert_eq!(ids["skill"], json!([]), "{out}");
+    // 펼치지 않으면 원본처럼 이미지 안 행이 없어 모으지 않는다.
+    let out = run(json!({ "tooltips": ["all"] }));
+    assert_eq!(out["tooltip_ids"]["mob"], json!([]), "{out}");
+    // 주지 않으면 출력에 없다.
+    let out = run(json!({ "output_added_img": true }));
+    assert!(out.get("tooltip_ids").is_none(), "{out}");
+    // 모르는 종류는 입력 오류다.
+    let err = call(
+        &engine,
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path(), "tooltips": ["pet"] }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, wz_app::ErrorCode::InvalidInput, "{err:?}");
+}

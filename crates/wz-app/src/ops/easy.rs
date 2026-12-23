@@ -40,6 +40,10 @@ pub struct EasyCompareInput {
     /// PNG 파일 이름을 노드 경로의 MD5 로 쓴다(원본 "PNG 파일명 해시").
     #[serde(default)]
     pub hash_png_file_name: bool,
+    /// 바뀐 행에서 툴팁 ID 를 모을 종류(원본 "툴팁 출력", 예: `["all"]`, `["skill","mob"]`).
+    /// 모은 ID 는 출력의 `tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.
+    #[serde(default)]
+    pub tooltips: Vec<super::TooltipKindName>,
 }
 
 /// 보고서 옵션(원본 `EasyComparer` 의 이미지 산출 옵션).
@@ -53,6 +57,8 @@ pub struct EasyImageOptions {
     pub output_removed_img: bool,
     /// PNG 파일 이름 해시.
     pub hash_png_file_name: bool,
+    /// 툴팁 ID 를 모을 종류(원본 `OutputTooltips`).
+    pub tooltips: wz_diff::TooltipKinds,
 }
 
 /// 산출물로 돌려줄 때(MCP·데몬) 이미지·사운드 파일 상한. 넘으면 나머지는 쓰지 않고 센다.
@@ -122,6 +128,9 @@ pub struct EasyCompareOutput {
     pub pages: Vec<EasyComparePage>,
     /// 이미지·사운드 파일 집계(`output_png` 를 켰을 때만 0 이 아니다).
     pub assets: EasyAssetCounts,
+    /// 모은 툴팁 ID(`tooltips` 를 주었을 때).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip_ids: Option<super::EasyTooltipIds>,
     /// `index.html`·`style.css`·타입 페이지, 그다음 이미지·사운드(`<타입>_files/…`, 이름순).
     /// 이름은 `/` 로 나눈 상대 경로라 같은 구조로 두면 서로 링크된다.
     pub files: Vec<EasyCompareFile>,
@@ -166,6 +175,7 @@ impl Operation for ArchiveEasyCompare {
             output_added_img: input.output_added_img,
             output_removed_img: input.output_removed_img,
             hash_png_file_name: input.hash_png_file_name,
+            tooltips: super::tooltip_kinds(&input.tooltips),
         };
         let summary = easy_compare(
             Path::new(&input.old),
@@ -202,6 +212,7 @@ impl Operation for ArchiveEasyCompare {
             old_version: summary.old_version,
             pages: summary.pages,
             assets: summary.assets,
+            tooltip_ids: summary.tooltip_ids,
             files,
         })
     }
@@ -282,6 +293,8 @@ pub struct EasySummary {
     pub pages: Vec<EasyComparePage>,
     /// 이미지·사운드 파일 집계.
     pub assets: EasyAssetCounts,
+    /// 모은 툴팁 ID(`tooltips` 를 켰을 때).
+    pub tooltip_ids: Option<super::EasyTooltipIds>,
 }
 
 /// 비교한 두 아카이브에서 캔버스·사운드를 풀어 보고서 폴더에 쓰는 [`AssetSink`].
@@ -442,6 +455,10 @@ pub fn easy_compare(
         output_added_img: images.output_added_img,
         output_removed_img: images.output_removed_img,
         hash_png_file_name: images.hash_png_file_name,
+        tooltips: images.tooltips.any().then_some(wz_diff::TooltipOptions {
+            kinds: images.tooltips,
+            unity_languages: None,
+        }),
         ..EasyOptions::default()
     };
     let cancelled = || cx.is_cancelled();
@@ -487,5 +504,9 @@ pub fn easy_compare(
             })
             .collect(),
         assets: sink.map(|s| s.counts()).unwrap_or_default(),
+        tooltip_ids: images
+            .tooltips
+            .any()
+            .then(|| super::EasyTooltipIds::from(report.tooltip_ids)),
     })
 }

@@ -1,9 +1,13 @@
 pub mod easy_compare;
+pub mod tooltip_ids;
 pub mod virtual_node;
 pub use easy_compare::{
     easy_compare_files, easy_compare_structures, load_easy_file, AssetSide, AssetSink, Clock,
     EasyDiff, EasyDiffType, EasyError, EasyFile, EasyNode, EasyOptions, EasyReport, EasyStructure,
     EasyValue, FileMeta, FixedClock, PageReport, SystemClock,
+};
+pub use tooltip_ids::{
+    IdList, TooltipCollector, TooltipIds, TooltipKinds, TooltipNode, TooltipOptions,
 };
 pub use virtual_node::{merge as merge_virtual, VirtualNode};
 

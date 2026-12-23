@@ -53,6 +53,14 @@ pub struct UnityEasyCompareInput {
     /// 빠진 이미지도 펼쳐 낸다(원본 `-OutputRemovedImg`).
     #[serde(default)]
     pub output_removed_img: bool,
+    /// 바뀐 행에서 툴팁 ID 를 모을 종류(원본 "툴팁 출력", 예: `["all"]`). 모은 ID 는 출력의
+    /// `tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.
+    #[serde(default)]
+    pub tooltips: Vec<super::TooltipKindName>,
+    /// `String` 아래 언어 폴더(원본 `UnityTooltipLanguage`, 예: `KR`). 없거나 그 폴더가 없으면 쪽마다
+    /// 첫 언어 폴더를 쓴다.
+    #[serde(default)]
+    pub tooltip_language: Option<String>,
 }
 
 /// `unity.easy_compare` 출력.
@@ -60,16 +68,32 @@ pub struct UnityEasyCompareInput {
 pub struct UnityEasyCompareOutput {
     /// 분류 페이지 집계(`Character.html` …).
     pub pages: Vec<EasyComparePage>,
+    /// 모은 툴팁 ID(`tooltips` 를 주었을 때).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip_ids: Option<super::EasyTooltipIds>,
     /// `index.html`·`style.css`, 그다음 분류 페이지. 같은 폴더에 두면 서로 링크된다.
     pub files: Vec<EasyCompareFile>,
 }
 
 /// [`unity_easy_compare`] 옵션.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UnityEasyOptions {
     pub pixels: bool,
     pub output_added_img: bool,
     pub output_removed_img: bool,
+    /// 툴팁 ID 를 모을 종류.
+    pub tooltips: wz_diff::TooltipKinds,
+    /// `String` 아래 언어 폴더(원본 `UnityTooltipLanguage`).
+    pub tooltip_language: Option<String>,
+}
+
+/// [`unity_easy_compare`] 결과.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnityEasySummary {
+    /// 분류 페이지 집계.
+    pub pages: Vec<EasyComparePage>,
+    /// 모은 툴팁 ID(`tooltips` 를 켰을 때).
+    pub tooltip_ids: Option<super::EasyTooltipIds>,
 }
 
 /// `unity.easy_compare` 와 `wz unity-easy-compare` 가 함께 쓰는 보고서 쓰기. `out` 에
@@ -86,10 +110,20 @@ pub fn unity_easy_compare(
     clock: &dyn Clock,
     opts: &UnityEasyOptions,
     cx: &OpContext,
-) -> Result<Vec<EasyComparePage>, AppError> {
+) -> Result<UnityEasySummary, AppError> {
     let old_source = engine.unity_source_with(old, cx)?;
     let new_source = engine.unity_source_with(new, cx)?;
     let categories = categories(&new_source, &old_source)?;
+    let tooltips = if opts.tooltips.any() {
+        let language =
+            |source: &ClassicSource| tooltip_language(source, opts.tooltip_language.as_deref());
+        Some(wz_diff::TooltipOptions {
+            kinds: opts.tooltips,
+            unity_languages: Some([language(&new_source)?, language(&old_source)?]),
+        })
+    } else {
+        None
+    };
     let easy = EasyOptions {
         output_added_img: opts.output_added_img,
         output_removed_img: opts.output_removed_img,
@@ -100,6 +134,7 @@ pub fn unity_easy_compare(
         },
         // 원본 `UnityFileComparer { ResolvePngLink = false }`.
         resolve_png_link: false,
+        tooltips,
         ..EasyOptions::default()
     };
     std::fs::create_dir_all(out)
@@ -139,7 +174,7 @@ pub fn unity_easy_compare(
         )
         .map_err(|err| AppError::internal(format!("style.css: {err}")))?;
     }
-    Ok(report
+    let pages = report
         .pages
         .iter()
         .map(|page| EasyComparePage {
@@ -153,7 +188,39 @@ pub fn unity_easy_compare(
             added: page.added,
             removed: page.removed,
         })
-        .collect())
+        .collect();
+    Ok(UnityEasySummary {
+        pages,
+        tooltip_ids: easy
+            .tooltips
+            .is_some()
+            .then(|| super::EasyTooltipIds::from(report.tooltip_ids)),
+    })
+}
+
+/// 원본 `GetUnityTooltipLanguage`: `String` 아래 이미지를 담은 폴더 중 `preferred`(대소문자 무시),
+/// 없으면 첫 폴더. 그런 폴더가 없으면 `None`(정규식은 `String\` 바로 아래를 본다).
+fn tooltip_language(
+    source: &ClassicSource,
+    preferred: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    if !top_level(source)?.iter().any(|c| c == "String") {
+        return Ok(None);
+    }
+    let mut languages = Vec::new();
+    for item in list_items(source, "String")? {
+        if item.kind != "dir" {
+            continue;
+        }
+        let path = format!("String/{}", item.name);
+        if list_items(source, &path)?.iter().any(|c| c.kind == "image") {
+            languages.push(item.name);
+        }
+    }
+    Ok(preferred
+        .and_then(|p| languages.iter().find(|l| l.eq_ignore_ascii_case(p)))
+        .or_else(|| languages.first())
+        .cloned())
 }
 
 /// 맨 위 분류(폴더) 이름.
@@ -560,7 +627,7 @@ impl Operation for UnityEasyCompare {
             .filter_map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
             .max()
             .unwrap_or(std::time::UNIX_EPOCH);
-        let pages = unity_easy_compare(
+        let UnityEasySummary { pages, tooltip_ids } = unity_easy_compare(
             engine,
             Path::new(&input.old),
             Path::new(&input.new),
@@ -570,6 +637,8 @@ impl Operation for UnityEasyCompare {
                 pixels: input.pixels,
                 output_added_img: input.output_added_img,
                 output_removed_img: input.output_removed_img,
+                tooltips: super::tooltip_kinds(&input.tooltips),
+                tooltip_language: input.tooltip_language,
             },
             cx,
         )?;
@@ -592,7 +661,11 @@ impl Operation for UnityEasyCompare {
                 })
             })
             .collect::<Result<Vec<_>, AppError>>()?;
-        Ok(UnityEasyCompareOutput { pages, files })
+        Ok(UnityEasyCompareOutput {
+            pages,
+            tooltip_ids,
+            files,
+        })
     }
 }
 

@@ -254,6 +254,7 @@ fn options_json(o: &OptionsJson) -> EasyOptions {
         selected_nodes_off: o.selected_nodes_off.clone(),
         colors: o.colors.clone(),
         windows: o.os_windows,
+        tooltips: None,
     }
 }
 

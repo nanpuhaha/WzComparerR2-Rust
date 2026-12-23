@@ -9,6 +9,7 @@ mod canvas;
 mod character;
 mod diff;
 mod easy;
+mod easy_tooltips;
 mod engine;
 mod export;
 mod map;
@@ -49,6 +50,7 @@ pub use easy::{
     EasyCompareFile, EasyCompareInput, EasyCompareOutput, EasyComparePage, EasyImageOptions,
     EasySummary,
 };
+pub use easy_tooltips::{tooltip_kinds, EasyTooltipIds, TooltipKindName};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
 pub use map::{
@@ -110,7 +112,7 @@ pub use unity::{
 };
 pub use unity_easy::{
     unity_easy_compare, UnityEasyCompare, UnityEasyCompareInput, UnityEasyCompareOutput,
-    UnityEasyOptions,
+    UnityEasyOptions, UnityEasySummary,
 };
 
 use crate::OpEntry;

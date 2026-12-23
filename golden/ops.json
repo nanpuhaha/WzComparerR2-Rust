@@ -5196,6 +5196,31 @@
       }
     },
     "input_schema": {
+      "$defs": {
+        "TooltipKindName": {
+          "description": "모을 툴팁 종류(원본 비교 창의 \"툴팁 출력\" 선택).",
+          "oneOf": [
+            {
+              "enum": [
+                "skill",
+                "item",
+                "gear",
+                "map",
+                "mob",
+                "npc",
+                "quest",
+                "achievement"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "아래 모두.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "`archive.easy_compare` 입력.",
@@ -5227,6 +5252,14 @@
           "default": false,
           "description": "빠진 이미지도 펼쳐 낸다(원본 `-OutputRemovedImg`).",
           "type": "boolean"
+        },
+        "tooltips": {
+          "default": [],
+          "description": "바뀐 행에서 툴팁 ID 를 모을 종류(원본 \"툴팁 출력\", 예: `[\"all\"]`, `[\"skill\",\"mob\"]`).\n모은 ID 는 출력의 `tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.",
+          "items": {
+            "$ref": "#/$defs/TooltipKindName"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -5401,6 +5434,114 @@
             "removed"
           ],
           "type": "object"
+        },
+        "EasyTooltipIds": {
+          "description": "모은 툴팁 ID(처음 본 순서). 원본은 이 ID 의 새·옛 툴팁 그림을 `<종류> 툴팁/` 에 저장한다.",
+          "properties": {
+            "achievement": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "changed_actions": {
+              "description": "딜레이가 바뀐 `Character/00002000.img` 동작. 원본은 저장할 때 이 동작을 쓰는 스킬을 더한다.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "gear": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "item": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "map": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "mob": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "mob_tags": {
+              "additionalProperties": false,
+              "description": "몬스터마다 바뀐 `info` 아래 이름. 빈 것은 뺀다.",
+              "patternProperties": {
+                "^-?\\d+$": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "npc": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "quest": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "skill": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "skill_tags": {
+              "additionalProperties": false,
+              "description": "스킬마다 바뀐 꼬리표(`common` 아래 이름, `attackInfo/…`, 동작 이름). 빈 것은 뺀다.",
+              "patternProperties": {
+                "^-?\\d+$": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "skill",
+            "item",
+            "gear",
+            "map",
+            "mob",
+            "npc",
+            "quest",
+            "achievement",
+            "skill_tags",
+            "mob_tags",
+            "changed_actions"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5437,6 +5578,17 @@
             "$ref": "#/$defs/EasyComparePage"
           },
           "type": "array"
+        },
+        "tooltip_ids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EasyTooltipIds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "모은 툴팁 ID(`tooltips` 를 주었을 때)."
         }
       },
       "required": [
@@ -6150,6 +6302,31 @@
       }
     },
     "input_schema": {
+      "$defs": {
+        "TooltipKindName": {
+          "description": "모을 툴팁 종류(원본 비교 창의 \"툴팁 출력\" 선택).",
+          "oneOf": [
+            {
+              "enum": [
+                "skill",
+                "item",
+                "gear",
+                "map",
+                "mob",
+                "npc",
+                "quest",
+                "achievement"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "아래 모두.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "description": "`unity.easy_compare` 입력.",
@@ -6176,6 +6353,22 @@
           "default": false,
           "description": "캔버스를 그림 픽셀로 비교한다(느리다, 원본 `-PngComparison Pixel`). 끄면 지역판 목록만 본다.",
           "type": "boolean"
+        },
+        "tooltip_language": {
+          "default": null,
+          "description": "`String` 아래 언어 폴더(원본 `UnityTooltipLanguage`, 예: `KR`). 없거나 그 폴더가 없으면 쪽마다\n첫 언어 폴더를 쓴다.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tooltips": {
+          "default": [],
+          "description": "바뀐 행에서 툴팁 ID 를 모을 종류(원본 \"툴팁 출력\", 예: `[\"all\"]`). 모은 ID 는 출력의\n`tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.",
+          "items": {
+            "$ref": "#/$defs/TooltipKindName"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -6314,6 +6507,114 @@
             "removed"
           ],
           "type": "object"
+        },
+        "EasyTooltipIds": {
+          "description": "모은 툴팁 ID(처음 본 순서). 원본은 이 ID 의 새·옛 툴팁 그림을 `<종류> 툴팁/` 에 저장한다.",
+          "properties": {
+            "achievement": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "changed_actions": {
+              "description": "딜레이가 바뀐 `Character/00002000.img` 동작. 원본은 저장할 때 이 동작을 쓰는 스킬을 더한다.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "gear": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "item": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "map": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "mob": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "mob_tags": {
+              "additionalProperties": false,
+              "description": "몬스터마다 바뀐 `info` 아래 이름. 빈 것은 뺀다.",
+              "patternProperties": {
+                "^-?\\d+$": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "npc": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "quest": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "skill": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "skill_tags": {
+              "additionalProperties": false,
+              "description": "스킬마다 바뀐 꼬리표(`common` 아래 이름, `attackInfo/…`, 동작 이름). 빈 것은 뺀다.",
+              "patternProperties": {
+                "^-?\\d+$": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "skill",
+            "item",
+            "gear",
+            "map",
+            "mob",
+            "npc",
+            "quest",
+            "achievement",
+            "skill_tags",
+            "mob_tags",
+            "changed_actions"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6332,6 +6633,17 @@
             "$ref": "#/$defs/EasyComparePage"
           },
           "type": "array"
+        },
+        "tooltip_ids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EasyTooltipIds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "모은 툴팁 ID(`tooltips` 를 주었을 때)."
         }
       },
       "required": [
