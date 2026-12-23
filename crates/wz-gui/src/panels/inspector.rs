@@ -561,7 +561,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// 고른 이미지(`sel`)가 든 파일과 그 안 경로. 데몬에 저장을 맡길 때 쓴다(#195).
+///
+/// 경로의 어느 조각이든 같은 이름이 둘 이상이면 `None` 이다. 인스펙터는 같은 이름 중 첫 이미지를
+/// 파싱해 보이지만 가상 경로 연산은 마지막 것을 고르므로, 그때는 들고 있는 파싱된 노드로 만든다.
 fn selected_at(state: &AppState, sel: &str) -> Option<(std::path::PathBuf, String)> {
+    if !state.tree.as_ref()?.path_is_unambiguous(sel) {
+        return None;
+    }
     state
         .archive_path
         .clone()
