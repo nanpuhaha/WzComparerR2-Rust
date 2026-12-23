@@ -70,6 +70,8 @@ jobs:
       - name: .NET SDK (8.0)
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
+          # v6 부터 요청 버전 전에 최신 LTS 를 먼저 깔아 dotnet 호스트가 바뀔 수 있다. v4 동작 유지.
+          skip-lts-prepass: true
           dotnet-version: 8.0.x
 
       - name: Rust toolchain (stable)
@@ -154,6 +156,8 @@ jobs:
       - name: .NET SDK (8.0)
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
+          # v6 부터 요청 버전 전에 최신 LTS 를 먼저 깔아 dotnet 호스트가 바뀔 수 있다. v4 동작 유지.
+          skip-lts-prepass: true
           dotnet-version: 8.0.x
 
       - name: Build harness

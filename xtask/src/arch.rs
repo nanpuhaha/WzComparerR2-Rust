@@ -91,7 +91,6 @@ const RULES: &[Rule] = &[
             "wz-error",
             "wz-pool",
             "aes",
-            "chacha20",
             "flate2",
             "rayon",
             "hmac",

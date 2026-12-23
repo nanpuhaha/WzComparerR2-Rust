@@ -219,6 +219,40 @@ mod tests {
         keys
     }
 
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// FIPS-197 부록 C.3 (AES-256) 고정 벡터. aes 크레이트를 올려도 블록 바이트 순서가 같은지 본다.
+    #[test]
+    fn aes256_fips197_vector() {
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
+        let key: Vec<u8> = (0u8..32).collect();
+        let cipher = Aes256::new_from_slice(&key).unwrap();
+        let mut pt = [0u8; 16];
+        pt.copy_from_slice(&unhex("00112233445566778899aabbccddeeff"));
+        let mut buf = aes::cipher::Block::<Aes256>::from(pt);
+        cipher.encrypt_block(&mut buf);
+        assert_eq!(buf.to_vec(), unhex("8ea2b7ca516745bfeafc49904b496089"));
+    }
+
+    /// 키스트림 앞 32바이트 고정값. 이 저장소의 aes 크레이트가 아니라
+    /// Python `cryptography`(OpenSSL) 의 AES-256-ECB 로 따로 계산했다.
+    #[test]
+    fn keystream_prefix_matches_independent_aes() {
+        assert_eq!(
+            AesKeyStream::gms().keystream_prefix(32),
+            unhex("96ae3fa448fadd904676056197ce78682ba0448fc1567e32fce1f5b31414c522")
+        );
+        assert_eq!(
+            AesKeyStream::kms().keystream_prefix(32),
+            unhex("ab65490567cd570a987b870aec65078b9574366cb359295ea259037ebf7dcb74")
+        );
+    }
+
     #[test]
     fn keystream_matches_reference_implementation() {
         for (name, ks) in [("GMS", AesKeyStream::gms()), ("KMS", AesKeyStream::kms())] {
