@@ -2,7 +2,8 @@
 //!
 //! 원본처럼 `//` 줄 주석을 건너뛰고, 객체 키는 나온 순서대로(같은 키도 그대로) 자식이 되고, 배열은
 //! `0`, `1` … 자식이 된다. `true`/`false` 는 정수 1/0, `null` 은 값이 없다. 정수는 `i32` 에 들면
-//! `Int`, 아니면 `Long`, 소수점·지수가 있거나 `i64` 를 넘으면 `Double` 이다.
+//! `Int`, 아니면 `Long`, 소수점·지수가 있거나 `i64` 를 넘으면 `Double` 이다. 원본과 달리 수는 JSON
+//! 문법만 받는다(`01`·`+1`·`1.` 은 JSON 이 아니라 본문으로 비교된다).
 
 use std::fmt::Write as _;
 
@@ -285,6 +286,11 @@ impl Parser {
             return Err(self.error("알 수 없는 값"));
         }
         let token: String = self.chars[start..self.index].iter().collect();
+        // 원본은 .NET 수 읽기가 받는 `01`·`+1`·`1.` 도 받지만, 그러면 JSON 이 아닌 숫자 본문의
+        // 바뀜(`01` → `1`)이 같은 값으로 보인다. JSON 수 문법만 받아 그런 본문은 본문 비교로 남긴다.
+        if !is_json_number(&token) {
+            return Err(self.error(&format!("JSON 수가 아니다 '{token}'")));
+        }
         if !real {
             if let Ok(value) = token.parse::<i64>() {
                 return Ok(match i32::try_from(value) {
@@ -312,6 +318,42 @@ impl Parser {
         self.index = end;
         Ok(())
     }
+}
+
+/// JSON 수 문법(`-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`).
+fn is_json_number(token: &str) -> bool {
+    let b = token.as_bytes();
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while b.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+        *i - start
+    };
+    match b.get(i) {
+        Some(b'0') => i += 1,
+        Some(b'1'..=b'9') => {
+            digits(&mut i);
+        }
+        _ => return false,
+    }
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        if digits(&mut i) == 0 {
+            return false;
+        }
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if digits(&mut i) == 0 {
+            return false;
+        }
+    }
+    i == b.len()
 }
 
 #[cfg(test)]
@@ -357,6 +399,22 @@ mod tests {
     }
 
     #[test]
+    fn json_numbers_keep_their_kind() {
+        for (text, value) in [
+            ("0", JsonValue::Int(0)),
+            ("-12", JsonValue::Int(-12)),
+            ("1.5e3", JsonValue::Double(1500.0)),
+            ("2E-1", JsonValue::Double(0.2)),
+        ] {
+            assert_eq!(
+                parse("x", text.as_bytes()).unwrap().value,
+                Some(value),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn surrogate_pairs_become_one_character() {
         let root = parse(
             "x",
@@ -378,7 +436,21 @@ mod tests {
 
     #[test]
     fn broken_or_empty_json_is_an_error() {
-        for bad in ["", "{", "{\"a\" 1}", "[1 2]", "{} x", "\"open", "tru"] {
+        for bad in [
+            "",
+            "{",
+            "{\"a\" 1}",
+            "[1 2]",
+            "{} x",
+            "\"open",
+            "tru",
+            "01",
+            "+1",
+            "1.",
+            "1e",
+            "-",
+            ".5",
+        ] {
             assert!(parse("x", bad.as_bytes()).is_err(), "{bad:?}");
         }
         assert!(parse("x", &[0xff]).is_err());
