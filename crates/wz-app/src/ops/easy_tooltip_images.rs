@@ -469,16 +469,10 @@ fn locate(
             if ty == wz_db::ItemType::Unknown {
                 return Ok(None);
             }
-            let node = if id / 10_000 == 500 {
-                format!("{id:07}.img")
-            } else if id / 1000 == 3015 {
-                format!("{:06}.img/{id:08}", id / 100)
-            } else if id / 10_000 == 301 {
-                format!("{:05}.img/{id:08}", id / 1000)
-            } else {
-                format!("{:04}.img/{id:08}", id / 10_000)
-            };
-            vec![format!("Item/{}/{node}", ty.name())]
+            item_nodes(id)
+                .into_iter()
+                .map(|node| format!("Item/{}/{node}", ty.name()))
+                .collect()
         }
         Kind::Gear => return locate_gear(engine, ws, id, cx),
         Kind::Map => vec![format!("Map/Map/Map{}/{id:09}.img", id / 100_000_000)],
@@ -492,6 +486,32 @@ fn locate(
         }
     }
     Ok(None)
+}
+
+/// 아이템 노드의 `Item/<종류>/` 아래 경로. 원본 `SaveItemTooltip` 의 갈래(펫·3015·301·나머지)를 먼저
+/// 보고, 설치 아이템(3)은 다른 책 길이(`0301.img`·`03010.img`·`030100.img`, `wz_db::object_paths_for_string`
+/// 과 같다)도 본다. 배치가 다른 두 데이터 루트에서도 같은 아이템을 찾는다.
+fn item_nodes(id: i32) -> Vec<String> {
+    let primary = if id / 10_000 == 500 {
+        format!("{id:07}.img")
+    } else if id / 1000 == 3015 {
+        format!("{:06}.img/{id:08}", id / 100)
+    } else if id / 10_000 == 301 {
+        format!("{:05}.img/{id:08}", id / 1000)
+    } else {
+        format!("{:04}.img/{id:08}", id / 10_000)
+    };
+    let mut nodes = vec![primary];
+    if id / 1_000_000 == 3 {
+        let padded = format!("{id:08}");
+        for len in 4..=6 {
+            let node = format!("{}.img/{padded}", &padded[..len]);
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        }
+    }
+    nodes
 }
 
 /// 스킬이 든 책 이미지. 원본은 8로 시작하는 8자리 스킬을 `<ID/100>.img` 에서 찾지만, 예전 데이터는
@@ -682,6 +702,28 @@ mod tests {
         assert_eq!(fresh_suffix(dir.path()), "_1");
         std::fs::create_dir(dir.path().join("스킬 툴팁_1")).unwrap();
         assert_eq!(fresh_suffix(dir.path()), "_2");
+    }
+
+    #[test]
+    fn install_items_look_in_every_book_length() {
+        assert_eq!(
+            item_nodes(3_010_000),
+            [
+                "03010.img/03010000",
+                "0301.img/03010000",
+                "030100.img/03010000"
+            ]
+        );
+        assert_eq!(
+            item_nodes(3_015_000),
+            [
+                "030150.img/03015000",
+                "0301.img/03015000",
+                "03015.img/03015000"
+            ]
+        );
+        assert_eq!(item_nodes(2_000_000), ["0200.img/02000000"]);
+        assert_eq!(item_nodes(5_000_000), ["5000000.img"]);
     }
 
     #[test]
