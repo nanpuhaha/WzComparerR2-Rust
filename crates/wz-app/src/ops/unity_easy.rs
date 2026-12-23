@@ -339,11 +339,10 @@ impl Builder<'_> {
                     }
                 };
                 let mut entry = image_entry_of(name, root, self.side, kind);
-                // 표시 이름에 `.img` 를 붙였으면 짝짓기는 원래 카탈로그 열쇠로 한다. 그래야 옛 쪽의
+                // 짝짓기는 표시 이름(`.img` 를 붙임)이 아니라 원래 카탈로그 열쇠로 한다. 그래야 옛 쪽의
                 // `Mob`·`Mob.img` 중 `Mob` 만 빠졌을 때 새 `Mob.img` 를 옛 `Mob` 과 잘못 짝짓지 않는다.
-                if entry.name != item.name {
-                    entry.match_key = Some(item.name);
-                }
+                // 열쇠는 같은 이름의 폴더(`Mob/Other` 의 `Mob`)와도 겹치지 않는다([`image_key`]).
+                entry.match_key = Some(image_key(&item.name));
                 entry
             }
             // 프리팹 안 마디(설명 줄·캔버스).
