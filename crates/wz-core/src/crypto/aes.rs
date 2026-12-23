@@ -226,7 +226,8 @@ mod tests {
             .collect()
     }
 
-    /// FIPS-197 부록 C.3 (AES-256) 고정 벡터. aes 크레이트를 올려도 블록 바이트 순서가 같은지 본다.
+    /// FIPS-197 부록 C.3 (AES-256) 고정 벡터. 이 저장소 코드가 아니라 aes 크레이트 자체를 본다.
+    /// 아래 키스트림 고정값 시험이 깨졌을 때 크레이트 문제인지 우리 상수·체인 문제인지 가르는 용도.
     #[test]
     fn aes256_fips197_vector() {
         use aes::cipher::{BlockCipherEncrypt, KeyInit};

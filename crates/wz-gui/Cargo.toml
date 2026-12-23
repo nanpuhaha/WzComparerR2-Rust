@@ -3,6 +3,8 @@ name = "wz-gui"
 description = "WzComparerR2 Rust 데스크톱 GUI (Phase 8 PoC)"
 version = "0.2.0"
 edition = "2021"
+# eframe/egui 0.37 이 Rust 1.95 를 요구한다. parlance 0.1.2 는 1.96 이라 0.1.1 을 쓴다
+# (.cargo/config.toml 의 incompatible-rust-versions = "fallback", dependabot ignore).
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
