@@ -568,6 +568,12 @@ fn text(value: impl Into<Arc<str>>) -> NodeValue {
 /// 뿌리에 있던 값을 담는 마디 이름.
 const ROOT_VALUE: &str = "(뿌리 값)";
 
+/// Unity 이미지 항목의 짝짓기 열쇠: 카탈로그 이름 + 이름에 들 수 없는 글자. 같은 카탈로그 이름의
+/// 폴더(`Mob/Other` 의 `Mob`, 열쇠는 이름 그대로)와 겹치지 않는다.
+fn image_key(catalog_name: &str) -> String {
+    format!("{catalog_name}\u{0}")
+}
+
 /// 같은 열쇠에 WZJS 와 소리 묶음이 함께 있을 때 조각들을 담는 마디.
 const SOUND_CHILD: &str = "_AudioClip";
 
@@ -777,6 +783,35 @@ impl Operation for UnityEasyCompare {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 카탈로그 이름이 같은 폴더와 이미지(`String/KR/Mob/…` 의 `Mob`, `String/KR/Mob`)는 짝짓지 않는다.
+    /// 옛 쪽의 폴더만 빠지면 그대로인 이미지는 변경이 아니다(#208 리뷰).
+    #[test]
+    fn folders_and_images_with_one_catalog_name_never_pair() {
+        let image = |v: i32| {
+            let mut node = EasyNode::with_value("Mob.img", EasyValue::Value(NodeValue::Int(v)));
+            node.match_key = Some(image_key("Mob"));
+            node
+        };
+        let mut folder = EasyNode::new("Mob");
+        folder.children.push(EasyNode::with_value(
+            "Other",
+            EasyValue::Value(NodeValue::Int(9)),
+        ));
+        let mut old = EasyNode::new("KR");
+        old.children = vec![folder, image(1)];
+        let mut new = EasyNode::new("KR");
+        new.children = vec![image(1)];
+        let diffs =
+            wz_diff::easy_compare::compare_nodes(&new, &old, wz_diff::PngComparison::default());
+        assert!(
+            diffs
+                .iter()
+                .all(|d| d.diff_type == wz_diff::easy_compare::EasyDiffType::Remove),
+            "{diffs:?}"
+        );
+        assert!(!diffs.is_empty());
+    }
 
     /// 본문 `x` 와 JSON `{"(본문)": "x"}` 처럼 트리가 같아도 내용 종류가 다르면 바뀐 이미지다.
     #[test]

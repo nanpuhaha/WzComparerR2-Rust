@@ -1301,27 +1301,31 @@ fn join_file_info(files: &[&EasyFile], extractor: fn(&FileMeta) -> String) -> St
         .join("<br/>")
 }
 
-/// 한 쪽(`{page}_files`)에서 이미 쓴 그림·소리 파일 경로. 같은 경로가 다시 나오면 `~1`, `~2` … 중
-/// 아직 안 쓴 것을 붙여 파일이 서로 덮어써지지 않게 한다. 붙여 만든 이름도 기억하므로 원래 이름이
-/// `icon~1` 인 마디와도 겹치지 않는다. 처음 나온 경로는 그대로라 보통은 원본과 같은 이름이다.
+/// 한 쪽(`{page}_files`)에서 이미 쓴 그림·소리 파일. 파일 이름이 정해진 뒤(`\\`→`.`, 금지 글자 정리,
+/// 해시)에 예약하므로, 정리하면 같아지는 두 경로나 원래 이름이 `icon~1` 인 마디와도 겹치지 않는다.
+/// 같은 이름 형제(같은 이름의 이미지 둘, 이미지 안 같은 이름 마디 둘)는 두 번째부터 이름 끝에 `~1`,
+/// `~2` … 중 아직 안 쓴 것을 붙인다. 처음 나온 이름은 그대로라 보통은 원본과 같은 이름이다.
+/// 그림·소리를 실제로 낼 때(`output_png`)만 예약한다.
 #[derive(Default)]
 struct AssetNames {
-    taken: std::collections::HashSet<String>,
-    /// 경로마다 다음에 붙여 볼 번호.
-    next: std::collections::HashMap<String, usize>,
+    taken: std::collections::HashSet<std::path::PathBuf>,
+    /// 이름마다 다음에 붙여 볼 번호.
+    next: std::collections::HashMap<std::path::PathBuf, usize>,
 }
 
 impl AssetNames {
-    fn unique<'a>(&mut self, path: &'a str) -> std::borrow::Cow<'a, str> {
-        if self.taken.insert(path.to_string()) {
-            return path.into();
+    /// `dir` 안에서 `stem` + `suffix` 를 예약해 파일 이름을 돌려준다.
+    fn reserve(&mut self, dir: &Path, stem: &str, suffix: &str) -> String {
+        let plain = format!("{stem}{suffix}");
+        if self.taken.insert(dir.join(&plain)) {
+            return plain;
         }
-        let next = self.next.entry(path.to_string()).or_insert(1);
+        let next = self.next.entry(dir.join(&plain)).or_insert(1);
         loop {
-            let candidate = format!("{path}~{next}");
+            let candidate = format!("{stem}~{next}{suffix}");
             *next += 1;
-            if self.taken.insert(candidate.clone()) {
-                return candidate.into();
+            if self.taken.insert(dir.join(&candidate)) {
+                return candidate;
             }
         }
     }
@@ -1368,10 +1372,7 @@ fn render_img_table(
             Some((parent, _)) => join_path(parent, inner_path_to_file),
             None => inner_path_to_file.to_string(),
         };
-        // 그림·소리 파일 이름은 이 경로에서 나온다. 같은 이름 형제(같은 이름의 이미지 둘, 이미지 안 같은
-        // 이름 마디 둘)는 경로가 같아 파일이 서로 덮어써지므로, 쪽 안에서 두 번째부터 `~1` 처럼 가른다.
-        let asset_path = asset_names.unique(&file_path);
-        let full_path_to_file = asset_path.as_ref();
+        let full_path_to_file = file_path.as_str();
         if let Some(collector) = tooltips.as_deref_mut() {
             // 원본은 행마다 새·옛 노드(`NodeNew`·`NodeOld`, 펼친 이미지는 한쪽)를 본다. 경로는 그
             // 쪽 이미지 경로에서 잇는다(파일 이름이 다른 두 파일이면 쪽마다 다르다).
@@ -1422,6 +1423,7 @@ fn render_img_table(
                     output_dir,
                     opts,
                     assets,
+                    asset_names,
                 ),
                 _ => output_node_value(
                     full_path_to_file,
@@ -1433,6 +1435,7 @@ fn render_img_table(
                     output_dir,
                     opts,
                     assets,
+                    asset_names,
                 ),
             };
             let _ = write!(rows, "<td>{}</td>", text.unwrap_or_else(|| " ".to_string()));
@@ -1451,6 +1454,7 @@ fn render_img_table(
             output_dir,
             opts,
             assets,
+            asset_names,
         );
         let old_text = output_node_value(
             full_path_to_file,
@@ -1462,6 +1466,7 @@ fn render_img_table(
             output_dir,
             opts,
             assets,
+            asset_names,
         );
         let _ = write!(
             rows,
@@ -1591,6 +1596,7 @@ fn output_node_value(
     output_dir: &Path,
     opts: &EasyOptions,
     assets: Option<&dyn AssetSink>,
+    names: &mut AssetNames,
 ) -> Option<String> {
     if !present {
         return None;
@@ -1606,6 +1612,7 @@ fn output_node_value(
             output_dir,
             opts,
             assets,
+            names,
         )
         .unwrap_or_default();
         return Some(format!("(link) {inner}"));
@@ -1622,27 +1629,26 @@ fn output_node_value(
                     1 => "old".to_string(),
                     n => n.to_string(),
                 };
-                let mut file_name = full_path.replace('\\', ".");
+                let mut stem = full_path.replace('\\', ".");
                 let suffix = format!("_{col_name}.png");
                 let canvas = "_Canvas";
-                if opts.hash_png_file_name || (opts.windows && file_name.len() + suffix.len() > 255)
-                {
-                    file_name = md5_hex(&file_name);
+                if opts.hash_png_file_name || (opts.windows && stem.len() + suffix.len() > 255) {
+                    stem = md5_hex(&stem);
                 } else {
-                    file_name = sanitize_file_name(&file_name);
+                    stem = sanitize_file_name(&stem);
                 }
-                file_name.push_str(&suffix);
 
                 let output_dir_name = output_dir
                     .file_name()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let is_canvas = file_name.contains(canvas);
+                let is_canvas = stem.contains(canvas);
                 let mut dir = output_dir.to_path_buf();
                 if is_canvas {
                     dir = output_dir.join(canvas);
                     let _ = fs::create_dir_all(&dir);
                 }
+                let file_name = names.reserve(&dir, &stem, &suffix);
                 if let Some(sink) = assets {
                     sink.save_png(&dir.join(&file_name), side, png);
                 }
@@ -1676,11 +1682,8 @@ fn output_node_value(
                     1 => "old".to_string(),
                     n => n.to_string(),
                 };
-                let mut file_path = full_path.replace('\\', ".");
-                file_path.push('_');
-                file_path.push_str(&col_name);
-                file_path.push_str(".mp3");
-                file_path = remove_invalid_chars(&file_path);
+                let stem = remove_invalid_chars(&full_path.replace('\\', "."));
+                let file_path = names.reserve(output_dir, &stem, &format!("_{col_name}.mp3"));
 
                 if let Some(sink) = assets {
                     sink.save_sound(&output_dir.join(&file_path), side, sound);
@@ -2708,13 +2711,24 @@ mod tests {
     /// 붙여 만든 이름이 원래 `icon~1` 인 마디와 겹치지 않는다(어느 차례로 나와도).
     #[test]
     fn asset_names_never_hand_out_a_taken_name() {
+        let dir = Path::new("out");
         for order in [["icon", "icon", "icon~1"], ["icon", "icon~1", "icon"]] {
             let mut names = AssetNames::default();
-            let got: Vec<String> = order.iter().map(|p| names.unique(p).into_owned()).collect();
+            let got: Vec<String> = order
+                .iter()
+                .map(|stem| names.reserve(dir, stem, "_new.png"))
+                .collect();
             let unique: std::collections::HashSet<&String> = got.iter().collect();
             assert_eq!(unique.len(), 3, "{order:?} -> {got:?}");
-            assert_eq!(got[0], "icon");
+            assert_eq!(got[0], "icon_new.png");
         }
+        // 다른 폴더(`_Canvas`)의 같은 이름은 겹치지 않는다.
+        let mut names = AssetNames::default();
+        assert_eq!(names.reserve(dir, "a", "_new.png"), "a_new.png");
+        assert_eq!(
+            names.reserve(&dir.join("_Canvas"), "a", "_new.png"),
+            "a_new.png"
+        );
     }
 
     fn temp_out(tag: &str) -> std::path::PathBuf {
