@@ -384,18 +384,27 @@ impl AppOps {
     /// Classic World 폴더를 연다(`unity.info`). 번들 폴더와 패널 위쪽 한 줄(클라이언트 이름·번들 수·
     /// 이미지 수)을 돌려준다. 데몬에 붙어 있으면 데몬이 색인을 만들고 들고 있는다(#195).
     pub fn unity_open(&self, root: &Path) -> Result<(PathBuf, String), AppError> {
-        let out = match root
+        let relayed = root
             .to_str()
-            .and_then(|r| self.relay("unity.info", &json!({ "root": r })))
-        {
-            Some(out) => out?,
-            None => serde_json::to_value(wz_app::ops::unity_info(&self.engine, root)?)
-                .map_err(|err| AppError::internal(err.to_string()))?,
+            .and_then(|r| self.relay("unity.info", &json!({ "root": r })));
+        let (bundle_dir, out) = match relayed {
+            Some(out) => {
+                let out = out?;
+                let bundle_dir = out["bundle_dir"]
+                    .as_str()
+                    .map(PathBuf::from)
+                    .ok_or_else(|| AppError::internal("unity.info 에 bundle_dir 이 없다"))?;
+                (bundle_dir, out)
+            }
+            // 프로세스 안에서는 번들 폴더를 원래 경로 그대로 쓴다. `bundle_dir` 문자열은 UTF-8 이
+            // 아닌 바이트를 바꿔 넣어 다른 경로가 된다(그런 경로는 데몬에도 보내지 않는다).
+            None => {
+                let out = serde_json::to_value(wz_app::ops::unity_info(&self.engine, root)?)
+                    .map_err(|err| AppError::internal(err.to_string()))?;
+                let source = self.engine.unity_source(root)?;
+                (source.catalog().root_path.clone(), out)
+            }
         };
-        let bundle_dir = out["bundle_dir"]
-            .as_str()
-            .map(PathBuf::from)
-            .ok_or_else(|| AppError::internal("unity.info 에 bundle_dir 이 없다"))?;
         let info = format!(
             "{} · 번들 {} · 이미지 {}",
             out["client"]["display_name"]
@@ -436,14 +445,21 @@ impl AppOps {
                 }
                 self.artifact_output_via_daemon("unity.image", &input, "png")
             };
-            let mut done = ask(region);
-            // 없는 지역판은 데몬이 `not_found`(그 지역판에 그림 없음)나 `invalid_input` 으로 답한다.
-            if region.is_some() && matches!(done, Some(Err(_))) {
-                done = ask(None);
-            }
             let regions_of = |value: &Value| -> Vec<String> {
                 serde_json::from_value(value["regions"].clone()).unwrap_or_default()
             };
+            let mut done = ask(region);
+            // 이 마디에 없는 지역판일 때만 원본 우선순위로 다시 읽는다. 있는 지역판에 프레임만 없으면
+            // 그대로 "그림 없음"이다(다른 지역판 그림을 그 지역판 이름으로 보이지 않게).
+            if let (Some(wanted), Some(Err(err))) = (region, &done) {
+                let known = err
+                    .details
+                    .as_ref()
+                    .is_some_and(|details| regions_of(details).iter().any(|r| r == wanted));
+                if !known {
+                    done = ask(None);
+                }
+            }
             match done {
                 Some(Ok((out, png))) => {
                     let (width, height, rgba) =
@@ -1659,5 +1675,54 @@ mod tests {
                 regions: vec!["GL".into(), "KR".into()],
             }
         );
+    }
+
+    /// 있는 지역판에 프레임만 없으면 다른 지역판으로 다시 읽지 않는다(그 지역판 이름으로 다른 그림을
+    /// 보이지 않게). 없는 지역판일 때만 원본 우선순위로 다시 읽는다.
+    #[test]
+    fn only_an_unknown_region_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let record = Arc::clone(&asked);
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(move |_, _, input, _| {
+                record.lock().unwrap().push(input["region"].clone());
+                let mut err = AppError::not_found("그 지역판에 프레임이 없다");
+                err.details = Some(json!({ "regions": ["GL", "KR"] }));
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Done(Err(err)),
+                    daemon_pid: Some(7),
+                })
+            }),
+        );
+        let preview = ops
+            .unity_picture(dir.path(), "Map/x.img/0", Some("GL"))
+            .unwrap();
+        assert!(preview.picture.is_none());
+        assert_eq!(*asked.lock().unwrap(), [json!("GL")]);
+        asked.lock().unwrap().clear();
+        ops.unity_picture(dir.path(), "Map/x.img/0", Some("JP"))
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), [json!("JP"), Value::Null]);
+    }
+
+    /// UTF-8 이 아닌 폴더 이름도 프로세스 안에서 연 번들 폴더 경로를 그대로 돌려준다(Unix).
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_unity_folders_keep_their_native_path() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(std::ffi::OsStr::from_bytes(b"cw-\xff"));
+        std::fs::create_dir(&root).unwrap();
+        wz_unity::sample::write_classic_dir(&root).unwrap();
+        let (ops, calls) = fake_daemon(7, Arc::new(|_, _, _, _| None));
+        let (bundle, _) = ops.unity_open(&root).unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            std::fs::canonicalize(&bundle).unwrap(),
+            std::fs::canonicalize(&root).unwrap()
+        );
+        assert!(!ops.unity_list(&bundle, "").unwrap().is_empty());
     }
 }
