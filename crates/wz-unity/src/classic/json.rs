@@ -4,6 +4,8 @@
 //! `0`, `1` … 자식이 된다. `true`/`false` 는 정수 1/0, `null` 은 값이 없다. 정수는 `i32` 에 들면
 //! `Int`, 아니면 `Long`, 소수점·지수가 있거나 `i64` 를 넘으면 `Double` 이다.
 
+use std::fmt::Write as _;
+
 /// 값.
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsonValue {
@@ -222,22 +224,48 @@ impl Parser {
                 'r' => out.push('\r'),
                 't' => out.push('\t'),
                 'u' => {
-                    let hex: String = self
-                        .chars
-                        .get(self.index..self.index + 4)
-                        .ok_or_else(|| self.error("\\u 이스케이프가 끝나지 않았다"))?
-                        .iter()
-                        .collect();
-                    let code = u32::from_str_radix(&hex, 16)
-                        .map_err(|_| self.error("\\u 이스케이프가 16진수가 아니다"))?;
-                    // 원본은 UTF-16 단위를 그대로 붙인다. 홀로 선 대리 문자는 대체 문자로 둔다.
-                    out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
-                    self.index += 4;
+                    let code = self.hex4()?;
+                    let high = (0xD800..0xDC00).contains(&code);
+                    let low_follows = self.chars.get(self.index) == Some(&'\\')
+                        && self.chars.get(self.index + 1) == Some(&'u');
+                    if high && low_follows {
+                        let save = self.index;
+                        self.index += 2;
+                        let low = self.hex4()?;
+                        if (0xDC00..0xE000).contains(&low) {
+                            let scalar = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                            out.push(char::from_u32(scalar).unwrap_or('\u{FFFD}'));
+                            continue;
+                        }
+                        self.index = save;
+                    }
+                    match char::from_u32(code) {
+                        Some(c) => out.push(c),
+                        // 원본(.NET 문자열)은 짝 없는 대리 문자도 그대로 둔다. Rust 문자열에 담을 수
+                        // 없으니 이스케이프 글자 그대로 남겨 서로 다른 값이 같아지지 않게 한다.
+                        None => {
+                            let _ = write!(out, "\\u{code:04x}");
+                        }
+                    }
                 }
                 other => return Err(self.error(&format!("모르는 이스케이프 '\\{other}'"))),
             }
         }
         Err(self.error("문자열이 끝나지 않았다"))
+    }
+
+    /// `\\u` 뒤 16진수 네 자리.
+    fn hex4(&mut self) -> Result<u32, String> {
+        let hex: String = self
+            .chars
+            .get(self.index..self.index + 4)
+            .ok_or_else(|| self.error("\\u 이스케이프가 끝나지 않았다"))?
+            .iter()
+            .collect();
+        let code = u32::from_str_radix(&hex, 16)
+            .map_err(|_| self.error("\\u 이스케이프가 16진수가 아니다"))?;
+        self.index += 4;
+        Ok(code)
     }
 
     fn number(&mut self) -> Result<JsonValue, String> {
@@ -325,6 +353,26 @@ mod tests {
                 .map(|c| c.name.as_str())
                 .collect::<Vec<_>>(),
             ["0", "1"]
+        );
+    }
+
+    #[test]
+    fn surrogate_pairs_become_one_character() {
+        let root = parse(
+            "x",
+            br#"{"a": "\ud83d\ude00", "b": "\ud83d\ude01", "c": "\ud83d", "d": "\ude00x"}"#,
+        )
+        .unwrap();
+        let values: Vec<Option<&JsonValue>> =
+            root.children.iter().map(|c| c.value.as_ref()).collect();
+        assert_eq!(
+            values,
+            [
+                Some(&JsonValue::Str("\u{1F600}".into())),
+                Some(&JsonValue::Str("\u{1F601}".into())),
+                Some(&JsonValue::Str("\\ud83d".into())),
+                Some(&JsonValue::Str("\\ude00x".into())),
+            ]
         );
     }
 
