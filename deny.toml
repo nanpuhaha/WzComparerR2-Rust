@@ -79,6 +79,8 @@ allow = [
     "BSD-3-Clause",
     "ISC",
     "Zlib",
+    # 0BSD: 고지 의무도 없는 BSD 계열. interprocess(wz-ipc 시험 의존)의 doctest-file·recvmsg.
+    "0BSD",
     "Unicode-3.0",
     "Unicode-DFS-2016",
 ]
