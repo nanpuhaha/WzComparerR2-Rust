@@ -467,12 +467,12 @@ fn changed_actions_find_skills_in_split_skill_packs() {
     let Some(font) = system_font() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
-    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
-    for (root, delay) in [(&old, 300), (&new, 450)] {
-        write(
-            root,
-            vec![
+    // 앞쪽 `Skill` 팩이 깨져 있어도 `Skill001` 에서 찾은 스킬을 그린다(#209 리뷰).
+    for broken_skill in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        for (root, delay) in [(&old, 300), (&new, 450)] {
+            let mut packs = vec![
                 ("String/String_000.wz", corpus_builder::strings_pkg1()),
                 ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
                 (
@@ -483,38 +483,47 @@ fn changed_actions_find_skills_in_split_skill_packs() {
                     "Character/Character_000.wz",
                     pkg1_with_images(&[("00002000.img", &action_image(delay))]),
                 ),
-            ],
+            ];
+            if broken_skill {
+                packs.push(("Skill/Skill_000.wz", b"not a wz file".to_vec()));
+            }
+            write(root, packs);
+        }
+        let kinds = wz_diff::TooltipKinds {
+            skill: true,
+            ..wz_diff::TooltipKinds::default()
+        };
+        let sides = TooltipSides::open(
+            &Engine::default(),
+            TooltipRoots {
+                old: &old,
+                new: &new,
+            },
+            &kinds,
+            &cx(dir.path()),
+        )
+        .unwrap();
+        let counts = save_tooltip_images(
+            &Engine::default(),
+            &sides,
+            &EasyTooltipIds {
+                changed_actions: vec!["swingO1".into()],
+                ..EasyTooltipIds::default()
+            },
+            &dir.path().join("out"),
+            &[],
+            None,
+            &cx(dir.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            counts.action_skills,
+            [1_001_003],
+            "{broken_skill}: {counts:?}"
         );
+        assert_eq!(counts.written, 1, "{broken_skill}: {counts:?}");
+        assert_eq!(counts.failed, 0, "{broken_skill}: {counts:?}");
     }
-    let kinds = wz_diff::TooltipKinds {
-        skill: true,
-        ..wz_diff::TooltipKinds::default()
-    };
-    let sides = TooltipSides::open(
-        &Engine::default(),
-        TooltipRoots {
-            old: &old,
-            new: &new,
-        },
-        &kinds,
-        &cx(dir.path()),
-    )
-    .unwrap();
-    let counts = save_tooltip_images(
-        &Engine::default(),
-        &sides,
-        &EasyTooltipIds {
-            changed_actions: vec!["swingO1".into()],
-            ..EasyTooltipIds::default()
-        },
-        &dir.path().join("out"),
-        &[],
-        None,
-        &cx(dir.path()),
-    )
-    .unwrap();
-    assert_eq!(counts.action_skills, [1_001_003], "{counts:?}");
-    assert_eq!(counts.written, 1, "{counts:?}");
 }
 
 /// 고르지 않은 종류의 ID 는 그리지도 세지도 않는다. 상한이 이미 찼으면 바뀐 동작 스캔도 하지

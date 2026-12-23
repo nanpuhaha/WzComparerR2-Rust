@@ -513,6 +513,7 @@ pub fn save_tooltip_images(
     }
     for page in std::iter::once("index.html").chain(pages.iter().copied()) {
         // 출력 폴더 바로 안의 파일 이름만 받는다(`../x.html` 같은 이름이 폴더 밖 파일을 고치지 않게).
+        // 이름만 본다: 출력 폴더 안에 미리 둔 심볼릭 링크는 `index.html` 처럼 그대로 따라간다.
         let mut parts = Path::new(page).components();
         if !matches!(
             (parts.next(), parts.next()),
@@ -714,12 +715,21 @@ fn locate(
         ],
         Kind::Npc | Kind::Achievement => return Ok(None),
     };
+    // 후보 하나를 읽지 못해도(깨진 `Skill` 팩) 다른 후보(`Skill001`)에서 찾으면 그것을 돌려준다.
+    // 바뀐 동작 스캔도 깨진 팩을 건너뛰고 찾으므로 둘이 맞는다. 끝까지 못 찾았는데 읽지 못한 후보가
+    // 있으면 "없음" 이 아니라 그 오류다. 취소는 곧바로 돌려준다.
+    let mut unreadable: Option<AppError> = None;
     for path in candidates {
-        if find(engine, ws, &path, cx)?.is_some() {
-            return Ok(Some(path));
+        match find(engine, ws, &path, cx) {
+            Ok(Some(_)) => return Ok(Some(path)),
+            Ok(None) => {}
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) => {
+                unreadable.get_or_insert(err);
+            }
         }
     }
-    Ok(None)
+    unreadable.map_or(Ok(None), Err)
 }
 
 /// 아이템 노드. 후보 책마다 이름이 꼭 맞는 노드를 먼저 찾고, 없으면 그 책 안에서 이름 앞뒤 공백을

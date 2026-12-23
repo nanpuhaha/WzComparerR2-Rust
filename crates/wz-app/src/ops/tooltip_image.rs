@@ -235,8 +235,11 @@ fn tooltip_text(
                 // 보상은 따로 `Quest/Act.img/<ID>/1` 에 있어, `QuestInfo.img` 와 같은 `Workspace` 경로
                 // 해석으로 찾는다(루트의 `Quest.wz` 도 가상 `Quest/` 폴더로 본다).
                 Some((image, id)) => {
-                    let lookup = WorkspaceLookup { engine, ws, cx };
-                    wz_avatar::quest_from_info_node(&image, id, Some(&lookup))
+                    let lookup = WorkspaceLookup::new(engine, ws, cx);
+                    let quest = wz_avatar::quest_from_info_node(&image, id, Some(&lookup));
+                    // 보상 찾기 중의 취소는 "보상 없음" 으로 보이므로 그림을 만들기 전에 다시 본다.
+                    cx.check_cancelled()?;
+                    quest
                 }
                 None => {
                     let (node, _) = load_image(engine, root, path, cx)?;
@@ -297,20 +300,45 @@ fn tooltip_text(
     }
 }
 
-/// `Workspace` 의 경로 해석으로 다른 노드를 찾는 [`wz_avatar::WzLookup`]. `DataRootLookup` 은 실제
-/// `Quest/` 같은 폴더만 보지만, 이것은 루트의 `Quest.wz` 처럼 `Workspace` 가 여는 배치도 본다.
+/// `Workspace` 의 경로 해석으로 다른 노드를 찾는 [`wz_avatar::WzLookup`]. 루트의 `Quest.wz` 처럼
+/// `Workspace` 가 여는 배치를 본다. 거기서 못 찾으면 데이터 루트 폴더의 [`wz_avatar::DataRootLookup`]
+/// (그룹 폴더 아래 WZ 팩을 이미지 이름으로 찾는다)로 다시 찾는다. 그래서 `Quest/Act.wz` 처럼 이미지가
+/// 따로 팩에 있어(`Workspace` 는 `Quest/Act/` 폴더로 연다) 경로가 맞지 않아도 찾는다.
 struct WorkspaceLookup<'a> {
     engine: &'a Engine,
     ws: &'a Workspace,
     cx: &'a OpContext,
+    /// 데이터 루트가 폴더일 때만(처음 쓸 때 만든다).
+    fallback: std::cell::OnceCell<Option<wz_avatar::DataRootLookup>>,
 }
 
-impl WorkspaceLookup<'_> {
+impl<'a> WorkspaceLookup<'a> {
+    fn new(engine: &'a Engine, ws: &'a Workspace, cx: &'a OpContext) -> Self {
+        Self {
+            engine,
+            ws,
+            cx,
+            fallback: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn fallback(&self) -> Option<&wz_avatar::DataRootLookup> {
+        self.fallback
+            .get_or_init(|| {
+                let root = self.ws.root();
+                root.is_dir().then(|| wz_avatar::DataRootLookup::new(root))
+            })
+            .as_ref()
+    }
+
     fn node(&self, path: &str) -> Option<Node> {
+        use wz_avatar::WzLookup as _;
         match self.ws.resolve(self.engine, path, self.cx) {
             Ok(Located::Node { node, .. }) => Some(node),
             Ok(Located::Image(image)) => workspace::parse(&image).ok(),
-            _ => None,
+            // 취소는 호출자가 다시 본다. 다시 찾지 않는다.
+            Err(err) if err.code == ErrorCode::Cancelled => None,
+            _ => self.fallback()?.find_node(path),
         }
     }
 }
@@ -326,7 +354,8 @@ impl wz_avatar::WzLookup for WorkspaceLookup<'_> {
     fn find_image(&self, path: &str) -> Option<Node> {
         match self.ws.resolve(self.engine, path, self.cx) {
             Ok(Located::Image(image)) => workspace::parse(&image).ok(),
-            _ => None,
+            Err(err) if err.code == ErrorCode::Cancelled => None,
+            _ => self.fallback()?.find_image(path),
         }
     }
 

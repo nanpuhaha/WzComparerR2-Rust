@@ -197,6 +197,9 @@ fn tooltip_image_follows_uol_icons() {
     assert_ne!(with_icon[1], without[1], "gear");
 }
 
+/// 팩 하나에 넣을 `(이미지 이름, 바이트)`.
+type Images<'a> = Vec<(&'a str, &'a [u8])>;
+
 /// 구형 `Quest/QuestInfo.img/<ID>` 퀘스트도 보상은 같은 데이터 루트의 `Quest/Act.img/<ID>/1` 에서
 /// 찾아 적는다(#204 리뷰). 보상 줄(경험치·메소)이 붙고 그림이 더 높다(#209 리뷰).
 #[test]
@@ -227,22 +230,33 @@ fn old_quest_info_draws_act_rewards() {
         b.into_vec()
     };
     let dir = tempfile::tempdir().unwrap();
-    // `Quest/Quest_000.wz`(폴더 배치)와 루트의 `Quest.wz` 둘 다.
-    let draw = |with_act: bool, pack: &str| {
+    // `Quest/Quest_000.wz`(폴더 배치), 루트의 `Quest.wz`, 그리고 `Act.img` 만 따로 `Quest/Act.wz` 에
+    // 든 배치(`Workspace` 는 `Quest/Act/` 폴더로 열어 데이터 루트 검색으로 찾는다, #209 리뷰).
+    let layouts: [(&str, &str, &str); 3] = [
+        ("folder", "Quest/Quest_000.wz", "Quest/Quest_000.wz"),
+        ("root", "Quest.wz", "Quest.wz"),
+        ("split", "Quest/Quest_000.wz", "Quest/Act.wz"),
+    ];
+    let draw = |with_act: bool, (tag, info_pack, act_pack): (&str, &str, &str)| {
         let data = dir.path().join(format!(
-            "{}{}",
-            if with_act { "with" } else { "without" },
-            pack.len()
+            "{}-{tag}",
+            if with_act { "with" } else { "without" }
         ));
-        let mut images: Vec<(&str, &[u8])> = vec![("QuestInfo.img", &info)];
+        let mut packs: Vec<(&str, Images<'_>)> = vec![(info_pack, vec![("QuestInfo.img", &info)])];
         if with_act {
-            images.push(("Act.img", &act));
+            if act_pack == info_pack {
+                packs[0].1.push(("Act.img", &act));
+            } else {
+                packs.push((act_pack, vec![("Act.img", &act)]));
+            }
         }
-        for (rel, bytes) in [
-            (pack, pkg1_with_images(&images)),
-            ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
-            ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
-        ] {
+        let mut files: Vec<(&str, Vec<u8>)> = packs
+            .iter()
+            .map(|(rel, images)| (*rel, pkg1_with_images(images)))
+            .collect();
+        files.push(("String/String_000.wz", corpus_builder::world_strings_pkg1()));
+        files.push(("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)));
+        for (rel, bytes) in files {
             let path = data.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
@@ -254,13 +268,17 @@ fn old_quest_info_draws_act_rewards() {
         assert!(item.get("error").is_none(), "{item}");
         item
     };
-    for pack in ["Quest/Quest_000.wz", "Quest.wz"] {
-        let (with, without) = (draw(true, pack), draw(false, pack));
-        assert_eq!(with["lines"], json!(["경험치 100", "메소 50"]), "{pack}");
-        assert!(without.get("lines").is_none(), "{pack}: {without}");
+    for layout in layouts {
+        let (with, without) = (draw(true, layout), draw(false, layout));
+        assert_eq!(
+            with["lines"],
+            json!(["경험치 100", "메소 50"]),
+            "{layout:?}"
+        );
+        assert!(without.get("lines").is_none(), "{layout:?}: {without}");
         assert!(
             with["height"].as_u64().unwrap() > without["height"].as_u64().unwrap(),
-            "{pack}"
+            "{layout:?}"
         );
     }
 }
