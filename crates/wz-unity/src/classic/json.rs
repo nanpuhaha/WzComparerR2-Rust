@@ -2,8 +2,10 @@
 //!
 //! 원본처럼 `//` 줄 주석을 건너뛰고, 객체 키는 나온 순서대로(같은 키도 그대로) 자식이 되고, 배열은
 //! `0`, `1` … 자식이 된다. `true`/`false` 는 정수 1/0, `null` 은 값이 없다. 정수는 `i32` 에 들면
-//! `Int`, 아니면 `Long`, 소수점·지수가 있거나 `i64` 를 넘으면 `Double` 이다. 원본과 달리 수는 JSON
-//! 문법만 받고 짝 없는 대리 문자 이스케이프도 받지 않는다(그런 본문은 본문 한 마디로 비교된다).
+//! `Int`, 아니면 `Long`, 소수점·지수가 있으면 `Double` 이다. 원본과 달리 서로 다른 본문이 같은 트리가
+//! 되는 입력은 받지 않는다: JSON 문법이 아닌 수(`01`·`+1`·`1.`), 담을 수 없는 수(`i64` 를 넘는 정수,
+//! 무한대로 넘치거나 0 으로 사라지는 실수), 짝 없는 대리 문자, 따옴표 안의 날 제어 문자. 그런 본문은
+//! 본문 한 마디로 비교된다.
 
 /// 값.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,10 +40,7 @@ pub fn parse(root: &str, utf8: &[u8]) -> Result<JsonNode, String> {
     }
     let text = std::str::from_utf8(utf8).map_err(|err| format!("UTF-8 이 아니다: {err}"))?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let mut parser = Parser {
-        chars: text.chars().collect(),
-        index: 0,
-    };
+    let mut parser = Parser { text, index: 0 };
     let mut node = JsonNode {
         name: root.to_owned(),
         ..JsonNode::default()
@@ -58,18 +57,20 @@ pub fn parse(root: &str, utf8: &[u8]) -> Result<JsonNode, String> {
     Ok(node)
 }
 
-struct Parser {
-    chars: Vec<char>,
+/// `&str` 위 바이트 위치로 읽는다(입력을 글자 배열로 복제하지 않는다). 구분 글자는 모두 ASCII 라
+/// 바이트 위치는 늘 글자 경계에 있다.
+struct Parser<'a> {
+    text: &'a str,
     index: usize,
 }
 
-impl Parser {
+impl Parser<'_> {
     fn end(&self) -> bool {
-        self.index >= self.chars.len()
+        self.index >= self.text.len()
     }
 
-    fn peek(&self) -> char {
-        self.chars.get(self.index).copied().unwrap_or('\0')
+    fn peek(&self) -> u8 {
+        self.text.as_bytes().get(self.index).copied().unwrap_or(0)
     }
 
     fn error(&self, message: &str) -> String {
@@ -77,29 +78,29 @@ impl Parser {
     }
 
     fn skip_whitespace(&mut self) {
-        while let Some(&c) = self.chars.get(self.index) {
-            if c == '/' && self.chars.get(self.index + 1) == Some(&'/') {
+        let bytes = self.text.as_bytes();
+        while let Some(&c) = bytes.get(self.index) {
+            if c == b'/' && bytes.get(self.index + 1) == Some(&b'/') {
                 self.index += 2;
-                while self
-                    .chars
+                while bytes
                     .get(self.index)
-                    .is_some_and(|c| *c != '\r' && *c != '\n')
+                    .is_some_and(|c| *c != b'\r' && *c != b'\n')
                 {
                     self.index += 1;
                 }
                 continue;
             }
-            if !matches!(c, ' ' | '\t' | '\r' | '\n') {
+            if !matches!(c, b' ' | b'\t' | b'\r' | b'\n') {
                 return;
             }
             self.index += 1;
         }
     }
 
-    fn expect(&mut self, expected: char) -> Result<(), String> {
+    fn expect(&mut self, expected: u8) -> Result<(), String> {
         self.skip_whitespace();
         if self.peek() != expected {
-            return Err(self.error(&format!("'{expected}' 가 와야 하는데 '{}'", self.peek())));
+            return Err(self.error(&format!("'{}' 가 와야 한다", char::from(expected))));
         }
         self.index += 1;
         Ok(())
@@ -113,46 +114,38 @@ impl Parser {
         if self.end() {
             return Err(self.error("값이 끝나지 않았다"));
         }
-        match self.peek() {
-            '{' => self.object(node, depth),
-            '[' => self.array(node, depth),
-            '"' => {
-                node.value = Some(JsonValue::Str(self.string()?));
-                Ok(())
-            }
-            't' => {
+        node.value = match self.peek() {
+            b'{' => return self.object(node, depth),
+            b'[' => return self.array(node, depth),
+            b'"' => Some(JsonValue::Str(self.string()?)),
+            b't' => {
                 self.literal("true")?;
-                node.value = Some(JsonValue::Int(1));
-                Ok(())
+                Some(JsonValue::Int(1))
             }
-            'f' => {
+            b'f' => {
                 self.literal("false")?;
-                node.value = Some(JsonValue::Int(0));
-                Ok(())
+                Some(JsonValue::Int(0))
             }
-            'n' => {
+            b'n' => {
                 self.literal("null")?;
-                node.value = None;
-                Ok(())
+                None
             }
-            _ => {
-                node.value = Some(self.number()?);
-                Ok(())
-            }
-        }
+            _ => Some(self.number()?),
+        };
+        Ok(())
     }
 
     fn object(&mut self, parent: &mut JsonNode, depth: usize) -> Result<(), String> {
-        self.expect('{')?;
+        self.expect(b'{')?;
         self.skip_whitespace();
-        if self.peek() == '}' {
+        if self.peek() == b'}' {
             self.index += 1;
             return Ok(());
         }
         loop {
             self.skip_whitespace();
             let name = self.string()?;
-            self.expect(':')?;
+            self.expect(b':')?;
             let mut child = JsonNode {
                 name,
                 ..JsonNode::default()
@@ -161,8 +154,8 @@ impl Parser {
             parent.children.push(child);
             self.skip_whitespace();
             match self.peek() {
-                ',' => self.index += 1,
-                '}' => {
+                b',' => self.index += 1,
+                b'}' => {
                     self.index += 1;
                     return Ok(());
                 }
@@ -172,9 +165,9 @@ impl Parser {
     }
 
     fn array(&mut self, parent: &mut JsonNode, depth: usize) -> Result<(), String> {
-        self.expect('[')?;
+        self.expect(b'[')?;
         self.skip_whitespace();
-        if self.peek() == ']' {
+        if self.peek() == b']' {
             self.index += 1;
             return Ok(());
         }
@@ -187,8 +180,8 @@ impl Parser {
             parent.children.push(child);
             self.skip_whitespace();
             match self.peek() {
-                ',' => self.index += 1,
-                ']' => {
+                b',' => self.index += 1,
+                b']' => {
                     self.index += 1;
                     return Ok(());
                 }
@@ -198,120 +191,128 @@ impl Parser {
     }
 
     fn string(&mut self) -> Result<String, String> {
-        self.expect('"')?;
+        self.expect(b'"')?;
+        let bytes = self.text.as_bytes();
         let mut out = String::new();
-        while let Some(&c) = self.chars.get(self.index) {
-            self.index += 1;
-            if c == '"' {
-                return Ok(out);
-            }
-            if c != '\\' {
-                out.push(c);
-                continue;
-            }
-            let Some(&escape) = self.chars.get(self.index) else {
-                return Err(self.error("이스케이프가 끝나지 않았다"));
-            };
-            self.index += 1;
-            match escape {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                '/' => out.push('/'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                'u' => {
-                    let code = self.hex4()?;
-                    let high = (0xD800..0xDC00).contains(&code);
-                    let low_follows = self.chars.get(self.index) == Some(&'\\')
-                        && self.chars.get(self.index + 1) == Some(&'u');
-                    if high && low_follows {
-                        let save = self.index;
-                        self.index += 2;
-                        let low = self.hex4()?;
-                        if (0xDC00..0xE000).contains(&low) {
-                            let scalar = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                            out.push(char::from_u32(scalar).unwrap_or('\u{FFFD}'));
-                            continue;
-                        }
-                        self.index = save;
-                    }
-                    // 원본(.NET 문자열)은 짝 없는 대리 문자도 그대로 두지만 Rust 문자열에는 담을 수
-                    // 없다. 다른 글자로 바꾸면 서로 다른 본문이 같아지므로 JSON 으로 읽지 않고 본문
-                    // 비교로 남긴다.
-                    let c = char::from_u32(code)
-                        .ok_or_else(|| self.error("짝 없는 대리 문자 이스케이프"))?;
-                    out.push(c);
+        let mut run = self.index;
+        while let Some(&c) = bytes.get(self.index) {
+            match c {
+                b'"' => {
+                    out.push_str(&self.text[run..self.index]);
+                    self.index += 1;
+                    return Ok(out);
                 }
-                other => return Err(self.error(&format!("모르는 이스케이프 '\\{other}'"))),
+                // JSON 은 따옴표 안의 제어 문자(줄바꿈·탭 등)를 이스케이프로만 받는다. 날 글자를 받으면
+                // `\n` 이스케이프 본문과 같아지므로 JSON 이 아니라 본문으로 비교한다.
+                0..=0x1f => return Err(self.error("따옴표 안에 이스케이프하지 않은 제어 문자")),
+                b'\\' => {
+                    out.push_str(&self.text[run..self.index]);
+                    self.index += 1;
+                    self.escape(&mut out)?;
+                    run = self.index;
+                }
+                _ => self.index += 1,
             }
         }
         Err(self.error("문자열이 끝나지 않았다"))
     }
 
-    /// `\\u` 뒤 16진수 네 자리.
+    /// `\` 뒤 한 이스케이프.
+    fn escape(&mut self, out: &mut String) -> Result<(), String> {
+        let escape = self.peek();
+        if self.end() {
+            return Err(self.error("이스케이프가 끝나지 않았다"));
+        }
+        self.index += 1;
+        let c = match escape {
+            b'"' => '"',
+            b'\\' => '\\',
+            b'/' => '/',
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => {
+                let code = self.hex4()?;
+                if (0xD800..0xDC00).contains(&code) {
+                    // 높은 대리 문자는 바로 뒤 `\uDC00–\uDFFF` 와 한 글자가 된다.
+                    if self.text.as_bytes().get(self.index..self.index + 2) != Some(b"\\u") {
+                        return Err(self.error("짝 없는 대리 문자 이스케이프"));
+                    }
+                    self.index += 2;
+                    let low = self.hex4()?;
+                    if !(0xDC00..0xE000).contains(&low) {
+                        return Err(self.error("짝 없는 대리 문자 이스케이프"));
+                    }
+                    char::from_u32(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00))
+                        .ok_or_else(|| self.error("대리 문자 짝"))?
+                } else {
+                    // 원본(.NET 문자열)은 짝 없는 대리 문자도 그대로 두지만 Rust 문자열에는 담을 수
+                    // 없다. 다른 글자로 바꾸면 서로 다른 본문이 같아지므로 JSON 으로 읽지 않는다.
+                    char::from_u32(code)
+                        .ok_or_else(|| self.error("짝 없는 대리 문자 이스케이프"))?
+                }
+            }
+            _ => return Err(self.error("모르는 이스케이프")),
+        };
+        out.push(c);
+        Ok(())
+    }
+
+    /// `\u` 뒤 16진수 네 자리.
     fn hex4(&mut self) -> Result<u32, String> {
-        let hex: String = self
-            .chars
+        let hex = self
+            .text
             .get(self.index..self.index + 4)
-            .ok_or_else(|| self.error("\\u 이스케이프가 끝나지 않았다"))?
-            .iter()
-            .collect();
-        let code = u32::from_str_radix(&hex, 16)
+            .ok_or_else(|| self.error("\\u 이스케이프가 끝나지 않았다"))?;
+        let code = u32::from_str_radix(hex, 16)
             .map_err(|_| self.error("\\u 이스케이프가 16진수가 아니다"))?;
         self.index += 4;
         Ok(code)
     }
 
     fn number(&mut self) -> Result<JsonValue, String> {
+        let bytes = self.text.as_bytes();
         let start = self.index;
-        let mut real = false;
-        while let Some(&c) = self.chars.get(self.index) {
-            if c.is_ascii_digit() || c == '-' || c == '+' {
-                self.index += 1;
-            } else if matches!(c, '.' | 'e' | 'E') {
-                real = true;
-                self.index += 1;
-            } else {
-                break;
-            }
+        while bytes
+            .get(self.index)
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.' | b'e' | b'E'))
+        {
+            self.index += 1;
         }
-        if self.index == start {
-            return Err(self.error("알 수 없는 값"));
+        let token = &self.text[start..self.index];
+        // 원본은 .NET 수 읽기가 받는 `01`·`+1`·`1.` 도, 넘치는 수(`1e999` → 무한대)도 받지만, 그러면
+        // 서로 다른 본문이 같은 값으로 보인다. JSON 수 문법이고 값이 그대로 담기는 수만 받는다.
+        let bad = || self.error("JSON 수가 아니거나 담을 수 없는 수");
+        if !is_json_number(token) {
+            return Err(bad());
         }
-        let token: String = self.chars[start..self.index].iter().collect();
-        // 원본은 .NET 수 읽기가 받는 `01`·`+1`·`1.` 도 받지만, 그러면 JSON 이 아닌 숫자 본문의
-        // 바뀜(`01` → `1`)이 같은 값으로 보인다. JSON 수 문법만 받아 그런 본문은 본문 비교로 남긴다.
-        if !is_json_number(&token) {
-            return Err(self.error(&format!("JSON 수가 아니다 '{token}'")));
+        if !token.contains(['.', 'e', 'E']) {
+            // `i64` 를 넘는 정수는 실수로 바꾸면 자릿수를 잃는다.
+            let value = token.parse::<i64>().map_err(|_| bad())?;
+            return Ok(match i32::try_from(value) {
+                Ok(value) => JsonValue::Int(value),
+                Err(_) => JsonValue::Long(value),
+            });
         }
-        if !real {
-            if let Ok(value) = token.parse::<i64>() {
-                return Ok(match i32::try_from(value) {
-                    Ok(value) => JsonValue::Int(value),
-                    Err(_) => JsonValue::Long(value),
-                });
-            }
+        let value = token.parse::<f64>().map_err(|_| bad())?;
+        // 무한대로 넘치거나, 0 이 아닌 수가 0 으로 사라지면 받지 않는다.
+        let nonzero = token
+            .split(['e', 'E'])
+            .next()
+            .is_some_and(|mantissa| mantissa.bytes().any(|b| matches!(b, b'1'..=b'9')));
+        if !value.is_finite() || (value == 0.0 && nonzero) {
+            return Err(bad());
         }
-        token
-            .parse::<f64>()
-            .map(JsonValue::Double)
-            .map_err(|_| self.error(&format!("수가 아니다 '{token}'")))
+        Ok(JsonValue::Double(value))
     }
 
     fn literal(&mut self, literal: &str) -> Result<(), String> {
-        let end = self.index + literal.chars().count();
-        let found: String = self
-            .chars
-            .get(self.index..end)
-            .map(|c| c.iter().collect())
-            .unwrap_or_default();
-        if found != literal {
-            return Err(self.error(&format!("'{literal}' 가 와야 한다")));
+        if self.text.get(self.index..self.index + literal.len()) != Some(literal) {
+            return Err(self.error("true·false·null 이 아니다"));
         }
-        self.index = end;
+        self.index += literal.len();
         Ok(())
     }
 }
@@ -401,6 +402,9 @@ mod tests {
             ("-12", JsonValue::Int(-12)),
             ("1.5e3", JsonValue::Double(1500.0)),
             ("2E-1", JsonValue::Double(0.2)),
+            ("1e+5", JsonValue::Double(100_000.0)),
+            ("0e-999", JsonValue::Double(0.0)),
+            ("-9223372036854775808", JsonValue::Long(i64::MIN)),
         ] {
             assert_eq!(
                 parse("x", text.as_bytes()).unwrap().value,
@@ -423,7 +427,12 @@ mod tests {
             ]
         );
         // 짝 없는 대리 문자는 담을 수 없어 JSON 으로 읽지 않는다(본문 비교로 남는다).
-        for lone in [r#""\ud83d""#, r#""\ude00x""#, r#""\ud83dx""#] {
+        for lone in [
+            r#""\ud83d""#,
+            r#""\ude00x""#,
+            r#""\ud83dx""#,
+            r#""\ud83d\ud83d\ude00""#,
+        ] {
             assert!(parse("x", lone.as_bytes()).is_err(), "{lone}");
         }
     }
@@ -442,6 +451,13 @@ mod tests {
             "+1",
             "1.",
             "1e",
+            "1e999",
+            "-1e999",
+            "1e-999",
+            "99999999999999999999",
+            "\"a\nb\"",
+            "\"a\tb\"",
+            r#""\ud83d\u0041""#,
             "-",
             ".5",
         ] {

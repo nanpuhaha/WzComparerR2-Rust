@@ -1030,26 +1030,32 @@ fn output_file(
         let detail = match diff.diff_type {
             EasyDiffType::Changed => format!(
                 "<a name=\"m_{idx}_{}\" href=\"#a_{idx}_{}\">{}</a>",
-                count[idx], count[idx], diff.menu_path
+                count[idx],
+                count[idx],
+                markup_text(&diff.menu_path)
             ),
             EasyDiffType::Append => {
                 if opts.output_added_img {
                     format!(
                         "<a name=\"m_{idx}_{}\" href=\"#a_{idx}_{}\">{}</a>",
-                        count[idx], count[idx], diff.menu_path
+                        count[idx],
+                        count[idx],
+                        markup_text(&diff.menu_path)
                     )
                 } else {
-                    diff.menu_path.clone()
+                    markup_text(&diff.menu_path).into_owned()
                 }
             }
             EasyDiffType::Remove => {
                 if opts.output_removed_img {
                     format!(
                         "<a name=\"m_{idx}_{}\" href=\"#a_{idx}_{}\">{}</a>",
-                        count[idx], count[idx], diff.menu_path
+                        count[idx],
+                        count[idx],
+                        markup_text(&diff.menu_path)
                     )
                 } else {
-                    diff.menu_path.clone()
+                    markup_text(&diff.menu_path).into_owned()
                 }
             }
         };
@@ -1272,7 +1278,11 @@ fn render_img_table(
         let _ = write!(
             rows,
             "<td>{}</td>",
-            if full_path.is_empty() { " " } else { full_path }
+            if full_path.is_empty() {
+                " ".into()
+            } else {
+                markup_text(full_path)
+            }
         );
         if flattened {
             // `OutputImg` 는 2열만 출력한다 (`new` 또는 `old` 한쪽).
@@ -1348,7 +1358,8 @@ fn render_img_table(
         push_line(
             s,
             format_args!(
-                "<tr><th colspan=\"2\"><a name=\"{anchor_name}\">{img_name}</a></th></tr>"
+                "<tr><th colspan=\"2\"><a name=\"{anchor_name}\">{}</a></th></tr>",
+                markup_text(img_name)
             ),
         );
         s.push_str(&rows);
@@ -1368,8 +1379,11 @@ fn render_img_table(
     push_line(
         s,
         format_args!(
-            "<tr><th colspan=\"3\"><a name=\"{anchor_name}\">{img_name}</a> 변경:{} 추가:{} 제거:{}</th></tr>",
-            count[0], count[1], count[2]
+            "<tr><th colspan=\"3\"><a name=\"{anchor_name}\">{}</a> 변경:{} 추가:{} 제거:{}</th></tr>",
+            markup_text(img_name),
+            count[0],
+            count[1],
+            count[2]
         ),
     );
     s.push_str(&rows);
@@ -1623,6 +1637,25 @@ fn node_value_to_string(v: &NodeValue) -> String {
 }
 
 /// `WebUtility.HtmlEncode`.
+/// 경로·이름을 HTML 에 글자로 넣는다. 원본은 경로를 그대로 쓰지만 이름(Unity TextAsset 의 JSON 키
+/// 등)에 `<`·`&` 가 들면 마크업이 되므로 그 네 글자만 바꾼다. 그 밖의 글자는 원본과 같은 바이트다.
+fn markup_text(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains(['&', '<', '>', '"']) {
+        return s.into();
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out.into()
+}
+
 pub fn html_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -1823,26 +1856,7 @@ pub fn detect_wz_type(root_name: &str, child_names: &[String]) -> String {
 
     // 파일명 판정: `^([A-Za-z]+)_?(\d+)?(?:\.wz)?$` → 접두.
     if let Some(prefix) = file_name_prefix(root_name) {
-        const KNOWN: &[&str] = &[
-            "Base",
-            "Character",
-            "Effect",
-            "Etc",
-            "Item",
-            "Language",
-            "Map",
-            "Mob",
-            "Morph",
-            "Npc",
-            "Quest",
-            "Reactor",
-            "Skill",
-            "Sound",
-            "String",
-            "TamingMob",
-            "UI",
-        ];
-        if let Some(k) = KNOWN
+        if let Some(k) = WZ_TYPES
             .iter()
             .find(|k| k.eq_ignore_ascii_case(prefix.as_str()))
         {
@@ -1850,6 +1864,45 @@ pub fn detect_wz_type(root_name: &str, child_names: &[String]) -> String {
         }
     }
     "Unknown".into()
+}
+
+/// 원본 `Wz_Type` 의 맨 위 타입 이름(`Unknown` 빼고).
+pub const WZ_TYPES: &[&str] = &[
+    "Base",
+    "Character",
+    "Effect",
+    "Etc",
+    "Item",
+    "Language",
+    "Map",
+    "Mob",
+    "Morph",
+    "Npc",
+    "Quest",
+    "Reactor",
+    "Skill",
+    "Sound",
+    "String",
+    "TamingMob",
+    "UI",
+];
+
+/// 폴더·팩 이름이 WZ 타입 이름인지(`^([A-Za-z]+)_?(\d+)?$`, 대소문자 무시: `Map`·`Map2`·`Skill001`·
+/// `UI_000`·`map`). 타입이면 [`WZ_TYPES`] 의 이름.
+#[must_use]
+pub fn wz_type_name(name: &str) -> Option<&'static str> {
+    let alpha_end = name
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(name.len());
+    let (alpha, rest) = name.split_at(alpha_end);
+    let digits = rest.strip_prefix('_').unwrap_or(rest);
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    WZ_TYPES
+        .iter()
+        .copied()
+        .find(|ty| ty.eq_ignore_ascii_case(alpha))
 }
 
 fn file_name_prefix(name: &str) -> Option<String> {
@@ -2028,6 +2081,31 @@ mod tests {
         assert_eq!(format_number(1000), "1,000");
         assert_eq!(format_number(1234567), "1,234,567");
         assert_eq!(format_number(-1234567), "-1,234,567");
+    }
+
+    #[test]
+    fn wz_type_names_follow_the_original_enum() {
+        for (name, ty) in [
+            ("Map", Some("Map")),
+            ("map", Some("Map")),
+            ("Map2", Some("Map")),
+            ("Skill001", Some("Skill")),
+            ("UI_000", Some("UI")),
+            ("UI001", Some("UI")),
+            ("Language", Some("Language")),
+            ("List", None),
+            ("Map backup", None),
+            ("Map1x", None),
+            ("Mapx", None),
+        ] {
+            assert_eq!(wz_type_name(name), ty, "{name}");
+        }
+    }
+
+    #[test]
+    fn paths_and_names_are_text_not_markup() {
+        assert_eq!(markup_text(r"a\b.img"), r"a\b.img");
+        assert_eq!(markup_text(r#"x.img\<b>"&"#), r"x.img\&lt;b&gt;&quot;&amp;");
     }
 
     #[test]
