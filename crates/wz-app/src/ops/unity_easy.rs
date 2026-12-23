@@ -597,6 +597,7 @@ fn image_entry_of(
         Ok(mut root) => {
             // 상세 표(`easy_compare_files`)는 뿌리의 자식부터 비교하므로, 뿌리에 값이 있으면
             // 자식 마디로 내려 지문과 상세 표가 같은 것을 보게 한다.
+            let had_root_value = root.value.is_some();
             if let Some(value) = root.value.take() {
                 root.children.insert(
                     0,
@@ -611,6 +612,10 @@ fn image_entry_of(
                 ContentKind::Tree => {}
                 ContentKind::Json => hash.write(b"json\0"),
                 ContentKind::Text => hash.write(b"text\0"),
+            }
+            // 뿌리 값을 내린 `(뿌리 값)` 마디와 그 이름의 진짜 속성(`1` 과 `{"(뿌리 값)": 1}`)을 가른다.
+            if had_root_value {
+                hash.write(b"root-value\0");
             }
             fingerprint(&root, &mut hash);
             let value = EasyValue::Image {
@@ -778,6 +783,22 @@ mod tests {
         assert_ne!(json.value, raw.value);
         let again = image_entry_of("a.img".into(), Ok(tree()), 1, ContentKind::Json);
         assert_eq!(json.value, again.value);
+
+        // 뿌리 값 `1` 과 `{"(뿌리 값)": 1}` 도 다른 이미지다.
+        let scalar = EasyNode {
+            value: Some(EasyValue::Value(NodeValue::Int(1))),
+            ..EasyNode::new("a.img")
+        };
+        let property = EasyNode {
+            children: vec![EasyNode::with_value(
+                ROOT_VALUE,
+                EasyValue::Value(NodeValue::Int(1)),
+            )],
+            ..EasyNode::new("a.img")
+        };
+        let scalar = image_entry_of("a.img".into(), Ok(scalar), 0, ContentKind::Json);
+        let property = image_entry_of("a.img".into(), Ok(property), 1, ContentKind::Json);
+        assert_ne!(scalar.value, property.value);
     }
 
     #[test]

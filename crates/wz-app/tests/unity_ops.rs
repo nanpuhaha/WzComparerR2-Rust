@@ -1184,3 +1184,39 @@ fn unity_easy_compare_reads_string_json_text_assets() {
     assert!(html.contains(r"Mob.img\100100\name"), "{html}");
     assert!(html.contains(r"Eqp.img\Eqp\Weapon\1302000\name"), "{html}");
 }
+
+/// 한 객체에 같은 키가 둘이면 JSON 으로 읽지 않고 본문으로 비교해, 뒤쪽 값만 바뀌어도 바뀐
+/// 이미지로 나온다(비교 트리는 같은 이름의 첫 마디만 보므로 JSON 으로 읽으면 숨는다).
+#[test]
+fn unity_easy_compare_keeps_changes_behind_duplicate_json_keys() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (dir, body) in [
+        (&old, br#"{"100100": {"name": "A", "name": "B"}}"#),
+        (&new, br#"{"100100": {"name": "A", "name": "C"}}"#),
+    ] {
+        let texts: &'static [(&'static str, &'static [u8])] =
+            Box::leak(Box::new([("String/KR/Mob", &body[..])]));
+        write_sample(
+            dir.path(),
+            &SampleSpec {
+                texts,
+                ..SampleSpec::default()
+            },
+        )
+        .unwrap();
+    }
+    let out = call(
+        &Engine::default(),
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path() }),
+    )
+    .unwrap();
+    let string = out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "String")
+        .unwrap();
+    assert_eq!(string["changed"], 1, "{out}");
+}
