@@ -44,20 +44,16 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            smoke: true
-          - os: ubuntu-latest
+          # Linux 는 Ubuntu 22.04 에서 빌드해 glibc 2.35 이상이면 돈다(아래 glibc 검사가 확인한다).
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            smoke: true
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            smoke: true
           - os: macos-latest
             target: aarch64-apple-darwin
-            smoke: true
-          # Apple Silicon 러너에서 교차 빌드한다(Rosetta 가 없어 실행 시험은 하지 않는다).
-          - os: macos-latest
+          # Intel 러너에서 빌드해 다른 타깃처럼 실행 시험까지 한다.
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-            smoke: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -92,7 +88,10 @@ jobs:
           if [[ "${{ matrix.target }}" == *windows* ]]; then exe=".exe"; fi
           mkdir -p "dist/$name"
           cp "$bin/wz$exe" "$bin/wz-gui$exe" "dist/$name/"
-          cp README.md LICENSE THIRD-PARTY-NOTICES.md docs/release-binaries.md "dist/$name/"
+          cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/$name/"
+          # README 의 상대 링크(`docs/release-binaries.md`)가 묶음 안에서도 맞게 `docs/` 를 둔다.
+          mkdir -p "dist/$name/docs"
+          cp docs/release-binaries.md "dist/$name/docs/"
           cd dist
           if [[ -n "$exe" ]]; then
             archive="$name.zip"
@@ -112,19 +111,46 @@ jobs:
           echo "archive=dist/$archive" >> "$GITHUB_OUTPUT"
           cat "$archive.sha256"
 
-      # 묶은 바이너리가 이 러너에서 실제로 뜨는지 본다. GUI 는 창을 띄울 수 없어 빌드만 확인한다.
-      - name: smoke test
-        if: matrix.smoke
+      # 올릴 묶음 자체를 빈 폴더에 풀어, 든 파일과 경로를 보고 거기서 꺼낸 CLI 를 실행한다.
+      # GUI 는 창을 띄울 수 없어 파일이 있는지만 본다.
+      - name: check the archive
         shell: bash
         env:
           WZ_DAEMON: "off"
         run: |
           set -euo pipefail
+          check="$RUNNER_TEMP/archive-check"
+          rm -rf "$check"
+          mkdir -p "$check"
+          archive="${{ steps.package.outputs.archive }}"
+          case "$archive" in
+            *.zip) 7z x -bd -o"$check" "$archive" > /dev/null ;;
+            *) tar -xzf "$archive" -C "$check" ;;
+          esac
           exe=""
           if [[ "${{ matrix.target }}" == *windows* ]]; then exe=".exe"; fi
-          wz="${{ steps.package.outputs.dir }}/wz$exe"
-          "$wz" version
-          "$wz" --help > /dev/null
+          root="$check/${{ steps.package.outputs.name }}"
+          for file in "wz$exe" "wz-gui$exe" README.md LICENSE THIRD-PARTY-NOTICES.md docs/release-binaries.md; do
+            test -f "$root/$file" || { echo "묶음에 $file 이 없다"; exit 1; }
+          done
+          "$root/wz$exe" version
+          "$root/wz$exe" --help > /dev/null
+
+      # Linux 바이너리가 요구하는 glibc 가 문서의 최소(2.35)를 넘지 않는지 본다.
+      - name: check glibc baseline
+        if: contains(matrix.target, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="${{ steps.package.outputs.dir }}"
+          for bin in wz wz-gui; do
+            need=$(objdump -T "$dir/$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n 1)
+            echo "$bin: glibc $need"
+            if [[ "$(printf '%s\n2.35\n' "$need" | sort -V | tail -n 1)" != "2.35" ]]; then
+              echo "$bin 이 glibc $need 을 요구한다(문서의 최소는 2.35)"
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
