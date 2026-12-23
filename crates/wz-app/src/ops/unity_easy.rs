@@ -338,7 +338,13 @@ impl Builder<'_> {
                         return Ok(self.raw_entry(path, item.name));
                     }
                 };
-                image_entry_of(name, root, self.side, kind)
+                let mut entry = image_entry_of(name, root, self.side, kind);
+                // 표시 이름에 `.img` 를 붙였으면 짝짓기는 원래 카탈로그 열쇠로 한다. 그래야 옛 쪽의
+                // `Mob`·`Mob.img` 중 `Mob` 만 빠졌을 때 새 `Mob.img` 를 옛 `Mob` 과 잘못 짝짓지 않는다.
+                if entry.name != item.name {
+                    entry.match_key = Some(item.name);
+                }
+                entry
             }
             // 프리팹 안 마디(설명 줄·캔버스).
             "info" => EasyNode {

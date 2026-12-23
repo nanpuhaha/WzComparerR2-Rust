@@ -208,10 +208,12 @@ fn node_json(n: &NodeJson) -> EasyNode {
         .or(n.image_root.as_deref())
         .map(|r| Box::new(node_json(r)));
     EasyNode {
+        match_key: None,
         name: n.name.clone(),
         value,
         link: n.link.as_ref().map(|l| {
             Box::new(EasyNode {
+                match_key: None,
                 name: "__link".into(),
                 value: value_json(l),
                 link: None,
