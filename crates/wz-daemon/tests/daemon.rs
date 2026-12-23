@@ -102,10 +102,40 @@ impl Operation for Big {
     }
 }
 
+/// 경합 시험용: Heavy 자리를 잡고 [`HOLD_RELEASE`] 가 켜질 때까지 쥔다. 시작하면 [`HOLD_STARTED`]
+/// 를 하나 올린다.
+static HOLD_STARTED: AtomicUsize = AtomicUsize::new(0);
+static HOLD_RELEASE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct HoldInput {}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct HoldOutput {}
+
+struct HeavyHold;
+impl Operation for HeavyHold {
+    const NAME: &'static str = "test.heavy_hold";
+    type Input = HoldInput;
+    type Output = HoldOutput;
+    fn meta() -> OpMeta {
+        HeavySleep::meta()
+    }
+    fn run(_: &Engine, _: HoldInput, cx: &OpContext) -> Result<HoldOutput, AppError> {
+        HOLD_STARTED.fetch_add(1, Ordering::SeqCst);
+        while !HOLD_RELEASE.load(Ordering::SeqCst) {
+            cx.check_cancelled()?;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(HoldOutput {})
+    }
+}
+
 static OPS: &[OpEntry] = &[
     OpEntry::of::<Sleep>(),
     OpEntry::of::<HeavySleep>(),
     OpEntry::of::<Big>(),
+    OpEntry::of::<HeavyHold>(),
 ];
 
 fn registry() -> Registry {
@@ -519,6 +549,95 @@ fn service_calls_and_ipc_calls_share_one_path() {
     shutdown(&ep, daemon);
 }
 
+/// IPC 와 서비스(`Handle::call`)가 같은 비용 등급 자리를 나눈다: 한 경로가 Heavy 자리를 쥐는 동안
+/// 다른 경로의 Heavy 호출은 시작하지 않고, 놓으면 시작해 끝나며 진행 중 호출 수가 0 으로 돌아온다
+/// (#198). 두 방향을 다 본다.
+#[test]
+fn ipc_and_service_calls_share_cost_class_slots() {
+    let ep = endpoint();
+    let (tx, rx) = std::sync::mpsc::channel::<wz_daemon::Handle>();
+    let service = wz_daemon::Service::new("probe", move |handle| async move {
+        let _ = tx.send(handle);
+    });
+    let daemon = start_with(config(&ep), vec![service]);
+    let handle = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let artifacts = std::env::temp_dir().join("wz-daemon-test-artifacts");
+    let wait_until = |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let via_ipc = {
+        let ep = ep.clone();
+        move || {
+            let mut client = connect(&ep).unwrap();
+            let params = CallParams {
+                op: "test.heavy_hold".into(),
+                input: json!({}),
+                artifact_dir: None,
+            };
+            client
+                .call(&params, CallOptions::default(), |_| {})
+                .map(|_| ())
+        }
+    };
+    let via_handle = {
+        let handle = handle.clone();
+        let artifacts = artifacts.clone();
+        move || {
+            handle
+                .call(
+                    "test.heavy_hold",
+                    json!({}),
+                    &artifacts,
+                    Arc::new(AtomicBool::new(false)),
+                )
+                .map(|_| ())
+        }
+    };
+
+    for (first, second) in [("ipc", "handle"), ("handle", "ipc")] {
+        HOLD_RELEASE.store(false, Ordering::SeqCst);
+        HOLD_STARTED.store(0, Ordering::SeqCst);
+        let spawn = |path: &str| -> JoinHandle<bool> {
+            if path == "ipc" {
+                let call = via_ipc.clone();
+                std::thread::spawn(move || call().is_ok())
+            } else {
+                let call = via_handle.clone();
+                std::thread::spawn(move || call().is_ok())
+            }
+        };
+        let a = spawn(first);
+        wait_until("첫 호출이 시작하지 않았다", &|| {
+            HOLD_STARTED.load(Ordering::SeqCst) == 1
+        });
+        let b = spawn(second);
+        wait_until(
+            "두 번째 호출이 진행 중으로 세어지지 않았다",
+            &|| stats(&ep)["calls_in_flight"] == json!(2),
+        );
+        // 자리를 쥔 동안 두 번째는 시작하지 않는다.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            HOLD_STARTED.load(Ordering::SeqCst),
+            1,
+            "{first} 가 쥔 Heavy 자리를 {second} 가 건너뛰었다"
+        );
+        HOLD_RELEASE.store(true, Ordering::SeqCst);
+        assert!(a.join().unwrap(), "{first}");
+        assert!(b.join().unwrap(), "{second}");
+        assert_eq!(HOLD_STARTED.load(Ordering::SeqCst), 2);
+        wait_until(
+            "진행 중 호출 수가 0 으로 돌아오지 않았다",
+            &|| stats(&ep)["calls_in_flight"] == json!(0),
+        );
+    }
+    shutdown(&ep, daemon);
+}
+
 /// 이름 붙은 서비스는 알리기 전에 `starting` 으로 보이고, 알린 뒤에는 그 값이다.
 #[test]
 fn services_show_starting_until_they_announce() {
@@ -566,9 +685,17 @@ fn service_activity_delays_idle_exit() {
     });
     let started = Instant::now();
     let daemon = std::thread::spawn(move || wz_daemon::run_with(cfg, vec![service]));
-    daemon.join().unwrap().unwrap();
+    // 유휴 종료하지 않으면 `join` 이 돌아오지 않으므로 기한까지 끝났는지 먼저 본다(#198).
+    let deadline = started + Duration::from_secs(10);
+    while !daemon.is_finished() {
+        assert!(
+            Instant::now() < deadline,
+            "서비스 활동이 끝난 뒤 10초 안에 유휴 종료하지 않았다"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let lived = started.elapsed();
+    daemon.join().unwrap().unwrap();
     // touch 가 없었다면 0.6초 남짓에 끝났다.
     assert!(lived >= busy_for, "{lived:?}");
-    assert!(lived < Duration::from_secs(10), "{lived:?}");
 }

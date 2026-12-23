@@ -54,7 +54,7 @@ impl ArtifactPolicy {
             }
         } else {
             let dir = std::path::absolute(&self.dir).map_err(|err| {
-                AppError::internal(format!(
+                AppError::artifact_io(format!(
                     "산출물 디렉터리를 절대 경로로 만들 수 없다: {}: {err}",
                     self.dir.display()
                 ))
@@ -142,7 +142,7 @@ fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
         return Ok(());
     }
     std::fs::create_dir_all(dir)
-        .map_err(|err| AppError::internal(format!("산출물 디렉터리 생성 실패: {err}")))?;
+        .map_err(|err| AppError::artifact_io(format!("산출물 디렉터리 생성 실패: {err}")))?;
     // 반쯤 쓴 파일이 보이지 않게 호출마다 따로 만든 임시 파일에 쓰고 옮긴다. 임시 파일은
     // `create_new` 로 만들고 그 핸들로만 쓴다 — 미리 놓인 링크를 따라가지 않는다.
     let (temp, mut file) = unique_temp(path)?;
@@ -150,7 +150,7 @@ fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     drop(file);
     if let Err(err) = written {
         let _ = std::fs::remove_file(&temp);
-        return Err(AppError::internal(format!("산출물 쓰기 실패: {err}")));
+        return Err(AppError::artifact_io(format!("산출물 쓰기 실패: {err}")));
     }
     match std::fs::rename(&temp, path) {
         Ok(()) => Ok(()),
@@ -161,7 +161,7 @@ fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
         }
         Err(err) => {
             let _ = std::fs::remove_file(&temp);
-            Err(AppError::internal(format!("산출물 이동 실패: {err}")))
+            Err(AppError::artifact_io(format!("산출물 이동 실패: {err}")))
         }
     }
 }
@@ -184,13 +184,15 @@ fn unique_temp(path: &Path) -> Result<(PathBuf, std::fs::File), AppError> {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => {
-                return Err(AppError::internal(format!(
+                return Err(AppError::artifact_io(format!(
                     "산출물 임시 파일 생성 실패: {err}"
                 )));
             }
         }
     }
-    Err(AppError::internal("산출물 임시 파일 이름을 고르지 못했다"))
+    Err(AppError::artifact_io(
+        "산출물 임시 파일 이름을 고르지 못했다",
+    ))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -224,6 +226,25 @@ mod tests {
         let mut bad = serde_json::to_value(policy.store(b"abc", "x/y", "bin").unwrap()).unwrap();
         bad["sha256"] = "00".into();
         assert!(read_artifact(&bad).is_err());
+    }
+
+    /// 산출물 파일을 쓰지 못한 오류는 `artifact_io` 로 표시되고, JSON 을 거쳐도 가를 수 있다(#198).
+    #[test]
+    fn write_failures_are_marked_as_artifact_io() {
+        let dir = tempfile::tempdir().unwrap();
+        // 산출물 폴더 자리에 파일이 있어 폴더를 만들 수 없다.
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").unwrap();
+        let policy = ArtifactPolicy {
+            dir: blocker,
+            inline_limit: 0,
+        };
+        let err = policy.store(b"abc", "x/y", "bin").unwrap_err();
+        assert!(err.is_artifact_io(), "{err:?}");
+        let through_json: AppError =
+            serde_json::from_value(serde_json::to_value(&err).unwrap()).unwrap();
+        assert!(through_json.is_artifact_io());
+        assert!(!AppError::internal("원본을 열지 못했다").is_artifact_io());
     }
 
     #[test]

@@ -219,6 +219,8 @@ struct Call {
     cost: Cost,
     cancel: Arc<AtomicBool>,
     begun: Instant,
+    /// 자리를 얻은 때. 로그의 `ms`(실행)와 `wait_ms`(reload 문·비용 등급 자리 대기)를 가른다.
+    admitted: std::sync::OnceLock<Instant>,
 }
 
 impl Call {
@@ -243,6 +245,7 @@ impl Call {
             cost: entry.meta().cost,
             cancel,
             begun: Instant::now(),
+            admitted: std::sync::OnceLock::new(),
         })
     }
 
@@ -252,6 +255,7 @@ impl Call {
         let Ok(permit) = self.state.semaphore(self.cost).acquire().await else {
             return Err(AppError::internal("데몬이 닫히는 중이다"));
         };
+        let _ = self.admitted.set(Instant::now());
         Ok(Admission {
             _gate: gate,
             _permit: permit,
@@ -276,16 +280,22 @@ impl Call {
     }
 
     /// 결과를 한 줄로 남긴다. 오류 메시지는 입력(경로·커서)을 담을 수 있어 남기지 않는다.
+    /// `ms` 는 자리를 얻은 뒤 실행한 시간, `wait_ms` 는 reload 문·비용 등급 자리를 기다린 시간이다
+    /// (자리를 얻기 전에 끝났으면 `ms` 는 0 이고 모두 `wait_ms` 다).
     fn log(&self, result: &Result<Value, AppError>) {
         let op = self.op.as_str();
-        let ms = self.begun.elapsed().as_millis();
+        let (wait, ms) = match self.admitted.get() {
+            Some(admitted) => (admitted.duration_since(self.begun), admitted.elapsed()),
+            None => (self.begun.elapsed(), Duration::ZERO),
+        };
+        let (wait_ms, ms) = (wait.as_millis(), ms.as_millis());
         match result {
-            Ok(_) => info!(op = %op, ms, "호출 완료"),
+            Ok(_) => info!(op = %op, ms, wait_ms, "호출 완료"),
             // 취소는 호출한 쪽이 원한 결과라 경고가 아니다.
             Err(error) if error.code == wz_app::ErrorCode::Cancelled => {
-                info!(op = %op, ms, "호출 취소");
+                info!(op = %op, ms, wait_ms, "호출 취소");
             }
-            Err(error) => warn!(op = %op, ms, code = ?error.code, "호출 실패"),
+            Err(error) => warn!(op = %op, ms, wait_ms, code = ?error.code, "호출 실패"),
         }
     }
 }

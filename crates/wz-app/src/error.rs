@@ -85,6 +85,27 @@ impl AppError {
         Self::new(ErrorCode::Internal, message)
     }
 
+    /// 산출물 파일을 만들거나 쓰지 못한 [`ErrorCode::Internal`]. `details.artifact_io` 가 참이라
+    /// 호출한 쪽(예: GUI)이 변환·원본 읽기 오류와 가를 수 있다([`Self::is_artifact_io`]).
+    #[must_use]
+    pub fn artifact_io(message: impl Into<String>) -> Self {
+        let mut err = Self::internal(message);
+        err.details = Some(serde_json::json!({ "artifact_io": true }));
+        err
+    }
+
+    /// [`Self::artifact_io`] 로 만든 오류인지(데몬을 거쳐 온 JSON 에서도 같다).
+    #[must_use]
+    pub fn is_artifact_io(&self) -> bool {
+        self.code == ErrorCode::Internal
+            && self
+                .details
+                .as_ref()
+                .and_then(|d| d.get("artifact_io"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+    }
+
     /// [`ErrorCode::Cancelled`].
     #[must_use]
     pub fn cancelled() -> Self {

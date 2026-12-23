@@ -236,6 +236,11 @@ impl wz_mcp::Relay for EngineRelay {
                 .call(op, input.clone(), artifact_dir, Arc::clone(cancel)),
         )
     }
+
+    /// 목록·리소스 읽기처럼 연산을 부르지 않는 MCP 요청도 데몬의 유휴 시간을 갱신한다(#198).
+    fn activity(&self) {
+        self.0.touch();
+    }
 }
 
 /// `wz daemon start`: 백그라운드로 띄우고 응답할 때까지 기다린다.
