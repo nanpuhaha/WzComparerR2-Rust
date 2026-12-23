@@ -589,10 +589,11 @@ impl Operation for UnityImage {
         let source = open(engine, &input.root)?;
         let path = norm(&input.path);
         let regions = unity_regions(&source, &path);
-        // 자동으로 고른 지역판에 프레임이 없을 수 있다. 그때 `not_found` 의 `details.regions` 로
-        // 다른 지역판을 알려 준다(GUI 지역판 고르기와 에이전트가 다시 부를 때).
+        // 고른(또는 자동으로 고른) 지역판에 프레임이 없거나 그 시트를 읽지 못할 수 있다. 그때 오류의
+        // `details.regions` 로 이 마디의 지역판을 알려 준다(GUI 지역판 고르기와 에이전트가 다른
+        // 지역판으로 다시 부를 때).
         let image = unity_png(&source, &path, input.region.as_deref()).map_err(|mut err| {
-            if err.code == crate::ErrorCode::NotFound && !regions.is_empty() {
+            if !regions.is_empty() && err.details.is_none() {
                 err.details = Some(serde_json::json!({ "regions": regions }));
             }
             err

@@ -63,17 +63,14 @@ enum ViewDone {
         found: Option<(String, Vec<UnityListItem>)>,
     },
     /// `path` 미리보기.
-    Picture {
-        path: String,
-        result: Result<UnityPreview, String>,
-    },
+    Picture { path: String, result: UnityPreview },
 }
 
 /// 패널 상태.
 #[derive(Default)]
 pub struct UnityPanelState {
     ops: AppOps,
-    /// 연 폴더의 번들 폴더. 목록·그림·소리 연산의 `root` 다.
+    /// 연 폴더(고른 그대로). 목록·그림·소리 연산의 `root` 다.
     root: Option<PathBuf>,
     pending: Option<Receiver<OpenResult>>,
     /// 뒤 스레드에서 도는 목록·미리보기 하나. 새 요청은 이 수신기를 바꿔 끼운다: 앞 워커는 멈추지
@@ -158,7 +155,11 @@ impl UnityPanelState {
         let ops = self.ops.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(ops.unity_open(&root).map_err(|e| e.message));
+            let _ = tx.send(
+                ops.unity_open(&root)
+                    .map(|info| (root, info))
+                    .map_err(|e| e.message),
+            );
         });
         self.pending = Some(rx);
         self.status = "Unity 폴더를 여는 중…".into();
@@ -172,14 +173,14 @@ impl UnityPanelState {
             return;
         };
         match rx.try_recv() {
-            Ok(Ok((bundle_dir, info))) => {
+            Ok(Ok((root, info))) => {
                 self.pending = None;
                 // 앞 폴더의 고른 항목·미리보기를 바로 놓는다. 새 목록이 오기 전에 저장하면 앞 폴더의
                 // 경로를 새 폴더에서 읽게 된다.
                 self.show_list(String::new(), Vec::new());
                 self.region = None;
-                self.opened = Some(bundle_dir.clone());
-                self.root = Some(bundle_dir);
+                self.opened = Some(root.clone());
+                self.root = Some(root);
                 self.info = info;
                 self.status = "열림".into();
                 self.navigate(String::new());
@@ -247,36 +248,29 @@ impl UnityPanelState {
                 if self.selected.as_deref() != Some(path.as_str()) {
                     return;
                 }
-                match result {
-                    Ok(UnityPreview { picture, regions }) => {
-                        // 그림이 없어도 지역판은 보인다(다른 지역판에만 프레임이 있을 수 있다).
-                        self.regions = regions;
-                        if self
-                            .region
-                            .as_ref()
-                            .is_some_and(|r| !self.regions.contains(r))
-                        {
-                            self.region = None;
-                        }
-                        match picture {
-                            Some(picture) => {
-                                let ci = egui::ColorImage::from_rgba_unmultiplied(
-                                    [picture.width as usize, picture.height as usize],
-                                    &picture.rgba,
-                                );
-                                let tex = ctx.load_texture(
-                                    "unity_preview",
-                                    ci,
-                                    egui::TextureOptions::NEAREST,
-                                );
-                                self.preview = Some((tex, picture.width, picture.height));
-                                self.status =
-                                    format!("{path} ({}x{})", picture.width, picture.height);
-                            }
-                            None => self.status = format!("그림이 없다: {path}"),
-                        }
+                // 그림이 없거나 읽지 못해도 지역판은 보인다(다른 지역판은 될 수 있다).
+                let UnityPreview { picture, regions } = result;
+                self.regions = regions;
+                if self
+                    .region
+                    .as_ref()
+                    .is_some_and(|r| !self.regions.contains(r))
+                {
+                    self.region = None;
+                }
+                match picture {
+                    Ok(Some(picture)) => {
+                        let ci = egui::ColorImage::from_rgba_unmultiplied(
+                            [picture.width as usize, picture.height as usize],
+                            &picture.rgba,
+                        );
+                        let tex =
+                            ctx.load_texture("unity_preview", ci, egui::TextureOptions::NEAREST);
+                        self.preview = Some((tex, picture.width, picture.height));
+                        self.status = format!("{path} ({}x{})", picture.width, picture.height);
                     }
-                    Err(e) => self.status = format!("그림을 풀지 못했다: {e}"),
+                    Ok(None) => self.status = format!("그림이 없다: {path}"),
+                    Err(e) => self.status = format!("그림을 풀지 못했다: {}", e.message),
                 }
             }
         }
@@ -388,9 +382,7 @@ impl UnityPanelState {
         };
         let region = self.region.clone();
         self.start_view(move |ops| ViewDone::Picture {
-            result: ops
-                .unity_picture(&root, &path, region.as_deref())
-                .map_err(|e| e.message),
+            result: ops.unity_picture(&root, &path, region.as_deref()),
             path,
         });
     }

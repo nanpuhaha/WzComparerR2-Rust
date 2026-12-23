@@ -121,12 +121,14 @@ pub struct UnityPicture {
     pub rgba: Vec<u8>,
 }
 
-/// Unity 패널 미리보기: 그림(없을 수 있다)과 그 마디의 지역판.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Unity 패널 미리보기: 그림(없거나 읽지 못했을 수 있다)과 그 마디의 지역판.
+#[derive(Debug, Clone, PartialEq)]
 pub struct UnityPreview {
-    /// 고른(또는 원본 우선순위) 지역판의 그림. 그 지역판에 프레임이 없으면 `None`.
-    pub picture: Option<UnityPicture>,
-    /// 이 마디의 지역판(열쇠 밖 그림은 페이지 이름). 그림이 없어도 채운다.
+    /// 고른(또는 원본 우선순위) 지역판의 그림. 그 지역판에 프레임이 없으면 `Ok(None)`, 시트를
+    /// 읽지 못했으면 그 오류.
+    pub picture: Result<Option<UnityPicture>, AppError>,
+    /// 이 마디의 지역판(열쇠 밖 그림은 페이지 이름). 그림이 없거나 읽지 못해도 채워, 다른 지역판을
+    /// 고를 수 있게 한다.
     pub regions: Vec<String>,
 }
 
@@ -381,39 +383,29 @@ impl AppOps {
         Ok(wz_app::ops::unity_catalog_paths(&source))
     }
 
-    /// Classic World 폴더를 연다(`unity.info`). 번들 폴더와 패널 위쪽 한 줄(클라이언트 이름·번들 수·
-    /// 이미지 수)을 돌려준다. 데몬에 붙어 있으면 데몬이 색인을 만들고 들고 있는다(#195).
-    pub fn unity_open(&self, root: &Path) -> Result<(PathBuf, String), AppError> {
+    /// Classic World 폴더를 연다(`unity.info`). 패널 위쪽 한 줄(클라이언트 이름·번들 수·이미지 수)을
+    /// 돌려준다. 데몬에 붙어 있으면 데몬이 색인을 만들고 들고 있는다(#195).
+    ///
+    /// 뒤 연산의 `root` 는 고른 폴더를 그대로 쓴다. 연산은 고른 폴더에서 같은 번들 폴더를 찾고 엔진
+    /// 캐시도 번들 폴더로 묶인다. `bundle_dir` 문자열은 표시용이라, UTF-8 이 아닌 하위 경로나 링크
+    /// 대상이면 다른 경로가 되므로 쓰지 않는다.
+    pub fn unity_open(&self, root: &Path) -> Result<String, AppError> {
         let relayed = root
             .to_str()
             .and_then(|r| self.relay("unity.info", &json!({ "root": r })));
-        let (bundle_dir, out) = match relayed {
-            Some(out) => {
-                let out = out?;
-                let bundle_dir = out["bundle_dir"]
-                    .as_str()
-                    .map(PathBuf::from)
-                    .ok_or_else(|| AppError::internal("unity.info 에 bundle_dir 이 없다"))?;
-                (bundle_dir, out)
-            }
-            // 프로세스 안에서는 번들 폴더를 원래 경로 그대로 쓴다. `bundle_dir` 문자열은 UTF-8 이
-            // 아닌 바이트를 바꿔 넣어 다른 경로가 된다(그런 경로는 데몬에도 보내지 않는다).
-            None => {
-                let out = serde_json::to_value(wz_app::ops::unity_info(&self.engine, root)?)
-                    .map_err(|err| AppError::internal(err.to_string()))?;
-                let source = self.engine.unity_source(root)?;
-                (source.catalog().root_path.clone(), out)
-            }
+        let out = match relayed {
+            Some(out) => out?,
+            None => serde_json::to_value(wz_app::ops::unity_info(&self.engine, root)?)
+                .map_err(|err| AppError::internal(err.to_string()))?,
         };
-        let info = format!(
+        Ok(format!(
             "{} · 번들 {} · 이미지 {}",
             out["client"]["display_name"]
                 .as_str()
                 .unwrap_or("이름 없는 클라이언트"),
             out["bundles"].as_u64().unwrap_or(0),
             out["images"].as_u64().unwrap_or(0)
-        );
-        Ok((bundle_dir, info))
+        ))
     }
 
     /// Classic World 폴더의 논리 경로 `path` 한 단계 목록(`unity.list`).
@@ -428,15 +420,11 @@ impl AppOps {
         }
     }
 
-    /// 그림 마디의 미리보기(`unity.image`). 그림이 없어도 지역판은 돌려준다(자동으로 고른 지역판에만
-    /// 프레임이 없을 때 다른 지역판을 고를 수 있게). `region` 이 그 마디의 지역판이 아니면 원본
-    /// 우선순위로 다시 읽는다(다른 항목에서 고른 지역판을 이어 쓰다 없을 때).
-    pub fn unity_picture(
-        &self,
-        root: &Path,
-        path: &str,
-        region: Option<&str>,
-    ) -> Result<UnityPreview, AppError> {
+    /// 그림 마디의 미리보기(`unity.image`). 그림이 없거나 읽지 못해도 지역판은 돌려준다(자동으로
+    /// 고른 지역판만 문제일 때 다른 지역판을 고를 수 있게). `region` 이 이 마디의 지역판이 아니라고
+    /// 확인되면 원본 우선순위로 다시 읽는다(다른 항목에서 고른 지역판을 이어 쓰다 없을 때). 있는
+    /// 지역판을 읽지 못한 것은 다른 지역판으로 바꾸지 않고 그 오류를 돌려준다.
+    pub fn unity_picture(&self, root: &Path, path: &str, region: Option<&str>) -> UnityPreview {
         if let Some(root_text) = root.to_str() {
             let ask = |region: Option<&str>| {
                 let mut input = json!({ "root": root_text, "path": path });
@@ -445,55 +433,72 @@ impl AppOps {
                 }
                 self.artifact_output_via_daemon("unity.image", &input, "png")
             };
-            let regions_of = |value: &Value| -> Vec<String> {
-                serde_json::from_value(value["regions"].clone()).unwrap_or_default()
+            let regions_of = |value: &Value| -> Option<Vec<String>> {
+                serde_json::from_value(value.get("regions")?.clone()).ok()
             };
             let mut done = ask(region);
-            // 이 마디에 없는 지역판일 때만 원본 우선순위로 다시 읽는다. 있는 지역판에 프레임만 없으면
-            // 그대로 "그림 없음"이다(다른 지역판 그림을 그 지역판 이름으로 보이지 않게).
+            // 이 마디에 없는 지역판이라고 확인될 때만(오류의 `details.regions` 에 없다) 다시 읽는다.
             if let (Some(wanted), Some(Err(err))) = (region, &done) {
-                let known = err
+                let unknown = err
                     .details
                     .as_ref()
-                    .is_some_and(|details| regions_of(details).iter().any(|r| r == wanted));
-                if !known {
+                    .and_then(regions_of)
+                    .is_some_and(|known| !known.iter().any(|r| r == wanted));
+                if unknown {
                     done = ask(None);
                 }
             }
             match done {
                 Some(Ok((out, png))) => {
-                    let (width, height, rgba) =
-                        wz_image::decode_png_rgba8(&png).map_err(AppError::internal)?;
-                    return Ok(UnityPreview {
-                        picture: Some(UnityPicture {
-                            width,
-                            height,
-                            rgba,
-                        }),
-                        regions: regions_of(&out),
-                    });
+                    return UnityPreview {
+                        picture: wz_image::decode_png_rgba8(&png)
+                            .map(|(width, height, rgba)| {
+                                Some(UnityPicture {
+                                    width,
+                                    height,
+                                    rgba,
+                                })
+                            })
+                            .map_err(AppError::internal),
+                        regions: regions_of(&out).unwrap_or_default(),
+                    };
                 }
-                // 데몬의 `unity.image` 는 그림이 없는 마디를 `not_found` 로 알리고, 지역판이 있으면
-                // `details.regions` 에 담는다.
-                Some(Err(err)) if err.code == wz_app::ErrorCode::NotFound => {
-                    return Ok(UnityPreview {
-                        picture: None,
-                        regions: err.details.as_ref().map(regions_of).unwrap_or_default(),
-                    });
+                Some(Err(err)) => {
+                    let regions = err
+                        .details
+                        .as_ref()
+                        .and_then(regions_of)
+                        .unwrap_or_default();
+                    // 데몬의 `unity.image` 는 그림이 없는 마디를 `not_found` 로 알린다.
+                    let picture = if err.code == wz_app::ErrorCode::NotFound {
+                        Ok(None)
+                    } else {
+                        Err(err)
+                    };
+                    return UnityPreview { picture, regions };
                 }
-                Some(Err(err)) => return Err(err),
                 None => {}
             }
         }
-        let source = self.engine.unity_source(root)?;
+        let source = match self.engine.unity_source(root) {
+            Ok(source) => source,
+            Err(err) => {
+                return UnityPreview {
+                    picture: Err(err),
+                    regions: Vec::new(),
+                }
+            }
+        };
         let regions = wz_app::ops::unity_regions(&source, path);
         let region = region.filter(|r| regions.iter().any(|known| known == r));
-        let picture = wz_app::ops::unity_rgba(&source, path, region)?.map(|image| UnityPicture {
-            width: image.width,
-            height: image.height,
-            rgba: image.rgba.clone(),
+        let picture = wz_app::ops::unity_rgba(&source, path, region).map(|image| {
+            image.map(|image| UnityPicture {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba.clone(),
+            })
         });
-        Ok(UnityPreview { picture, regions })
+        UnityPreview { picture, regions }
     }
 
     /// 그림 마디를 PNG 파일 바이트로(`unity.image`).
@@ -1576,26 +1581,23 @@ mod tests {
         let root = dir.path();
         let local = AppOps::default();
         let run_all = |ops: &AppOps| {
-            let (bundle, info) = ops.unity_open(root).unwrap();
+            let info = ops.unity_open(root).unwrap();
+            let bundle = root;
             let list = ops
-                .unity_list(&bundle, "Character/00002000.img/stand")
+                .unity_list(bundle, "Character/00002000.img/stand")
                 .unwrap();
-            let picture = ops
-                .unity_picture(&bundle, "Character/00002000.img/stand/0", None)
-                .unwrap();
-            let none = ops
-                .unity_picture(&bundle, "Character/00002000.img/info", None)
-                .unwrap();
+            let picture = ops.unity_picture(bundle, "Character/00002000.img/stand/0", None);
+            let none = ops.unity_picture(bundle, "Character/00002000.img/info", None);
             let png = ops
-                .unity_png(&bundle, "Character/00002000.img/stand/0", None)
+                .unity_png(bundle, "Character/00002000.img/stand/0", None)
                 .unwrap();
-            let ogg = ops
-                .unity_ogg(&bundle, "Sound/Bgm00.img/Field/Wind")
-                .unwrap();
+            let ogg = ops.unity_ogg(bundle, "Sound/Bgm00.img/Field/Wind").unwrap();
             (bundle, info, list, picture, none, png, ogg)
         };
         let expected = run_all(&local);
-        assert!(expected.3.picture.is_some() && expected.4.picture.is_none());
+        assert!(
+            matches!(expected.3.picture, Ok(Some(_))) && matches!(expected.4.picture, Ok(None))
+        );
         assert_eq!(&expected.6[..4], b"OggS");
 
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1639,16 +1641,10 @@ mod tests {
         wz_unity::sample::write_classic_dir(dir.path()).unwrap();
         let path = "Character/00002000.img/stand/0";
         let local = AppOps::default();
-        let expected = local.unity_picture(dir.path(), path, None).unwrap();
-        assert_eq!(
-            local.unity_picture(dir.path(), path, Some("ZZ")).unwrap(),
-            expected
-        );
+        let expected = local.unity_picture(dir.path(), path, None);
+        assert_eq!(local.unity_picture(dir.path(), path, Some("ZZ")), expected);
         let (ops, _) = fake_daemon(7, Arc::new(|_, _, _, _| None));
-        assert_eq!(
-            ops.unity_picture(dir.path(), path, Some("ZZ")).unwrap(),
-            expected
-        );
+        assert_eq!(ops.unity_picture(dir.path(), path, Some("ZZ")), expected);
     }
 
     /// 자동으로 고른 지역판에만 프레임이 없으면 그림은 없어도 지역판은 받는다(데몬의 `not_found`
@@ -1667,11 +1663,11 @@ mod tests {
                 })
             }),
         );
-        let preview = ops.unity_picture(dir.path(), "Map/x.img/0", None).unwrap();
+        let preview = ops.unity_picture(dir.path(), "Map/x.img/0", None);
         assert_eq!(
             preview,
             UnityPreview {
-                picture: None,
+                picture: Ok(None),
                 regions: vec!["GL".into(), "KR".into()],
             }
         );
@@ -1696,33 +1692,96 @@ mod tests {
                 })
             }),
         );
-        let preview = ops
-            .unity_picture(dir.path(), "Map/x.img/0", Some("GL"))
-            .unwrap();
-        assert!(preview.picture.is_none());
+        let preview = ops.unity_picture(dir.path(), "Map/x.img/0", Some("GL"));
+        assert!(matches!(preview.picture, Ok(None)));
         assert_eq!(*asked.lock().unwrap(), [json!("GL")]);
         asked.lock().unwrap().clear();
-        ops.unity_picture(dir.path(), "Map/x.img/0", Some("JP"))
-            .unwrap();
+        ops.unity_picture(dir.path(), "Map/x.img/0", Some("JP"));
         assert_eq!(*asked.lock().unwrap(), [json!("JP"), Value::Null]);
     }
 
     /// UTF-8 이 아닌 폴더 이름도 프로세스 안에서 연 번들 폴더 경로를 그대로 돌려준다(Unix).
     #[cfg(unix)]
     #[test]
-    fn non_utf8_unity_folders_keep_their_native_path() {
+    fn non_utf8_unity_folders_still_open_and_list() {
         use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join(std::ffi::OsStr::from_bytes(b"cw-\xff"));
         std::fs::create_dir(&root).unwrap();
         wz_unity::sample::write_classic_dir(&root).unwrap();
         let (ops, calls) = fake_daemon(7, Arc::new(|_, _, _, _| None));
-        let (bundle, _) = ops.unity_open(&root).unwrap();
+        ops.unity_open(&root).unwrap();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(
-            std::fs::canonicalize(&bundle).unwrap(),
-            std::fs::canonicalize(&root).unwrap()
+        assert!(!ops.unity_list(&root, "").unwrap().is_empty());
+    }
+
+    /// 있는 지역판의 시트를 읽지 못하면(데몬의 `invalid_input`) 다른 지역판으로 바꾸지 않고 그 오류를
+    /// 보이되, 지역판 목록은 받아 다른 지역판을 고를 수 있다(#197 리뷰).
+    #[test]
+    fn a_broken_regional_sheet_keeps_its_error_and_the_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let record = Arc::clone(&asked);
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(move |_, _, input, _| {
+                record.lock().unwrap().push(input["region"].clone());
+                let mut err = AppError::invalid_input("시트를 풀지 못했다");
+                err.details = Some(json!({ "regions": ["GL", "KR"] }));
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Done(Err(err)),
+                    daemon_pid: Some(7),
+                })
+            }),
         );
-        assert!(!ops.unity_list(&bundle, "").unwrap().is_empty());
+        for region in [Some("GL"), None] {
+            asked.lock().unwrap().clear();
+            let preview = ops.unity_picture(dir.path(), "Map/x.img/0", region);
+            let err = preview.picture.unwrap_err();
+            assert_eq!(err.message, "시트를 풀지 못했다");
+            assert_eq!(preview.regions, ["GL", "KR"]);
+            assert_eq!(
+                *asked.lock().unwrap(),
+                [region.map_or(Value::Null, Value::from)],
+                "다시 묻지 않는다"
+            );
+        }
+        // 지역판 목록이 없는 오류(모르는 지역판인지 알 수 없다)도 다시 묻지 않는다.
+        let (ops, calls) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, _| {
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Done(Err(AppError::invalid_input("깨짐"))),
+                    daemon_pid: Some(7),
+                })
+            }),
+        );
+        let preview = ops.unity_picture(dir.path(), "Map/x.img/0", Some("GL"));
+        assert!(preview.picture.is_err());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// UTF-8 폴더를 골랐는데 그 아래 번들 폴더 이름이 UTF-8 이 아니어도(Unix) 데몬·프로세스 안 모두
+    /// 열고 목록을 읽는다. 뒤 연산은 데몬이 알려 준 표시용 `bundle_dir` 이 아니라 고른 폴더를 쓴다.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_bundle_folder_under_a_utf8_root_still_lists() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("client");
+        let bundles = root.join(std::ffi::OsStr::from_bytes(b"bundles-\xff"));
+        std::fs::create_dir_all(&bundles).unwrap();
+        wz_unity::sample::write_classic_dir(&bundles).unwrap();
+        let local = AppOps::default();
+        let expected = local.unity_list(&root, "").unwrap();
+        assert!(!expected.is_empty());
+        let (ops, calls) = fake_daemon(7, Arc::new(|_, _, _, _| None));
+        ops.unity_open(&root).unwrap();
+        assert_eq!(ops.unity_list(&root, "").unwrap(), expected);
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "데몬을 거쳤다"
+        );
     }
 }
