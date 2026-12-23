@@ -7,12 +7,25 @@ use serde_json::Value;
 
 use crate::{AppError, Engine, ErrorCode, OpContext, OpMeta, Operation};
 
+/// 연산 입력 중 실제 파일·폴더 경로인 최상위 필드([`Operation::FILESYSTEM_FIELDS`]). 모르는 연산은
+/// 빈 목록이다.
+///
+/// 데몬 중계는 이 필드를 호출한 프로세스 기준 절대 경로로 바꿔 보내고(작업 디렉터리가 다르다),
+/// 원격 MCP 는 이 필드가 허용한 데이터 폴더 아래인지 본다.
+#[must_use]
+pub fn filesystem_fields(op: &str) -> &'static [&'static str] {
+    Registry::builtin()
+        .get(op)
+        .map_or(&[], OpEntry::filesystem_fields)
+}
+
 /// 타입이 지워진 연산 하나.
 #[derive(Debug, Clone, Copy)]
 pub struct OpEntry {
     /// 안정 이름.
     pub name: &'static str,
     meta: fn() -> OpMeta,
+    filesystem_fields: &'static [&'static str],
     input_schema: fn() -> Value,
     output_schema: fn() -> Value,
     run: fn(&Engine, Value, &OpContext) -> Result<Value, AppError>,
@@ -25,6 +38,7 @@ impl OpEntry {
         Self {
             name: O::NAME,
             meta: O::meta,
+            filesystem_fields: O::FILESYSTEM_FIELDS,
             input_schema: schema::<O::Input>,
             output_schema: schema::<O::Output>,
             run: run_erased::<O>,
@@ -35,6 +49,12 @@ impl OpEntry {
     #[must_use]
     pub fn meta(&self) -> OpMeta {
         (self.meta)()
+    }
+
+    /// 입력 중 파일·폴더 경로인 최상위 필드([`Operation::FILESYSTEM_FIELDS`]).
+    #[must_use]
+    pub fn filesystem_fields(&self) -> &'static [&'static str] {
+        self.filesystem_fields
     }
 
     /// 입력 JSON Schema(2020-12).
@@ -372,6 +392,60 @@ mod tests {
         assert_eq!(echo.name, "test.echo");
         assert_eq!(echo.input_schema["properties"]["text"]["type"], "string");
         assert_eq!(echo.output_schema["required"], json!(["text"]));
+    }
+
+    /// 연산이 정한 파일 경로 필드는 입력 스키마의 문자열 필드다(이름이 틀리면 중계가 아무것도
+    /// 바꾸지 않는다). 기본값 `root` 는 그 필드가 없는 연산(`engine.stats` 등)에서는 쓰이지 않는다.
+    #[test]
+    fn declared_filesystem_fields_are_string_inputs() {
+        for entry in Registry::builtin().entries() {
+            let schema = entry.input_schema();
+            let props = schema.get("properties").and_then(Value::as_object);
+            for field in entry.filesystem_fields() {
+                let prop = props.and_then(|p| p.get(*field));
+                if prop.is_none() && *field == "root" && entry.filesystem_fields() == ["root"] {
+                    continue;
+                }
+                let prop = prop.unwrap_or_else(|| panic!("{}.{field} 가 입력에 없다", entry.name));
+                assert_eq!(
+                    prop.get("type"),
+                    Some(&Value::from("string")),
+                    "{}.{field} 는 문자열이어야 한다",
+                    entry.name
+                );
+            }
+        }
+        assert_eq!(super::filesystem_fields("archive.diff"), ["old", "new"]);
+        assert_eq!(super::filesystem_fields("node.get"), ["root"]);
+        assert!(super::filesystem_fields("no.such").is_empty());
+    }
+
+    /// 새 연산이 파일 경로 필드를 더하면 `Operation::FILESYSTEM_FIELDS` 도 정해야 한다(안전망). 설명에 파일·폴더가
+    /// 들어 있고 가상 경로·오프셋이 아닌 문자열 필드를 파일 경로로 본다.
+    #[test]
+    fn every_filesystem_input_is_listed() {
+        for op in Registry::builtin().describe().unwrap() {
+            let Some(props) = op.input_schema.get("properties").and_then(Value::as_object) else {
+                continue;
+            };
+            for (name, schema) in props {
+                let text = schema
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let is_string = schema.get("type") == Some(&Value::from("string"));
+                let looks_like_fs = (text.contains("파일") || text.contains("폴더"))
+                    && !text.contains("가상 경로")
+                    && !text.contains("오프셋");
+                if is_string && looks_like_fs {
+                    assert!(
+                        super::filesystem_fields(op.name).contains(&name.as_str()),
+                        "{}.{name} 이 FILESYSTEM_FIELDS 에 없다",
+                        op.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]

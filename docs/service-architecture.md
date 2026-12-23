@@ -78,7 +78,7 @@ pub trait Operation: Send + Sync + 'static {
 - 리소스: `wz://node/{path}`, `wz://artifact/{sha256}`, `wz://engine/stats`.
 - 연산은 `spawn_blocking` + 비용 등급별 세마포어. 취소는 위 `OpContext`의 협조적 규칙을 따른다.
 
-## 5. 데몬 (`wz-ipc`, `wz-daemon`)
+## 5. 데몬 (`wz-ipc`, `wz-daemon`, `wz-client`)
 
 - 사용자당 하나. 단일 인스턴스는 `std::fs::File::try_lock`.
 - IPC: `interprocess` 로컬 소켓 + 줄 단위 JSON-RPC 2.0. Linux 추상 네임스페이스는 권한으로 막을 수 없어 쓰지 않는다.
@@ -90,6 +90,7 @@ pub trait Operation: Send + Sync + 'static {
 - 기한: 연결 1초, `hello` 응답 2초. `call` 진행 중에는 데몬이 5초마다 `$/progress`(하트비트)를 보내고, 클라이언트는 30초 동안 아무 메시지도 받지 못하면 `cancel`을 보내고 `daemon_unresponsive` 오류로 끝낸다.
 - 연결 실패·`hello` 실패(버전 불일치 포함)·기한 초과일 때 모드별 규칙: `auto`는 stderr에 경고하고 프로세스 안 실행으로 넘어간다. `require`는 실행하지 않고 종료 코드 4(데몬 필요)로 끝난다. `off`는 처음부터 연결하지 않는다.
 - `auto`에서 `call` 도중 실패는 `ReadOnly` 연산만 프로세스 안에서 다시 실행하고, 파일을 쓰는 연산은 결과가 불확실하므로 다시 실행하지 않고 오류로 알린다.
+- 클라이언트 쪽(연결·`hello`·모드별 규칙·중계)은 동기 크레이트 `wz-client`에 있다(#182). CLI(`wz call`·`wz mcp`)와 GUI가 같은 코드로 데몬에 붙는다. 데몬은 작업 디렉터리가 달라 파일·폴더 경로 입력은 호출한 프로세스 기준 절대 경로로 바꿔 보낸다. 어느 필드가 파일 경로인지는 `wz_app::filesystem_fields`가 정한다(연산을 더할 때 빠뜨리면 시험 `every_filesystem_input_is_listed`가 실패한다).
 - 설정 `daemon.toml`(사용자 설정 디렉터리, `WZ_DAEMON_CONFIG`로 바꿈): `artifact_dir`, `idle_exit_secs`, `idle_release_secs`, `max_open_archives`, `log_file`, `log_level`. Linux `$XDG_CONFIG_HOME/wzcr/daemon.toml`(없으면 `~/.config/…`), macOS `~/Library/Application Support/wzcr/daemon.toml`, Windows `%APPDATA%\wzcr\daemon.toml`. 명령줄 인자 > 파일 > 기본값, 초 값 0은 끔. 모르는 키는 오류다. `wz daemon config [--json]`이 위치와 실제 값을 보여 준다. 데이터 루트 기본값은 두지 않는다(데몬은 호출마다 `root`를 받는다).
 - 로그: `wz-daemon`은 `tracing`으로 내고, `wz daemon run`이 받는 쪽을 정한다. `log_file`(`--log-file`)이 없으면 stderr(systemd journal·launchd `StandardErrorPath`가 모은다), 있으면 그 파일에 덧붙이고 10 MiB를 넘으면 `<파일>.1`로 옮긴다(옛 파일 하나만). 수준 `log_level`(`--log-level`, 기본 `info`): `info`는 시작·종료·유휴 동작과 호출마다 한 줄(`op`, `ms`), 실패는 `warn`(`code`만. 오류 메시지는 입력 경로·커서를 담을 수 있어 남기지 않는다), 취소는 `info`. 입력·결과 내용은 남기지 않는다. 패닉도 로그에 남긴다. `wz daemon start`는 로그 파일(인자 > `log_file` > 사용자 전용 폴더의 `wzd.log`)을 `--log-file`로 넘기고, 로그를 켜기 전 오류를 잃지 않게 stderr도 같은 파일로 보낸다.
 - Windows에서 열린 아카이브가 게임 패처를 막지 않도록 유휴 핸들을 해제하고 `reload`를 둔다. 구현: `DaemonConfig::idle_release`(기본 300초, `wz daemon run|start --idle-release <초>`, 0이면 끔). 연결·호출이 없는 시간이 넘으면 `reload`처럼 `reload_gate`를 잡고(`try_write`, 진행 중 호출이 있으면 다음 틱) `Engine::close_all`을 부른다. 다음 활동 뒤 다시 유휴가 되기 전에는 반복하지 않는다. 횟수는 `stats.idle_releases`. 모든 OS에서 같게 동작한다.
@@ -117,10 +118,11 @@ pub trait Operation: Send + Sync + 'static {
 | 크레이트 | 의존해도 되는 것 | 의존하면 안 되는 것 |
 | --- | --- | --- |
 | 도메인 (`wz-core` 등) | 지금 규칙 그대로 | `wz-app` 이상, `tokio` |
-| `wz-app` | 도메인, `serde`, `serde_json`, `schemars`; 기능 `render`·`lua`·`network` | `tokio`, `rmcp`, `interprocess`, `clap`, `wz-ipc`, `wz-mcp`, `wz-daemon` |
+| `wz-app` | 도메인, `serde`, `serde_json`, `schemars`; 기능 `render`·`lua`·`network` | `tokio`, `rmcp`, `interprocess`, `clap`, `wz-ipc`, `wz-client`, `wz-mcp`, `wz-daemon` |
 | `wz-ipc` | `serde`, `serde_json`, `interprocess`, `tokio`(`server` 기능) | 모든 `wz-*` |
 | `wz-mcp` | `wz-app`, `wz-ipc`, `rmcp`, `tokio`, `tracing` | `wz-daemon`, `clap` |
 | `wz-daemon` | `wz-app`, `wz-ipc`, `tokio`, `tracing`, `toml` | `rmcp`, `clap` |
+| `wz-client` | `wz-app`, `wz-ipc` | `tokio`, `rmcp`, `clap`, `wz-mcp`, `wz-daemon`, 도메인 |
 | `wz-cli` | 위 전부 | — |
 | `wz-gui` | `wz-app` 및 기존 의존성 | `wz-ipc`, `wz-mcp`, `wz-daemon` |
 

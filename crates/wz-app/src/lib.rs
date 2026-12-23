@@ -28,5 +28,5 @@ pub use context::{OpContext, Progress};
 pub use engine::{Engine, EngineConfig, EngineStats};
 pub use error::{AppError, ErrorCode};
 pub use op::{Cost, Effect, Needs, OpMeta, Operation, Surfaces};
-pub use registry::{OpDescription, OpEntry, Registry};
+pub use registry::{filesystem_fields, OpDescription, OpEntry, Registry};
 pub use workspace::{Child, NodeKind, Workspace};

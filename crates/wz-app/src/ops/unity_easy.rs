@@ -534,6 +534,7 @@ pub struct UnityEasyCompare;
 
 impl Operation for UnityEasyCompare {
     const NAME: &'static str = "unity.easy_compare";
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["old", "new"];
     type Input = UnityEasyCompareInput;
     type Output = UnityEasyCompareOutput;
 

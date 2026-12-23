@@ -1,0 +1,399 @@
+//! CLI·GUI 가 함께 쓰는 동기 데몬 클라이언트(ADR-0007, #182).
+//!
+//! 데몬은 선택이다. [`Mode::Auto`] 는 데몬이 떠 있으면 쓰고, 없으면 호출자가 프로세스 안에서
+//! 돌린다. 데몬이 있는데 맞지 않으면(버전·연산 목록이 다르거나 응답이 없으면) 그 까닭을 돌려주고
+//! 호출자가 프로세스 안에서 돈다. [`Mode::Require`] 는 그런 경우 실행하지 않는다. [`Mode::Off`] 는
+//! 연결하지 않는다.
+//!
+//! tokio 를 쓰지 않는다. 연결 하나는 한 번에 요청 하나만 보내므로 호출마다 연결한다.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use serde_json::Value;
+use wz_app::{filesystem_fields, AppError, Effect, ErrorCode, Registry};
+use wz_ipc::{error_code, CallOptions, CallParams, HelloParams};
+pub use wz_ipc::{Client, ClientError, Endpoint, HelloResult};
+
+/// 데몬을 쓰는 방식(`--daemon`·`WZ_DAEMON`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// 떠 있으면 쓰고, 없으면 프로세스 안에서 실행
+    Auto,
+    /// 데몬으로만 실행. 쓸 수 없으면 실행하지 않는다
+    Require,
+    /// 데몬을 쓰지 않음
+    Off,
+}
+
+impl Mode {
+    /// `WZ_DAEMON` 값. 없거나 비었으면 `auto`.
+    ///
+    /// # Errors
+    /// 모르는 값이면 사람이 읽을 설명.
+    pub fn from_env() -> Result<Self, String> {
+        match std::env::var("WZ_DAEMON").ok().as_deref().map(str::trim) {
+            None | Some("" | "auto") => Ok(Self::Auto),
+            Some("require") => Ok(Self::Require),
+            Some("off") => Ok(Self::Off),
+            Some(other) => Err(format!(
+                "WZ_DAEMON 값 `{other}` 을 모른다(auto, require, off 중 하나)"
+            )),
+        }
+    }
+}
+
+/// 데몬으로 실행하지 못한 이유.
+#[derive(Debug)]
+pub enum Unavailable {
+    /// 데몬이 떠 있지 않다.
+    NotRunning,
+    /// 떠 있지만 쓸 수 없다(버전 불일치, 응답 없음, 폴더 권한 …).
+    Unusable(ClientError),
+}
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRunning => write!(f, "데몬이 실행 중이 아니다 (`wz daemon start`)"),
+            Self::Unusable(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// 연산 목록이 다른(다른 빌드의) 데몬. 이 연결로는 `stats`·`shutdown` 만 쓸 수 있다.
+#[derive(Debug)]
+pub struct Mismatch {
+    /// 데몬 프로그램 버전.
+    pub daemon_version: String,
+    /// 데몬 pid(알면).
+    pub pid: Option<u64>,
+}
+
+/// 이 프로그램(클라이언트) 버전. `hello` 에 실어 데몬 로그에 남는다.
+const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn hello_params() -> Result<HelloParams, AppError> {
+    Ok(HelloParams {
+        protocol: wz_ipc::PROTOCOL_VERSION,
+        registry_hash: Registry::builtin().fingerprint()?,
+        client_version: CLIENT_VERSION.into(),
+    })
+}
+
+/// 데몬에 연결하고 `hello` 까지 마친다.
+///
+/// # Errors
+/// 데몬이 없으면 [`Unavailable::NotRunning`], 버전이 다르거나 응답이 없으면
+/// [`Unavailable::Unusable`].
+pub fn connect() -> Result<(Client, HelloResult), Unavailable> {
+    match open()? {
+        (client, Ok(info)) => Ok((client, info)),
+        (_, Err(Mismatch { daemon_version, .. })) => {
+            Err(Unavailable::Unusable(ClientError::VersionMismatch {
+                ours: CLIENT_VERSION.into(),
+                theirs: daemon_version,
+            }))
+        }
+    }
+}
+
+/// 연결하고 `hello` 를 보낸다. 연산 목록만 다르면 연결을 돌려주고 `Err(Mismatch)` 로 알린다
+/// (업그레이드한 `wz` 가 옛 데몬을 멈출 수 있게).
+///
+/// # Errors
+/// [`connect`] 와 같다. 프로토콜 버전이 다르면 연결도 돌려주지 않는다.
+pub fn open() -> Result<(Client, Result<HelloResult, Mismatch>), Unavailable> {
+    let endpoint =
+        Endpoint::for_current_user().map_err(|e| Unavailable::Unusable(ClientError::Connect(e)))?;
+    let mut client = match Client::connect(&endpoint, Duration::from_secs(1)) {
+        Ok(client) => client,
+        Err(ClientError::Connect(err)) if is_absent(&err) => return Err(Unavailable::NotRunning),
+        Err(err) => return Err(Unavailable::Unusable(err)),
+    };
+    let params =
+        hello_params().map_err(|e| Unavailable::Unusable(ClientError::Protocol(e.message)))?;
+    match client.hello(&params, Duration::from_secs(2)) {
+        Ok(info) => Ok((client, Ok(info))),
+        Err(ClientError::Rpc(err)) if err.code == error_code::VERSION_MISMATCH => {
+            let data = err.data.unwrap_or(Value::Null);
+            let protocol = data.get("protocol").and_then(Value::as_u64);
+            if protocol != Some(u64::from(wz_ipc::PROTOCOL_VERSION)) {
+                return Err(Unavailable::Unusable(ClientError::VersionMismatch {
+                    ours: format!("protocol {}", wz_ipc::PROTOCOL_VERSION),
+                    theirs: format!(
+                        "protocol {}",
+                        protocol.map_or("?".into(), |p| p.to_string())
+                    ),
+                }));
+            }
+            let mismatch = Mismatch {
+                daemon_version: data
+                    .get("daemon_version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_owned(),
+                pid: data.get("pid").and_then(Value::as_u64),
+            };
+            Ok((client, Err(mismatch)))
+        }
+        Err(err) => Err(Unavailable::Unusable(err)),
+    }
+}
+
+/// 소켓이 없거나 아무도 듣지 않는다(데몬이 없다는 평범한 경우).
+fn is_absent(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::NotFound
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::AddrNotAvailable
+    )
+}
+
+/// [`relay_op`] 결과.
+#[derive(Debug)]
+pub enum Relayed {
+    /// 데몬이 답했다(성공·연산 오류).
+    Done(Result<Value, AppError>),
+    /// [`Mode::Require`] 인데 데몬을 쓸 수 없다. 까닭.
+    Required(String),
+    /// 데몬을 쓰지 않는다. 호출자가 프로세스 안에서 돌린다. 데몬이 있었는데 쓰지 못했으면
+    /// 사람에게 알릴 까닭이 들어 있다(데몬이 없을 뿐이거나 꺼짐이면 `None`).
+    Local(Option<String>),
+}
+
+/// 데몬에 연산을 맡긴다. `cancel` 이 켜지면 데몬에 취소를 보낸다. 데몬을 쓰지 않을 때(꺼짐,
+/// 떠 있지 않음, 읽기 전용 연산의 호출 실패)는 [`Relayed::Local`].
+///
+/// 파일·폴더 경로 입력([`filesystem_fields`])은 이 프로세스 기준 절대 경로로 바꿔 보낸다.
+/// `artifact_dir` 은 데몬이 산출물을 쓸 폴더다.
+pub fn relay_op(
+    mode: Mode,
+    op: &str,
+    input: &Value,
+    artifact_dir: &Path,
+    cancel: &AtomicBool,
+) -> Relayed {
+    // 읽기만 하는 연산은 다시 돌려도 안전하다. 파일을 쓰는 연산은 결과가 불확실하다.
+    let read_only = Registry::builtin()
+        .get(op)
+        .is_some_and(|entry| entry.meta().effect == Effect::ReadOnly);
+    let params = CallParams {
+        op: op.into(),
+        input: with_absolute_paths(op, input.clone()),
+        artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
+    };
+    relay_with(mode, &params, read_only, cancel, || {
+        connect().map(|(client, _)| client)
+    })
+}
+
+/// 연결 하나로 `call` 하나를 보내는 쪽. 시험에서는 가짜로 바꾼다.
+trait Caller {
+    fn call(&mut self, params: &CallParams, cancel: &AtomicBool) -> Result<Value, ClientError>;
+}
+
+impl Caller for Client {
+    fn call(&mut self, params: &CallParams, cancel: &AtomicBool) -> Result<Value, ClientError> {
+        self.call_cancellable(params, CallOptions::default(), cancel, |_| {})
+    }
+}
+
+/// [`relay_op`] 의 규칙. 연결은 `connect` 로 한다(꺼짐이면 부르지 않는다).
+fn relay_with<C: Caller>(
+    mode: Mode,
+    params: &CallParams,
+    read_only: bool,
+    cancel: &AtomicBool,
+    connect: impl FnOnce() -> Result<C, Unavailable>,
+) -> Relayed {
+    if mode == Mode::Off {
+        return Relayed::Local(None);
+    }
+    let mut client = match connect() {
+        Ok(client) => client,
+        Err(why) => {
+            return match (mode, &why) {
+                (Mode::Require, _) => Relayed::Required(why.to_string()),
+                (_, Unavailable::NotRunning) => Relayed::Local(None),
+                (_, Unavailable::Unusable(_)) => {
+                    Relayed::Local(Some(format!("데몬을 쓰지 않고 실행한다: {why}")))
+                }
+            };
+        }
+    };
+    match client.call(params, cancel) {
+        Ok(value) => Relayed::Done(Ok(value)),
+        Err(ClientError::Rpc(err)) if err.code == error_code::RESULT_IN_FILE => {
+            Relayed::Done(read_result_file(err.data.as_ref()))
+        }
+        Err(ClientError::Rpc(err)) if err.code == error_code::OPERATION_FAILED => {
+            let app = err
+                .data
+                .and_then(|d| serde_json::from_value::<AppError>(d).ok())
+                .unwrap_or_else(|| AppError::internal(err.message));
+            Relayed::Done(Err(app))
+        }
+        Err(err) if mode == Mode::Require => Relayed::Required(err.to_string()),
+        Err(_) if cancel.load(Ordering::Relaxed) => {
+            Relayed::Done(Err(AppError::new(ErrorCode::Cancelled, "취소됐다")))
+        }
+        Err(err) if read_only => Relayed::Local(Some(format!(
+            "데몬 호출이 실패해 프로세스 안에서 다시 실행한다: {err}"
+        ))),
+        Err(err) => Relayed::Done(Err(AppError::internal(format!(
+            "데몬 호출이 실패했다(결과가 불확실해 다시 실행하지 않는다): {err}"
+        )))),
+    }
+}
+
+/// 데몬은 작업 디렉터리가 다르다. 연산 입력 중 실제 파일·폴더 경로인 필드를 이 프로세스 기준
+/// 절대 경로로 바꿔 보낸다. 가상 경로(`node.get` 의 `path` 등)는 건드리지 않는다.
+#[must_use]
+pub fn with_absolute_paths(op: &str, mut input: Value) -> Value {
+    if let Value::Object(map) = &mut input {
+        for field in filesystem_fields(op) {
+            if let Some(Value::String(text)) = map.get_mut(*field) {
+                let path = Path::new(text.as_str());
+                if !text.is_empty() && path.is_relative() {
+                    *text = absolute(path).to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
+    input
+}
+
+/// 데몬이 상한을 넘는 결과를 파일로 넘겼다. 읽고 지운다.
+fn read_result_file(data: Option<&Value>) -> Result<Value, AppError> {
+    let path = data
+        .and_then(|d| d.get("path"))
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| AppError::internal("데몬이 결과 파일 경로를 주지 않았다"))?;
+    let bytes = std::fs::read(&path)
+        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
+    let _ = std::fs::remove_file(&path);
+    serde_json::from_slice(&bytes)
+        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_filesystem_fields_become_absolute() {
+        let out = with_absolute_paths(
+            "node.get",
+            serde_json::json!({ "root": "Data", "path": "Item/01000000.img" }),
+        );
+        assert!(Path::new(out["root"].as_str().unwrap()).is_absolute());
+        assert_eq!(out["path"], "Item/01000000.img", "가상 경로는 그대로");
+        // 이미 절대 경로인 값은 그대로 둔다(Windows 는 드라이브가 있어야 절대 경로다).
+        let fixed = std::env::temp_dir().join("b.wz").display().to_string();
+        let out = with_absolute_paths(
+            "archive.diff",
+            serde_json::json!({ "old": "a.wz", "new": fixed, "old_offset": 5 }),
+        );
+        assert!(Path::new(out["old"].as_str().unwrap()).is_absolute());
+        assert_eq!(out["new"], fixed.as_str());
+        assert_eq!(out["old_offset"], 5);
+        let out = with_absolute_paths("archive.detect", serde_json::json!({ "path": "c.wz" }));
+        assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
+    }
+
+    /// 연결 시도를 세고, 정한 오류(없으면 성공)를 돌려주는 가짜 데몬.
+    struct Fake {
+        calls: std::rc::Rc<std::cell::Cell<u32>>,
+        fail: Option<fn() -> ClientError>,
+    }
+
+    impl Caller for Fake {
+        fn call(&mut self, _: &CallParams, _: &AtomicBool) -> Result<Value, ClientError> {
+            self.calls.set(self.calls.get() + 1);
+            match self.fail {
+                Some(err) => Err(err()),
+                None => Ok(serde_json::json!({ "ok": true })),
+            }
+        }
+    }
+
+    fn params() -> CallParams {
+        CallParams {
+            op: "node.list".into(),
+            input: serde_json::json!({}),
+            artifact_dir: None,
+        }
+    }
+
+    /// `relay_with` 를 돌리고 (결과, 연결 시도 수, call 수).
+    fn run(mode: Mode, read_only: bool, fail: Option<fn() -> ClientError>) -> (Relayed, u32, u32) {
+        let connects = std::cell::Cell::new(0);
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let fake_calls = calls.clone();
+        let relayed = relay_with(mode, &params(), read_only, &AtomicBool::new(false), || {
+            connects.set(connects.get() + 1);
+            Ok(Fake {
+                calls: fake_calls,
+                fail,
+            })
+        });
+        (relayed, connects.get(), calls.get())
+    }
+
+    #[test]
+    fn off_never_connects_and_require_does() {
+        let (relayed, connects, _) = run(Mode::Off, true, None);
+        assert!(matches!(relayed, Relayed::Local(None)));
+        assert_eq!(connects, 0, "꺼짐이면 연결하지 않는다");
+        let (relayed, connects, calls) = run(Mode::Require, true, None);
+        assert!(matches!(relayed, Relayed::Done(Ok(_))));
+        assert_eq!((connects, calls), (1, 1));
+    }
+
+    /// 연결·hello 뒤 호출 응답을 받지 못했다: 읽기 전용은 프로세스 안에서 다시 돌리고(까닭과 함께),
+    /// 쓰는 연산은 결과가 불확실해 다시 돌리지 않는다. require 는 다시 돌리지 않는다.
+    #[test]
+    fn failed_calls_rerun_only_read_only_ops() {
+        let closed: fn() -> ClientError = || ClientError::Closed;
+        let (relayed, _, calls) = run(Mode::Auto, true, Some(closed));
+        assert!(matches!(relayed, Relayed::Local(Some(_))), "{relayed:?}");
+        assert_eq!(calls, 1);
+        let (relayed, _, _) = run(Mode::Auto, false, Some(closed));
+        assert!(
+            matches!(&relayed, Relayed::Done(Err(err)) if err.message.contains("다시 실행하지 않는다")),
+            "{relayed:?}"
+        );
+        let (relayed, _, _) = run(Mode::Require, true, Some(closed));
+        assert!(matches!(relayed, Relayed::Required(_)), "{relayed:?}");
+    }
+
+    /// 데몬이 없으면 auto 는 조용히 프로세스 안에서, require 는 실행하지 않는다.
+    #[test]
+    fn absent_daemon_by_mode() {
+        let absent = |mode| {
+            relay_with::<Fake>(mode, &params(), true, &AtomicBool::new(false), || {
+                Err(Unavailable::NotRunning)
+            })
+        };
+        assert!(matches!(absent(Mode::Auto), Relayed::Local(None)));
+        assert!(matches!(absent(Mode::Require), Relayed::Required(_)));
+        let unusable =
+            relay_with::<Fake>(Mode::Auto, &params(), true, &AtomicBool::new(false), || {
+                Err(Unavailable::Unusable(ClientError::Closed))
+            });
+        assert!(matches!(unusable, Relayed::Local(Some(_))));
+    }
+}

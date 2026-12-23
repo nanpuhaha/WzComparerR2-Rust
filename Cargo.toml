@@ -20,6 +20,7 @@ members = [
     "crates/wz-mcp",
     "crates/wz-ipc",
     "crates/wz-daemon",
+    "crates/wz-client",
     "tools/corpus-builder",
     "tools/fuzz-harness",
     "tools/oracle-diff",
@@ -71,6 +72,7 @@ wz-app = { path = "crates/wz-app", version = "0.2.0" }
 wz-mcp = { path = "crates/wz-mcp", version = "0.2.0" }
 wz-ipc = { path = "crates/wz-ipc", version = "0.2.0" }
 wz-daemon = { path = "crates/wz-daemon", version = "0.2.0" }
+wz-client = { path = "crates/wz-client", version = "0.2.0" }
 mlua = { version = "0.9", features = ["lua54", "vendored"] }
 
 

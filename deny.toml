@@ -51,13 +51,15 @@ deny = [
     # Unity 번들 LZ4(#148)는 wz-unity 안에만 둔다.
     { name = "lz4_flex", wrappers = ["wz-unity"] },
     # ADR-0007: 서비스 계층은 표면 크레이트만 쓴다. 표면 크레이트를 추가하는 PR 이 여기 넣는다.
-    { name = "wz-app", wrappers = ["wz-cli", "wz-mcp", "wz-daemon"] },
+    { name = "wz-app", wrappers = ["wz-cli", "wz-mcp", "wz-daemon", "wz-client"] },
     # MCP 는 wz-mcp 만 안다(#59). 다른 표면(CLI)은 wz-mcp 를 통해서만 쓴다.
     { name = "rmcp", wrappers = ["wz-mcp"] },
     { name = "wz-mcp", wrappers = ["wz-cli"] },
     # 로컬 소켓은 wz-ipc 만 안다(#60). 데몬·클라이언트는 wz-ipc 를 통해서만 쓴다.
     { name = "interprocess", wrappers = ["wz-ipc"] },
-    { name = "wz-ipc", wrappers = ["wz-ipc", "wz-daemon", "wz-cli"] },
+    { name = "wz-ipc", wrappers = ["wz-ipc", "wz-daemon", "wz-cli", "wz-client"] },
+    # 동기 데몬 클라이언트(#182). CLI 와 GUI 가 같은 코드로 데몬에 붙는다.
+    { name = "wz-client", wrappers = ["wz-cli"] },
     { name = "wz-daemon", wrappers = ["wz-cli"] },
 ]
 
