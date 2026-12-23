@@ -13,7 +13,7 @@ pub mod http;
 pub mod look;
 pub use http::{parse_api_error, ApiError, ApiErrorBody, HttpResponse, OpenApiConfig, Region};
 
-use aes::cipher::{BlockDecrypt, KeyInit};
+use aes::cipher::{BlockCipherDecrypt, KeyInit};
 use aes::Aes128;
 
 const AES_KEY: [u8; 16] = [
@@ -59,7 +59,7 @@ pub fn decrypt(data: &str) -> Option<Vec<u8>> {
     let mut prev = IV;
     let mut out = Vec::with_capacity(crypt.len());
     for chunk in crypt.as_chunks::<16>().0 {
-        let mut block = aes::cipher::Block::<Aes128>::clone_from_slice(chunk);
+        let mut block = aes::cipher::Block::<Aes128>::from(*chunk);
         cipher.decrypt_block(&mut block);
         for i in 0..16 {
             out.push(block[i] ^ prev[i]);

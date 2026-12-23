@@ -2,7 +2,7 @@
 //! `LookData::from_look_code` 가 원본 `Decrypt`·`CheckVer`·`Unpack`·`SetProperties`
 //! 순서로 같은 값을 돌려주는지 본다. 암호화 쪽은 시험에서만 쓰는 역연산이다.
 
-use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aes::Aes128;
 use std::collections::HashMap;
 use wz_openapi::avatar::{structure, DataInfo};

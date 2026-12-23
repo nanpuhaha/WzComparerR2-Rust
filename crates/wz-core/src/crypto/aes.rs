@@ -24,7 +24,7 @@
 
 use std::sync::Mutex;
 
-use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aes::Aes256;
 
 use super::{consts, CryptoKeyType, Decryptor};
@@ -85,14 +85,16 @@ impl AesKeyStream {
             for (j, b) in block.iter_mut().enumerate() {
                 *b = self.seed[j % 4];
             }
-            let mut buf = aes::cipher::Block::<Aes256>::clone_from_slice(&block);
+            let mut buf = aes::cipher::Block::<Aes256>::from(block);
             cipher.encrypt_block(&mut buf);
             keys.extend_from_slice(&buf);
         }
 
         // 이후 블록: 이전 블록(암문)을 입력으로
         while keys.len() < target {
-            let mut buf = aes::cipher::Block::<Aes256>::clone_from_slice(&keys[keys.len() - 16..]);
+            let mut prev = [0u8; 16];
+            prev.copy_from_slice(&keys[keys.len() - 16..]);
+            let mut buf = aes::cipher::Block::<Aes256>::from(prev);
             cipher.encrypt_block(&mut buf);
             keys.extend_from_slice(&buf);
         }
@@ -197,7 +199,7 @@ mod tests {
     /// 원본 C# `Wz_CryptoKey.EnsureKeySize` 를 그대로 옮긴 참조 구현.
     /// 이 구현과 Rust 구현이 **바이트 단위로** 같아야 한다.
     fn reference_keystream(iv: [u8; 4], blocks: usize) -> Vec<u8> {
-        use aes::cipher::{BlockEncrypt, KeyInit};
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
         let cipher = Aes256::new_from_slice(&consts::AES_KEY).unwrap();
         let mut keys = vec![0u8; blocks * 16];
         for i in 0..blocks {
@@ -210,7 +212,7 @@ mod tests {
             } else {
                 block.copy_from_slice(&keys[off - 16..off]);
             }
-            let mut buf = aes::cipher::Block::<Aes256>::clone_from_slice(&block);
+            let mut buf = aes::cipher::Block::<Aes256>::from(block);
             cipher.encrypt_block(&mut buf);
             keys[off..off + 16].copy_from_slice(&buf);
         }
