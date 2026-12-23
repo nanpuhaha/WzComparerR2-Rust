@@ -275,6 +275,17 @@ impl Builder<'_> {
     }
 
     fn item(&self, path: &str, item: UnityListItem) -> Result<EasyNode, AppError> {
+        // 짝짓기 열쇠는 여기 한곳에서 단다. 폴더가 아닌 카탈로그 항목(프리팹, 이미지와 그 안의 raw·소리
+        // 가지 모두)은 원래 카탈로그 열쇠로 짝짓는다. 표시 이름(`.img` 를 붙임)으로 짝지으면 옛 쪽의
+        // `Mob`·`Mob.img` 중 `Mob` 만 빠졌을 때 새 `Mob.img` 를 옛 `Mob` 과 잘못 짝짓는다. 열쇠는 같은
+        // 이름의 폴더(`Mob/Other` 의 `Mob`)와도 겹치지 않는다([`image_key`]).
+        let key = item_match_key(&item.kind, &item.name);
+        let mut node = self.item_node(path, item)?;
+        node.match_key = key;
+        Ok(node)
+    }
+
+    fn item_node(&self, path: &str, item: UnityListItem) -> Result<EasyNode, AppError> {
         Ok(match item.kind.as_str() {
             "dir" => EasyNode {
                 children: self.dir(path)?,
@@ -338,12 +349,7 @@ impl Builder<'_> {
                         return Ok(self.raw_entry(path, item.name));
                     }
                 };
-                let mut entry = image_entry_of(name, root, self.side, kind);
-                // 짝짓기는 표시 이름(`.img` 를 붙임)이 아니라 원래 카탈로그 열쇠로 한다. 그래야 옛 쪽의
-                // `Mob`·`Mob.img` 중 `Mob` 만 빠졌을 때 새 `Mob.img` 를 옛 `Mob` 과 잘못 짝짓지 않는다.
-                // 열쇠는 같은 이름의 폴더(`Mob/Other` 의 `Mob`)와도 겹치지 않는다([`image_key`]).
-                entry.match_key = Some(image_key(&item.name));
-                entry
+                image_entry_of(name, root, self.side, kind)
             }
             // 프리팹 안 마디(설명 줄·캔버스).
             "info" => EasyNode {
@@ -567,6 +573,12 @@ fn text(value: impl Into<Arc<str>>) -> NodeValue {
 /// 뿌리에 있던 값을 담는 마디 이름.
 const ROOT_VALUE: &str = "(뿌리 값)";
 
+/// 카탈로그 항목의 짝짓기 열쇠. 폴더 안 항목(프리팹·이미지)만 열쇠를 받고, 폴더와 프리팹 안
+/// 마디(`info`·`canvas`)는 이름으로 짝짓는다.
+fn item_match_key(kind: &str, name: &str) -> Option<String> {
+    matches!(kind, "prefab" | "image").then(|| image_key(name))
+}
+
 /// Unity 이미지 항목의 짝짓기 열쇠: 카탈로그 이름 + 이름에 들 수 없는 글자. 같은 카탈로그 이름의
 /// 폴더(`Mob/Other` 의 `Mob`, 열쇠는 이름 그대로)와 겹치지 않는다.
 fn image_key(catalog_name: &str) -> String {
@@ -787,9 +799,17 @@ mod tests {
     /// 옛 쪽의 폴더만 빠지면 그대로인 이미지는 변경이 아니다(#208 리뷰).
     #[test]
     fn folders_and_images_with_one_catalog_name_never_pair() {
+        // 폴더가 아닌 항목은 종류와 상관없이 같은 열쇠를 받고, 폴더는 받지 않는다. raw·소리 가지도
+        // `"image"` 종류라 `Builder::item` 이 모든 가지 뒤에서 이 열쇠를 단다.
+        for kind in ["image", "prefab"] {
+            assert_eq!(item_match_key(kind, "Mob"), Some(image_key("Mob")));
+        }
+        for kind in ["dir", "info", "canvas"] {
+            assert_eq!(item_match_key(kind, "Mob"), None);
+        }
         let image = |v: i32| {
-            let mut node = EasyNode::with_value("Mob.img", EasyValue::Value(NodeValue::Int(v)));
-            node.match_key = Some(image_key("Mob"));
+            let mut node = EasyNode::with_value("Mob", EasyValue::Value(NodeValue::Int(v)));
+            node.match_key = item_match_key("image", "Mob");
             node
         };
         let mut folder = EasyNode::new("Mob");
