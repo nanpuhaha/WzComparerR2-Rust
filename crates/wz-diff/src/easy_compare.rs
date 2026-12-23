@@ -1311,7 +1311,8 @@ fn join_file_info(files: &[&EasyFile], extractor: fn(&FileMeta) -> String) -> St
 ///
 /// 파일 시스템이 같은 파일로 보는 이름은 같은 이름으로 본다: 대소문자만 다른 이름(NTFS, 기본 macOS
 /// 볼륨)과 유니코드 조합 방식만 다른 이름(APFS 는 NFC·NFD 를 같은 이름으로 본다). 예약 열쇠는 NFC 로
-/// 맞춘 뒤 대문자로 바꾼다(NTFS 도 대문자 표로 견준다). 파일 이름 표기는 처음 쓴 대로 둔다.
+/// 맞춘 뒤 소문자로 접고 다시 대문자로 바꾼다. 소문자 접기가 APFS 처럼 `ß`·`ẞ` 를 하나로, 대문자가
+/// NTFS 처럼 `ſ`·`s`, `µ`·`μ` 를 하나로 모은다. 파일 이름 표기는 처음 쓴 대로 둔다.
 ///
 /// 파일 이름 한 조각은 어느 OS 에서도 255 바이트를 넘을 수 없으므로, 예약한 이름이 넘으면(딱 맞는
 /// 이름에 `~1` 이 붙었거나 처음부터 긴 이름) 해시 이름으로 다시 예약한다.
@@ -1326,14 +1327,18 @@ struct AssetNames {
 const FILE_NAME_MAX: usize = 255;
 
 impl AssetNames {
-    /// 예약 집합의 열쇠: 폴더와 이름을 이은 경로를 NFC 로 맞추고 대문자로.
+    /// 예약 집합의 열쇠: 폴더와 이름을 이은 경로를 NFC 로 맞추고, 소문자로 접은 뒤 대문자로.
     fn key(dir: &Path, name: &str) -> String {
         use unicode_normalization::UnicodeNormalization;
-        dir.join(name)
+        let folded = dir
+            .join(name)
             .to_string_lossy()
             .nfc()
             .collect::<String>()
-            .to_uppercase()
+            .to_lowercase()
+            .to_uppercase();
+        // 대소문자를 바꾸면 조합이 풀릴 수 있어 한 번 더 맞춘다.
+        folded.nfc().collect()
     }
 
     /// `dir` 안에서 `stem` + `suffix` 를 예약해 파일 이름을 돌려준다. 그 이름이 [`FILE_NAME_MAX`] 를
@@ -2831,6 +2836,24 @@ mod tests {
         assert_eq!(
             names.reserve(dir, "cafe\u{301}", "_new.png", String::new),
             "cafe\u{301}~1_new.png"
+        );
+        // 대소문자 접기로만 같아지는 이름(`ß`·`ẞ`, `ſ`·`s`)도 겹친 것으로 본다.
+        let mut names = AssetNames::default();
+        assert_eq!(
+            names.reserve(dir, "stra\u{df}e", "_new.png", String::new),
+            "stra\u{df}e_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "stra\u{1e9e}e", "_new.png", String::new),
+            "stra\u{1e9e}e~1_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "\u{17f}", "_new.png", String::new),
+            "\u{17f}_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "s", "_new.png", String::new),
+            "s~1_new.png"
         );
         // 255 바이트를 넘는 이름은 해시 줄기로 다시 예약한다.
         let mut names = AssetNames::default();
