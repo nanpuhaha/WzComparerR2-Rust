@@ -334,6 +334,110 @@ pub fn decode_raw_page_to_rgba8(
     decode_page_to_rgba8(format, width, height, scale, pages, page, &decompressed)
 }
 
+/// 8비트 RGBA·인터레이스 없는 PNG([`encode_png_rgba8`] 가 쓰는 꼴)를 `(너비, 높이, RGBA8)` 로 푼다.
+/// 행 필터 0~4 를 모두 받는다. 데몬이 산출물로 돌려준 PNG 를 GUI 미리보기로 되돌릴 때 쓴다.
+///
+/// # Errors
+///
+/// PNG 가 아니거나 다른 색 형식·비트 깊이·인터레이스면, 잘렸거나 압축을 풀지 못하면 그 문장.
+pub fn decode_png_rgba8(bytes: &[u8]) -> std::result::Result<(u32, u32, Vec<u8>), String> {
+    const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    let rest = bytes
+        .strip_prefix(&SIGNATURE[..])
+        .ok_or_else(|| "PNG 시그니처가 아니다".to_owned())?;
+    let mut pos = 0usize;
+    let mut size: Option<(u32, u32)> = None;
+    let mut idat = Vec::new();
+    loop {
+        let head = rest
+            .get(pos..pos + 8)
+            .ok_or_else(|| "PNG 가 IEND 전에 끝났다".to_owned())?;
+        let len = be32(&head[..4]) as usize;
+        let kind = &head[4..8];
+        let data = rest
+            .get(pos + 8..pos + 8 + len)
+            .ok_or_else(|| "PNG 덩어리가 잘렸다".to_owned())?;
+        match kind {
+            b"IHDR" => {
+                if data.len() != 13 {
+                    return Err("IHDR 길이가 13 이 아니다".to_owned());
+                }
+                if data[8] != 8 || data[9] != 6 || data[12] != 0 {
+                    return Err(format!(
+                        "8비트 RGBA 인터레이스 없는 PNG 만 푼다 (깊이 {}, 색 {}, 인터레이스 {})",
+                        data[8], data[9], data[12]
+                    ));
+                }
+                size = Some((be32(&data[0..4]), be32(&data[4..8])));
+            }
+            b"IDAT" => idat.extend_from_slice(data),
+            b"IEND" => break,
+            _ => {}
+        }
+        pos += 8 + len + 4;
+    }
+    let (width, height) = size.ok_or_else(|| "IHDR 이 없다".to_owned())?;
+    let row = (width as usize)
+        .checked_mul(4)
+        .ok_or_else(|| "PNG 가 너무 크다".to_owned())?;
+    let expected = (row + 1)
+        .checked_mul(height as usize)
+        .ok_or_else(|| "PNG 가 너무 크다".to_owned())?;
+    let raw = decompress_zlib(&idat).map_err(|err| err.to_string())?;
+    if raw.len() < expected {
+        return Err(format!("PNG 픽셀이 모자란다 ({} < {expected})", raw.len()));
+    }
+    let mut out = vec![0u8; row * height as usize];
+    for y in 0..height as usize {
+        let filter = raw[y * (row + 1)];
+        let line = &raw[y * (row + 1) + 1..(y + 1) * (row + 1)];
+        let (done, current) = out.split_at_mut(y * row);
+        let prev = if y == 0 {
+            None
+        } else {
+            Some(&done[(y - 1) * row..])
+        };
+        let current = &mut current[..row];
+        for x in 0..row {
+            let left = if x >= 4 { current[x - 4] } else { 0 };
+            let up = prev.map_or(0, |p| p[x]);
+            let up_left = if x >= 4 {
+                prev.map_or(0, |p| p[x - 4])
+            } else {
+                0
+            };
+            let predicted = match filter {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+                4 => paeth(left, up, up_left),
+                other => return Err(format!("알 수 없는 PNG 행 필터: {other}")),
+            };
+            current[x] = line[x].wrapping_add(predicted);
+        }
+    }
+    Ok((width, height, out))
+}
+
+/// PNG Paeth 예측.
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = i16::from(a) + i16::from(b) - i16::from(c);
+    let (pa, pb, pc) = (
+        (p - i16::from(a)).abs(),
+        (p - i16::from(b)).abs(),
+        (p - i16::from(c)).abs(),
+    );
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
 /// RGBA8 픽셀 버퍼(`width * height * 4` 바이트)를 표준 무손실 PNG 바이트 스트림으로 인코딩한다.
 pub fn encode_png_rgba8(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -847,6 +951,59 @@ pub fn decode_png_ref_to_rgba(
 
 #[cfg(test)]
 mod tests {
+    /// 3x5 RGBA PNG. 다섯 행이 차례로 필터 0(None)·1(Sub)·2(Up)·3(Average)·4(Paeth)로 쓰였다.
+    /// 이 디코더와 따로 Pillow 13 으로 풀어 [`filtered_fixture_rgba`] 와 같은지 확인했다.
+    const FILTERED_FIXTURE: [u8; 122] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x05, 0x08, 0x06, 0x00, 0x00, 0x00, 0x80,
+        0x71, 0x56, 0xa2, 0x00, 0x00, 0x00, 0x41, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60,
+        0x50, 0xf5, 0xca, 0x9f, 0xb2, 0xf3, 0x1e, 0x87, 0x6e, 0x50, 0xf9, 0x1c, 0xc6, 0x83, 0xcf,
+        0x04, 0x4c, 0x67, 0xce, 0x9c, 0x32, 0x65, 0xca, 0xcc, 0x99, 0x33, 0x99, 0x8e, 0x1d, 0x3b,
+        0x78, 0xf0, 0x18, 0x08, 0x00, 0x49, 0x66, 0x2e, 0x19, 0x7d, 0xc7, 0xd5, 0x1b, 0x80, 0x40,
+        0x77, 0xf5, 0x6a, 0x16, 0x88, 0x28, 0x50, 0x78, 0xe6, 0xcc, 0x63, 0x00, 0x06, 0x66, 0x22,
+        0xf4, 0xc0, 0xc9, 0x42, 0xad, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+        0x60, 0x82,
+    ];
+
+    /// [`FILTERED_FIXTURE`] 의 픽셀: i 번째 바이트가 `i * 37 % 251`.
+    fn filtered_fixture_rgba() -> Vec<u8> {
+        (0..60u32).map(|i| (i * 37 % 251) as u8).collect()
+    }
+
+    #[test]
+    fn decode_png_rgba8_round_trips_and_unfilters_every_row_filter() {
+        let (width, height) = (3u32, 5u32);
+        let rgba = filtered_fixture_rgba();
+        let png = encode_png_rgba8(width, height, &rgba);
+        assert_eq!(
+            decode_png_rgba8(&png).unwrap(),
+            (width, height, rgba.clone())
+        );
+        // 다른 인코더가 쓸 법한 필터 1~4 행은 고정한 파일로 따로 본다.
+        assert_eq!(
+            decode_png_rgba8(&FILTERED_FIXTURE).unwrap(),
+            (width, height, rgba)
+        );
+        let filters: Vec<u8> = (0..5)
+            .map(|y| {
+                // IDAT 를 풀어 행 머리의 필터 바이트가 정말 0~4 인지.
+                let idat = &FILTERED_FIXTURE[8 + 25 + 8..FILTERED_FIXTURE.len() - 12 - 4];
+                decompress_zlib(idat).unwrap()[y * 13]
+            })
+            .collect();
+        assert_eq!(filters, [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn decode_png_rgba8_rejects_what_it_does_not_read() {
+        assert!(decode_png_rgba8(b"not a png").is_err());
+        let png = encode_png_rgba8(2, 2, &[7; 16]);
+        assert!(decode_png_rgba8(&png[..png.len() - 20]).is_err());
+        let mut gray = png.clone();
+        gray[8 + 8 + 9] = 0; // IHDR 색 형식
+        assert!(decode_png_rgba8(&gray).unwrap_err().contains("RGBA"));
+    }
+
     use super::*;
 
     #[test]

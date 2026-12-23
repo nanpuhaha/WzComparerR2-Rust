@@ -151,8 +151,8 @@ pub struct UnityListInput {
     pub path: String,
 }
 
-/// 목록 한 줄.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq)]
+/// 목록 한 줄. GUI 가 데몬의 `unity.list` 응답을 다시 읽으므로 역직렬화도 된다.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityListItem {
     pub name: String,
     /// `dir`(폴더), `image`(이미지), `sound`(소리 조각), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).
@@ -588,11 +588,20 @@ impl Operation for UnityImage {
     ) -> Result<UnityImageOutput, AppError> {
         let source = open(engine, &input.root)?;
         let path = norm(&input.path);
-        let image = unity_png(&source, &path, input.region.as_deref())?;
+        let regions = unity_regions(&source, &path);
+        // 고른(또는 자동으로 고른) 지역판에 프레임이 없거나 그 시트를 읽지 못할 수 있다. 그때 오류의
+        // `details.regions` 로 이 마디의 지역판을 알려 준다(GUI 지역판 고르기와 에이전트가 다른
+        // 지역판으로 다시 부를 때).
+        let image = unity_png(&source, &path, input.region.as_deref()).map_err(|mut err| {
+            if !regions.is_empty() && err.details.is_none() {
+                err.details = Some(serde_json::json!({ "regions": regions }));
+            }
+            err
+        })?;
         cx.check_cancelled()?;
         let png = cx.artifacts().store(&image.bytes, "image/png", "png")?;
         Ok(UnityImageOutput {
-            regions: unity_regions(&source, &path),
+            regions,
             path,
             width: image.width,
             height: image.height,
