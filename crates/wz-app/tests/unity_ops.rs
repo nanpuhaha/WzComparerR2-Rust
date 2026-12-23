@@ -172,6 +172,8 @@ fn image_cuts_frames_into_png_artifacts() {
     )
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
+    // 그 지역판에 프레임이 없으면 있는 지역판을 알려 준다(#195, GUI 지역판 고르기).
+    assert_eq!(err.details, Some(json!({ "regions": ["KR"] })));
 }
 
 #[test]

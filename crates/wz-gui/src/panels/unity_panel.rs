@@ -17,7 +17,7 @@ use std::sync::mpsc::{channel, Receiver};
 use rfd::FileDialog;
 use wz_app::ops::UnityListItem;
 
-use crate::app_ops::{AppOps, UnityPicture};
+use crate::app_ops::{AppOps, UnityPreview};
 
 type OpenResult = Result<(PathBuf, String), String>;
 type SaveResult = Result<PathBuf, String>;
@@ -65,7 +65,7 @@ enum ViewDone {
     /// `path` 미리보기.
     Picture {
         path: String,
-        result: Result<Option<UnityPicture>, String>,
+        result: Result<UnityPreview, String>,
     },
 }
 
@@ -174,6 +174,10 @@ impl UnityPanelState {
         match rx.try_recv() {
             Ok(Ok((bundle_dir, info))) => {
                 self.pending = None;
+                // 앞 폴더의 고른 항목·미리보기를 바로 놓는다. 새 목록이 오기 전에 저장하면 앞 폴더의
+                // 경로를 새 폴더에서 읽게 된다.
+                self.show_list(String::new(), Vec::new());
+                self.region = None;
                 self.opened = Some(bundle_dir.clone());
                 self.root = Some(bundle_dir);
                 self.info = info;
@@ -249,16 +253,9 @@ impl UnityPanelState {
                     return;
                 }
                 match result {
-                    Ok(Some(picture)) => {
-                        let ci = egui::ColorImage::from_rgba_unmultiplied(
-                            [picture.width as usize, picture.height as usize],
-                            &picture.rgba,
-                        );
-                        let tex =
-                            ctx.load_texture("unity_preview", ci, egui::TextureOptions::NEAREST);
-                        self.preview = Some((tex, picture.width, picture.height));
-                        self.status = format!("{path} ({}x{})", picture.width, picture.height);
-                        self.regions = picture.regions;
+                    Ok(UnityPreview { picture, regions }) => {
+                        // 그림이 없어도 지역판은 보인다(다른 지역판에만 프레임이 있을 수 있다).
+                        self.regions = regions;
                         if self
                             .region
                             .as_ref()
@@ -266,8 +263,24 @@ impl UnityPanelState {
                         {
                             self.region = None;
                         }
+                        match picture {
+                            Some(picture) => {
+                                let ci = egui::ColorImage::from_rgba_unmultiplied(
+                                    [picture.width as usize, picture.height as usize],
+                                    &picture.rgba,
+                                );
+                                let tex = ctx.load_texture(
+                                    "unity_preview",
+                                    ci,
+                                    egui::TextureOptions::NEAREST,
+                                );
+                                self.preview = Some((tex, picture.width, picture.height));
+                                self.status =
+                                    format!("{path} ({}x{})", picture.width, picture.height);
+                            }
+                            None => self.status = format!("그림이 없다: {path}"),
+                        }
                     }
-                    Ok(None) => self.status = format!("그림이 없다: {path}"),
                     Err(e) => self.status = format!("그림을 풀지 못했다: {e}"),
                 }
             }
@@ -802,5 +815,35 @@ mod tests {
         state.navigate("Sound".into());
         settle(&mut state, &ctx);
         assert_eq!(state.path, "Sound");
+    }
+
+    /// 다른 폴더를 열면 새 목록을 받기 전에 앞 폴더의 고른 항목·미리보기를 놓는다(저장이 앞 경로를
+    /// 새 폴더에서 읽지 않게).
+    #[test]
+    fn opening_another_folder_drops_the_old_selection_at_once() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let mut state = UnityPanelState::default();
+        state.open(dir.path().to_path_buf());
+        settle(&mut state, &ctx);
+        assert!(state.reveal("Character/00002000.img/stand/0"));
+        settle(&mut state, &ctx);
+        assert!(state.selected.is_some() && state.preview.is_some());
+        state.region = Some("KR".into());
+
+        state.open(dir.path().to_path_buf());
+        for _ in 0..1000 {
+            state.poll(&ctx);
+            if !state.is_loading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // 폴더 열기 결과를 받은 그 프레임: 새 목록은 아직 뒤 스레드에 있다.
+        assert!(state.selected.is_none() && state.preview.is_none());
+        assert!(state.items.is_empty() && state.region.is_none());
+        settle(&mut state, &ctx);
+        assert!(state.items.iter().any(|i| i.name == "Character"));
     }
 }

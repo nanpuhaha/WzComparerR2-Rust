@@ -119,7 +119,14 @@ pub struct UnityPicture {
     pub height: u32,
     /// RGBA8(straight alpha).
     pub rgba: Vec<u8>,
-    /// 이 마디의 지역판(열쇠 밖 그림은 페이지 이름).
+}
+
+/// Unity 패널 미리보기: 그림(없을 수 있다)과 그 마디의 지역판.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnityPreview {
+    /// 고른(또는 원본 우선순위) 지역판의 그림. 그 지역판에 프레임이 없으면 `None`.
+    pub picture: Option<UnityPicture>,
+    /// 이 마디의 지역판(열쇠 밖 그림은 페이지 이름). 그림이 없어도 채운다.
     pub regions: Vec<String>,
 }
 
@@ -412,14 +419,15 @@ impl AppOps {
         }
     }
 
-    /// 그림 마디의 미리보기(`unity.image`). 그림이 없으면 `None`. `region` 이 그 마디의 지역판이
-    /// 아니면 원본 우선순위로 다시 읽는다(다른 항목에서 고른 지역판을 이어 쓰다 없을 때).
+    /// 그림 마디의 미리보기(`unity.image`). 그림이 없어도 지역판은 돌려준다(자동으로 고른 지역판에만
+    /// 프레임이 없을 때 다른 지역판을 고를 수 있게). `region` 이 그 마디의 지역판이 아니면 원본
+    /// 우선순위로 다시 읽는다(다른 항목에서 고른 지역판을 이어 쓰다 없을 때).
     pub fn unity_picture(
         &self,
         root: &Path,
         path: &str,
         region: Option<&str>,
-    ) -> Result<Option<UnityPicture>, AppError> {
+    ) -> Result<UnityPreview, AppError> {
         if let Some(root_text) = root.to_str() {
             let ask = |region: Option<&str>| {
                 let mut input = json!({ "root": root_text, "path": path });
@@ -433,21 +441,30 @@ impl AppOps {
             if region.is_some() && matches!(done, Some(Err(_))) {
                 done = ask(None);
             }
+            let regions_of = |value: &Value| -> Vec<String> {
+                serde_json::from_value(value["regions"].clone()).unwrap_or_default()
+            };
             match done {
                 Some(Ok((out, png))) => {
                     let (width, height, rgba) =
                         wz_image::decode_png_rgba8(&png).map_err(AppError::internal)?;
-                    let regions =
-                        serde_json::from_value(out["regions"].clone()).unwrap_or_default();
-                    return Ok(Some(UnityPicture {
-                        width,
-                        height,
-                        rgba,
-                        regions,
-                    }));
+                    return Ok(UnityPreview {
+                        picture: Some(UnityPicture {
+                            width,
+                            height,
+                            rgba,
+                        }),
+                        regions: regions_of(&out),
+                    });
                 }
-                // 데몬의 `unity.image` 는 그림이 없는 마디를 `not_found` 로 알린다.
-                Some(Err(err)) if err.code == wz_app::ErrorCode::NotFound => return Ok(None),
+                // 데몬의 `unity.image` 는 그림이 없는 마디를 `not_found` 로 알리고, 지역판이 있으면
+                // `details.regions` 에 담는다.
+                Some(Err(err)) if err.code == wz_app::ErrorCode::NotFound => {
+                    return Ok(UnityPreview {
+                        picture: None,
+                        regions: err.details.as_ref().map(regions_of).unwrap_or_default(),
+                    });
+                }
                 Some(Err(err)) => return Err(err),
                 None => {}
             }
@@ -455,14 +472,12 @@ impl AppOps {
         let source = self.engine.unity_source(root)?;
         let regions = wz_app::ops::unity_regions(&source, path);
         let region = region.filter(|r| regions.iter().any(|known| known == r));
-        Ok(
-            wz_app::ops::unity_rgba(&source, path, region)?.map(|image| UnityPicture {
-                width: image.width,
-                height: image.height,
-                rgba: image.rgba.clone(),
-                regions,
-            }),
-        )
+        let picture = wz_app::ops::unity_rgba(&source, path, region)?.map(|image| UnityPicture {
+            width: image.width,
+            height: image.height,
+            rgba: image.rgba.clone(),
+        });
+        Ok(UnityPreview { picture, regions })
     }
 
     /// 그림 마디를 PNG 파일 바이트로(`unity.image`).
@@ -1564,7 +1579,7 @@ mod tests {
             (bundle, info, list, picture, none, png, ogg)
         };
         let expected = run_all(&local);
-        assert!(expected.3.is_some() && expected.4.is_none());
+        assert!(expected.3.picture.is_some() && expected.4.picture.is_none());
         assert_eq!(&expected.6[..4], b"OggS");
 
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1617,6 +1632,32 @@ mod tests {
         assert_eq!(
             ops.unity_picture(dir.path(), path, Some("ZZ")).unwrap(),
             expected
+        );
+    }
+
+    /// 자동으로 고른 지역판에만 프레임이 없으면 그림은 없어도 지역판은 받는다(데몬의 `not_found`
+    /// `details.regions`). 그래야 패널이 지역판 고르기를 보인다.
+    #[test]
+    fn a_missing_picture_still_brings_its_regions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, _| {
+                let mut err = AppError::not_found("그림이 없다");
+                err.details = Some(json!({ "regions": ["GL", "KR"] }));
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Done(Err(err)),
+                    daemon_pid: Some(7),
+                })
+            }),
+        );
+        let preview = ops.unity_picture(dir.path(), "Map/x.img/0", None).unwrap();
+        assert_eq!(
+            preview,
+            UnityPreview {
+                picture: None,
+                regions: vec!["GL".into(), "KR".into()],
+            }
         );
     }
 }

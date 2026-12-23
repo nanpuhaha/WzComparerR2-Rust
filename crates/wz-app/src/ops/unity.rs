@@ -588,11 +588,19 @@ impl Operation for UnityImage {
     ) -> Result<UnityImageOutput, AppError> {
         let source = open(engine, &input.root)?;
         let path = norm(&input.path);
-        let image = unity_png(&source, &path, input.region.as_deref())?;
+        let regions = unity_regions(&source, &path);
+        // 자동으로 고른 지역판에 프레임이 없을 수 있다. 그때 `not_found` 의 `details.regions` 로
+        // 다른 지역판을 알려 준다(GUI 지역판 고르기와 에이전트가 다시 부를 때).
+        let image = unity_png(&source, &path, input.region.as_deref()).map_err(|mut err| {
+            if err.code == crate::ErrorCode::NotFound && !regions.is_empty() {
+                err.details = Some(serde_json::json!({ "regions": regions }));
+            }
+            err
+        })?;
         cx.check_cancelled()?;
         let png = cx.artifacts().store(&image.bytes, "image/png", "png")?;
         Ok(UnityImageOutput {
-            regions: unity_regions(&source, &path),
+            regions,
             path,
             width: image.width,
             height: image.height,
