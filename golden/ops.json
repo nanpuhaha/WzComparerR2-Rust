@@ -5536,10 +5536,7 @@
             "mob",
             "npc",
             "quest",
-            "achievement",
-            "skill_tags",
-            "mob_tags",
-            "changed_actions"
+            "achievement"
           ],
           "type": "object"
         }
@@ -6609,10 +6606,7 @@
             "mob",
             "npc",
             "quest",
-            "achievement",
-            "skill_tags",
-            "mob_tags",
-            "changed_actions"
+            "achievement"
           ],
           "type": "object"
         }

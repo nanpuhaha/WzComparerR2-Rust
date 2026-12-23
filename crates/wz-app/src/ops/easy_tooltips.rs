@@ -78,13 +78,13 @@ pub struct EasyTooltipIds {
     pub quest: Vec<i32>,
     pub achievement: Vec<i32>,
     /// 스킬마다 바뀐 꼬리표(`common` 아래 이름, `attackInfo/…`, 동작 이름). 빈 것은 뺀다.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_tags: BTreeMap<i32, Vec<String>>,
     /// 몬스터마다 바뀐 `info` 아래 이름. 빈 것은 뺀다.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mob_tags: BTreeMap<i32, Vec<String>>,
     /// 딜레이가 바뀐 `Character/00002000.img` 동작. 원본은 저장할 때 이 동작을 쓰는 스킬을 더한다.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_actions: Vec<String>,
 }
 
@@ -132,5 +132,41 @@ impl EasyTooltipIds {
         .map(|(name, n)| format!("{name} {n}"))
         .collect::<Vec<_>>()
         .join(" · ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EasyTooltipIds;
+
+    /// 빈 꼬리표·동작은 응답에서 빠지므로 출력 스키마도 그 셋을 필수로 두지 않는다. 빈 응답이
+    /// 스키마의 필수 필드를 모두 담는지 본다.
+    #[test]
+    fn empty_fields_left_out_of_the_response_are_optional_in_the_schema() {
+        let schema = schemars::schema_for!(EasyTooltipIds).to_value();
+        let mut required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        required.sort_unstable();
+        assert_eq!(
+            required,
+            [
+                "achievement",
+                "gear",
+                "item",
+                "map",
+                "mob",
+                "npc",
+                "quest",
+                "skill"
+            ]
+        );
+        let response = serde_json::to_value(EasyTooltipIds::default()).unwrap();
+        for field in required {
+            assert!(response.get(field).is_some(), "{field}");
+        }
     }
 }

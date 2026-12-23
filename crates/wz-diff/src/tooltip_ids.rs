@@ -13,8 +13,9 @@
 //! 원본에 있지만 아직 하지 않는 것: 월드 아카이브(`EnableWorldArchive`, 형제 `id` 마디의 값을 읽는다),
 //! 캐시 상품 가격 비교(`CompareCommodities`, `Etc/Commodity.img` 전체를 읽는다).
 
+use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use regex::{Captures, Regex};
 use wz_db::NodeValue;
@@ -47,6 +48,12 @@ impl TooltipKinds {
         achievement: true,
     };
 
+    /// `String` 정규식을 쓰는 종류(스킬·아이템·장비·맵·몬스터·NPC)가 있는지.
+    #[must_use]
+    pub fn uses_strings(&self) -> bool {
+        self.skill || self.item || self.gear || self.map || self.mob || self.npc
+    }
+
     /// 하나라도 켜졌는지.
     #[must_use]
     pub fn any(&self) -> bool {
@@ -61,17 +68,32 @@ impl TooltipKinds {
     }
 }
 
+/// 새·옛 쪽 한 쌍. 순서를 이름으로 고정한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewOld<T> {
+    pub new: T,
+    pub old: T,
+}
+
+impl<T> NewOld<T> {
+    /// 수집기 안에서 쓰는 순서(`0` 새, `1` 옛).
+    fn into_array(self) -> [T; 2] {
+        [self.new, self.old]
+    }
+}
+
 /// 툴팁 ID 모으기 설정(원본 `OutputTooltips` 와 종류별 선택).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TooltipOptions {
     pub kinds: TooltipKinds,
     /// Unity 보고서면 새·옛 쪽 `String` 아래 언어 폴더(원본 `GetUnityTooltipLanguage`). 언어가 없거나
     /// `기본` 이면 `String\` 바로 아래를 본다. WZ 보고서는 `None`.
-    pub unity_languages: Option<[Option<String>; 2]>,
+    pub unity_languages: Option<NewOld<Option<String>>>,
     /// WZ 파일 하나의 논리 경로 위쪽(`Map/Map/Map1/Map1_000.wz` 면 `["Map", "Map"]`). 행 경로는
     /// 파일 이름(`Map1`)에서 시작하므로 이것을 앞에 붙여 원본 Base 비교의 경로(`Map\Map\Map1\…`)로
-    /// 맞춘다. 최상위 타입 파일(`String_000.wz`)이나 예전 배치(`Map.wz`)면 비어 있다.
-    pub wz_parent: Vec<String>,
+    /// 맞춘다. 최상위 타입 파일(`String_000.wz`)이나 예전 배치(`Map.wz`)면 비어 있다. 두 파일이
+    /// 다른 배치에 있을 수 있어 새·옛 쪽마다 따로 둔다.
+    pub wz_parents: NewOld<Vec<String>>,
 }
 
 /// 원본 `List<int>` 처럼 처음 본 순서를 지키는 ID 목록.
@@ -281,6 +303,51 @@ struct StringRegexes {
 }
 
 impl StringRegexes {
+    /// 같은 정규식이 되는 설정이면 한 번 만든 것을 나눠 쓴다. 열쇠는 [`Self::new`] 가 실제로 쓰는
+    /// 것만 남긴다: WZ 면 언어를 보지 않고, 빈 언어·`기본` 은 언어 없음, 언어는 대소문자를 가리지
+    /// 않는다(`(?i:…)`). 정규식은 잠그지 않고 만들며, 열쇠가 너무 많으면 더 넣지 않는다.
+    fn shared(unity: bool, language: Option<&str>) -> Arc<Self> {
+        const MAX_ENTRIES: usize = 64;
+        type Cache = HashMap<(bool, Option<String>), Arc<StringRegexes>>;
+        static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+        let language = language.filter(|l| unity && !l.trim().is_empty() && *l != "기본");
+        let key = (unity, language.map(str::to_lowercase));
+        let lock = || {
+            CACHE
+                .get_or_init(Mutex::default)
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(found) = lock().get(&key) {
+            return Arc::clone(found);
+        }
+        let built = Arc::new(Self::new(unity, language));
+        let mut cache = lock();
+        if let Some(found) = cache.get(&key) {
+            return Arc::clone(found);
+        }
+        if cache.len() < MAX_ENTRIES {
+            cache.insert(key, Arc::clone(&built));
+        }
+        built
+    }
+
+    /// 아무것도 맞추지 않는 정규식(문자열 정규식을 쓰는 종류를 모으지 않을 때).
+    fn empty() -> Arc<Self> {
+        static EMPTY: OnceLock<Arc<StringRegexes>> = OnceLock::new();
+        Arc::clone(EMPTY.get_or_init(|| {
+            let none = || Pattern(None);
+            Arc::new(Self {
+                skill: none(),
+                item: none(),
+                gear: none(),
+                map: none(),
+                mob: none(),
+                npc: none(),
+            })
+        }))
+    }
+
     fn new(unity: bool, language: Option<&str>) -> Self {
         let mut prefix = r"^String\\".to_string();
         if let Some(language) = language.filter(|l| unity && !l.trim().is_empty() && *l != "기본")
@@ -344,9 +411,11 @@ impl TooltipNode<'_> {
 pub struct TooltipCollector {
     kinds: TooltipKinds,
     unity: bool,
-    /// `wz_parent` 를 `\` 로 이은 앞부분(끝에 `\`). 없으면 빈 문자열.
-    parent: String,
-    strings: [StringRegexes; 2],
+    /// 새·옛 `wz_parents` 를 `\` 로 이은 앞부분(끝에 `\`). 없으면 빈 문자열.
+    parents: [String; 2],
+    /// 새·옛 쪽 `String` 정규식. 같은 설정이면 비교 내내(Unity 는 분류 페이지마다 수집기를 만든다)
+    /// 한 번 만든 것을 나눠 쓰고, 이 정규식을 쓰는 종류를 하나도 모으지 않으면 빈 것을 나눠 쓴다.
+    strings: [Arc<StringRegexes>; 2],
     ids: TooltipIds,
 }
 
@@ -354,24 +423,27 @@ impl TooltipCollector {
     #[must_use]
     pub fn new(options: &TooltipOptions) -> Self {
         let unity = options.unity_languages.is_some();
-        let language = |i: usize| {
-            options
-                .unity_languages
-                .as_ref()
-                .and_then(|l| l[i].as_deref())
-        };
+        let languages = options
+            .unity_languages
+            .clone()
+            .unwrap_or_default()
+            .into_array();
         Self {
             kinds: options.kinds,
             unity,
-            parent: options
-                .wz_parent
-                .iter()
-                .map(|segment| format!("{segment}\\"))
-                .collect(),
-            strings: [
-                StringRegexes::new(unity, language(0)),
-                StringRegexes::new(unity, language(1)),
-            ],
+            parents: options.wz_parents.clone().into_array().map(|parent| {
+                parent
+                    .iter()
+                    .map(|segment| format!("{segment}\\"))
+                    .collect()
+            }),
+            strings: languages.map(|language| {
+                if options.kinds.uses_strings() {
+                    StringRegexes::shared(unity, language.as_deref())
+                } else {
+                    StringRegexes::empty()
+                }
+            }),
             ids: TooltipIds::default(),
         }
     }
@@ -406,11 +478,13 @@ impl TooltipCollector {
             // 원본 Base 분할 비교는 경로가 타입 이름(`String\…`)으로 시작한다. 나눈 파일 하나
             // (`String_000.wz`)를 비교하면 첫 조각이 파일 이름이라 그 번호를 떼고, 하위 폴더의
             // 파일(`Map1_000.wz`)이면 논리 경로 위쪽(`Map\Map\`)을 붙인다.
-            let parent = self.parent.clone();
-            let logical = |path: &str| format!("{parent}{}", type_root(path));
-            let img_name = logical(img_name);
-            for node in [new, old].into_iter().flatten() {
-                let path = logical(node.path_to_file);
+            for (side, node) in [new, old].into_iter().enumerate() {
+                let Some(node) = node else {
+                    continue;
+                };
+                let parent = &self.parents[side];
+                let img_name = format!("{parent}{}", type_root(img_name));
+                let path = format!("{parent}{}", type_root(node.path_to_file));
                 let node = TooltipNode {
                     path_to_file: &path,
                     value: node.value,
@@ -515,11 +589,15 @@ impl TooltipCollector {
         }
     }
 
+    fn strings(&self, side: usize) -> &StringRegexes {
+        &self.strings[side]
+    }
+
     /// 원본 `GetSkillID`.
     fn skill_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
         let mut tag: Option<String> = None;
-        let mut found = self.strings[side].skill.captures(path);
+        let mut found = self.strings(side).skill.captures(path);
         if found.is_none() {
             found = skill_attack_info().captures(path);
             if let Some(m) = &found {
@@ -563,7 +641,7 @@ impl TooltipCollector {
     /// 원본 `GetItemID`.
     fn item_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
-        let mut found = self.strings[side].item.captures(path);
+        let mut found = self.strings(side).item.captures(path);
         let unity_item = self.unity
             && found
                 .as_ref()
@@ -588,7 +666,7 @@ impl TooltipCollector {
     /// 원본 `GetGearID`.
     fn gear_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
-        let mut found = self.strings[side].gear.captures(path);
+        let mut found = self.strings(side).gear.captures(path);
         let unity_item = self.unity
             && found
                 .as_ref()
@@ -609,7 +687,8 @@ impl TooltipCollector {
     /// 원본 `GetMapID`.
     fn map_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
-        let mut found = self.strings[side]
+        let mut found = self
+            .strings(side)
             .map
             .captures(path)
             .or_else(|| map_info().captures(path));
@@ -628,7 +707,7 @@ impl TooltipCollector {
     fn mob_id(&mut self, node: TooltipNode<'_>, _changed: bool, side: usize) {
         let path = node.path_to_file;
         let mut tag = None;
-        let mut found = self.strings[side].mob.captures(path);
+        let mut found = self.strings(side).mob.captures(path);
         if found.is_none() {
             found = mob_info().captures(path);
             tag = Some(node.text().to_string());
@@ -653,7 +732,8 @@ impl TooltipCollector {
     /// 원본 `GetNpcID`(월드 아카이브 갈래 빼고).
     fn npc_id(&mut self, node: TooltipNode<'_>, side: usize) {
         let path = node.path_to_file;
-        let found = self.strings[side]
+        let found = self
+            .strings(side)
             .npc
             .captures(path)
             .or_else(|| npc_entry().captures(path))
@@ -733,6 +813,80 @@ mod tests {
             kinds,
             ..TooltipOptions::default()
         })
+    }
+
+    /// `String` 정규식을 쓰는 종류를 하나씩만 켜도 그 종류의 ID 가 모인다(빈 정규식으로 빠지지 않는다).
+    #[test]
+    fn each_string_kind_alone_collects_its_id() {
+        type Pick = fn(&TooltipIds) -> &IdList;
+        let cases: [(TooltipKinds, &str, &str, Pick, i32); 6] = [
+            (
+                TooltipKinds {
+                    skill: true,
+                    ..TooltipKinds::default()
+                },
+                r"String\Skill.img",
+                r"String\Skill.img\1001003\name",
+                |i| &i.skill,
+                1001003,
+            ),
+            (
+                TooltipKinds {
+                    item: true,
+                    ..TooltipKinds::default()
+                },
+                r"String\Consume.img",
+                r"String\Consume.img\2000000\name",
+                |i| &i.item,
+                2000000,
+            ),
+            (
+                TooltipKinds {
+                    gear: true,
+                    ..TooltipKinds::default()
+                },
+                r"String\Eqp.img",
+                r"String\Eqp.img\Eqp\Weapon\1302000\name",
+                |i| &i.gear,
+                1302000,
+            ),
+            (
+                TooltipKinds {
+                    map: true,
+                    ..TooltipKinds::default()
+                },
+                r"String\Map.img",
+                r"String\Map.img\victoria\100000000\mapName",
+                |i| &i.map,
+                100000000,
+            ),
+            (
+                TooltipKinds {
+                    mob: true,
+                    ..TooltipKinds::default()
+                },
+                r"String\Mob.img",
+                r"String\Mob.img\100100\name",
+                |i| &i.mob,
+                100100,
+            ),
+            (
+                TooltipKinds {
+                    npc: true,
+                    ..TooltipKinds::default()
+                },
+                r"String\Npc.img",
+                r"String\Npc.img\1002000\name",
+                |i| &i.npc,
+                1002000,
+            ),
+        ];
+        for (kinds, image, path, pick, id) in cases {
+            assert!(kinds.uses_strings(), "{path}");
+            let mut c = wz(kinds);
+            c.collect(image, node(path), None, true);
+            assert_eq!(pick(c.ids()).ids(), [id], "{path}");
+        }
     }
 
     #[test]
@@ -892,16 +1046,59 @@ mod tests {
     fn nested_split_files_get_their_logical_parent() {
         let mut c = TooltipCollector::new(&TooltipOptions {
             kinds: TooltipKinds::ALL,
-            wz_parent: vec!["Map".into(), "Map".into()],
+            // 새 팩은 따로 떼어 두었고 옛 팩만 `Map/Map/Map1` 아래에 있다.
+            wz_parents: NewOld {
+                new: Vec::new(),
+                old: vec!["Map".into(), "Map".into()],
+            },
             ..TooltipOptions::default()
         });
         c.collect(
             r"Map1_000\100000000.img",
+            None,
             node(r"Map1_000\100000000.img\info\barrier"),
+            true,
+        );
+        c.collect(
+            r"Map1_000\100000001.img",
+            node(r"Map1_000\100000001.img\info\barrier"),
             None,
             true,
         );
+        // 옛 쪽은 논리 경로가 맞아 모이고, 새 쪽 경로(`Map1\…`)는 맵 정규식에 맞지 않는다.
         assert_eq!(c.ids().map.ids(), [100000000]);
+    }
+
+    #[test]
+    fn string_patterns_are_built_once_and_only_when_needed() {
+        // 같은 정규식이 되는 설정은 한 항목을 나눠 쓴다.
+        for (a, b) in [
+            ((true, Some("KR")), (true, Some("kr"))),
+            ((true, Some("기본")), (true, None)),
+            ((true, Some("")), (true, None)),
+            ((false, Some("KR")), (false, None)),
+        ] {
+            assert!(
+                Arc::ptr_eq(
+                    &StringRegexes::shared(a.0, a.1),
+                    &StringRegexes::shared(b.0, b.1)
+                ),
+                "{a:?} {b:?}"
+            );
+        }
+        assert!(!Arc::ptr_eq(
+            &StringRegexes::shared(true, Some("KR")),
+            &StringRegexes::shared(true, Some("JP"))
+        ));
+        let quest_only = TooltipCollector::new(&TooltipOptions {
+            kinds: TooltipKinds {
+                quest: true,
+                ..TooltipKinds::default()
+            },
+            ..TooltipOptions::default()
+        });
+        assert!(quest_only.strings(0).mob.0.is_none());
+        assert!(quest_only.strings(1).skill.0.is_none());
     }
 
     #[test]
@@ -955,7 +1152,10 @@ mod tests {
     fn unity_uses_the_language_folder_and_both_sides() {
         let mut c = TooltipCollector::new(&TooltipOptions {
             kinds: TooltipKinds::ALL,
-            unity_languages: Some([Some("KR".into()), Some("JP".into())]),
+            unity_languages: Some(NewOld {
+                new: Some("KR".into()),
+                old: Some("JP".into()),
+            }),
             ..TooltipOptions::default()
         });
         // 새 쪽은 KR(대소문자 무시), 옛 쪽은 JP 만 String 으로 본다.
@@ -987,7 +1187,10 @@ mod tests {
         assert_eq!(ids.item.ids(), [2000000]);
         let mut c = TooltipCollector::new(&TooltipOptions {
             kinds: TooltipKinds::ALL,
-            unity_languages: Some([Some("기본".into()), None]),
+            unity_languages: Some(NewOld {
+                new: Some("기본".into()),
+                old: None,
+            }),
             ..TooltipOptions::default()
         });
         c.collect(

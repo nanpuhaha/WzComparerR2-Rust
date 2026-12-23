@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod client_info;
 pub mod compare;
 pub mod image_index;
+pub mod json;
 pub mod prefab;
 pub mod renderer;
 pub mod sound;

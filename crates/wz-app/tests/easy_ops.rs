@@ -351,3 +351,37 @@ fn easy_compare_collects_tooltip_ids() {
     // 주지 않으면 없다.
     assert!(run(json!({})).get("tooltip_ids").is_none());
 }
+
+/// 하위 폴더 분할 팩(`Map1_000.wz`)은 쪽마다 논리 경로(`Map\Map\Map1\…`)를 찾아 맵 ID 를 모은다.
+/// 한쪽 팩은 가운데 `Map/Map` 에 자기 팩이 없고 `Map/Map_000.wz` 만 있는 배치(`map_minimap_cli` 와 같다), 다른 쪽은 따로 떼어
+/// 둔 파일이라 논리 경로를 모른다(그 쪽 행은 맵 정규식에 맞지 않는다).
+#[test]
+fn easy_compare_finds_map_ids_in_nested_split_packs() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("Data/Map/Map/Map1/Map1_000.wz");
+    let loose = dir.path().join("loose/Map1_000.wz");
+    let helper = dir.path().join("Data/Map/Map_000.wz");
+    for (path, bytes) in [
+        (&nested, corpus_builder::models_pkg1()),
+        (&loose, corpus_builder::minimap_pkg1().map),
+        (&helper, corpus_builder::minimap_pkg1().helper),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    // 중첩 팩에만 있는 이미지(`Map\Map\Map1\100.img` …)가 옛 쪽이면 빠진 이미지, 새 쪽이면 더한 이미지.
+    for (old, new) in [(&nested, &loose), (&loose, &nested)] {
+        let out = call(
+            dir.path(),
+            json!({ "old": old, "new": new, "tooltips": ["map"],
+                    "output_added_img": true, "output_removed_img": true }),
+        )
+        .unwrap();
+        assert_eq!(
+            out["tooltip_ids"]["map"],
+            json!([100, 200, 1002000, 1302000, 8800000]),
+            "{out}"
+        );
+    }
+}

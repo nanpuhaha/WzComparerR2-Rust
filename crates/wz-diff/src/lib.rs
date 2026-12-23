@@ -7,7 +7,7 @@ pub use easy_compare::{
     EasyValue, FileMeta, FixedClock, PageReport, SystemClock,
 };
 pub use tooltip_ids::{
-    IdList, TooltipCollector, TooltipIds, TooltipKinds, TooltipNode, TooltipOptions,
+    IdList, NewOld, TooltipCollector, TooltipIds, TooltipKinds, TooltipNode, TooltipOptions,
 };
 pub use virtual_node::{merge as merge_virtual, VirtualNode};
 

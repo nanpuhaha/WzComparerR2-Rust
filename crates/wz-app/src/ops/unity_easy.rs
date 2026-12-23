@@ -119,8 +119,11 @@ pub fn unity_easy_compare(
             |source: &ClassicSource| tooltip_language(source, opts.tooltip_language.as_deref());
         Some(wz_diff::TooltipOptions {
             kinds: opts.tooltips,
-            unity_languages: Some([language(&new_source)?, language(&old_source)?]),
-            wz_parent: Vec::new(),
+            unity_languages: Some(wz_diff::NewOld {
+                new: language(&new_source)?,
+                old: language(&old_source)?,
+            }),
+            wz_parents: Default::default(),
         })
     } else {
         None
@@ -282,12 +285,36 @@ impl Builder<'_> {
                 image_entry(item.name, Ok(root), self.side)
             }
             "image" => {
+                // 원본 `WzjsNodeBuilder` 는 WZJS·TextAsset 이미지 이름에 `.img` 를 붙인다(툴팁 정규식도
+                // `Mob.img` 를 기대한다). 읽기는 카탈로그 열쇠(`path`)로 한다.
+                let wz_image = matches!(
+                    item.class_id,
+                    Some(
+                        wz_unity::objects::class_id::MONO_BEHAVIOUR
+                            | wz_unity::objects::class_id::TEXT_ASSET
+                    )
+                );
+                let has_img = item
+                    .name
+                    .get(item.name.len().saturating_sub(4)..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(".img"));
+                let name = if wz_image && !has_img {
+                    format!("{}.img", item.name)
+                } else {
+                    item.name.clone()
+                };
+                // 지문에 섞는 내용 종류. JSON TextAsset 과 본문 TextAsset 은 트리 모양이 같을 수
+                // 있어(`{"(본문)": "x"}` 와 `x`) 종류로도 가른다.
+                let mut kind = ContentKind::Tree;
                 let content = match item.class_id {
                     Some(wz_unity::objects::class_id::MONO_BEHAVIOUR) => {
-                        self.wzjs_root(path, &item.name)?.map(Some)
+                        self.wzjs_root(path, &name)?.map(Some)
                     }
                     Some(wz_unity::objects::class_id::TEXT_ASSET) => {
-                        self.text_root(path, &item.name)?.map(Some)
+                        self.text_root(path, &name)?.map(|(root, text_kind)| {
+                            kind = text_kind;
+                            Some(root)
+                        })
                     }
                     _ => Ok(None),
                 };
@@ -311,7 +338,7 @@ impl Builder<'_> {
                         return Ok(self.raw_entry(path, item.name));
                     }
                 };
-                image_entry(item.name, root, self.side)
+                image_entry_of(name, root, self.side, kind)
             }
             // 프리팹 안 마디(설명 줄·캔버스).
             "info" => EasyNode {
@@ -412,12 +439,19 @@ impl Builder<'_> {
         })
     }
 
-    /// TextAsset 은 본문 한 마디.
-    fn text_root(&self, path: &str, name: &str) -> Result<Result<EasyNode, String>, AppError> {
+    /// TextAsset 은 JSON 이면 원본 `UnityJson.Populate` 처럼 속성 트리, 아니면 본문 한 마디.
+    fn text_root(
+        &self,
+        path: &str,
+        name: &str,
+    ) -> Result<Result<(EasyNode, ContentKind), String>, AppError> {
         let asset = match self.source.read_text_asset(path) {
             Ok(asset) => asset,
             Err(err) => return Ok(Err(err.to_string())),
         };
+        if let Ok(tree) = wz_unity::classic::json::parse(name, &asset.script) {
+            return Ok(Ok((json_node(&tree), ContentKind::Json)));
+        }
         // UTF-8 이 아닌 본문은 잃는 글자가 생기므로 바이트 지문을 붙여 비교한다.
         let body = match std::str::from_utf8(&asset.script) {
             Ok(body) => body.to_owned(),
@@ -428,10 +462,16 @@ impl Builder<'_> {
                 fnv1a(&asset.script)
             ),
         };
-        Ok(Ok(EasyNode {
-            children: vec![EasyNode::with_value("text", EasyValue::Value(text(body)))],
-            ..EasyNode::new(name)
-        }))
+        Ok(Ok((
+            EasyNode {
+                children: vec![EasyNode::with_value(
+                    TEXT_BODY,
+                    EasyValue::Value(text(body)),
+                )],
+                ..EasyNode::new(name)
+            },
+            ContentKind::Text,
+        )))
     }
 
     /// 소리 묶음은 조각마다 한 마디(원본 `UnityAudioClipInfo` 비교 필드). 길이는 원본처럼
@@ -491,6 +531,30 @@ impl Builder<'_> {
     }
 }
 
+/// JSON 마디. 같은 이름의 형제는 첫 것만(WZJS 마디와 같게).
+fn json_node(node: &wz_unity::classic::json::JsonNode) -> EasyNode {
+    use wz_unity::classic::json::JsonValue;
+    let value = node.value.as_ref().map(|value| {
+        EasyValue::Value(match value {
+            JsonValue::Str(v) => text(v.as_str()),
+            JsonValue::Int(v) => NodeValue::Int(*v),
+            JsonValue::Long(v) => NodeValue::Long(*v),
+            JsonValue::Double(v) => NodeValue::Double(*v),
+        })
+    });
+    let mut seen = std::collections::HashSet::new();
+    EasyNode {
+        value,
+        children: node
+            .children
+            .iter()
+            .filter(|child| seen.insert(child.name.as_str()))
+            .map(json_node)
+            .collect(),
+        ..EasyNode::new(node.name.clone())
+    }
+}
+
 fn text(value: impl Into<Arc<str>>) -> NodeValue {
     NodeValue::Str(value.into())
 }
@@ -505,11 +569,35 @@ const SOUND_CHILD: &str = "_AudioClip";
 /// `HasSameSpriteReferences` 와 같은 자리). 읽지 못한 이미지는 쪽마다 다른 지문을 줘서
 /// 두 쪽 다 못 읽어도 같음으로 세지 않고(`unity.compare` 가 오류를 바뀜으로 내듯),
 /// 까닭은 안 트리에 한 마디로 보인다.
+/// JSON 이 아닌 TextAsset 본문을 담는 마디.
+const TEXT_BODY: &str = "(본문)";
+
+/// 이미지 내용의 종류(지문에 섞는다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContentKind {
+    /// WZJS·프리팹 등 트리.
+    Tree,
+    /// JSON TextAsset.
+    Json,
+    /// JSON 이 아닌 TextAsset 본문.
+    Text,
+}
+
 fn image_entry(name: String, root: Result<EasyNode, String>, side: i32) -> EasyNode {
+    image_entry_of(name, root, side, ContentKind::Tree)
+}
+
+fn image_entry_of(
+    name: String,
+    root: Result<EasyNode, String>,
+    side: i32,
+    kind: ContentKind,
+) -> EasyNode {
     let (value, root) = match root {
         Ok(mut root) => {
             // 상세 표(`easy_compare_files`)는 뿌리의 자식부터 비교하므로, 뿌리에 값이 있으면
             // 자식 마디로 내려 지문과 상세 표가 같은 것을 보게 한다.
+            let had_root_value = root.value.is_some();
             if let Some(value) = root.value.take() {
                 root.children.insert(
                     0,
@@ -520,6 +608,15 @@ fn image_entry(name: String, root: Result<EasyNode, String>, side: i32) -> EasyN
                 );
             }
             let mut hash = Fnv::default();
+            match kind {
+                ContentKind::Tree => {}
+                ContentKind::Json => hash.write(b"json\0"),
+                ContentKind::Text => hash.write(b"text\0"),
+            }
+            // 뿌리 값을 내린 `(뿌리 값)` 마디와 그 이름의 진짜 속성(`1` 과 `{"(뿌리 값)": 1}`)을 가른다.
+            if had_root_value {
+                hash.write(b"root-value\0");
+            }
             fingerprint(&root, &mut hash);
             let value = EasyValue::Image {
                 size: hash.len as i64,
@@ -673,6 +770,36 @@ impl Operation for UnityEasyCompare {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 본문 `x` 와 JSON `{"(본문)": "x"}` 처럼 트리가 같아도 내용 종류가 다르면 바뀐 이미지다.
+    #[test]
+    fn text_and_json_bodies_with_the_same_tree_differ() {
+        let tree = || EasyNode {
+            children: vec![EasyNode::with_value(TEXT_BODY, EasyValue::Value(text("x")))],
+            ..EasyNode::new("a.img")
+        };
+        let json = image_entry_of("a.img".into(), Ok(tree()), 0, ContentKind::Json);
+        let raw = image_entry_of("a.img".into(), Ok(tree()), 1, ContentKind::Text);
+        assert_ne!(json.value, raw.value);
+        let again = image_entry_of("a.img".into(), Ok(tree()), 1, ContentKind::Json);
+        assert_eq!(json.value, again.value);
+
+        // 뿌리 값 `1` 과 `{"(뿌리 값)": 1}` 도 다른 이미지다.
+        let scalar = EasyNode {
+            value: Some(EasyValue::Value(NodeValue::Int(1))),
+            ..EasyNode::new("a.img")
+        };
+        let property = EasyNode {
+            children: vec![EasyNode::with_value(
+                ROOT_VALUE,
+                EasyValue::Value(NodeValue::Int(1)),
+            )],
+            ..EasyNode::new("a.img")
+        };
+        let scalar = image_entry_of("a.img".into(), Ok(scalar), 0, ContentKind::Json);
+        let property = image_entry_of("a.img".into(), Ok(property), 1, ContentKind::Json);
+        assert_ne!(scalar.value, property.value);
+    }
 
     #[test]
     fn sibling_order_alone_does_not_change_the_fingerprint() {

@@ -1120,3 +1120,103 @@ fn unity_easy_compare_collects_tooltip_ids() {
     .unwrap_err();
     assert_eq!(err.code, wz_app::ErrorCode::InvalidInput, "{err:?}");
 }
+
+/// 원본 `WzjsNodeBuilder` 처럼 TextAsset 이미지는 `.img` 이름이 붙고 JSON 속성 트리로 비교된다.
+/// `String/KR/Mob`(이름에 `.img` 가 없음)·`String/KR/Eqp.img` 의 이름만 바꿔도 몬스터·장비 ID 가 모인다.
+#[test]
+fn unity_easy_compare_reads_string_json_text_assets() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let spec = |texts: &'static [(&'static str, &'static [u8])]| SampleSpec {
+        texts,
+        ..SampleSpec::default()
+    };
+    write_sample(
+        old.path(),
+        &spec(&[
+            ("String/KR/Mob", br#"{"100100": {"name": "Snail"}}"#),
+            (
+                "String/KR/Eqp.img",
+                br#"{"Eqp": {"Weapon": {"1302000": {"name": "Sword"}}}}"#,
+            ),
+        ]),
+    )
+    .unwrap();
+    write_sample(
+        new.path(),
+        &spec(&[
+            ("String/KR/Mob", br#"{"100100": {"name": "Big Snail"}}"#),
+            (
+                "String/KR/Eqp.img",
+                br#"// comment
+{"Eqp": {"Weapon": {"1302000": {"name": "Long Sword"}}}}"#,
+            ),
+        ]),
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let out = call(
+        &engine,
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path(), "tooltips": ["mob", "gear"] }),
+    )
+    .unwrap();
+    let ids = &out["tooltip_ids"];
+    assert_eq!(ids["mob"], json!([100100]), "{out}");
+    assert_eq!(ids["gear"], json!([1302000]), "{out}");
+    // HTML 행도 원본처럼 `Mob.img` 아래 JSON 속성이다.
+    let report = tempfile::tempdir().unwrap();
+    let cx = OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir().join("wz-app-unity-ops")),
+    );
+    wz_app::ops::unity_easy_compare(
+        &engine,
+        old.path(),
+        new.path(),
+        report.path(),
+        &wz_diff::FixedClock("2026-01-01 00:00:00".into()),
+        &wz_app::ops::UnityEasyOptions::default(),
+        &cx,
+    )
+    .unwrap();
+    let html = std::fs::read_to_string(report.path().join("String.html")).unwrap();
+    assert!(html.contains(r"Mob.img\100100\name"), "{html}");
+    assert!(html.contains(r"Eqp.img\Eqp\Weapon\1302000\name"), "{html}");
+}
+
+/// 한 객체에 같은 키가 둘이면 JSON 으로 읽지 않고 본문으로 비교해, 뒤쪽 값만 바뀌어도 바뀐
+/// 이미지로 나온다(비교 트리는 같은 이름의 첫 마디만 보므로 JSON 으로 읽으면 숨는다).
+#[test]
+fn unity_easy_compare_keeps_changes_behind_duplicate_json_keys() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (dir, body) in [
+        (&old, br#"{"100100": {"name": "A", "name": "B"}}"#),
+        (&new, br#"{"100100": {"name": "A", "name": "C"}}"#),
+    ] {
+        let texts: &'static [(&'static str, &'static [u8])] =
+            Box::leak(Box::new([("String/KR/Mob", &body[..])]));
+        write_sample(
+            dir.path(),
+            &SampleSpec {
+                texts,
+                ..SampleSpec::default()
+            },
+        )
+        .unwrap();
+    }
+    let out = call(
+        &Engine::default(),
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path() }),
+    )
+    .unwrap();
+    let string = out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "String")
+        .unwrap();
+    assert_eq!(string["changed"], 1, "{out}");
+}
