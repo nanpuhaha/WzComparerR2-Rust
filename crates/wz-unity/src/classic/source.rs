@@ -131,11 +131,17 @@ impl ListEntry {
 }
 
 /// 원본 `ClassicWzSource`.
+/// 오브젝트 위치(번들, 노드, 오프셋) → 텍스처 머리의 풀 수 있는 크기, 또는 풀 수 없는 까닭.
+pub(crate) type TextureSizes =
+    std::collections::HashMap<(usize, usize, u64), std::result::Result<(i32, i32), String>>;
+
 pub struct ClassicSource {
     pub(crate) catalog: Catalog,
     pub(crate) bundles: Vec<UnityFsBundle>,
     trees: Mutex<SmallLru<Arc<WzjsNode>>>,
     pub(crate) images: Mutex<SmallLru<Arc<RgbaImage>>>,
+    /// 텍스처 머리에서 읽은 풀 수 있는 크기(또는 풀 수 없는 까닭). 열쇠는 오브젝트 위치(#180).
+    pub(crate) texture_sizes: Mutex<TextureSizes>,
     /// 펼친 프리팹 트리(원본은 노드를 펼칠 때 `Populate`).
     pub(crate) prefabs: Mutex<SmallLru<Arc<super::prefab::PrefabNode>>>,
 }
@@ -169,6 +175,7 @@ impl ClassicSource {
             bundles,
             trees: Mutex::new(SmallLru::new()),
             images: Mutex::new(SmallLru::new()),
+            texture_sizes: Mutex::new(std::collections::HashMap::new()),
             prefabs: Mutex::new(SmallLru::new()),
         }
     }
@@ -569,6 +576,198 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(src.image("Nope/x.img", None).unwrap().is_none());
+    }
+
+    /// `image_size` 는 그림을 풀어 잰 크기와 같다(#180): 시트(WZSS·TextAsset 색인, 지역판 둘,
+    /// 맵·몬스터·UI 시트), 스프라이트셋, 그림 없는 마디.
+    #[test]
+    fn image_sizes_match_the_decoded_pictures() {
+        use crate::sample::{write_sample, SampleSpec};
+        let specs = [
+            SampleSpec::default(),
+            SampleSpec {
+                text_sheet: true,
+                ..SampleSpec::default()
+            },
+            SampleSpec {
+                extra_region: Some("JP"),
+                ..SampleSpec::default()
+            },
+            SampleSpec {
+                minimap: true,
+                sprite_set: true,
+                ..SampleSpec::default()
+            },
+            SampleSpec {
+                npc_sheets: Some(crate::sample::NpcTexture::default()),
+                ..SampleSpec::default()
+            },
+            SampleSpec {
+                npc_sheets: Some(crate::sample::NpcTexture {
+                    format: 99,
+                    truncated: false,
+                }),
+                ..SampleSpec::default()
+            },
+        ];
+        let mut checked = 0;
+        for (i, spec) in specs.iter().enumerate() {
+            let dir =
+                std::env::temp_dir().join(format!("wz-unity-size-{i}-{}", std::process::id()));
+            write_sample(&dir, spec).unwrap();
+            let decoded = ClassicSource::open(&dir).unwrap();
+            // 크기는 따로 연 원본에서 재 그림 캐시를 쓰지 않게 한다.
+            let sized = ClassicSource::open(&dir).unwrap();
+            let mut paths = Vec::new();
+            for key in decoded.catalog().entries.keys() {
+                let Ok(tree) = decoded.tree(key) else {
+                    continue;
+                };
+                fn walk(node: &WzjsNode, path: String, out: &mut Vec<String>) {
+                    for child in &node.children {
+                        let here = format!("{path}/{}", child.name);
+                        out.push(here.clone());
+                        walk(child, here, out);
+                    }
+                }
+                paths.push(key.clone());
+                walk(&tree, key.clone(), &mut paths);
+            }
+            for key in decoded.catalog().image.set_assets.keys() {
+                paths.push(key.clone());
+                paths.push(format!("{key}/0"));
+                paths.push(format!("{key}/nope"));
+            }
+            for path in &paths {
+                let mut regions = vec![None];
+                regions.extend(decoded.image_regions(path).into_iter().map(Some));
+                regions.push(Some("CN".to_string()));
+                for region in regions {
+                    let want = decoded
+                        .image(path, region.as_deref())
+                        .map(|i| i.map(|i| (i.width, i.height)));
+                    let got = sized.image_size(path, region.as_deref());
+                    match (want, got) {
+                        (Ok(want), Ok(got)) => assert_eq!(got, want, "{path} {region:?}"),
+                        (Err(_), Err(_)) => {}
+                        (want, got) => panic!("{path} {region:?}: {want:?} != {got:?}"),
+                    }
+                    checked += 1;
+                }
+            }
+            if spec.sprite_set {
+                assert_eq!(
+                    sized.image_size("UI/Basic.img/BtOK", None).unwrap(),
+                    Some((1, 2))
+                );
+            }
+            if spec.minimap {
+                assert!(paths.iter().any(|p| p.starts_with("Mob/0100100.img/")));
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        assert!(checked > 50, "{checked}");
+    }
+
+    /// 크기는 지역판마다 그 시트의 프레임 사각형이고(UOL 로만 찾는 프레임 포함), 0·텍스처 밖
+    /// 사각형과 풀 수 없는 형식은 `image` 처럼 오류다(#180).
+    #[test]
+    fn image_sizes_follow_each_region_and_reject_what_image_rejects() {
+        use crate::sample::{write_sample, NpcTexture, SampleSpec};
+        let open = |tag: &str, npc: NpcTexture| {
+            let dir =
+                std::env::temp_dir().join(format!("wz-unity-npc-{tag}-{}", std::process::id()));
+            write_sample(
+                &dir,
+                &SampleSpec {
+                    npc_sheets: Some(npc),
+                    ..SampleSpec::default()
+                },
+            )
+            .unwrap();
+            (ClassicSource::open(&dir).unwrap(), dir)
+        };
+        let (src, dir) = open("ok", NpcTexture::default());
+        let size = |path: &str, region: Option<&str>| src.image_size(path, region);
+        let stand = "Npc/9000000.img/stand/0";
+        assert_eq!(size(stand, Some("KR")).unwrap(), Some((1, 2)));
+        assert_eq!(size(stand, Some("jp")).unwrap(), Some((2, 1)));
+        // 지역판을 주지 않으면 원본 우선순위(… JP, KR)로 JP.
+        assert_eq!(size(stand, None).unwrap(), Some((2, 1)));
+        // 열쇠가 없는 `move/0` 은 KR 의 UOL 링크로만 찾는다.
+        assert_eq!(
+            size("Npc/9000000.img/move/0", Some("KR")).unwrap(),
+            Some((2, 2))
+        );
+        assert_eq!(size("Npc/9000000.img/move/0", Some("JP")).unwrap(), None);
+        for bad in ["Npc/9000000.img/zero/0", "Npc/9000000.img/wide/0"] {
+            assert!(size(bad, Some("KR")).is_err(), "{bad}");
+            assert!(src.image(bad, Some("KR")).is_err(), "{bad}");
+        }
+        // 풀어 둔 그림이 있으면 그 크기를 쓴다.
+        let decoded = src.image(stand, Some("KR")).unwrap().unwrap();
+        assert_eq!((decoded.width, decoded.height), (1, 2));
+        assert_eq!(size(stand, Some("kr")).unwrap(), Some((1, 2)));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 형식을 풀 수 없으면 둘 다 오류.
+        let (src, dir) = open(
+            "format",
+            NpcTexture {
+                format: 99,
+                truncated: false,
+            },
+        );
+        assert!(src.image(stand, Some("KR")).is_err());
+        assert!(src.image_size(stand, Some("KR")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 픽셀만 모자라면(머리는 정상) 그림은 풀지 못하지만 크기는 안다: 픽셀을 풀지 않는다.
+        let (src, dir) = open(
+            "truncated",
+            NpcTexture {
+                format: crate::texture::FORMAT_RGBA32,
+                truncated: true,
+            },
+        );
+        assert!(src.image(stand, Some("KR")).is_err());
+        assert_eq!(src.image_size(stand, Some("KR")).unwrap(), Some((1, 2)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 아틀라스에 든 셋 스프라이트(`atlas_rect`)는 그 사각형 크기이고, 텍스처 밖이면 둘 다 오류다.
+    #[test]
+    fn set_sprite_sizes_use_the_atlas_rect() {
+        use crate::objects::RectF;
+        use crate::sample::{write_sample, SampleSpec};
+        let dir = std::env::temp_dir().join(format!("wz-unity-set-{}", std::process::id()));
+        write_sample(
+            &dir,
+            &SampleSpec {
+                sprite_set: true,
+                ..SampleSpec::default()
+            },
+        )
+        .unwrap();
+        let src = ClassicSource::open(&dir).unwrap();
+        let entry = src.catalog().image.set_assets["UI/Basic.img/BtOK"]["0"].clone();
+        let with_rect = |x: f32, width: f32| super::super::image_index::SetSpriteEntry {
+            atlas_rect: Some(RectF {
+                x,
+                y: 0.0,
+                width,
+                height: 1.0,
+            }),
+            ..entry.clone()
+        };
+        let inside = with_rect(1.0, 1.0);
+        let image = src.render_set_sprite(&inside).unwrap();
+        assert_eq!((image.width, image.height), (1, 1));
+        assert_eq!(src.set_sprite_size(&inside).unwrap(), (1, 1));
+        let outside = with_rect(1.0, 2.0);
+        assert!(src.render_set_sprite(&outside).is_err());
+        assert!(src.set_sprite_size(&outside).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

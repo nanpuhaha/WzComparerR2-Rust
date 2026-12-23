@@ -264,7 +264,8 @@ pub(crate) fn image_tree(at: &UnityAt) -> Result<Option<Node>, AppError> {
 }
 
 /// [`image_tree`] 에 캔버스 크기까지 채운다. 모델 연산(몬스터·NPC)은 WZ 처럼 `PngRef` 의
-/// 너비·높이로 쓸 프레임을 고르므로, 표지(0×0) 대신 스프라이트시트의 실제 크기를 넣는다.
+/// 너비·높이로 쓸 프레임을 고르므로, 표지(0×0) 대신 스프라이트시트의 실제 크기를 넣는다(그림은
+/// 풀지 않고 색인의 사각형에서, #180).
 /// 그림(스프라이트)을 찾지 못한 캔버스는 값을 비워 그림 없는 마디로 둔다(프레임 고르기가
 /// 0×0 을 고르지 않고 다음 후보로 넘어가게). 같은 이름 형제는 첫 것만 남긴다.
 ///
@@ -296,10 +297,12 @@ pub(crate) fn size_canvas(source: &ClassicSource, path: &str, node: &mut Node) {
     let Some(ImageValue::Png(png)) = &mut node.value else {
         return;
     };
-    match super::unity::unity_rgba(source, path, None) {
-        Ok(Some(image)) => {
-            png.width = i32::try_from(image.width).unwrap_or(i32::MAX);
-            png.height = i32::try_from(image.height).unwrap_or(i32::MAX);
+    // 크기만 쓰므로 픽셀은 풀지 않는다(#180). 이미지 트리의 캔버스는 늘 열쇠 안 그림이라 열쇠 밖
+    // 그림(프리팹·아틀라스 페이지)은 오지 않는다.
+    match source.image_size(path, None) {
+        Ok(Some((width, height))) => {
+            png.width = i32::try_from(width).unwrap_or(i32::MAX);
+            png.height = i32::try_from(height).unwrap_or(i32::MAX);
         }
         _ => node.value = None,
     }
