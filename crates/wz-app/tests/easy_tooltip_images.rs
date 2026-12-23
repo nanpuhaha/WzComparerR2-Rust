@@ -574,3 +574,50 @@ fn ids_outside_the_opened_kinds_and_a_full_budget_do_nothing() {
     assert!(full.action_skills.is_empty(), "{full:?}");
     assert_eq!(total(&full), 0, "{full:?}");
 }
+
+/// 뒤쪽 분할 팩(`Skill001`)을 읽지 못해도 `Skill` 에서 찾은 스킬은 그대로 더하고, 읽지 못한 것은
+/// 경고로 남긴다(#209 리뷰).
+#[test]
+fn an_unreadable_split_skill_pack_keeps_skills_found_elsewhere() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = roots(dir.path(), &font);
+    for root in [&old, &new] {
+        write(
+            root,
+            vec![("Skill001/Skill001_000.wz", b"not a wz file".to_vec())],
+        );
+    }
+    let kinds = wz_diff::TooltipKinds {
+        skill: true,
+        ..wz_diff::TooltipKinds::default()
+    };
+    let sides = TooltipSides::open(
+        &Engine::default(),
+        TooltipRoots {
+            old: &old,
+            new: &new,
+        },
+        &kinds,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let counts = save_tooltip_images(
+        &Engine::default(),
+        &sides,
+        &EasyTooltipIds {
+            changed_actions: vec!["swingO1".into()],
+            ..EasyTooltipIds::default()
+        },
+        &dir.path().join("out"),
+        &[],
+        None,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(counts.action_skills, [1_001_003], "{counts:?}");
+    assert_eq!(counts.written, 1, "{counts:?}");
+    assert_eq!(counts.warnings.len(), 2, "{counts:?}");
+}

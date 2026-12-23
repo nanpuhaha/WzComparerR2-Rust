@@ -232,13 +232,11 @@ fn tooltip_text(
         TooltipKind::Quest => {
             let quest = match quest_info_entry(engine, ws, path, cx)? {
                 // 구형 배치: `Quest/QuestInfo.img/<ID>`(원본 `SaveQuestTooltip` 의 대안 경로).
-                // 보상은 따로 `Quest/Act.img/<ID>/1` 에 있어 그 데이터 루트에서 찾는다.
+                // 보상은 따로 `Quest/Act.img/<ID>/1` 에 있어, `QuestInfo.img` 와 같은 `Workspace` 경로
+                // 해석으로 찾는다(루트의 `Quest.wz` 도 가상 `Quest/` 폴더로 본다).
                 Some((image, id)) => {
-                    let lookup = Some(root)
-                        .filter(|r| r.is_dir())
-                        .map(wz_avatar::DataRootLookup::new);
-                    let lookup = lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup);
-                    wz_avatar::quest_from_info_node(&image, id, lookup)
+                    let lookup = WorkspaceLookup { engine, ws, cx };
+                    wz_avatar::quest_from_info_node(&image, id, Some(&lookup))
                 }
                 None => {
                     let (node, _) = load_image(engine, root, path, cx)?;
@@ -299,6 +297,44 @@ fn tooltip_text(
     }
 }
 
+/// `Workspace` 의 경로 해석으로 다른 노드를 찾는 [`wz_avatar::WzLookup`]. `DataRootLookup` 은 실제
+/// `Quest/` 같은 폴더만 보지만, 이것은 루트의 `Quest.wz` 처럼 `Workspace` 가 여는 배치도 본다.
+struct WorkspaceLookup<'a> {
+    engine: &'a Engine,
+    ws: &'a Workspace,
+    cx: &'a OpContext,
+}
+
+impl WorkspaceLookup<'_> {
+    fn node(&self, path: &str) -> Option<Node> {
+        match self.ws.resolve(self.engine, path, self.cx) {
+            Ok(Located::Node { node, .. }) => Some(node),
+            Ok(Located::Image(image)) => workspace::parse(&image).ok(),
+            _ => None,
+        }
+    }
+}
+
+impl wz_avatar::WzLookup for WorkspaceLookup<'_> {
+    fn find_png(&self, path: &str) -> Option<wz_core::image::PngRef> {
+        match self.node(path)?.value {
+            Some(ImageValue::Png(png)) => Some(png),
+            _ => None,
+        }
+    }
+
+    fn find_image(&self, path: &str) -> Option<Node> {
+        match self.ws.resolve(self.engine, path, self.cx) {
+            Ok(Located::Image(image)) => workspace::parse(&image).ok(),
+            _ => None,
+        }
+    }
+
+    fn find_node(&self, path: &str) -> Option<Node> {
+        self.node(path)
+    }
+}
+
 /// 경로가 `…/QuestInfo.img/<ID>` 면 그 이미지의 루트 노드와 ID.
 fn quest_info_entry(
     engine: &Engine,
@@ -324,9 +360,10 @@ fn quest_info_entry(
 
 /// 한 데이터 루트의 동작 딜레이(`Character/00002000.img/<동작>`). 처음 물을 때 이미지를 한 번만 읽어
 /// 동작 이름마다 딜레이를 적어 둔다(`wz easy-compare` 툴팁 그림처럼 스킬을 많이 그릴 때).
+/// 읽지 못하면 그 오류도 적어 두어 스킬마다 다시 읽지 않는다(취소는 적지 않는다).
 #[derive(Default)]
 pub(crate) struct ActionDelays {
-    map: std::cell::OnceCell<std::collections::HashMap<String, i64>>,
+    map: std::cell::OnceCell<Result<std::collections::HashMap<String, i64>, AppError>>,
 }
 
 impl ActionDelays {
@@ -338,15 +375,20 @@ impl ActionDelays {
         cx: &OpContext,
     ) -> Result<i64, AppError> {
         if self.map.get().is_none() {
-            let map = load_action_delays(engine, ws, cx)?;
+            let loaded = load_action_delays(engine, ws, cx);
+            if let Err(err) = &loaded {
+                if err.code == ErrorCode::Cancelled {
+                    return Err(err.clone());
+                }
+            }
             // 한 스레드에서만 쓰므로 위에서 비어 있던 칸이 그대로 비어 있다.
-            let _ = self.map.set(map);
+            let _ = self.map.set(loaded);
         }
-        Ok(self
-            .map
-            .get()
-            .and_then(|map| map.get(name).copied())
-            .unwrap_or(0))
+        match self.map.get() {
+            Some(Ok(map)) => Ok(map.get(name).copied().unwrap_or(0)),
+            Some(Err(err)) => Err(err.clone()),
+            None => Ok(0),
+        }
     }
 }
 

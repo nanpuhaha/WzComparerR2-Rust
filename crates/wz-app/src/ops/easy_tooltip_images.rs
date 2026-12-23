@@ -363,20 +363,18 @@ pub fn save_tooltip_images(
     let scan = sides.kinds.skill && !ids.changed_actions.is_empty() && !over(files, bytes);
     if let (Some(opened), true) = (&sides.sides, scan) {
         for side in opened.iter() {
-            match skills_using_actions(engine, &side.ws, &ids.changed_actions, cx) {
-                Ok(found) => {
-                    for id in found {
-                        if !ids.skill.contains(&id) {
-                            ids.skill.push(id);
-                            counts.action_skills.push(id);
-                        }
-                    }
+            let (found, errors) = skills_using_actions(engine, &side.ws, &ids.changed_actions, cx)?;
+            for id in found {
+                if !ids.skill.contains(&id) {
+                    ids.skill.push(id);
+                    counts.action_skills.push(id);
                 }
-                Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
-                Err(err) => counts.warnings.push(format!(
-                    "{} 쪽 바뀐 동작을 쓰는 스킬을 찾지 못했다: {}",
+            }
+            for err in errors {
+                counts.warnings.push(format!(
+                    "{} 쪽 바뀐 동작을 쓰는 스킬을 다 찾지 못했다: {}",
                     side.name, err.message
-                )),
+                ));
             }
         }
     }
@@ -866,17 +864,25 @@ const SKILL_DIRS: [&str; 4] = ["Skill", "Skill001", "Skill002", "Skill003"];
 /// 원본 `UpdateActionChanges`: `<스킬 폴더>/<숫자>.img/skill/<ID>/action/*` 값이 `actions` 에 든 스킬.
 /// 원본은 `Skill` 만 보지만, 분할 팩(`Skill001`~`Skill003`)에만 있는 스킬도 그림을 찾는 쪽과 같이
 /// 본다.
+///
+/// 한 폴더를 읽지 못해도 다른 폴더에서 찾은 스킬은 그대로 돌려주고, 그 오류는 따로 돌려준다(취소만
+/// `Err`).
 fn skills_using_actions(
     engine: &Engine,
     ws: &Workspace,
     actions: &[String],
     cx: &OpContext,
-) -> Result<Vec<i32>, AppError> {
+) -> Result<(Vec<i32>, Vec<AppError>), AppError> {
     let mut out = Vec::new();
+    let mut errors = Vec::new();
     for dir in SKILL_DIRS {
-        skills_using_actions_in(engine, ws, dir, actions, &mut out, cx)?;
+        match skills_using_actions_in(engine, ws, dir, actions, &mut out, cx) {
+            Ok(()) => {}
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) => errors.push(err),
+        }
     }
-    Ok(out)
+    Ok((out, errors))
 }
 
 fn skills_using_actions_in(

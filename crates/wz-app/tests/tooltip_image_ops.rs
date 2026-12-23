@@ -227,14 +227,19 @@ fn old_quest_info_draws_act_rewards() {
         b.into_vec()
     };
     let dir = tempfile::tempdir().unwrap();
-    let height = |with_act: bool| {
-        let data = dir.path().join(if with_act { "with" } else { "without" });
+    // `Quest/Quest_000.wz`(폴더 배치)와 루트의 `Quest.wz` 둘 다.
+    let height = |with_act: bool, pack: &str| {
+        let data = dir.path().join(format!(
+            "{}{}",
+            if with_act { "with" } else { "without" },
+            pack.len()
+        ));
         let mut images: Vec<(&str, &[u8])> = vec![("QuestInfo.img", &info)];
         if with_act {
             images.push(("Act.img", &act));
         }
         for (rel, bytes) in [
-            ("Quest/Quest_000.wz", pkg1_with_images(&images)),
+            (pack, pkg1_with_images(&images)),
             ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
             ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
         ] {
@@ -249,5 +254,7 @@ fn old_quest_info_draws_act_rewards() {
         assert!(item.get("error").is_none(), "{item}");
         item["height"].as_u64().unwrap()
     };
-    assert!(height(true) > height(false));
+    for pack in ["Quest/Quest_000.wz", "Quest.wz"] {
+        assert!(height(true, pack) > height(false, pack), "{pack}");
+    }
 }
