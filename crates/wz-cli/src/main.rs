@@ -2143,7 +2143,10 @@ fn run_cli() {
             &old_wz,
             &new_wz,
             &out,
-            old_root.as_deref().zip(new_root.as_deref()),
+            old_root
+                .as_deref()
+                .zip(new_root.as_deref())
+                .map(|(old, new)| wz_app::ops::TooltipRoots { old, new }),
             &wz_app::ops::EasyImageOptions {
                 output_png,
                 output_added_img,

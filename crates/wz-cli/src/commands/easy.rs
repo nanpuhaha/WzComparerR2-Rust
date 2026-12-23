@@ -9,7 +9,7 @@ pub fn cmd_easy_compare(
     old_wz: &Path,
     new_wz: &Path,
     out: &Path,
-    tooltip_roots: Option<(&Path, &Path)>,
+    tooltip_roots: Option<wz_app::ops::TooltipRoots<'_>>,
     images: &wz_app::ops::EasyImageOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if tooltip_roots.is_some() && !images.tooltips.any() {
@@ -18,6 +18,11 @@ pub fn cmd_easy_compare(
         );
     }
     let cx = super::ops::local_context();
+    let engine = wz_app::Engine::default();
+    // 툴팁 데이터 루트·폰트·`String` 은 보고서를 쓰기 전에 확인한다(실패하면 아무것도 쓰지 않는다).
+    let sides = tooltip_roots
+        .map(|roots| wz_app::ops::TooltipSides::open(&engine, roots, &images.tooltips, &cx))
+        .transpose()?;
     // 읽기·비교·HTML 쓰기는 `archive.easy_compare` 와 같은 `wz_app::ops::easy_compare` 가 한다.
     let summary = wz_app::ops::easy_compare(old_wz, new_wz, out, &SystemClock, images, None, &cx)?;
     println!(
@@ -37,17 +42,8 @@ pub fn cmd_easy_compare(
     println!("index.html, style.css, {}.html", summary.kind);
     if let Some(ids) = &summary.tooltip_ids {
         print_tooltip_ids(ids);
-        if let Some((old_root, new_root)) = tooltip_roots {
-            let counts = wz_app::ops::save_tooltip_images(
-                &wz_app::Engine::default(),
-                new_root,
-                old_root,
-                ids,
-                out,
-                None,
-                (0, 0),
-                &cx,
-            )?;
+        if let Some(sides) = &sides {
+            let counts = wz_app::ops::save_tooltip_images(&engine, sides, ids, out, None, &cx)?;
             println!(
                 "툴팁 그림: {}개, 두 쪽 모두 없음 {}, 렌더러 없음(NPC·업적) {}, 실패 {}",
                 counts.written, counts.missing, counts.unsupported, counts.failed
@@ -55,11 +51,20 @@ pub fn cmd_easy_compare(
             if !counts.folders.is_empty() {
                 println!("  폴더: {}", counts.folders.join(", "));
             }
+            if !counts.action_skills.is_empty() {
+                let ids: Vec<String> = counts.action_skills.iter().map(i32::to_string).collect();
+                println!("  바뀐 동작으로 더한 스킬: {}", ids.join(", "));
+            }
             for failure in &counts.failures {
                 println!(
                     "  실패 {} {}: {}",
-                    failure.kind, failure.id, failure.message
+                    format!("{:?}", failure.kind).to_lowercase(),
+                    failure.id,
+                    failure.message
                 );
+            }
+            for warning in &counts.warnings {
+                println!("  경고: {warning}");
             }
         }
     }

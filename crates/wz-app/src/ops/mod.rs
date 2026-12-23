@@ -51,7 +51,10 @@ pub use easy::{
     EasyCompareFile, EasyCompareInput, EasyCompareOutput, EasyComparePage, EasyImageOptions,
     EasySummary,
 };
-pub use easy_tooltip_images::{save_tooltip_images, EasyTooltipFailure, EasyTooltipImages};
+pub use easy_tooltip_images::{
+    save_tooltip_images, EasyTooltipFailure, EasyTooltipImages, TooltipBudget, TooltipRoots,
+    TooltipSides,
+};
 pub use easy_tooltips::{tooltip_kinds, EasyTooltipIds, TooltipKindName};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};

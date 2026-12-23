@@ -417,14 +417,20 @@ fn tooltip_root(dir: &Path, strings: Vec<u8>, mob: bool, font: &[u8]) -> std::pa
 
 /// 운영체제 기본 TrueType 폰트(Linux DejaVu, macOS·Windows Arial).
 fn system_font() -> Option<Vec<u8>> {
-    [
+    let font = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/Library/Fonts/Arial.ttf",
         r"C:\Windows\Fonts\arial.ttf",
     ]
     .into_iter()
-    .find_map(|path| std::fs::read(path).ok())
+    .find_map(|path| std::fs::read(path).ok());
+    // CI 에서는 꼭 있어야 한다(없으면 그림 시험이 조용히 빠진다).
+    assert!(
+        font.is_some() || std::env::var_os("CI").is_none(),
+        "CI 에 시험 폰트가 없다"
+    );
+    font
 }
 
 /// `old_root`·`new_root` 를 주면 모은 ID 의 툴팁을 `<종류> 툴팁/` 그림으로 낸다(원본 `SaveTooltips`).

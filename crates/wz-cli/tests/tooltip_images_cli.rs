@@ -8,14 +8,20 @@
 use std::process::Command;
 
 fn system_font() -> Option<Vec<u8>> {
-    [
+    let font = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/Library/Fonts/Arial.ttf",
         r"C:\Windows\Fonts\arial.ttf",
     ]
     .into_iter()
-    .find_map(|path| std::fs::read(path).ok())
+    .find_map(|path| std::fs::read(path).ok());
+    // CI 에서는 꼭 있어야 한다(없으면 그림 시험이 조용히 빠진다).
+    assert!(
+        font.is_some() || std::env::var_os("CI").is_none(),
+        "CI 에 시험 폰트가 없다"
+    );
+    font
 }
 
 #[test]

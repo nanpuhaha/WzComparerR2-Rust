@@ -160,6 +160,7 @@ fn tooltip_text(
     linker: &StringLinker,
     kind: TooltipKind,
     path: &str,
+    show_delay: bool,
     cx: &OpContext,
 ) -> Result<TooltipText, AppError> {
     let root = ws.root();
@@ -219,6 +220,9 @@ fn tooltip_text(
             // `lines` 첫 줄은 이름이라 제목과 겹친다. 원본처럼 레벨 줄 다음에 설명을 둔다.
             let mut lines: Vec<String> = tooltip.lines.into_iter().skip(1).collect();
             lines.extend(tooltip.desc.filter(|d| !d.is_empty()));
+            if show_delay {
+                lines.extend(delay_lines(engine, ws, &node, cx)?);
+            }
             Ok(TooltipText {
                 title: tooltip.name,
                 lines,
@@ -226,9 +230,20 @@ fn tooltip_text(
             })
         }
         TooltipKind::Quest => {
-            let (node, _) = load_image(engine, root, path, cx)?;
-            let quest = wz_avatar::Quest::create_from_node(&node, &[], &node, None, None)
-                .ok_or_else(|| not_kind("퀘스트 이미지(`<숫자 ID>.img`)", path))?;
+            let quest = match quest_info_entry(engine, ws, path, cx)? {
+                // 구형 배치: `Quest/QuestInfo.img/<ID>`(원본 `SaveQuestTooltip` 의 대안 경로).
+                Some((image, id)) => wz_avatar::quest_from_info_node(&image, id, None),
+                None => {
+                    let (node, _) = load_image(engine, root, path, cx)?;
+                    wz_avatar::Quest::create_from_node(&node, &[], &node, None, None)
+                }
+            }
+            .ok_or_else(|| {
+                not_kind(
+                    "퀘스트 이미지(`<숫자 ID>.img`)나 `QuestInfo.img/<숫자 ID>`",
+                    path,
+                )
+            })?;
             let title = quest.name.clone().unwrap_or_else(|| quest.id.to_string());
             // 요약 첫 줄은 이름이라 제목과 겹친다.
             let mut lines = quest.summary_lines();
@@ -277,6 +292,76 @@ fn tooltip_text(
     }
 }
 
+/// 경로가 `…/QuestInfo.img/<ID>` 면 그 이미지의 루트 노드와 ID.
+fn quest_info_entry(
+    engine: &Engine,
+    ws: &Workspace,
+    path: &str,
+    cx: &OpContext,
+) -> Result<Option<(Node, i32)>, AppError> {
+    let segments = workspace::split_path(path)?;
+    let [.., image_name, id] = segments.as_slice() else {
+        return Ok(None);
+    };
+    let Ok(id) = id.trim().parse::<i32>() else {
+        return Ok(None);
+    };
+    if !image_name.eq_ignore_ascii_case("QuestInfo.img") {
+        return Ok(None);
+    }
+    match ws.resolve(engine, path, cx)? {
+        Located::Node { image, .. } => Ok(Some((workspace::parse(&image)?, id))),
+        _ => Ok(None),
+    }
+}
+
+/// 원본 `SkillTooltipRender2.ShowDelay`: 스킬 `action` 의 동작마다 `[딜레이] <동작>: <ms> ms`.
+/// 딜레이는 `Character/00002000.img/<동작>` 프레임 `delay` 절댓값의 합(`CharaSimLoader.GetActionDelay`),
+/// 동작이 없으면 0 이다. 레벨마다 다른 `action` 식은 읽지 않는다.
+fn delay_lines(
+    engine: &Engine,
+    ws: &Workspace,
+    skill: &Node,
+    cx: &OpContext,
+) -> Result<Vec<String>, AppError> {
+    let Some(actions) = workspace::named_child(skill, "action") else {
+        return Ok(Vec::new());
+    };
+    let mut lines = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for action in workspace::node_children(actions) {
+        let Some(ImageValue::Str(name)) = &action.value else {
+            continue;
+        };
+        if name.is_empty() || seen.contains(&&**name) {
+            continue;
+        }
+        seen.push(name);
+        let delay = match ws.resolve(engine, &format!("Character/00002000.img/{name}"), cx) {
+            Ok(Located::Node { node, .. }) => action_delay(&node),
+            Ok(_) => 0,
+            Err(err) if err.code == ErrorCode::NotFound => 0,
+            Err(err) => return Err(err),
+        };
+        lines.push(format!("[딜레이] {name}: {delay} ms"));
+    }
+    Ok(lines)
+}
+
+/// 동작 노드의 프레임 `delay` 절댓값 합.
+fn action_delay(action: &Node) -> i64 {
+    workspace::node_children(action)
+        .filter_map(|frame| workspace::named_child(frame, "delay"))
+        .map(|delay| match &delay.value {
+            Some(ImageValue::Short(v)) => i64::from(*v).abs(),
+            Some(ImageValue::Int(v)) => i64::from(*v).abs(),
+            Some(ImageValue::Long(v)) => v.abs(),
+            Some(ImageValue::Str(v)) => v.trim().parse::<i64>().map_or(0, i64::abs),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// `tooltip.image` 와 `wz tooltip-images` 가 함께 쓰는 렌더. 경로마다 결과를 받은 순서대로 돌려준다.
 ///
 /// # Errors
@@ -308,7 +393,7 @@ pub fn tooltip_images(
         let normalized = workspace::split_path(path)
             .map(|s| s.join("/"))
             .unwrap_or_else(|_| path.clone());
-        let result = match tooltip_bitmap(engine, &ws, &linker, input.kind, path, cx) {
+        let result = match tooltip_bitmap(engine, &ws, &linker, input.kind, path, false, cx) {
             Ok(bitmap) => {
                 // 그리지 못하는 이유는 폰트가 없는 것뿐이고, 그러면 모든 경로가 실패하므로 연산 오류다.
                 let bitmap = bitmap.ok_or_else(font_missing)?;
@@ -340,16 +425,18 @@ pub(crate) struct TooltipBitmap {
     pub rgba: Vec<u8>,
 }
 
-/// 경로 하나의 툴팁을 그린다. 게임 폰트가 없으면 `Ok(None)`.
+/// 경로 하나의 툴팁을 그린다. 게임 폰트가 없으면 `Ok(None)`. `show_delay` 면 스킬 툴팁에 동작
+/// 딜레이 줄을 더한다(원본 비교 툴팁처럼).
 pub(crate) fn tooltip_bitmap(
     engine: &Engine,
     ws: &Workspace,
     linker: &StringLinker,
     kind: TooltipKind,
     path: &str,
+    show_delay: bool,
     cx: &OpContext,
 ) -> Result<Option<TooltipBitmap>, AppError> {
-    let mut text = tooltip_text(engine, ws, linker, kind, path, cx)?;
+    let mut text = tooltip_text(engine, ws, linker, kind, path, show_delay, cx)?;
     // 렌더러는 한 줄에 줄바꿈을 그리지 않으므로 여러 줄 설명은 미리 나눈다.
     text.lines = physical_lines(text.lines);
     Ok(

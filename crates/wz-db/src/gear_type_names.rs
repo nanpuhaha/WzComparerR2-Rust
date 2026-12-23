@@ -330,4 +330,35 @@ mod tests {
         assert_eq!(gear_type_string("body"), None);
         assert_eq!(gear_type_string("not_a_gear_type"), None);
     }
+
+    /// `GearType` 이름 162개는 서로 다르고, 라벨이 없는 것은 원본 `ItemStringHelper` 에 빠진 6개뿐이다
+    /// (이 장비의 툴팁 그림 이름은 `[기타]`·`[무기]` 로 떨어진다).
+    #[test]
+    fn gear_type_names_have_labels_except_six() {
+        let names: Vec<&str> = (-10..1_000_000).filter_map(super::gear_type_name).collect();
+        assert_eq!(names.len(), 162);
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len());
+        let mut unlabeled: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| gear_type_string(name).is_none())
+            .collect();
+        unlabeled.sort_unstable();
+        assert_eq!(
+            unlabeled,
+            [
+                "barehand",
+                "bit",
+                "body",
+                "cashWeapon",
+                "equipBag",
+                "primeAuthenticSymbol"
+            ]
+        );
+        assert_eq!(super::gear_type_name(130), Some("ohSword"));
+        assert_eq!(gear_type_string("ohSword"), Some("한손검"));
+    }
 }

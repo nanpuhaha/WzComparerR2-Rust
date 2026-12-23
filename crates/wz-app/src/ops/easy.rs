@@ -66,12 +66,13 @@ pub fn tooltip_roots<'a>(
     tooltips: &[super::TooltipKindName],
     old_root: Option<&'a str>,
     new_root: Option<&'a str>,
-) -> Result<Option<(&'a Path, &'a Path)>, AppError> {
+) -> Result<Option<super::TooltipRoots<'a>>, AppError> {
     match (old_root, new_root) {
         (None, None) => Ok(None),
-        (Some(old), Some(new)) if !tooltips.is_empty() => {
-            Ok(Some((Path::new(old), Path::new(new))))
-        }
+        (Some(old), Some(new)) if !tooltips.is_empty() => Ok(Some(super::TooltipRoots {
+            old: Path::new(old),
+            new: Path::new(new),
+        })),
         (Some(_), Some(_)) => Err(AppError::invalid_input(
             "old_root·new_root 는 툴팁 그림용이라 tooltips 와 함께 주어야 한다",
         )),
@@ -204,6 +205,11 @@ impl Operation for ArchiveEasyCompare {
             input.old_root.as_deref(),
             input.new_root.as_deref(),
         )?;
+        // 데이터 루트·폰트·`String` 은 비교하기 전에 확인한다.
+        let tooltip_kinds = super::tooltip_kinds(&input.tooltips);
+        let sides = roots
+            .map(|roots| super::TooltipSides::open(engine, roots, &tooltip_kinds, cx))
+            .transpose()?;
         let scratch = Scratch::new()?;
         // 보고서에 찍히는 시각은 두 입력 파일 중 늦은 수정 시각(UTC)이다. 같은 입력을 다시
         // 비교하면 같은 바이트·같은 산출물 이름이 나와, 큰 페이지가 파일 산출물로 저장될 때
@@ -218,7 +224,7 @@ impl Operation for ArchiveEasyCompare {
             output_added_img: input.output_added_img,
             output_removed_img: input.output_removed_img,
             hash_png_file_name: input.hash_png_file_name,
-            tooltips: super::tooltip_kinds(&input.tooltips),
+            tooltips: tooltip_kinds,
         };
         let summary = easy_compare(
             Path::new(&input.old),
@@ -229,15 +235,17 @@ impl Operation for ArchiveEasyCompare {
             Some(AssetLimits::ARTIFACTS),
             cx,
         )?;
-        let tooltip_images = match (roots, &summary.tooltip_ids) {
-            (Some((old_root, new_root)), Some(ids)) => Some(super::save_tooltip_images(
+        let tooltip_images = match (&sides, &summary.tooltip_ids) {
+            (Some(sides), Some(ids)) => Some(super::save_tooltip_images(
                 engine,
-                new_root,
-                old_root,
+                sides,
                 ids,
                 &scratch.0,
-                Some(AssetLimits::ARTIFACTS),
-                (summary.assets.written, summary.assets.bytes),
+                Some(super::TooltipBudget {
+                    limits: AssetLimits::ARTIFACTS,
+                    files: summary.assets.written,
+                    bytes: summary.assets.bytes,
+                }),
                 cx,
             )?),
             _ => None,

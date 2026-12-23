@@ -5200,8 +5200,8 @@
                     "type": "integer"
                   },
                   "kind": {
-                    "description": "종류(`skill` …).",
-                    "type": "string"
+                    "$ref": "#/$defs/TooltipKindName",
+                    "description": "종류."
                   },
                   "message": {
                     "description": "오류 메시지.",
@@ -5323,6 +5323,14 @@
               "EasyTooltipImages": {
                 "description": "툴팁 그림 집계.",
                 "properties": {
+                  "action_skills": {
+                    "description": "바뀐 동작(`tooltip_ids.changed_actions`)을 써서 그림에 더한 스킬 ID. `tooltip_ids.skill` 에는\n없고 위 수에는 들어간다.",
+                    "items": {
+                      "format": "int32",
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
                   "bytes": {
                     "description": "쓴 바이트 합.",
                     "format": "uint64",
@@ -5367,6 +5375,13 @@
                     "minimum": 0,
                     "type": "integer"
                   },
+                  "warnings": {
+                    "description": "그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html` 링크).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "written": {
                     "description": "쓴 그림 수.",
                     "format": "uint",
@@ -5383,6 +5398,29 @@
                   "failed"
                 ],
                 "type": "object"
+              },
+              "TooltipKindName": {
+                "description": "모을 툴팁 종류(원본 비교 창의 \"툴팁 출력\" 선택).",
+                "oneOf": [
+                  {
+                    "enum": [
+                      "skill",
+                      "item",
+                      "gear",
+                      "map",
+                      "mob",
+                      "npc",
+                      "quest",
+                      "achievement"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "const": "all",
+                    "description": "아래 모두.",
+                    "type": "string"
+                  }
+                ]
               }
             },
             "description": "`archive.easy_compare` 출력.",
