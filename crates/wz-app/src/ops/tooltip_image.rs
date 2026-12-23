@@ -308,25 +308,18 @@ pub fn tooltip_images(
         let normalized = workspace::split_path(path)
             .map(|s| s.join("/"))
             .unwrap_or_else(|_| path.clone());
-        let result = match tooltip_text(engine, &ws, &linker, input.kind, path, cx) {
-            Ok(mut text) => {
-                // 렌더러는 한 줄에 줄바꿈을 그리지 않으므로 여러 줄 설명은 미리 나눈다.
-                text.lines = physical_lines(text.lines);
+        let result = match tooltip_bitmap(engine, &ws, &linker, input.kind, path, cx) {
+            Ok(bitmap) => {
                 // 그리지 못하는 이유는 폰트가 없는 것뿐이고, 그러면 모든 경로가 실패하므로 연산 오류다.
-                let (width, height, rgba) = wz_avatar::render_tooltip_bitmap(
-                    ws.root(),
-                    &text.title,
-                    &text.lines,
-                    text.icon,
-                )
-                .ok_or_else(font_missing)?;
+                let bitmap = bitmap.ok_or_else(font_missing)?;
+                let (width, height) = (bitmap.width, bitmap.height);
                 Ok(RenderedTooltip {
-                    title: text.title,
-                    lines: text.lines,
+                    title: bitmap.title,
+                    lines: bitmap.lines,
                     image: PngImage {
                         width,
                         height,
-                        bytes: wz_image::encode_png_rgba8(width, height, &rgba),
+                        bytes: wz_image::encode_png_rgba8(width, height, &bitmap.rgba),
                     },
                 })
             }
@@ -336,6 +329,40 @@ pub fn tooltip_images(
         out.push((normalized, result));
     }
     Ok(out)
+}
+
+/// 그린 툴팁(RGBA8).
+pub(crate) struct TooltipBitmap {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// 경로 하나의 툴팁을 그린다. 게임 폰트가 없으면 `Ok(None)`.
+pub(crate) fn tooltip_bitmap(
+    engine: &Engine,
+    ws: &Workspace,
+    linker: &StringLinker,
+    kind: TooltipKind,
+    path: &str,
+    cx: &OpContext,
+) -> Result<Option<TooltipBitmap>, AppError> {
+    let mut text = tooltip_text(engine, ws, linker, kind, path, cx)?;
+    // 렌더러는 한 줄에 줄바꿈을 그리지 않으므로 여러 줄 설명은 미리 나눈다.
+    text.lines = physical_lines(text.lines);
+    Ok(
+        wz_avatar::render_tooltip_bitmap(ws.root(), &text.title, &text.lines, text.icon).map(
+            |(width, height, rgba)| TooltipBitmap {
+                title: text.title,
+                lines: text.lines,
+                width,
+                height,
+                rgba,
+            },
+        ),
+    )
 }
 
 /// 줄바꿈이 든 줄(스킬·퀘스트 설명 등)을 그려질 줄로 나눈다(`map_tooltip_lines` 의 `.lines()` 와 같다).

@@ -60,3 +60,69 @@ fn tooltip_images_writes_each_png_and_reports_failures() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("1개 경로"), "{stderr}");
 }
+
+/// `wz easy-compare --tooltips … --old-root … --new-root …`(#174): 모은 ID 의 툴팁을
+/// `<out>/<종류> 툴팁/` 에 쓴다.
+#[test]
+fn easy_compare_writes_tooltip_pictures_next_to_the_report() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = |name: &str, strings: Vec<u8>, mob: bool| {
+        let data = dir.path().join(name);
+        let mut packs = vec![
+            ("String/String_000.wz", strings),
+            ("Etc/Etc_000.wz", corpus_builder::mob_location_pkg1()),
+            ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
+        ];
+        if mob {
+            packs.push(("Mob/Mob_000.wz", corpus_builder::models_pkg1()));
+        }
+        for (rel, bytes) in packs {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        data
+    };
+    let old = root("old", corpus_builder::strings_pkg1(), false);
+    let new = root("new", corpus_builder::world_strings_pkg1(), true);
+    let out = dir.path().join("out");
+    let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .env("WZ_DAEMON", "off")
+        .arg("easy-compare")
+        .arg(old.join("String/String_000.wz"))
+        .arg(new.join("String/String_000.wz"))
+        .args(["--tooltips", "mob", "--out"])
+        .arg(&out)
+        .arg("--old-root")
+        .arg(&old)
+        .arg("--new-root")
+        .arg(&new)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let png = std::fs::read(out.join("몬스터 툴팁").join("몬스터_8800000_추가.png")).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("툴팁 그림: 1개"), "{stdout}");
+
+    // `--new-root` 없이 `--old-root` 만 주면 clap 이 막는다.
+    let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .env("WZ_DAEMON", "off")
+        .arg("easy-compare")
+        .arg(old.join("String/String_000.wz"))
+        .arg(new.join("String/String_000.wz"))
+        .args(["--tooltips", "mob", "--out"])
+        .arg(&out)
+        .arg("--old-root")
+        .arg(&old)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}

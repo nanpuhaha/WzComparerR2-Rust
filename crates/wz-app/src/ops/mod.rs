@@ -9,6 +9,7 @@ mod canvas;
 mod character;
 mod diff;
 mod easy;
+mod easy_tooltip_images;
 mod easy_tooltips;
 mod engine;
 mod export;
@@ -46,10 +47,11 @@ pub use character::{
 };
 pub use diff::{diff_items, ArchiveDiff, DiffFiles};
 pub use easy::{
-    easy_compare, ArchiveEasyCompare, AssetLimits, EasyAssetCounts, EasyAssetWriter,
+    easy_compare, tooltip_roots, ArchiveEasyCompare, AssetLimits, EasyAssetCounts, EasyAssetWriter,
     EasyCompareFile, EasyCompareInput, EasyCompareOutput, EasyComparePage, EasyImageOptions,
     EasySummary,
 };
+pub use easy_tooltip_images::{save_tooltip_images, EasyTooltipFailure, EasyTooltipImages};
 pub use easy_tooltips::{tooltip_kinds, EasyTooltipIds, TooltipKindName};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
