@@ -565,10 +565,6 @@ const ROOT_VALUE: &str = "(뿌리 값)";
 /// 같은 열쇠에 WZJS 와 소리 묶음이 함께 있을 때 조각들을 담는 마디.
 const SOUND_CHILD: &str = "_AudioClip";
 
-/// 이미지 항목. 같은지는 옮긴 트리의 지문으로 먼저 본다(원본 `UnityEntryPayloadEquals`·
-/// `HasSameSpriteReferences` 와 같은 자리). 읽지 못한 이미지는 쪽마다 다른 지문을 줘서
-/// 두 쪽 다 못 읽어도 같음으로 세지 않고(`unity.compare` 가 오류를 바뀜으로 내듯),
-/// 까닭은 안 트리에 한 마디로 보인다.
 /// JSON 이 아닌 TextAsset 본문을 담는 마디.
 const TEXT_BODY: &str = "(본문)";
 
@@ -583,10 +579,15 @@ enum ContentKind {
     Text,
 }
 
+/// 이미지 항목. 같은지는 옮긴 트리의 지문으로 먼저 본다(원본 `UnityEntryPayloadEquals`·
+/// `HasSameSpriteReferences` 와 같은 자리). 읽지 못한 이미지는 쪽마다 다른 지문을 줘서
+/// 두 쪽 다 못 읽어도 같음으로 세지 않고(`unity.compare` 가 오류를 바뀜으로 내듯),
+/// 까닭은 안 트리에 한 마디로 보인다. 트리 내용(WZJS·프리팹)이다.
 fn image_entry(name: String, root: Result<EasyNode, String>, side: i32) -> EasyNode {
     image_entry_of(name, root, side, ContentKind::Tree)
 }
 
+/// [`image_entry`] 와 같되 내용 종류(TextAsset JSON·본문)를 지문에 섞는다.
 fn image_entry_of(
     name: String,
     root: Result<EasyNode, String>,

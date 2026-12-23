@@ -531,12 +531,25 @@ pub fn values_equal_easy(
     }
 }
 
-/// 자식 이름을 자연 정렬(원본 `StrCmpLogicalW`)로 합친다.
-fn merged_child_names(new: &EasyNode, old: &EasyNode) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for c in new.children.iter().chain(old.children.iter()) {
-        if !names.iter().any(|n| n == &c.name) {
-            names.push(c.name.clone());
+/// 이름 → 그 이름의 자식들(나온 차례). 형제가 수만 개인 표(JSON TextAsset 의 ID 표 등)에서도 한
+/// 번만 훑는다.
+fn children_by_name(node: &EasyNode) -> std::collections::HashMap<&str, Vec<&EasyNode>> {
+    let mut map: std::collections::HashMap<&str, Vec<&EasyNode>> =
+        std::collections::HashMap::with_capacity(node.children.len());
+    for child in &node.children {
+        map.entry(child.name.as_str()).or_default().push(child);
+    }
+    map
+}
+
+/// 두 쪽 자식 이름(중복 없이, 새 쪽부터 처음 본 순서)을 자연 정렬(원본 `StrCmpLogicalW`)로
+/// 합친다. 정렬은 안정이라 자연 정렬이 같다고 보는 이름은 처음 본 순서를 지킨다.
+fn merged_child_names<'a>(new: &'a EasyNode, old: &'a EasyNode) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::with_capacity(new.children.len());
+    let mut names: Vec<&str> = Vec::with_capacity(new.children.len());
+    for child in new.children.iter().chain(old.children.iter()) {
+        if seen.insert(child.name.as_str()) {
+            names.push(child.name.as_str());
         }
     }
     names.sort_by(|a, b| wz_core::text::natural_cmp(a, b));
@@ -565,41 +578,68 @@ fn compare_into(
     png: PngComparison,
     out: &mut Vec<EasyDiff>,
 ) {
+    // 같은 이름의 형제는 차례로 짝짓는다(원본은 이름순으로 정렬한 두 목록을 나란히 걷는다).
+    // Unity 카탈로그의 `Mob`·`Mob.img` 처럼 `.img` 를 붙인 뒤 이름이 겹친 항목도 둘 다 비교된다.
+    let (new_children, old_children) = (children_by_name(new), children_by_name(old));
+    let none: Vec<&EasyNode> = Vec::new();
     for name in merged_child_names(new, old) {
-        let n = new.child(&name);
-        let o = old.child(&name);
-        let n_path = join_path(new_path, &name);
-        let o_path = join_path(old_path, &name);
-        match (n, o) {
-            (Some(n), None) => {
-                collect_subtree(n, &n_path, &n_path, EasyDiffType::Append, out);
-            }
-            (None, Some(o)) => {
-                collect_subtree(o, &o_path, &o_path, EasyDiffType::Remove, out);
-            }
-            (Some(n), Some(o)) => {
-                if !values_equal_easy(n.value.as_ref(), o.value.as_ref(), png) {
-                    out.push(EasyDiff {
-                        diff_type: EasyDiffType::Changed,
-                        new_path: n_path.clone(),
-                        new_path_to_file: n_path.clone(),
-                        old_path: o_path.clone(),
-                        old_path_to_file: o_path.clone(),
-                        new_value: n.value.clone(),
-                        old_value: o.value.clone(),
-                        new_present: true,
-                        old_present: true,
-                        new_link: n.link.as_ref().and_then(|l| l.value.clone()),
-                        old_link: o.link.as_ref().and_then(|l| l.value.clone()),
-                        new_image_root: n.image_root.clone(),
-                        old_image_root: o.image_root.clone(),
-                        menu_path: n_path.clone(),
-                    });
-                }
-                compare_into(n, o, &n_path, &o_path, png, out);
-            }
-            (None, None) => {}
+        let news = new_children.get(name).unwrap_or(&none);
+        let olds = old_children.get(name).unwrap_or(&none);
+        for at in 0..news.len().max(olds.len()) {
+            compare_pair(
+                news.get(at).copied(),
+                olds.get(at).copied(),
+                new_path,
+                old_path,
+                name,
+                png,
+                out,
+            );
         }
+    }
+}
+
+/// [`compare_into`] 의 형제 한 쌍.
+fn compare_pair(
+    n: Option<&EasyNode>,
+    o: Option<&EasyNode>,
+    new_path: &str,
+    old_path: &str,
+    name: &str,
+    png: PngComparison,
+    out: &mut Vec<EasyDiff>,
+) {
+    let n_path = join_path(new_path, name);
+    let o_path = join_path(old_path, name);
+    match (n, o) {
+        (Some(n), None) => {
+            collect_subtree(n, &n_path, &n_path, EasyDiffType::Append, out);
+        }
+        (None, Some(o)) => {
+            collect_subtree(o, &o_path, &o_path, EasyDiffType::Remove, out);
+        }
+        (Some(n), Some(o)) => {
+            if !values_equal_easy(n.value.as_ref(), o.value.as_ref(), png) {
+                out.push(EasyDiff {
+                    diff_type: EasyDiffType::Changed,
+                    new_path: n_path.clone(),
+                    new_path_to_file: n_path.clone(),
+                    old_path: o_path.clone(),
+                    old_path_to_file: o_path.clone(),
+                    new_value: n.value.clone(),
+                    old_value: o.value.clone(),
+                    new_present: true,
+                    old_present: true,
+                    new_link: n.link.as_ref().and_then(|l| l.value.clone()),
+                    old_link: o.link.as_ref().and_then(|l| l.value.clone()),
+                    new_image_root: n.image_root.clone(),
+                    old_image_root: o.image_root.clone(),
+                    menu_path: n_path.clone(),
+                });
+            }
+            compare_into(n, o, &n_path, &o_path, png, out);
+        }
+        (None, None) => {}
     }
 }
 
@@ -934,7 +974,8 @@ fn output_file(
     push_line(
         &mut s,
         format_args!(
-            "<title>{kind} {}\u{2190}{}</title>",
+            "<title>{} {}\u{2190}{}</title>",
+            markup_text(kind),
             files_new[0].merged_version(),
             files_old[0].merged_version()
         ),
@@ -952,7 +993,7 @@ fn output_file(
     s.push_str("<tr><th>&nbsp;</th><th>파일명</th><th>용량</th><th>버전</th></tr>");
     s.push_str(NL);
 
-    let new_names = join_file_info(files_new, |m| m.file_name.clone());
+    let new_names = join_file_info(files_new, |m| markup_text(&m.file_name).into_owned());
     let new_sizes = join_file_info(files_new, |m| format_number(m.file_size as i64));
     let new_versions = files_new
         .iter()
@@ -966,7 +1007,7 @@ fn output_file(
         ),
     );
 
-    let old_names = join_file_info(files_old, |m| m.file_name.clone());
+    let old_names = join_file_info(files_old, |m| markup_text(&m.file_name).into_owned());
     let old_sizes = join_file_info(files_old, |m| format_number(m.file_size as i64));
     let old_versions = files_old
         .iter()
@@ -1112,6 +1153,7 @@ fn output_file(
                         Some(img_new),
                         Some(img_old),
                         &diff.new_path_to_file,
+                        &diff.old_path_to_file,
                         &anchor,
                         &menu_anchor,
                         &src_dir,
@@ -1132,6 +1174,7 @@ fn output_file(
                         Some(img_new),
                         None,
                         &diff.new_path_to_file,
+                        &diff.new_path_to_file,
                         &anchor,
                         &menu_anchor,
                         &src_dir,
@@ -1151,6 +1194,7 @@ fn output_file(
                         &mut s,
                         None,
                         Some(img_old),
+                        &diff.old_path_to_file,
                         &diff.old_path_to_file,
                         &anchor,
                         &menu_anchor,
@@ -1181,10 +1225,12 @@ fn output_file(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("{kind}.html"));
+    let page = markup_text(&page);
+    let kind_text = markup_text(kind);
     let mut row = String::new();
     let _ = write!(
         row,
-        "<tr><td><a href=\"{page}\">{kind}.wz</a></td><td>{}</td><td>{}</td><td><a href=\"{page}#m_0\">{}</a></td><td><a href=\"{page}#m_1\">{}</a></td><td><a href=\"{page}#m_2\">{}</a></td></tr>",
+        "<tr><td><a href=\"{page}\">{kind_text}.wz</a></td><td>{}</td><td>{}</td><td><a href=\"{page}#m_0\">{}</a></td><td><a href=\"{page}#m_1\">{}</a></td><td><a href=\"{page}#m_2\">{}</a></td></tr>",
         join_file_info(files_new, |m| format_number(m.file_size as i64)),
         join_file_info(files_old, |m| format_number(m.file_size as i64)),
         total[0],
@@ -1217,6 +1263,7 @@ fn render_img_table(
     img_new: Option<&EasyNode>,
     img_old: Option<&EasyNode>,
     img_name: &str,
+    old_img_name: &str,
     anchor_name: &str,
     menu_anchor_name: &str,
     output_dir: &Path,
@@ -1252,17 +1299,21 @@ fn render_img_table(
         };
         let full_path_to_file = file_path.as_str();
         if let Some(collector) = tooltips.as_deref_mut() {
-            // 원본은 행마다 새·옛 노드(`NodeNew`·`NodeOld`, 펼친 이미지는 한쪽)를 본다.
-            let side_path = |present: bool, inner: &str| {
-                present.then(|| match img_name.rsplit_once('\\') {
+            // 원본은 행마다 새·옛 노드(`NodeNew`·`NodeOld`, 펼친 이미지는 한쪽)를 본다. 경로는 그
+            // 쪽 이미지 경로에서 잇는다(파일 이름이 다른 두 파일이면 쪽마다 다르다).
+            let side_path = |present: bool, image: &str, inner: &str| {
+                present.then(|| match image.rsplit_once('\\') {
                     Some((parent, _)) => join_path(parent, inner),
                     None => inner.to_string(),
                 })
             };
-            let new_path = side_path(diff.new_present, &diff.new_path_to_file);
-            let old_path = side_path(diff.old_present, &diff.old_path_to_file);
-            collector.collect(
-                img_name,
+            let new_path = side_path(diff.new_present, img_name, &diff.new_path_to_file);
+            let old_path = side_path(diff.old_present, old_img_name, &diff.old_path_to_file);
+            collector.collect_sides(
+                crate::tooltip_ids::NewOld {
+                    new: img_name,
+                    old: old_img_name,
+                },
                 new_path.as_deref().map(|path_to_file| TooltipNode {
                     path_to_file,
                     value: diff.new_value.as_ref(),
@@ -1636,9 +1687,9 @@ fn node_value_to_string(v: &NodeValue) -> String {
     }
 }
 
-/// `WebUtility.HtmlEncode`.
-/// 경로·이름을 HTML 에 글자로 넣는다. 원본은 경로를 그대로 쓰지만 이름(Unity TextAsset 의 JSON 키
-/// 등)에 `<`·`&` 가 들면 마크업이 되므로 그 네 글자만 바꾼다. 그 밖의 글자는 원본과 같은 바이트다.
+/// 경로·이름을 HTML 에 글자로 넣는다. 원본은 경로를 그대로 쓰지만 이름(Unity TextAsset 의 JSON 키,
+/// Unity 분류 폴더 이름 등)에 `<`·`&` 가 들면 마크업이 되므로 그 네 글자만 바꾼다. 그 밖의 글자는
+/// 원본과 같은 바이트다.
 fn markup_text(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains(['&', '<', '>', '"']) {
         return s.into();
@@ -1656,6 +1707,7 @@ fn markup_text(s: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
+/// `WebUtility.HtmlEncode`.
 pub fn html_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -1905,6 +1957,23 @@ pub fn wz_type_name(name: &str) -> Option<&'static str> {
         .find(|ty| ty.eq_ignore_ascii_case(alpha))
 }
 
+/// WZ 타입 이름인 조각의 알파벳 부분을 [`WZ_TYPES`] 표기로 바꾼다(번호는 그대로: `map1` → `Map1`,
+/// `skill001` → `Skill001`). 타입 이름이 아니면 그대로다. 대소문자를 구분하는 원본 정규식
+/// (`^Map\\Map\\Map\d\\…`)이 소문자 폴더 배치에서도 맞게 한다.
+#[must_use]
+pub fn canonical_wz_type_segment(name: &str) -> std::borrow::Cow<'_, str> {
+    let Some(ty) = wz_type_name(name) else {
+        return name.into();
+    };
+    let alpha_end = name
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(name.len());
+    if &name[..alpha_end] == ty {
+        return name.into();
+    }
+    format!("{ty}{}", &name[alpha_end..]).into()
+}
+
 fn file_name_prefix(name: &str) -> Option<String> {
     let stem = name
         .strip_suffix(".wz")
@@ -2100,6 +2169,41 @@ mod tests {
         ] {
             assert_eq!(wz_type_name(name), ty, "{name}");
         }
+    }
+
+    /// 같은 이름 형제는 차례로 짝지어, 뒤쪽 것만 바뀌어도 찾는다.
+    #[test]
+    fn same_named_siblings_pair_in_order() {
+        let tree = |second: i32| {
+            let mut root = EasyNode::new("Etc");
+            root.children = vec![
+                EasyNode::with_value("Mob.img", EasyValue::Value(NodeValue::Int(1))),
+                EasyNode::with_value("Mob.img", EasyValue::Value(NodeValue::Int(second))),
+            ];
+            root
+        };
+        let diffs = compare_nodes(&tree(3), &tree(2), PngComparison::default());
+        assert_eq!(diffs.len(), 1, "{diffs:?}");
+        assert_eq!(diffs[0].diff_type, EasyDiffType::Changed);
+        assert_eq!(
+            diffs[0].new_value,
+            Some(EasyValue::Value(NodeValue::Int(3)))
+        );
+        // 한쪽에만 둘째가 있으면 그 하나가 더한 것이다.
+        let mut one = tree(2);
+        one.children.pop();
+        let diffs = compare_nodes(&tree(2), &one, PngComparison::default());
+        assert_eq!(diffs.len(), 1, "{diffs:?}");
+        assert_eq!(diffs[0].diff_type, EasyDiffType::Append);
+    }
+
+    #[test]
+    fn type_segments_take_the_original_spelling() {
+        assert_eq!(canonical_wz_type_segment("map1"), "Map1");
+        assert_eq!(canonical_wz_type_segment("SKILL001"), "Skill001");
+        assert_eq!(canonical_wz_type_segment("ui_000"), "UI_000");
+        assert_eq!(canonical_wz_type_segment("Map"), "Map");
+        assert_eq!(canonical_wz_type_segment("Weapon"), "Weapon");
     }
 
     #[test]
@@ -2398,6 +2502,48 @@ mod tests {
         .unwrap();
         let _ = fs::remove_dir_all(&dir);
         assert!(report.tooltip_ids.is_empty());
+    }
+
+    /// 분류·파일 이름(Unity 카탈로그 폴더 그대로)이 페이지 제목·파일 행·인덱스 행에 글자로 들어간다.
+    /// 분류 이름은 페이지 파일 이름도 되므로 Windows 에서 쓸 수 있는 `&` 만 넣는다.
+    #[test]
+    fn kind_and_file_names_are_text_in_every_page_spot() {
+        let tree = |w: i32| {
+            let mut root = EasyNode::new("a&b");
+            root.children = vec![dir_with_image("A", w)];
+            EasyFile::new("a&b", "x\"<i>.wz", root)
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "wz_easy_markup_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut report = EasyReport::default();
+        easy_compare_files(
+            &tree(5),
+            &tree(2),
+            &dir,
+            &mut report,
+            &opts(),
+            &FixedClock(String::new()),
+            None,
+        )
+        .unwrap();
+        let page = fs::read_to_string(&report.pages[0].path).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(page.contains("<title>a&amp;b "), "{page}");
+        assert!(page.contains("<td>x&quot;&lt;i&gt;.wz</td>"), "{page}");
+        assert!(!page.contains("<i>"), "{page}");
+        assert!(
+            report
+                .index_rows
+                .contains("<a href=\"a&amp;b.html\">a&amp;b.wz</a>"),
+            "{}",
+            report.index_rows
+        );
     }
 
     #[test]
