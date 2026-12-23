@@ -1220,3 +1220,42 @@ fn unity_easy_compare_keeps_changes_behind_duplicate_json_keys() {
         .unwrap();
     assert_eq!(string["changed"], 1, "{out}");
 }
+
+/// `String/KR/Mob` 과 `String/KR/Mob.img` 는 둘 다 `Mob.img` 로 보이지만, 같은 이름 형제를 차례로
+/// 짝지어 뒤 항목만 바뀌어도 찾는다(원본은 이름순 두 목록을 나란히 걷는다).
+#[test]
+fn unity_easy_compare_finds_changes_in_both_catalog_keys_named_alike() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (dir, second) in [
+        (&old, &br#"{"100100": {"name": "B"}}"#[..]),
+        (&new, &br#"{"100100": {"name": "C"}}"#[..]),
+    ] {
+        let texts: &'static [(&'static str, &'static [u8])] = Box::leak(Box::new([
+            ("String/KR/Mob", &br#"{"100101": {"name": "A"}}"#[..]),
+            ("String/KR/Mob.img", second),
+        ]));
+        write_sample(
+            dir.path(),
+            &SampleSpec {
+                texts,
+                ..SampleSpec::default()
+            },
+        )
+        .unwrap();
+    }
+    let out = call(
+        &Engine::default(),
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path(), "tooltips": ["mob"] }),
+    )
+    .unwrap();
+    let string = out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "String")
+        .unwrap();
+    assert_eq!(string["changed"], 1, "{out}");
+    assert_eq!(out["tooltip_ids"]["mob"], json!([100100]), "{out}");
+}

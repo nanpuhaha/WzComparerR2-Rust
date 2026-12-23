@@ -386,6 +386,52 @@ fn easy_compare_finds_map_ids_in_nested_split_packs() {
     }
 }
 
+/// 맵 이미지 `100000000.img` 하나. `barrier` 가 다르면 크기도 달라 바뀐 이미지가 된다(합성
+/// 팩은 체크섬이 모두 0 이다). 바뀐 `info/barrier` 행은 원본 맵 정규식(`MapInfo`)에 맞는다.
+fn one_map_pkg1(barrier: i32) -> Vec<u8> {
+    let mut b = corpus_builder::WzBuilder::new();
+    let root = b.root_property_begin();
+    let info = b.property_begin("info");
+    b.value_int("barrier", barrier);
+    b.value_string("bgm", &"x".repeat(barrier as usize));
+    b.property_end(info, 2);
+    b.root_property_end(root, 1);
+    corpus_builder::pkg1_with_images(&[("100000000.img", &b.into_vec())])
+}
+
+/// 파일 이름이 다른 두 파일(중첩 분할 팩과 이름을 바꾼 파일)의 같은 이미지가 바뀌면, 쪽마다 제
+/// 경로로 본다(옛 쪽이 새 쪽 이름을 빌려 맵 ID 를 놓치지 않는다). 소문자 폴더 배치도 같다.
+#[test]
+fn easy_compare_reads_each_side_path_for_a_changed_image() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("Data/Map/Map/Map1/Map1_000.wz");
+    let renamed = dir.path().join("loose/Renamed.wz");
+    let lower = dir.path().join("lower/map/map/map1/map1_000.wz");
+    for (path, bytes) in [
+        (&nested, one_map_pkg1(1)),
+        (&dir.path().join("Data/Map/Map_000.wz"), one_map_pkg1(9)),
+        (&renamed, one_map_pkg1(2)),
+        (&lower, one_map_pkg1(3)),
+        (&dir.path().join("lower/map/map_000.wz"), one_map_pkg1(9)),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    for (old, new) in [(&nested, &renamed), (&renamed, &nested), (&renamed, &lower)] {
+        let out = call(
+            dir.path(),
+            json!({ "old": old, "new": new, "tooltips": ["map"] }),
+        )
+        .unwrap();
+        assert_eq!(
+            out["tooltip_ids"]["map"],
+            json!([100000000]),
+            "{old:?} {new:?} {out}"
+        );
+    }
+}
+
 /// 툴팁 시험 데이터 루트(`tooltip_image_ops.rs` 와 같은 팩). `mob` 이 거짓이면 `Mob` 을 뺀다.
 fn tooltip_root(dir: &Path, strings: Vec<u8>, mob: bool, font: &[u8]) -> std::path::PathBuf {
     let mut packs = vec![

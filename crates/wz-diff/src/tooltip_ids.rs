@@ -311,7 +311,8 @@ impl StringRegexes {
         type Cache = HashMap<(bool, Option<String>), Arc<StringRegexes>>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
         let language = language.filter(|l| unity && !l.trim().is_empty() && *l != "기본");
-        let key = (unity, language.map(str::to_lowercase));
+        // ASCII 만 접는다(`KR`·`kr` 은 같고, `İ` 처럼 소문자로 바꾸면 다른 글자와 겹치는 것은 따로).
+        let key = (unity, language.map(str::to_ascii_lowercase));
         let lock = || {
             CACHE
                 .get_or_init(Mutex::default)
@@ -469,6 +470,26 @@ impl TooltipCollector {
         old: Option<TooltipNode<'_>>,
         changed: bool,
     ) {
+        self.collect_sides(
+            NewOld {
+                new: img_name,
+                old: img_name,
+            },
+            new,
+            old,
+            changed,
+        );
+    }
+
+    /// [`Self::collect`] 와 같되 이미지 경로를 쪽마다 받는다. 파일 이름이 다른 두 파일(분할 팩과
+    /// 따로 떼어 둔 파일)을 비교하면 같은 이미지라도 쪽마다 경로가 다르다.
+    pub fn collect_sides(
+        &mut self,
+        img_names: NewOld<&str>,
+        new: Option<TooltipNode<'_>>,
+        old: Option<TooltipNode<'_>>,
+        changed: bool,
+    ) {
         if !self.kinds.any() {
             return;
         }
@@ -478,17 +499,20 @@ impl TooltipCollector {
             // 원본 Base 분할 비교는 경로가 타입 이름(`String\…`)으로 시작한다. 나눈 파일 하나
             // (`String_000.wz`)를 비교하면 첫 조각이 파일 이름이라 그 번호를 떼고, 하위 폴더의
             // 파일(`Map1_000.wz`)이면 논리 경로 위쪽(`Map\Map\`)을 붙인다.
+            let img_names = img_names.into_array();
             for (side, node) in [new, old].into_iter().enumerate() {
                 let Some(node) = node else {
                     continue;
                 };
                 let parent = &self.parents[side];
-                let img_name = format!("{parent}{}", type_root(img_name));
+                let img_name = format!("{parent}{}", type_root(img_names[side]));
                 let path = format!("{parent}{}", type_root(node.path_to_file));
                 let node = TooltipNode {
                     path_to_file: &path,
                     value: node.value,
                 };
+                // WZ 정규식은 두 쪽이 같다(언어 폴더는 Unity 만 쪽마다 다르다). 그래서 `collect_wz` 는
+                // 새 쪽(0) 정규식을 쓴다.
                 self.collect_wz(&img_name, Some(node), changed);
             }
         }
@@ -771,21 +795,30 @@ impl TooltipCollector {
     }
 }
 
-/// 경로 첫 조각의 나눈 파일 번호(`String_000` → `String`)를 뗀다.
+/// 경로 첫 조각의 나눈 파일 번호(`String_000` → `String`)를 떼고, 타입 이름이면 표기를 맞춘다
+/// (`map1_000` → `Map1`).
 fn type_root(path: &str) -> std::borrow::Cow<'_, str> {
     let (first, rest) = match path.split_once('\\') {
         Some((first, rest)) => (first, Some(rest)),
         None => (path, None),
     };
-    let Some((kind, number)) = first.rsplit_once('_') else {
-        return path.into();
+    let kind = match first.rsplit_once('_') {
+        Some((kind, number))
+            if !kind.is_empty()
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            kind
+        }
+        _ => first,
     };
-    if kind.is_empty() || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+    let kind = crate::easy_compare::canonical_wz_type_segment(kind);
+    if kind == first {
         return path.into();
     }
     match rest {
         Some(rest) => format!("{kind}\\{rest}").into(),
-        None => kind.to_string().into(),
+        None => kind.into_owned().into(),
     }
 }
 
@@ -1107,6 +1140,10 @@ mod tests {
         assert_eq!(type_root("Mob_001"), "Mob");
         assert_eq!(type_root(r"Map\Map\Map1"), r"Map\Map\Map1");
         assert_eq!(type_root(r"_Canvas\x"), r"_Canvas\x");
+        // 소문자 배치도 원본 정규식의 표기로.
+        assert_eq!(type_root(r"map1_000\100.img"), r"Map1\100.img");
+        assert_eq!(type_root("skill001"), "Skill001");
+        assert_eq!(type_root(r"Renamed\x"), r"Renamed\x");
         let mut c = wz(TooltipKinds::ALL);
         c.collect(
             r"String_000\Mob.img",

@@ -486,7 +486,11 @@ fn wz_parent(file: &Path) -> Vec<String> {
     let Some(mut dir) = file.parent() else {
         return Vec::new();
     };
-    if dir.file_name().and_then(|n| n.to_str()) != Some(own) {
+    if !dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(own))
+    {
         return Vec::new();
     }
     let mut parent = Vec::new();
@@ -509,7 +513,8 @@ fn wz_parent(file: &Path) -> Vec<String> {
         if !has_pack(up, name) && !between_packs() {
             break;
         }
-        parent.push(name.to_owned());
+        // 타입 이름 조각은 표기를 맞춘다(`map` → `Map`). 원본 정규식이 대소문자를 구분한다.
+        parent.push(wz_diff::easy_compare::canonical_wz_type_segment(name).into_owned());
         dir = up;
     }
     parent.reverse();
@@ -523,7 +528,7 @@ fn pack_name(stem: &str) -> Option<&str> {
         .then_some(name)
 }
 
-/// 폴더에 자기 이름의 팩(`<이름>.wz` 또는 `<이름>_NNN.wz`)이 있는지.
+/// 폴더에 자기 이름의 팩(`<이름>.wz` 또는 `<이름>_NNN.wz`, 대소문자 무시)이 있는지.
 fn has_pack(dir: &Path, name: &str) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
@@ -535,7 +540,9 @@ fn has_pack(dir: &Path, name: &str) -> bool {
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("wz"));
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        wz && path.is_file() && (stem == name || pack_name(stem) == Some(name))
+        wz && path.is_file()
+            && (stem.eq_ignore_ascii_case(name)
+                || pack_name(stem).is_some_and(|pack| pack.eq_ignore_ascii_case(name)))
     })
 }
 
@@ -693,5 +700,17 @@ mod tests {
         );
         // 팩 없는 타입 이름 폴더가 겹치면(데이터 루트 위의 백업 폴더 `String`) 올라가지 않는다.
         assert!(wz_parent(&touch("String/Map/Map1/Map1_000.wz")).is_empty());
+
+        // 소문자 배치도 같은 논리 경로(표기는 원본 정규식에 맞춘다).
+        let lower = dir.path().join("lower");
+        for rel in ["map/map_000.wz", "map/map/map1/map1_000.wz"] {
+            let path = lower.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        assert_eq!(
+            wz_parent(&lower.join("map/map/map1/map1_000.wz")),
+            ["Map", "Map"]
+        );
     }
 }
