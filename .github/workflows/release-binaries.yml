@@ -3,13 +3,16 @@ name: release-binaries
 # 배포용 바이너리를 OS·CPU 마다 빌드해 워크플로 산출물(artifact)로 올린다(#26).
 # - `wz`: CLI·MCP(stdio)·데몬이 든 한 바이너리
 # - `wz-gui`: 데몬에 붙는 데스크톱 창(데몬이 없으면 프로세스 안에서 연산)
-# 태그·GitHub 릴리스는 아직 만들지 않는다(사용자 결정: 바이너리 먼저, 태그는 나중). 손으로 돌리거나
-# (Actions → release-binaries → Run workflow) 이 워크플로·빌드 설정을 바꾼 PR 에서 돈다. 산출물은
-# 로그인한 사용자만 받을 수 있고 90일 뒤 지워진다. 태그 푸시로 릴리스를 만드는 단계는 태그 정책을
-# 정한 뒤에 더한다(docs/release-binaries.md).
+# 손으로 돌리거나(Actions → release-binaries → Run workflow) 이 워크플로·빌드 설정을 바꾼 PR 에서 돌면
+# 산출물만 올린다(로그인한 사용자만 받을 수 있고 90일 뒤 지워진다). `vX.Y.Z` 태그를 푸시하면 같은 빌드
+# 뒤에 publish 작업이 다섯 묶음과 `.sha256` 을 그 태그의 **초안** GitHub 릴리스에 붙인다. 릴리스 노트를
+# 쓰고 공개하는 것은 사람이 한다(docs/release-binaries.md).
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
   pull_request:
     branches:
       - main
@@ -82,6 +85,11 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          # 태그 빌드는 태그가 Cargo 버전과 같아야 한다(v0.2.0 ↔ 0.2.0).
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" != "v$version" ]]; then
+            echo "태그 ${{ github.ref_name }} 이 Cargo 버전 $version 과 다르다"
+            exit 1
+          fi
           name="wzcr-${version}-${{ matrix.target }}"
           bin="$CARGO_TARGET_DIR/${{ matrix.target }}/release"
           exe=""
@@ -160,3 +168,42 @@ jobs:
             ${{ steps.package.outputs.archive }}.sha256
           if-no-files-found: error
           retention-days: 90
+
+  # 태그 푸시에서만 돈다. 다섯 묶음을 모아 체크섬을 다시 보고, 그 태그의 초안 릴리스에 붙인다.
+  # 초안이라 공개되지 않는다. 노트를 쓰고 공개하는 것은 사람이 한다. 같은 태그로 다시 돌면(Re-run)
+  # 이미 있는 릴리스에 같은 이름 파일을 덮어쓴다.
+  publish:
+    name: publish (draft release)
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          pattern: wzcr-*
+          merge-multiple: true
+
+      - name: attach the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -l
+          archives=$(ls | grep -cvE '\.sha256$' || true)
+          if [[ "$archives" != 5 ]]; then
+            echo "묶음이 5개가 아니다: $archives"
+            exit 1
+          fi
+          for sum in *.sha256; do sha256sum -c "$sum"; done
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "$TAG" --notes "릴리스 노트는 공개 전에 채운다."
+          fi

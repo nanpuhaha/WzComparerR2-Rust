@@ -1,6 +1,7 @@
 # 배포 바이너리
 
-`.github/workflows/release-binaries.yml` 이 OS·CPU 마다 두 바이너리를 빌드해 워크플로 산출물로 올린다(#26).
+`.github/workflows/release-binaries.yml` 이 OS·CPU 마다 두 바이너리를 빌드해 워크플로 산출물로 올리고, `vX.Y.Z` 태그에서는
+[GitHub 릴리스](https://github.com/nanpuhaha/WzComparerR2-Rust/releases)에도 붙인다(#26).
 
 | 파일 | 내용 |
 | --- | --- |
@@ -30,12 +31,23 @@
 
 ## 받는 법
 
-1. GitHub 의 Actions → `release-binaries` 에서 `main` 브랜치를 손으로 돌린(`workflow_dispatch`) 성공 실행을
-   고른다. PR 에서 돈 실행도 같은 이름의 산출물을 올리지만 그것은 PR 검증용이다. `main` 실행이 없으면 저장소
-   쓰기 권한이 있는 사람이 `Run workflow` 로 돌려야 한다(손으로 돌리기는 쓰기 권한이 필요하다).
-2. 아래 Artifacts 에서 자기 OS 의 `wzcr-…` 를 받는다. GitHub 에 로그인한 읽기 권한 사용자면 받을 수 있고,
-   90일 뒤 지워진다.
+1. [Releases](https://github.com/nanpuhaha/WzComparerR2-Rust/releases) 에서 버전을 골라 자기 OS 의 `wzcr-…`
+   묶음과 같은 이름의 `.sha256` 을 받는다. 로그인 없이 받을 수 있다.
+2. 체크섬을 확인한다. macOS·Linux 는 `shasum -a 256 -c wzcr-….tar.gz.sha256`(또는 `sha256sum -c`), Windows
+   PowerShell 은 `Get-FileHash wzcr-….zip` 의 값을 `.sha256` 파일의 값과 비교한다.
 3. 압축을 푼 폴더에서 확인한다. Windows PowerShell 은 `.\wz.exe version`, macOS·Linux 는 `./wz version`.
+
+릴리스가 아닌 `main` 의 빌드가 필요하면 Actions → `release-binaries` 에서 `main` 을 손으로 돌린
+(`workflow_dispatch`) 성공 실행의 Artifacts 에서 받는다. 로그인한 읽기 권한 사용자만 받을 수 있고 90일 뒤
+지워진다. 손으로 돌리기는 저장소 쓰기 권한이 필요하다. PR 에서 돈 실행의 산출물은 PR 검증용이다.
+
+## 릴리스 내는 법
+
+1. 워크스페이스 버전(`Cargo.toml` 의 `version`, `crates/wz-gui/Cargo.toml`)을 올리는 PR 을 병합한다.
+2. `main` 의 그 커밋에 `vX.Y.Z` 태그를 단다. 태그는 Cargo 버전과 같아야 한다(다르면 빌드가 멈춘다).
+3. 태그 푸시로 돈 `release-binaries` 가 다섯 묶음을 빌드·시험하고, publish 작업이 체크섬을 다시 확인해 그 태그의
+   초안 릴리스에 붙인다.
+4. 초안에 릴리스 노트를 쓰고 공개한다.
 
 ## 알려진 제약
 
@@ -48,6 +60,4 @@
 
 ## 아직 하지 않은 것
 
-- 버전 태그(`v0.2.0` 등)와 GitHub 릴리스. 태그를 푸시하면 이 산출물을 릴리스에 붙이는 단계는 태그 정책을
-  정한 뒤 더한다.
 - 코드 서명·공증(macOS notarization), 설치 프로그램, 패키지 관리자(Homebrew·winget·cargo-binstall).
