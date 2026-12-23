@@ -52,11 +52,10 @@ fn write_replacing(out: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// 뒤 스레드에서 끝난 목록·미리보기 요청 하나.
 enum ViewDone {
-    /// `path` 목록. `pick` 이면 받은 뒤 그 항목을 고른다(메인 트리에서 고른 마디).
+    /// `path` 목록.
     List {
         path: String,
         result: Result<Vec<UnityListItem>, String>,
-        pick: Option<String>,
     },
     /// 메인 트리에서 고른 마디의 부모 목록을 찾았다(`None` 이면 못 찾음).
     Reveal {
@@ -231,13 +230,8 @@ impl UnityPanelState {
             return;
         }
         match done {
-            ViewDone::List { path, result, pick } => match result {
-                Ok(items) => {
-                    self.show_list(path, items);
-                    if let Some(pick) = pick {
-                        self.pick(pick);
-                    }
-                }
+            ViewDone::List { path, result } => match result {
+                Ok(items) => self.show_list(path, items),
                 Err(e) => self.status = format!("목록을 읽지 못했다: {e}"),
             },
             ViewDone::Reveal { target, found } => {
@@ -368,17 +362,12 @@ impl UnityPanelState {
 
     /// `path` 로 들어가 목록을 뒤 스레드에서 다시 읽는다.
     pub fn navigate(&mut self, path: String) {
-        self.list_then(path, None);
-    }
-
-    fn list_then(&mut self, path: String, pick: Option<String>) {
         let Some(root) = self.root.clone() else {
             return;
         };
         self.start_view(move |ops| ViewDone::List {
             result: ops.unity_list(&root, &path).map_err(|e| e.message),
             path,
-            pick,
         });
     }
 
