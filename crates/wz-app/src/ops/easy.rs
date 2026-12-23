@@ -409,6 +409,59 @@ impl AssetSink for EasyAssetWriter<'_> {
     }
 }
 
+/// 분할 팩 배치에서 WZ 파일의 논리 경로 위쪽. `Data/Map/Map/Map1/Map1_000.wz` 는 `Map1` 폴더 안의
+/// `Map1` 팩이고, 그 위 폴더 `Map`(`Map_000.wz` 가 있음)·`Map` 도 팩 폴더라 `["Map", "Map"]` 이다.
+/// 팩이 없는 폴더(데이터 루트)에서 멈춘다. 파일 이름과 폴더 이름이 다르면(예전 배치 `Map.wz`,
+/// 따로 떼어 둔 파일) 비어 있다.
+fn wz_parent(file: &Path) -> Vec<String> {
+    let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    let own = pack_name(stem).unwrap_or(stem);
+    let Some(mut dir) = file.parent() else {
+        return Vec::new();
+    };
+    if dir.file_name().and_then(|n| n.to_str()) != Some(own) {
+        return Vec::new();
+    }
+    let mut parent = Vec::new();
+    while let Some(up) = dir.parent() {
+        let Some(name) = up.file_name().and_then(|n| n.to_str()) else {
+            break;
+        };
+        if !has_pack(up, name) {
+            break;
+        }
+        parent.push(name.to_owned());
+        dir = up;
+    }
+    parent.reverse();
+    parent
+}
+
+/// `Map1_000` → `Map1`. 번호가 없으면 `None`.
+fn pack_name(stem: &str) -> Option<&str> {
+    let (name, number) = stem.rsplit_once('_')?;
+    (!name.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(name)
+}
+
+/// 폴더에 자기 이름의 팩(`<이름>.wz` 또는 `<이름>_NNN.wz`)이 있는지.
+fn has_pack(dir: &Path, name: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        let path = entry.path();
+        let wz = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("wz"));
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        wz && path.is_file() && (stem == name || pack_name(stem) == Some(name))
+    })
+}
+
 /// `wz easy-compare` 와 `archive.easy_compare` 가 함께 쓰는 비교. `out` 폴더에 `index.html`·
 /// `style.css`·`<타입>.html` 을 쓴다(원본 `EasyCompareWzFiles` 의 비-Base 경로). `images` 의
 /// `output_png` 가 켜지면 바뀐 캔버스·사운드를 `<타입>_files/` 에 PNG·MP3 로 쓰고, `limits` 가 있으면
@@ -455,9 +508,10 @@ pub fn easy_compare(
         output_added_img: images.output_added_img,
         output_removed_img: images.output_removed_img,
         hash_png_file_name: images.hash_png_file_name,
-        tooltips: images.tooltips.any().then_some(wz_diff::TooltipOptions {
+        tooltips: images.tooltips.any().then(|| wz_diff::TooltipOptions {
             kinds: images.tooltips,
             unity_languages: None,
+            wz_parent: wz_parent(new),
         }),
         ..EasyOptions::default()
     };
@@ -509,4 +563,33 @@ pub fn easy_compare(
             .any()
             .then(|| super::EasyTooltipIds::from(report.tooltip_ids)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wz_parent;
+
+    #[test]
+    fn nested_split_packs_get_their_logical_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("Data");
+        for rel in [
+            "Map/Map_000.wz",
+            "Map/Map/Map_000.wz",
+            "Map/Map/Map1/Map1_000.wz",
+            "String/String_000.wz",
+            "Loose/Mob_000.wz",
+        ] {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        assert_eq!(
+            wz_parent(&data.join("Map/Map/Map1/Map1_000.wz")),
+            ["Map", "Map"]
+        );
+        assert_eq!(wz_parent(&data.join("Map/Map/Map_000.wz")), ["Map"]);
+        assert!(wz_parent(&data.join("String/String_000.wz")).is_empty());
+        assert!(wz_parent(&data.join("Loose/Mob_000.wz")).is_empty());
+    }
 }

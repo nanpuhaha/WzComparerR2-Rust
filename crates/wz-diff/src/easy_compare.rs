@@ -2279,7 +2279,7 @@ mod tests {
                 output_added_img,
                 tooltips: Some(TooltipOptions {
                     kinds: crate::TooltipKinds::ALL,
-                    unity_languages: None,
+                    ..TooltipOptions::default()
                 }),
                 ..opts()
             };

@@ -68,6 +68,10 @@ pub struct TooltipOptions {
     /// Unity 보고서면 새·옛 쪽 `String` 아래 언어 폴더(원본 `GetUnityTooltipLanguage`). 언어가 없거나
     /// `기본` 이면 `String\` 바로 아래를 본다. WZ 보고서는 `None`.
     pub unity_languages: Option<[Option<String>; 2]>,
+    /// WZ 파일 하나의 논리 경로 위쪽(`Map/Map/Map1/Map1_000.wz` 면 `["Map", "Map"]`). 행 경로는
+    /// 파일 이름(`Map1`)에서 시작하므로 이것을 앞에 붙여 원본 Base 비교의 경로(`Map\Map\Map1\…`)로
+    /// 맞춘다. 최상위 타입 파일(`String_000.wz`)이나 예전 배치(`Map.wz`)면 비어 있다.
+    pub wz_parent: Vec<String>,
 }
 
 /// 원본 `List<int>` 처럼 처음 본 순서를 지키는 ID 목록.
@@ -340,6 +344,8 @@ impl TooltipNode<'_> {
 pub struct TooltipCollector {
     kinds: TooltipKinds,
     unity: bool,
+    /// `wz_parent` 를 `\` 로 이은 앞부분(끝에 `\`). 없으면 빈 문자열.
+    parent: String,
     strings: [StringRegexes; 2],
     ids: TooltipIds,
 }
@@ -357,6 +363,11 @@ impl TooltipCollector {
         Self {
             kinds: options.kinds,
             unity,
+            parent: options
+                .wz_parent
+                .iter()
+                .map(|segment| format!("{segment}\\"))
+                .collect(),
             strings: [
                 StringRegexes::new(unity, language(0)),
                 StringRegexes::new(unity, language(1)),
@@ -393,10 +404,13 @@ impl TooltipCollector {
             self.collect_unity(new, old, changed);
         } else {
             // 원본 Base 분할 비교는 경로가 타입 이름(`String\…`)으로 시작한다. 나눈 파일 하나
-            // (`String_000.wz`)를 비교하면 첫 조각이 파일 이름이라 그 번호를 뗀다.
-            let img_name = type_root(img_name);
+            // (`String_000.wz`)를 비교하면 첫 조각이 파일 이름이라 그 번호를 떼고, 하위 폴더의
+            // 파일(`Map1_000.wz`)이면 논리 경로 위쪽(`Map\Map\`)을 붙인다.
+            let parent = self.parent.clone();
+            let logical = |path: &str| format!("{parent}{}", type_root(path));
+            let img_name = logical(img_name);
             for node in [new, old].into_iter().flatten() {
-                let path = type_root(node.path_to_file);
+                let path = logical(node.path_to_file);
                 let node = TooltipNode {
                     path_to_file: &path,
                     value: node.value,
@@ -717,7 +731,7 @@ mod tests {
     fn wz(kinds: TooltipKinds) -> TooltipCollector {
         TooltipCollector::new(&TooltipOptions {
             kinds,
-            unity_languages: None,
+            ..TooltipOptions::default()
         })
     }
 
@@ -875,6 +889,22 @@ mod tests {
     }
 
     #[test]
+    fn nested_split_files_get_their_logical_parent() {
+        let mut c = TooltipCollector::new(&TooltipOptions {
+            kinds: TooltipKinds::ALL,
+            wz_parent: vec!["Map".into(), "Map".into()],
+            ..TooltipOptions::default()
+        });
+        c.collect(
+            r"Map1_000\100000000.img",
+            node(r"Map1_000\100000000.img\info\barrier"),
+            None,
+            true,
+        );
+        assert_eq!(c.ids().map.ids(), [100000000]);
+    }
+
+    #[test]
     fn split_file_names_count_as_their_type() {
         assert_eq!(type_root(r"String_000\Mob.img"), r"String\Mob.img");
         assert_eq!(type_root("Mob_001"), "Mob");
@@ -926,6 +956,7 @@ mod tests {
         let mut c = TooltipCollector::new(&TooltipOptions {
             kinds: TooltipKinds::ALL,
             unity_languages: Some([Some("KR".into()), Some("JP".into())]),
+            ..TooltipOptions::default()
         });
         // 새 쪽은 KR(대소문자 무시), 옛 쪽은 JP 만 String 으로 본다.
         c.collect(
@@ -957,6 +988,7 @@ mod tests {
         let mut c = TooltipCollector::new(&TooltipOptions {
             kinds: TooltipKinds::ALL,
             unity_languages: Some([Some("기본".into()), None]),
+            ..TooltipOptions::default()
         });
         c.collect(
             "",

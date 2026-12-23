@@ -120,6 +120,7 @@ pub fn unity_easy_compare(
         Some(wz_diff::TooltipOptions {
             kinds: opts.tooltips,
             unity_languages: Some([language(&new_source)?, language(&old_source)?]),
+            wz_parent: Vec::new(),
         })
     } else {
         None
