@@ -76,9 +76,9 @@ pub struct UnityPanelState {
     /// 연 폴더의 번들 폴더. 목록·그림·소리 연산의 `root` 다.
     root: Option<PathBuf>,
     pending: Option<Receiver<OpenResult>>,
-    /// 뒤 스레드에서 도는 목록·미리보기. 새 요청이 오면 앞 것은 버린다(`view_seq`).
-    view: Option<Receiver<(u64, ViewDone)>>,
-    view_seq: u64,
+    /// 뒤 스레드에서 도는 목록·미리보기 하나. 새 요청은 이 수신기를 바꿔 끼운다: 앞 워커는 멈추지
+    /// 않고 끝까지 돌지만 그 결과는 버린 채널로 가서 보이지 않는다(마지막 요청만 반영한다).
+    view: Option<Receiver<ViewDone>>,
     /// 메인 트리에서 고른 마디를 찾은 결과(찾았는지). 앱이 받아 패널을 보이거나 상태 줄에 적는다.
     revealed: Option<(String, bool)>,
     /// 뒤 스레드에서 돌고 있는 PNG·Ogg 저장.
@@ -196,14 +196,12 @@ impl UnityPanelState {
         }
     }
 
-    /// `work` 를 뒤 스레드로 보낸다. 앞서 보낸 목록·미리보기 결과는 버린다.
+    /// `work` 를 뒤 스레드로 보낸다. 앞서 보낸 목록·미리보기 결과는 버린다([`Self::view`]).
     fn start_view(&mut self, work: impl FnOnce(&AppOps) -> ViewDone + Send + 'static) {
-        self.view_seq += 1;
-        let seq = self.view_seq;
         let ops = self.ops.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send((seq, work(&ops)));
+            let _ = tx.send(work(&ops));
         });
         self.view = Some(rx);
     }
@@ -217,7 +215,7 @@ impl UnityPanelState {
         let Some(rx) = &self.view else {
             return;
         };
-        let (seq, done) = match rx.try_recv() {
+        let done = match rx.try_recv() {
             Ok(done) => done,
             Err(std::sync::mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(SAVE_POLL);
@@ -230,9 +228,6 @@ impl UnityPanelState {
             }
         };
         self.view = None;
-        if seq != self.view_seq {
-            return;
-        }
         match done {
             ViewDone::List { path, result } => match result {
                 Ok(items) => self.show_list(path, items),

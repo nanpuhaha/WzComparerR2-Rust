@@ -951,62 +951,47 @@ pub fn decode_png_ref_to_rgba(
 
 #[cfg(test)]
 mod tests {
-    /// 행마다 다른 필터로 쓴 PNG(다른 인코더가 쓸 법한 꼴)를 만든다.
-    fn filtered_png(width: u32, rgba: &[u8], filters: &[u8]) -> Vec<u8> {
-        let row = width as usize * 4;
-        let mut raw = Vec::new();
-        for (y, filter) in filters.iter().enumerate() {
-            raw.push(*filter);
-            let line = &rgba[y * row..(y + 1) * row];
-            let prev = (y > 0).then(|| &rgba[(y - 1) * row..y * row]);
-            for x in 0..row {
-                let left = if x >= 4 { line[x - 4] } else { 0 };
-                let up = prev.map_or(0, |p| p[x]);
-                let up_left = if x >= 4 {
-                    prev.map_or(0, |p| p[x - 4])
-                } else {
-                    0
-                };
-                let predicted = match filter {
-                    0 => 0,
-                    1 => left,
-                    2 => up,
-                    3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                    _ => paeth(left, up, up_left),
-                };
-                raw.push(line[x].wrapping_sub(predicted));
-            }
-        }
-        // 같은 크기의 필터 0 PNG 에서 IDAT 만 바꾼다.
-        let plain = encode_png_rgba8(width, filters.len() as u32, rgba);
-        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
-        std::io::Write::write_all(&mut enc, &raw).unwrap();
-        let idat = enc.finish().unwrap();
-        let mut out = plain[..8 + 25].to_vec();
-        out.extend_from_slice(&(idat.len() as u32).to_be_bytes());
-        let mut chunk = b"IDAT".to_vec();
-        chunk.extend_from_slice(&idat);
-        out.extend_from_slice(&chunk);
-        out.extend_from_slice(&crc32fast::hash(&chunk).to_be_bytes());
-        out.extend_from_slice(&[0, 0, 0, 0]);
-        out.extend_from_slice(b"IEND");
-        out.extend_from_slice(&crc32fast::hash(b"IEND").to_be_bytes());
-        out
+    /// 3x5 RGBA PNG. 다섯 행이 차례로 필터 0(None)·1(Sub)·2(Up)·3(Average)·4(Paeth)로 쓰였다.
+    /// 이 디코더와 따로 Pillow 13 으로 풀어 [`filtered_fixture_rgba`] 와 같은지 확인했다.
+    const FILTERED_FIXTURE: [u8; 122] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x05, 0x08, 0x06, 0x00, 0x00, 0x00, 0x80,
+        0x71, 0x56, 0xa2, 0x00, 0x00, 0x00, 0x41, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60,
+        0x50, 0xf5, 0xca, 0x9f, 0xb2, 0xf3, 0x1e, 0x87, 0x6e, 0x50, 0xf9, 0x1c, 0xc6, 0x83, 0xcf,
+        0x04, 0x4c, 0x67, 0xce, 0x9c, 0x32, 0x65, 0xca, 0xcc, 0x99, 0x33, 0x99, 0x8e, 0x1d, 0x3b,
+        0x78, 0xf0, 0x18, 0x08, 0x00, 0x49, 0x66, 0x2e, 0x19, 0x7d, 0xc7, 0xd5, 0x1b, 0x80, 0x40,
+        0x77, 0xf5, 0x6a, 0x16, 0x88, 0x28, 0x50, 0x78, 0xe6, 0xcc, 0x63, 0x00, 0x06, 0x66, 0x22,
+        0xf4, 0xc0, 0xc9, 0x42, 0xad, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+        0x60, 0x82,
+    ];
+
+    /// [`FILTERED_FIXTURE`] 의 픽셀: i 번째 바이트가 `i * 37 % 251`.
+    fn filtered_fixture_rgba() -> Vec<u8> {
+        (0..60u32).map(|i| (i * 37 % 251) as u8).collect()
     }
 
     #[test]
     fn decode_png_rgba8_round_trips_and_unfilters_every_row_filter() {
         let (width, height) = (3u32, 5u32);
-        let rgba: Vec<u8> = (0..width * height * 4)
-            .map(|i| (i * 37 % 251) as u8)
-            .collect();
+        let rgba = filtered_fixture_rgba();
         let png = encode_png_rgba8(width, height, &rgba);
         assert_eq!(
             decode_png_rgba8(&png).unwrap(),
             (width, height, rgba.clone())
         );
-        let png = filtered_png(width, &rgba, &[0, 1, 2, 3, 4]);
-        assert_eq!(decode_png_rgba8(&png).unwrap(), (width, height, rgba));
+        // 다른 인코더가 쓸 법한 필터 1~4 행은 고정한 파일로 따로 본다.
+        assert_eq!(
+            decode_png_rgba8(&FILTERED_FIXTURE).unwrap(),
+            (width, height, rgba)
+        );
+        let filters: Vec<u8> = (0..5)
+            .map(|y| {
+                // IDAT 를 풀어 행 머리의 필터 바이트가 정말 0~4 인지.
+                let idat = &FILTERED_FIXTURE[8 + 25 + 8..FILTERED_FIXTURE.len() - 12 - 4];
+                decompress_zlib(idat).unwrap()[y * 13]
+            })
+            .collect();
+        assert_eq!(filters, [0, 1, 2, 3, 4]);
     }
 
     #[test]
