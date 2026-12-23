@@ -1,15 +1,54 @@
-// wz-gui — `wz-app` 연산 다리 (#62, ADR-0007).
+// wz-gui — `wz-app` 연산 다리 (#62, #183, ADR-0007).
 //
-// GUI 는 CLI·MCP·데몬과 같은 연산을 프로세스 안에서 부른다. 같은 코드가 답하므로 화면에 보이는
-// 자식 목록·PNG 가 `wz call node.list`·`wz export-png` 와 어긋나지 않는다. GUI 는 데몬에 의존하지
-// 않는다(데몬이 없어도, 다른 빌드의 데몬이 떠 있어도 그대로 동작한다).
+// GUI 는 paseo 처럼 데몬에 붙는 창이다(#181). 켜질 때 데몬에 붙고, 없으면 `wz daemon start` 로
+// 띄운다([`AppOps::start_daemon`]). 워커가 부르는 연산(트리 자식 목록, PNG)은 데몬에 맡겨 에이전트
+// (`wz mcp`·`wz call`)와 같은 열린 아카이브·캐시를 쓴다. 연산 이름과 입출력이 같으므로 화면에 보이는
+// 자식 목록·PNG 가 `wz call node.list`·`wz export-png` 와 어긋나지 않는다. 데몬을 띄울 수 없거나 다른
+// 빌드이면 같은 연산을 프로세스 안에서 돌리고 상태 표시줄에 알린다. GUI 를 닫아도 데몬은 남는다.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crossbeam_channel::{Receiver, Sender};
+use serde_json::{json, Value};
 use wz_app::{AppError, ArtifactPolicy, Engine, OpContext};
+
+/// 데몬 연결 상태. 상태 표시줄에 보인다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DaemonStatus {
+    /// 데몬을 쓰지 않는다(`WZ_DAEMON=off`, 시험의 기본).
+    Off,
+    /// 붙거나 띄우는 중. 그동안의 연산은 프로세스 안에서 돈다.
+    Starting,
+    /// 데몬에 붙었다.
+    Connected {
+        /// 데몬 pid.
+        pid: u32,
+    },
+    /// 데몬을 쓰지 못해 프로세스 안에서 돈다. 까닭.
+    Local(String),
+}
+
+impl DaemonStatus {
+    /// 상태 표시줄 문구.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Off => "데몬 꺼짐".to_owned(),
+            Self::Starting => "데몬 연결 중…".to_owned(),
+            Self::Connected { pid } => format!("데몬 연결됨 (pid {pid})"),
+            Self::Local(_) => "데몬 없이 실행 중".to_owned(),
+        }
+    }
+
+    /// 마우스를 올렸을 때 보일 까닭.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Local(why) => Some(why),
+            _ => None,
+        }
+    }
+}
 
 /// 트리에 보일 자식 노드 하나(`node.list` 결과).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +99,8 @@ pub struct AppOps {
     done_rx: Receiver<OpsDone>,
     /// 결과를 보낸 뒤 깨울 egui 컨텍스트. 입력이 없어 멈춘 화면도 결과가 오면 다시 그린다.
     waker: Arc<OnceLock<egui::Context>>,
+    /// 데몬 연결 상태. [`AppOps::start_daemon`] 전에는 [`DaemonStatus::Off`] 라 프로세스 안에서 돈다.
+    daemon: Arc<Mutex<DaemonStatus>>,
 }
 
 impl Default for AppOps {
@@ -70,17 +111,110 @@ impl Default for AppOps {
             done_tx,
             done_rx,
             waker: Arc::default(),
+            daemon: Arc::new(Mutex::new(DaemonStatus::Off)),
         }
     }
 }
 
 impl AppOps {
+    /// 산출물(PNG 등) 폴더. 데몬에 맡긴 연산도 여기에 쓰고 GUI 가 읽는다.
+    fn artifact_dir() -> PathBuf {
+        std::env::temp_dir().join("wzcr-gui-artifacts")
+    }
+
     fn context() -> OpContext {
-        // 산출물 파일을 쓰는 연산은 부르지 않지만 OpContext 에는 정책이 있어야 한다.
         OpContext::new(
             Arc::new(AtomicBool::new(false)),
-            ArtifactPolicy::new(std::env::temp_dir().join("wzcr-gui-artifacts")),
+            ArtifactPolicy::new(Self::artifact_dir()),
         )
+    }
+
+    /// 지금 데몬 연결 상태.
+    pub fn daemon_status(&self) -> DaemonStatus {
+        self.daemon
+            .lock()
+            .map_or(DaemonStatus::Off, |status| status.clone())
+    }
+
+    fn set_daemon_status(&self, status: DaemonStatus) {
+        if let Ok(mut current) = self.daemon.lock() {
+            if *current != status {
+                *current = status;
+                if let Some(ctx) = self.waker.get() {
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
+    /// 데몬에 붙는다. 떠 있지 않으면 이 프로그램 옆(없으면 `PATH`)의 `wz daemon start` 로 띄운다.
+    /// 시간이 걸릴 수 있어 워커 스레드에서 한다. `WZ_DAEMON=off` 면 붙지 않는다.
+    pub fn start_daemon(&self) {
+        self.start_daemon_with(wz_client::wz_program());
+    }
+
+    /// [`Self::start_daemon`] 이되 `wz` 프로그램을 정한다(시험용).
+    pub fn start_daemon_with(&self, wz: PathBuf) {
+        let mode = match wz_client::Mode::from_env() {
+            Ok(wz_client::Mode::Off) => {
+                self.set_daemon_status(DaemonStatus::Off);
+                return;
+            }
+            Ok(_) => None,
+            Err(why) => Some(why),
+        };
+        if let Some(why) = mode {
+            self.set_daemon_status(DaemonStatus::Local(why));
+            return;
+        }
+        self.set_daemon_status(DaemonStatus::Starting);
+        let ops = self.clone();
+        std::thread::spawn(move || {
+            let status = match wz_client::ensure_running(&wz) {
+                Ok(info) => DaemonStatus::Connected { pid: info.pid },
+                Err(why) => {
+                    DaemonStatus::Local(format!("데몬을 쓰지 못해 프로세스 안에서 실행한다: {why}"))
+                }
+            };
+            ops.set_daemon_status(status);
+        });
+    }
+
+    /// 데몬에 연산을 맡긴다. 데몬을 쓰지 않으면(꺼짐·붙는 중·없음) `None` 이고, 호출자가 프로세스
+    /// 안에서 돌린다. 결과에 따라 상태 표시줄도 고친다.
+    fn relay(&self, op: &str, input: &Value) -> Option<Result<Value, AppError>> {
+        let before = self.daemon_status();
+        if matches!(before, DaemonStatus::Off | DaemonStatus::Starting) {
+            return None;
+        }
+        match wz_client::relay_op(
+            wz_client::Mode::Auto,
+            op,
+            input,
+            &Self::artifact_dir(),
+            &AtomicBool::new(false),
+        ) {
+            wz_client::Relayed::Done(result) => {
+                if matches!(before, DaemonStatus::Local(_)) {
+                    // 끊겼던 데몬이 다시 답했다(사용자가 다시 띄웠다).
+                    if let Ok((_, info)) = wz_client::connect() {
+                        self.set_daemon_status(DaemonStatus::Connected { pid: info.pid });
+                    }
+                }
+                Some(result)
+            }
+            wz_client::Relayed::Local(why) => {
+                self.set_daemon_status(DaemonStatus::Local(why.unwrap_or_else(|| {
+                    "데몬이 꺼져 있어 프로세스 안에서 실행한다 (`wz daemon start`)".to_owned()
+                })));
+                None
+            }
+            // Auto 라 오지 않지만, 오면 프로세스 안에서 돈다.
+            wz_client::Relayed::Required(why) => {
+                self.set_daemon_status(DaemonStatus::Local(why));
+                None
+            }
+        }
     }
 
     /// 연산을 돌리는 엔진. Unity 패널도 이것을 써서 같은 Classic World 원본(카탈로그·캐시)을
@@ -99,40 +233,94 @@ impl AppOps {
     /// `root`(WZ 파일이나 데이터 루트)의 가상 경로 `path` 아래 자식을 `(이름, 트리 종류)` 로.
     /// `node.list` 와 같은 코드다. 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
     pub fn children(&self, root: &Path, path: &str) -> Result<Vec<TreeChild>, AppError> {
-        let children = wz_app::ops::list_children(
-            &self.engine,
-            root,
-            path.trim_start_matches('/'),
-            &Self::context(),
-        )?;
+        let path = path.trim_start_matches('/');
+        // 경로를 JSON 문자열로 보내므로 UTF-8 이 아닌 파일 이름은 프로세스 안에서 연다.
+        if let Some(root_text) = root.to_str() {
+            if let Some(result) = self.children_via_daemon(root_text, path) {
+                return result;
+            }
+        }
+        let children = wz_app::ops::list_children(&self.engine, root, path, &Self::context())?;
         Ok(children
             .into_iter()
-            .map(|c| TreeChild {
-                kind: match c.kind {
-                    // Classic World(Unity) 루트에서는 폴더·이미지도 이 목록으로 온다(#172).
-                    wz_app::NodeKind::Directory => "dir".to_owned(),
-                    wz_app::NodeKind::Image => "img".to_owned(),
-                    _ => tree_kind(c.value_type.as_deref()).to_owned(),
-                },
-                expandable: matches!(
+            .map(|c| {
+                tree_child(
+                    c.name,
                     c.kind,
-                    wz_app::NodeKind::Directory | wz_app::NodeKind::Image
-                ) || c.children.is_some_and(|n| n > 0),
-                name: c.name,
+                    c.value_type.as_deref(),
+                    c.children.unwrap_or(0),
+                )
             })
             .collect())
+    }
+
+    /// `node.list` 를 데몬에 맡겨 쪽마다 받는다. 데몬을 쓰지 않으면 `None`.
+    fn children_via_daemon(
+        &self,
+        root: &str,
+        path: &str,
+    ) -> Option<Result<Vec<TreeChild>, AppError>> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut input = json!({ "root": root, "path": path, "limit": 5000 });
+            if let Some(cursor) = &cursor {
+                input["cursor"] = Value::from(cursor.as_str());
+            }
+            // 첫 쪽에서 데몬을 쓰지 않기로 했으면 프로세스 안에서 처음부터 돈다. 쪽 사이에 끊기면
+            // 섞인 목록이 되지 않게 오류로 알린다(목록이 바뀌었을 수 있다).
+            let page = match self.relay("node.list", &input) {
+                Some(Ok(page)) => page,
+                Some(Err(err)) => return Some(Err(err)),
+                None if out.is_empty() && cursor.is_none() => return None,
+                None => {
+                    return Some(Err(AppError::internal(
+                        "목록을 받는 도중 데몬 연결이 끊겼다",
+                    )))
+                }
+            };
+            for child in page["children"].as_array().into_iter().flatten() {
+                let Some(name) = child["name"].as_str() else {
+                    continue;
+                };
+                let kind = match child["kind"].as_str() {
+                    Some("directory") => wz_app::NodeKind::Directory,
+                    Some("image") => wz_app::NodeKind::Image,
+                    _ => wz_app::NodeKind::Property,
+                };
+                let count = child["children"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(0);
+                out.push(tree_child(
+                    name.to_owned(),
+                    kind,
+                    child["value_type"].as_str(),
+                    count,
+                ));
+            }
+            match page["next_cursor"].as_str() {
+                Some(next) if page["truncated"].as_bool() == Some(true) => {
+                    cursor = Some(next.to_owned());
+                }
+                _ => return Some(Ok(out)),
+            }
+        }
     }
 
     /// `canvas.export_png` 와 `wz export-png` 가 쓰는 변환으로 PNG 파일 바이트를 만든다.
     /// 캔버스가 아닌 노드(이미지 포함)면 그 아래 첫 캔버스를 쓴다.
     pub fn export_png(&self, root: &Path, path: &str) -> Result<Vec<u8>, AppError> {
-        wz_app::ops::export_png(
-            &self.engine,
-            root,
-            path.trim_start_matches('/'),
-            &Self::context(),
-        )
-        .map(|image| image.bytes)
+        let path = path.trim_start_matches('/');
+        if let Some(root_text) = root.to_str() {
+            // 데몬이 산출물(응답 안 Base64 나 산출물 폴더의 파일)로 돌려준다. IPC 로 바이너리를
+            // 보내지 않는다.
+            let input = json!({ "root": root_text, "path": path });
+            if let Some(result) = self.relay("canvas.export_png", &input) {
+                return result.and_then(|out| wz_app::read_artifact(&out["png"]));
+            }
+        }
+        wz_app::ops::export_png(&self.engine, root, path, &Self::context()).map(|image| image.bytes)
     }
 
     /// 워커가 결과를 보낸 뒤 다시 그리게 할 컨텍스트. 처음 한 번만 정해진다.
@@ -260,6 +448,26 @@ fn encode_anim(frames: &[wz_image::ExportFrame], as_gif: bool) -> Result<Vec<u8>
         wz_image::encode_apng_rgba8(width, height, &anim, 0)
     };
     encoded.map_err(|err| err.to_string())
+}
+
+/// `node.list` 의 한 줄을 트리 줄로. 프로세스 안 결과와 데몬 결과가 같은 규칙을 쓴다.
+fn tree_child(
+    name: String,
+    kind: wz_app::NodeKind,
+    value_type: Option<&str>,
+    children: usize,
+) -> TreeChild {
+    TreeChild {
+        kind: match kind {
+            // Classic World(Unity) 루트에서는 폴더·이미지도 이 목록으로 온다(#172).
+            wz_app::NodeKind::Directory => "dir".to_owned(),
+            wz_app::NodeKind::Image => "img".to_owned(),
+            wz_app::NodeKind::Property => tree_kind(value_type).to_owned(),
+        },
+        expandable: matches!(kind, wz_app::NodeKind::Directory | wz_app::NodeKind::Image)
+            || children > 0,
+        name,
+    }
 }
 
 /// `node.list` 의 `value_type` 을 트리 패널 표기로.
@@ -423,6 +631,46 @@ mod tests {
             std::fs::read(&out).unwrap(),
             ops.export_png(&wz, "/canvas.img").unwrap()
         );
+    }
+
+    /// 데몬을 띄울 수 없으면(여기서는 `wz` 가 없다) 상태 표시줄에 까닭을 두고 같은 연산을 프로세스
+    /// 안에서 돌린다. 데몬이 떠 있는 컴퓨터에서 돌아도 결과는 같다(데몬이 같은 연산을 돌린다).
+    #[test]
+    fn without_a_daemon_the_same_ops_run_in_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = dir.path().join("Props.wz");
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        let expected = AppOps::default().children(&wz, "/canvas.img").unwrap();
+        let expected_png = AppOps::default().export_png(&wz, "/canvas.img").unwrap();
+
+        let ops = AppOps::default();
+        assert_eq!(ops.daemon_status(), DaemonStatus::Off);
+        ops.start_daemon_with(dir.path().join("no-such-wz"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while ops.daemon_status() == DaemonStatus::Starting {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "데몬 연결이 끝나지 않았다"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let DaemonStatus::Local(why) = ops.daemon_status() {
+            assert!(!why.is_empty());
+        }
+        assert_eq!(ops.children(&wz, "/canvas.img").unwrap(), expected);
+        assert_eq!(ops.export_png(&wz, "/canvas.img").unwrap(), expected_png);
+    }
+
+    #[test]
+    fn daemon_status_labels() {
+        assert_eq!(DaemonStatus::Off.label(), "데몬 꺼짐");
+        assert_eq!(
+            DaemonStatus::Connected { pid: 7 }.label(),
+            "데몬 연결됨 (pid 7)"
+        );
+        let local = DaemonStatus::Local("까닭".into());
+        assert_eq!(local.detail(), Some("까닭"));
+        assert_eq!(DaemonStatus::Starting.detail(), None);
     }
 
     /// 파일 이름이 UTF-8 이 아니어도 열린다(경로를 JSON 문자열로 바꾸지 않는다).

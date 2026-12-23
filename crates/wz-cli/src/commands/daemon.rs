@@ -423,6 +423,11 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             "  열린 아카이브: {} (유휴 해제 {}회)",
             stats["engine"]["open_archives"], stats["idle_releases"]
         );
+        // GUI·CLI·MCP 가 같은 데이터를 열면 적중이 늘고 새로 연 횟수는 그대로다(#184).
+        println!(
+            "  아카이브 캐시: 적중 {}, 새로 연 횟수 {}",
+            stats["engine"]["archive_hits"], stats["engine"]["archive_misses"]
+        );
         println!(
             "  연결: {}, 진행 중 호출: {}",
             stats["connections"], stats["calls_in_flight"]

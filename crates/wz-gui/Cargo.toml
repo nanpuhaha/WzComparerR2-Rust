@@ -18,6 +18,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # CLI·MCP·데몬과 같은 연산을 프로세스 안에서 쓴다(#62, ADR-0007).
 wz-app = { path = "../../crates/wz-app" }
+# GUI 는 데몬에 붙는 창이다(#183). 데몬을 쓸 수 없으면 wz-app 을 프로세스 안에서 쓴다.
+wz-client = { path = "../../crates/wz-client" }
 wz-core = { path = "../../crates/wz-core" }
 wz-image = { path = "../../crates/wz-image" }
 wz-pool = { path = "../../crates/wz-pool" }
