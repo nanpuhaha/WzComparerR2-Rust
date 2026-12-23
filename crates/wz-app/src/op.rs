@@ -14,6 +14,13 @@ pub trait Operation: 'static {
     /// 출력. JSON 으로 낸다.
     type Output: Serialize + schemars::JsonSchema;
 
+    /// 입력 중 실제 파일·폴더 경로인 최상위 필드. 나머지(`node.get` 의 `path` 같은 가상 경로,
+    /// 오프셋)는 파일 시스템 경로가 아니다. 대부분의 연산은 데이터 루트 `root` 하나라 그것이 기본이다.
+    ///
+    /// 데몬 중계는 이 필드를 호출한 프로세스 기준 절대 경로로 바꿔 보내고(작업 디렉터리가 다르다),
+    /// 원격 MCP 는 이 필드가 허용한 데이터 폴더 아래인지 본다(#182, #185).
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["root"];
+
     /// 설명·효과·비용·노출 표면.
     fn meta() -> OpMeta;
 

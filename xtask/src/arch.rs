@@ -564,6 +564,45 @@ pub(crate) fn check(root: &Path) -> Vec<String> {
     violations.extend(check_packages(root, &packages, RULES));
     violations.extend(unknown_manifests(root, &packages));
     violations.extend(check_tracked_assets(root));
+    violations.extend(check_runtime_free(root));
+    violations
+}
+
+/// 비동기 런타임 없이 빌드돼야 하는 크레이트. 직접 의존성 이름만 보는 규칙으로는 `wz-ipc` 의
+/// `server` 기능처럼 같은 이름의 의존성이 기능으로 tokio 를 끌어오는 경우를 잡지 못한다.
+const RUNTIME_FREE: &[(&str, &str)] = &[("wz-client", "tokio")];
+
+/// 그 크레이트만 골라 푼 일반 의존성 트리(`cargo tree -p <크레이트> -e normal`)에 금지한 크레이트가
+/// 없는지 본다. 워크스페이스 전체를 풀면 데몬이 켠 기능이 합쳐지므로 따로 푼다(#182).
+fn check_runtime_free(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (krate, banned) in RUNTIME_FREE {
+        let output =
+            std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+                .current_dir(root)
+                .args([
+                    "tree", "-p", krate, "-e", "normal", "--prefix", "none", "--format", "{p}",
+                ])
+                .output();
+        match output {
+            Ok(out) if out.status.success() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(line) = text
+                    .lines()
+                    .find(|line| line.split_whitespace().next() == Some(banned))
+                {
+                    violations.push(format!(
+                        "{krate}: 단독 빌드의 일반 의존성에 {banned} 가 들어온다 ({line})"
+                    ));
+                }
+            }
+            Ok(out) => violations.push(format!(
+                "{krate}: cargo tree 가 실패했다: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+            Err(err) => violations.push(format!("{krate}: cargo tree 를 실행하지 못했다: {err}")),
+        }
+    }
     violations
 }
 

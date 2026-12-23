@@ -230,11 +230,44 @@ pub fn relay_op(
     artifact_dir: &Path,
     cancel: &AtomicBool,
 ) -> Relayed {
+    // 읽기만 하는 연산은 다시 돌려도 안전하다. 파일을 쓰는 연산은 결과가 불확실하다.
+    let read_only = Registry::builtin()
+        .get(op)
+        .is_some_and(|entry| entry.meta().effect == Effect::ReadOnly);
+    let params = CallParams {
+        op: op.into(),
+        input: with_absolute_paths(op, input.clone()),
+        artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
+    };
+    relay_with(mode, &params, read_only, cancel, || {
+        connect().map(|(client, _)| client)
+    })
+}
+
+/// 연결 하나로 `call` 하나를 보내는 쪽. 시험에서는 가짜로 바꾼다.
+trait Caller {
+    fn call(&mut self, params: &CallParams, cancel: &AtomicBool) -> Result<Value, ClientError>;
+}
+
+impl Caller for Client {
+    fn call(&mut self, params: &CallParams, cancel: &AtomicBool) -> Result<Value, ClientError> {
+        self.call_cancellable(params, CallOptions::default(), cancel, |_| {})
+    }
+}
+
+/// [`relay_op`] 의 규칙. 연결은 `connect` 로 한다(꺼짐이면 부르지 않는다).
+fn relay_with<C: Caller>(
+    mode: Mode,
+    params: &CallParams,
+    read_only: bool,
+    cancel: &AtomicBool,
+    connect: impl FnOnce() -> Result<C, Unavailable>,
+) -> Relayed {
     if mode == Mode::Off {
         return Relayed::Local(None);
     }
-    let (mut client, _) = match connect() {
-        Ok(connected) => connected,
+    let mut client = match connect() {
+        Ok(client) => client,
         Err(why) => {
             return match (mode, &why) {
                 (Mode::Require, _) => Relayed::Required(why.to_string()),
@@ -245,12 +278,7 @@ pub fn relay_op(
             };
         }
     };
-    let params = CallParams {
-        op: op.into(),
-        input: with_absolute_paths(op, input.clone()),
-        artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
-    };
-    match client.call_cancellable(&params, CallOptions::default(), cancel, |_| {}) {
+    match client.call(params, cancel) {
         Ok(value) => Relayed::Done(Ok(value)),
         Err(ClientError::Rpc(err)) if err.code == error_code::RESULT_IN_FILE => {
             Relayed::Done(read_result_file(err.data.as_ref()))
@@ -266,21 +294,12 @@ pub fn relay_op(
         Err(_) if cancel.load(Ordering::Relaxed) => {
             Relayed::Done(Err(AppError::new(ErrorCode::Cancelled, "취소됐다")))
         }
-        Err(err) => {
-            // 읽기만 하는 연산은 다시 돌려도 안전하다. 파일을 쓰는 연산은 결과가 불확실하다.
-            let read_only = Registry::builtin()
-                .get(op)
-                .is_some_and(|entry| entry.meta().effect == Effect::ReadOnly);
-            if read_only {
-                Relayed::Local(Some(format!(
-                    "데몬 호출이 실패해 프로세스 안에서 다시 실행한다: {err}"
-                )))
-            } else {
-                Relayed::Done(Err(AppError::internal(format!(
-                    "데몬 호출이 실패했다(결과가 불확실해 다시 실행하지 않는다): {err}"
-                ))))
-            }
-        }
+        Err(err) if read_only => Relayed::Local(Some(format!(
+            "데몬 호출이 실패해 프로세스 안에서 다시 실행한다: {err}"
+        ))),
+        Err(err) => Relayed::Done(Err(AppError::internal(format!(
+            "데몬 호출이 실패했다(결과가 불확실해 다시 실행하지 않는다): {err}"
+        )))),
     }
 }
 
@@ -344,15 +363,86 @@ mod tests {
         assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
     }
 
+    /// 연결 시도를 세고, 정한 오류(없으면 성공)를 돌려주는 가짜 데몬.
+    struct Fake {
+        calls: std::rc::Rc<std::cell::Cell<u32>>,
+        fail: Option<fn() -> ClientError>,
+    }
+
+    impl Caller for Fake {
+        fn call(&mut self, _: &CallParams, _: &AtomicBool) -> Result<Value, ClientError> {
+            self.calls.set(self.calls.get() + 1);
+            match self.fail {
+                Some(err) => Err(err()),
+                None => Ok(serde_json::json!({ "ok": true })),
+            }
+        }
+    }
+
+    fn params() -> CallParams {
+        CallParams {
+            op: "node.list".into(),
+            input: serde_json::json!({}),
+            artifact_dir: None,
+        }
+    }
+
+    /// `relay_with` 를 돌리고 (결과, 연결 시도 수, call 수).
+    fn run(mode: Mode, read_only: bool, fail: Option<fn() -> ClientError>) -> (Relayed, u32, u32) {
+        let connects = std::cell::Cell::new(0);
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let fake_calls = calls.clone();
+        let relayed = relay_with(mode, &params(), read_only, &AtomicBool::new(false), || {
+            connects.set(connects.get() + 1);
+            Ok(Fake {
+                calls: fake_calls,
+                fail,
+            })
+        });
+        (relayed, connects.get(), calls.get())
+    }
+
     #[test]
-    fn off_never_connects() {
-        let relayed = relay_op(
-            Mode::Off,
-            "node.get",
-            &serde_json::json!({}),
-            Path::new("."),
-            &AtomicBool::new(false),
-        );
+    fn off_never_connects_and_require_does() {
+        let (relayed, connects, _) = run(Mode::Off, true, None);
         assert!(matches!(relayed, Relayed::Local(None)));
+        assert_eq!(connects, 0, "꺼짐이면 연결하지 않는다");
+        let (relayed, connects, calls) = run(Mode::Require, true, None);
+        assert!(matches!(relayed, Relayed::Done(Ok(_))));
+        assert_eq!((connects, calls), (1, 1));
+    }
+
+    /// 연결·hello 뒤 호출 응답을 받지 못했다: 읽기 전용은 프로세스 안에서 다시 돌리고(까닭과 함께),
+    /// 쓰는 연산은 결과가 불확실해 다시 돌리지 않는다. require 는 다시 돌리지 않는다.
+    #[test]
+    fn failed_calls_rerun_only_read_only_ops() {
+        let closed: fn() -> ClientError = || ClientError::Closed;
+        let (relayed, _, calls) = run(Mode::Auto, true, Some(closed));
+        assert!(matches!(relayed, Relayed::Local(Some(_))), "{relayed:?}");
+        assert_eq!(calls, 1);
+        let (relayed, _, _) = run(Mode::Auto, false, Some(closed));
+        assert!(
+            matches!(&relayed, Relayed::Done(Err(err)) if err.message.contains("다시 실행하지 않는다")),
+            "{relayed:?}"
+        );
+        let (relayed, _, _) = run(Mode::Require, true, Some(closed));
+        assert!(matches!(relayed, Relayed::Required(_)), "{relayed:?}");
+    }
+
+    /// 데몬이 없으면 auto 는 조용히 프로세스 안에서, require 는 실행하지 않는다.
+    #[test]
+    fn absent_daemon_by_mode() {
+        let absent = |mode| {
+            relay_with::<Fake>(mode, &params(), true, &AtomicBool::new(false), || {
+                Err(Unavailable::NotRunning)
+            })
+        };
+        assert!(matches!(absent(Mode::Auto), Relayed::Local(None)));
+        assert!(matches!(absent(Mode::Require), Relayed::Required(_)));
+        let unusable =
+            relay_with::<Fake>(Mode::Auto, &params(), true, &AtomicBool::new(false), || {
+                Err(Unavailable::Unusable(ClientError::Closed))
+            });
+        assert!(matches!(unusable, Relayed::Local(Some(_))));
     }
 }

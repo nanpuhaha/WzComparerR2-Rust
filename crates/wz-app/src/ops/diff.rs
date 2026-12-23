@@ -126,6 +126,7 @@ pub struct ArchiveDiff;
 
 impl Operation for ArchiveDiff {
     const NAME: &'static str = "archive.diff";
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["old", "new"];
     type Input = DiffInput;
     type Output = DiffOutput;
 
