@@ -1,0 +1,162 @@
+name: release-binaries
+
+# 배포용 바이너리를 OS·CPU 마다 빌드해 워크플로 산출물(artifact)로 올린다(#26).
+# - `wz`: CLI·MCP(stdio)·데몬이 든 한 바이너리
+# - `wz-gui`: 데몬에 붙는 데스크톱 창(데몬이 없으면 프로세스 안에서 연산)
+# 태그·GitHub 릴리스는 아직 만들지 않는다(사용자 결정: 바이너리 먼저, 태그는 나중). 손으로 돌리거나
+# (Actions → release-binaries → Run workflow) 이 워크플로·빌드 설정을 바꾼 PR 에서 돈다. 산출물은
+# 로그인한 사용자만 받을 수 있고 90일 뒤 지워진다. 태그 푸시로 릴리스를 만드는 단계는 태그 정책을
+# 정한 뒤에 더한다(docs/release-binaries.md).
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/release-binaries.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/wz-gui/Cargo.toml
+      - crates/wz-gui/Cargo.lock
+      - rust-toolchain.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-binaries-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # 두 워크스페이스(루트·crates/wz-gui)가 한 target 폴더를 쓴다.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          # Linux 는 Ubuntu 22.04 에서 빌드해 glibc 2.35 이상이면 돈다(아래 glibc 검사가 확인한다).
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          # Intel 러너에서 빌드해 다른 타깃처럼 실행 시험까지 한다.
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-${{ matrix.target }}
+          workspaces: |
+            .
+            crates/wz-gui
+
+      - name: build wz
+        run: cargo build --release --locked -p wz-cli --target ${{ matrix.target }}
+
+      - name: build wz-gui
+        working-directory: crates/wz-gui
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          name="wzcr-${version}-${{ matrix.target }}"
+          bin="$CARGO_TARGET_DIR/${{ matrix.target }}/release"
+          exe=""
+          if [[ "${{ matrix.target }}" == *windows* ]]; then exe=".exe"; fi
+          mkdir -p "dist/$name"
+          cp "$bin/wz$exe" "$bin/wz-gui$exe" "dist/$name/"
+          cp README.md LICENSE THIRD-PARTY-NOTICES.md "dist/$name/"
+          # README 의 상대 링크(`docs/release-binaries.md`)가 묶음 안에서도 맞게 `docs/` 를 둔다.
+          mkdir -p "dist/$name/docs"
+          cp docs/release-binaries.md "dist/$name/docs/"
+          cd dist
+          if [[ -n "$exe" ]]; then
+            archive="$name.zip"
+            7z a -tzip -bd "$archive" "$name" > /dev/null
+            sha256sum "$archive" > "$archive.sha256"
+          else
+            archive="$name.tar.gz"
+            tar -czf "$archive" "$name"
+            if command -v sha256sum > /dev/null; then
+              sha256sum "$archive" > "$archive.sha256"
+            else
+              shasum -a 256 "$archive" > "$archive.sha256"
+            fi
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "dir=dist/$name" >> "$GITHUB_OUTPUT"
+          echo "archive=dist/$archive" >> "$GITHUB_OUTPUT"
+          cat "$archive.sha256"
+
+      # 올릴 묶음 자체를 빈 폴더에 풀어, 든 파일과 경로를 보고 거기서 꺼낸 CLI 를 실행한다.
+      # GUI 는 창을 띄울 수 없어 파일이 있는지만 본다.
+      - name: check the archive
+        shell: bash
+        env:
+          WZ_DAEMON: "off"
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/archive-check"
+          rm -rf "$check"
+          mkdir -p "$check"
+          archive="${{ steps.package.outputs.archive }}"
+          case "$archive" in
+            *.zip) 7z x -bd -o"$check" "$archive" > /dev/null ;;
+            *) tar -xzf "$archive" -C "$check" ;;
+          esac
+          exe=""
+          if [[ "${{ matrix.target }}" == *windows* ]]; then exe=".exe"; fi
+          root="$check/${{ steps.package.outputs.name }}"
+          for file in "wz$exe" "wz-gui$exe" README.md LICENSE THIRD-PARTY-NOTICES.md docs/release-binaries.md; do
+            test -f "$root/$file" || { echo "묶음에 $file 이 없다"; exit 1; }
+          done
+          "$root/wz$exe" version
+          "$root/wz$exe" --help > /dev/null
+
+      # Linux 바이너리가 요구하는 glibc 가 문서의 최소(2.35)를 넘지 않는지 본다.
+      - name: check glibc baseline
+        if: contains(matrix.target, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="${{ steps.package.outputs.dir }}"
+          for bin in wz wz-gui; do
+            need=$(objdump -T "$dir/$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n 1)
+            echo "$bin: glibc $need"
+            if [[ "$(printf '%s\n2.35\n' "$need" | sort -V | tail -n 1)" != "2.35" ]]; then
+              echo "$bin 이 glibc $need 을 요구한다(문서의 최소는 2.35)"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.archive }}.sha256
+          if-no-files-found: error
+          retention-days: 90
