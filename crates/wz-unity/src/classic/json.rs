@@ -1,10 +1,11 @@
 //! TextAsset JSON 을 마디 트리로 읽는다(원본 `UnityLib/Classic/UnityJson.cs`).
 //!
-//! 원본처럼 `//` 줄 주석을 건너뛰고, 객체 키는 나온 순서대로(같은 키도 그대로) 자식이 되고, 배열은
+//! 원본처럼 `//` 줄 주석을 건너뛰고, 객체 키는 나온 순서대로 자식이 되고, 배열은
 //! `0`, `1` … 자식이 된다. `true`/`false` 는 정수 1/0, `null` 은 값이 없다. 정수는 `i32` 에 들면
 //! `Int`, 아니면 `Long`, 소수점·지수가 있으면 `Double` 이다. 원본과 달리 서로 다른 본문이 같은 트리가
 //! 되는 입력은 받지 않는다: JSON 문법이 아닌 수(`01`·`+1`·`1.`), 담을 수 없는 수(`i64` 를 넘는 정수,
-//! 무한대로 넘치거나 0 으로 사라지는 실수), 짝 없는 대리 문자, 따옴표 안의 날 제어 문자. 그런 본문은
+//! 무한대로 넘치거나 0 으로 사라지는 실수), 짝 없는 대리 문자, 네 자리 16진수가 아닌 `\u`, 따옴표 안의
+//! 날 제어 문자, 한 객체 안의 같은 키(원본은 둘 다 둔다). 그런 본문은
 //! 본문 한 마디로 비교된다.
 
 /// 값.
@@ -142,9 +143,15 @@ impl Parser<'_> {
             self.index += 1;
             return Ok(());
         }
+        let mut seen = std::collections::HashSet::new();
         loop {
             self.skip_whitespace();
             let name = self.string()?;
+            // 원본은 같은 키를 둘 다 자식으로 두지만, 비교 트리는 같은 이름의 첫 마디만 보므로
+            // 뒤쪽 값의 바뀜이 숨는다. 같은 키가 있으면 JSON 으로 읽지 않고 본문으로 비교한다.
+            if !seen.insert(name.clone()) {
+                return Err(self.error("같은 키가 두 번 나온다"));
+            }
             self.expect(b':')?;
             let mut child = JsonNode {
                 name,
@@ -265,7 +272,8 @@ impl Parser<'_> {
         let hex = self
             .text
             .get(self.index..self.index + 4)
-            .ok_or_else(|| self.error("\\u 이스케이프가 끝나지 않았다"))?;
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| self.error("\\u 뒤에 16진수 네 자리가 와야 한다"))?;
         let code = u32::from_str_radix(hex, 16)
             .map_err(|_| self.error("\\u 이스케이프가 16진수가 아니다"))?;
         self.index += 4;
@@ -458,6 +466,10 @@ mod tests {
             "\"a\nb\"",
             "\"a\tb\"",
             r#""\ud83d\u0041""#,
+            r#""\u+123""#,
+            r#""\u-123""#,
+            r#""\u12""#,
+            r#"{"a": 1, "a": 2}"#,
             "-",
             ".5",
         ] {
