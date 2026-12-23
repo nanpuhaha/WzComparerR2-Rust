@@ -24,9 +24,14 @@ struct Daemon {
 
 impl Daemon {
     fn start(dir: &Path, config: &Path) -> Self {
+        Self::start_idle(dir, config, 120)
+    }
+
+    /// `--idle-exit <idle_exit>` 로 띄운다.
+    fn start_idle(dir: &Path, config: &Path, idle_exit: u64) -> Self {
         let socket = socket_name(dir);
         let child = Command::new(env!("CARGO_BIN_EXE_wz"))
-            .args(["daemon", "run", "--idle-exit", "120"])
+            .args(["daemon", "run", "--idle-exit", &idle_exit.to_string()])
             .env("WZ_DAEMON_SOCKET", &socket)
             .env("WZ_DAEMON_CONFIG", config)
             .spawn()
@@ -493,37 +498,7 @@ fn http_session_matches_golden_and_rejects_strangers() {
     }
 
     // 256 KiB 를 넘는 PNG 는 파일 산출물이 되고, 같은 클라이언트가 그 링크를 읽는다.
-    let png = c.call(
-        5,
-        "tools/call",
-        json!({ "name": "wz_canvas_export_png", "arguments": { "path": "Mob/big.img/canvas" } }),
-    );
-    assert_eq!(png["result"]["isError"], json!(false), "{png}");
-    let artifact = png["result"]["structuredContent"]["png"].clone();
-    assert_eq!(artifact["location"]["kind"], "file", "{artifact}");
-    let link = png["result"]["content"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["type"] == "resource_link")
-        .unwrap_or_else(|| panic!("산출물 링크가 없다: {png}"));
-    let uri = link["uri"].as_str().unwrap();
-    assert_eq!(
-        uri,
-        format!("wz://artifact/{}", artifact["sha256"].as_str().unwrap())
-    );
-    let read = c.call(6, "resources/read", json!({ "uri": uri }));
-    let contents = &read["result"]["contents"][0];
-    assert_eq!(contents["mimeType"], "image/png", "{read}");
-    // 받은 바이트의 길이·sha256 이 도구 결과와 같은지 wz-app 의 검사로 본다.
-    let fetched = json!({
-        "sha256": artifact["sha256"],
-        "bytes_len": artifact["bytes_len"],
-        "location": { "kind": "inline", "base64": contents["blob"] },
-    });
-    let bytes = wz_app::read_artifact(&fetched).unwrap();
-    assert!(bytes.len() > 256 * 1024, "{}", bytes.len());
-    assert!(bytes.starts_with(b"\x89PNG"));
+    assert_file_artifact_round_trip(&c);
 
     // data_roots 밖 경로는 도구 오류다(root·path·old/new 모두).
     let outside = dir.path().join("Outside");
@@ -563,6 +538,42 @@ fn http_session_matches_golden_and_rejects_strangers() {
     drop(c);
     drop(tailnet);
     daemon.stop_gracefully();
+}
+
+/// 256 KiB 를 넘는 PNG 를 만들어 파일 산출물이 되는지 보고, 같은 세션에서 그 `wz://artifact` 링크를
+/// `resources/read` 로 읽어 받은 바이트의 길이·sha256 이 도구 결과와 같은지 확인한다.
+fn assert_file_artifact_round_trip(c: &Client) {
+    let png = c.call(
+        5,
+        "tools/call",
+        json!({ "name": "wz_canvas_export_png", "arguments": { "path": "Mob/big.img/canvas" } }),
+    );
+    assert_eq!(png["result"]["isError"], json!(false), "{png}");
+    let artifact = png["result"]["structuredContent"]["png"].clone();
+    assert_eq!(artifact["location"]["kind"], "file", "{artifact}");
+    let link = png["result"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "resource_link")
+        .unwrap_or_else(|| panic!("산출물 링크가 없다: {png}"));
+    let uri = link["uri"].as_str().unwrap();
+    assert_eq!(
+        uri,
+        format!("wz://artifact/{}", artifact["sha256"].as_str().unwrap())
+    );
+    let read = c.call(6, "resources/read", json!({ "uri": uri }));
+    let contents = &read["result"]["contents"][0];
+    assert_eq!(contents["mimeType"], "image/png", "{read}");
+    // 받은 바이트의 길이·sha256 이 도구 결과와 같은지 wz-app 의 검사로 본다.
+    let fetched = json!({
+        "sha256": artifact["sha256"],
+        "bytes_len": artifact["bytes_len"],
+        "location": { "kind": "inline", "base64": contents["blob"] },
+    });
+    let bytes = wz_app::read_artifact(&fetched).unwrap();
+    assert!(bytes.len() > 256 * 1024, "{}", bytes.len());
+    assert!(bytes.starts_with(b"\x89PNG"));
 }
 
 /// stdio 골든의 도구 목록에서 `root` 를 필수에서 뺀 것(HTTP 는 기본 데이터 루트가 있다).
@@ -614,4 +625,57 @@ fn non_loopback_listen_is_refused() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("data_roots"));
+}
+
+/// 연산을 부르지 않는 MCP 요청(`tools/list`)만 계속해도 데몬의 유휴 종료가 미뤄지고, 멈추면
+/// 유휴 종료한다(#198).
+#[test]
+fn listing_tools_keeps_the_daemon_from_idle_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = data_root(dir.path());
+    let config = write_config(dir.path(), &data, "127.0.0.1:0");
+    let mut daemon = Daemon::start_idle(dir.path(), &config, 2);
+    let url = daemon.mcp_url();
+    let addr = url
+        .strip_prefix("http://")
+        .and_then(|u| u.strip_suffix("/mcp"))
+        .unwrap()
+        .to_owned();
+    let token = std::fs::read_to_string(dir.path().join("mcp-token"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    let mut c = Client {
+        addr,
+        token: Some(token),
+        host: "127.0.0.1".into(),
+        session: None,
+    };
+    initialize(&mut c);
+    // 유휴 한도(2초)의 세 배 넘게 목록만 묻는다.
+    let busy_until = Instant::now() + Duration::from_secs(7);
+    let mut id = 100;
+    while Instant::now() < busy_until {
+        let list = c.call(id, "tools/list", json!({}));
+        assert!(list["result"]["tools"].is_array(), "{list}");
+        assert!(
+            daemon.child.try_wait().unwrap().is_none(),
+            "목록을 묻는 동안 데몬이 유휴 종료했다"
+        );
+        id += 1;
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    // 멈추면 유휴 종료한다.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(status) = daemon.child.try_wait().unwrap() {
+            assert!(status.success(), "데몬 종료 코드: {status}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "요청을 멈춰도 유휴 종료하지 않았다"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

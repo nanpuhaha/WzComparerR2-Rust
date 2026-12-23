@@ -873,6 +873,8 @@ impl AppState {
         let stale = |path: &String| path == prefix || path.starts_with(&format!("{prefix}/"));
         self.image_children.retain(|path, _| !stale(path));
         self.pending_children.retain(|path| !stale(path));
+        // 옛 폴더에서 읽지 못한 줄도 버린다. 남으면 새 폴더의 같은 줄을 읽지 않는다(#198).
+        self.failed_children.retain(|path| !stale(path));
         self.expanded.retain(|path| !stale(path));
         if self.selected.as_ref().is_some_and(stale) {
             self.selected = None;
@@ -1030,5 +1032,23 @@ mod open_files_tests {
         assert!(!state.history.items().iter().any(|p| **p == row));
         state.select_path("/x.img".into());
         assert!(state.history.items().iter().any(|p| *p == "/x.img"));
+    }
+
+    /// 옛 폴더의 맨 위 목록을 읽지 못한 뒤 폴더를 바꾸면 새 폴더는 다시 읽는다(#198). WZ 줄의
+    /// 실패는 그대로 둔다.
+    #[test]
+    fn replacing_the_unity_folder_forgets_failed_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        state.open_unity_tree(dir.path().join("broken"));
+        let top = crate::async_io::UNITY_ROOT.to_owned();
+        let child = format!("{top}/Character");
+        state.failed_children.insert(top.clone());
+        state.failed_children.insert(child.clone());
+        state.failed_children.insert("/x.img".into());
+        state.open_unity_tree(dir.path().join("good"));
+        assert!(!state.failed_children.contains(&top));
+        assert!(!state.failed_children.contains(&child));
+        assert!(state.failed_children.contains("/x.img"));
     }
 }
