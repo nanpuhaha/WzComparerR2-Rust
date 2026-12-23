@@ -73,6 +73,9 @@ pub struct SampleSpec {
     /// 오브젝트 하나), 그 오브젝트의 `Map/Obj/acc.img`, `UI/UIWindow2.img`(미니맵 프레임 9-patch)와
     /// 각각의 스프라이트시트. `Map/MapHelper.img` 는 없다.
     pub minimap: bool,
+    /// 스프라이트셋 `UI/Basic.img/BtOK`(#180): 고정 칸 둘(`0` 만 프리팹 Sprite 를 가리킴) 셋 에셋.
+    /// 프리팹 Sprite(1x2)·텍스처를 함께 둔다.
+    pub sprite_set: bool,
 }
 
 impl Default for SampleSpec {
@@ -95,6 +98,7 @@ impl Default for SampleSpec {
             fractional_vector: false,
             prefab_icon: "mark",
             minimap: false,
+            sprite_set: false,
         }
     }
 }
@@ -233,6 +237,9 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
     if spec.broken_clip {
         container.push(("Assets/WzAssets/Sound/KR/Sound/Bgm00.img/Broken.mp3", 8));
     }
+    if spec.sprite_set {
+        container.push(("Assets/WzAssets/SpriteSet/UI/Basic.img/BtOK.asset", 26));
+    }
     if spec.prefab {
         container.push(("Assets/Prefabs/UI/UIMiniMap.prefab", 20));
     }
@@ -304,7 +311,7 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         .u32(spec.data_text.len() as u32)
         .bytes(spec.data_text);
     let mut prefab_objects = Vec::new();
-    if spec.prefab {
+    if spec.prefab || spec.sprite_set {
         let game_object = |components: &[i64], name: &str| {
             let mut g = W::default();
             g.i32(components.len() as i32);
@@ -393,6 +400,23 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
                 data: sprite.0,
             },
         ];
+        if spec.sprite_set {
+            // 고정 칸 둘과 표시 1: 첫 칸만 Sprite, 둘째는 비었다.
+            let mut set = W::default();
+            set.pptr(0, 0)
+                .u8(1)
+                .align()
+                .pptr(0, 0)
+                .string("BtOK")
+                .pptr(0, 25)
+                .pptr(0, 0)
+                .i32(1);
+            prefab_objects.push(ObjSpec {
+                path_id: 26,
+                class_id: 114,
+                data: set.0,
+            });
+        }
     }
     let mut objects = vec![
         ObjSpec {

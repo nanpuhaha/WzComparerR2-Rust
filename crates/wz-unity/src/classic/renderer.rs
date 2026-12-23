@@ -14,7 +14,7 @@ use super::wzss::{cut_sprite, AtlasPage, WzssIndex, WzssUolLink};
 use super::{region_priority, Catalog, EntryLocation};
 use crate::error::{unity_err, Result};
 use crate::objects::{class_id, parse_sprite, parse_text_asset, parse_texture_2d, RectF};
-use crate::spritesheet::SpriteSheetAsset;
+use crate::spritesheet::{SpriteSheetAsset, WzssSprite};
 use crate::texture::{crop_rgba, fetch_pixels, flip_vertical, RgbaImage};
 use crate::wzjs::{WzjsNode, WzjsValue};
 
@@ -42,11 +42,51 @@ impl ClassicSource {
     }
 
     fn image_uncached(&self, path: &str, region: Option<&str>) -> Result<Option<RgbaImage>> {
+        self.find_image(
+            path,
+            region,
+            |entry, sheet_key, image_key, inner, per_image| {
+                self.render_sheet(entry, sheet_key, image_key, inner, per_image)
+            },
+            |entry| self.render_set_sprite(entry),
+        )
+    }
+
+    /// 그림 크기(너비, 높이)를 픽셀을 풀지 않고 얻는다(#180). [`Self::image`] 와 같은 시트·셋·지역판·
+    /// 프레임을 고르고, 크기는 스프라이트시트 색인(WZSS·SpriteSheet `.asset`)의 프레임 사각형,
+    /// 스프라이트셋은 Sprite 오브젝트의 사각형에서 읽는다. 대응을 모르는 이미지 뿌리만 첫 아틀라스
+    /// 페이지의 Texture2D 머리에서 크기를 읽는다. 그림이 없으면 `None`.
+    ///
+    /// 풀어 둔 그림이 캐시에 있으면 그 크기를 쓴다.
+    pub fn image_size(&self, path: &str, region: Option<&str>) -> Result<Option<(u32, u32)>> {
+        let cache_key = format!("{}\0{path}", region.unwrap_or_default().to_uppercase());
+        if let Some(hit) = lock(&self.images).get(&cache_key) {
+            return Ok(Some((hit.width, hit.height)));
+        }
+        self.find_image(
+            path,
+            region,
+            |entry, sheet_key, image_key, inner, per_image| {
+                self.sheet_size(entry, sheet_key, image_key, inner, per_image)
+            },
+            |entry| self.set_sprite_size(entry),
+        )
+    }
+
+    /// [`Self::image`]·[`Self::image_size`] 가 함께 쓰는 고르기: 스프라이트셋 소재, 시트 후보(지역판,
+    /// 없으면 COMMON), 이미지의 스프라이트셋 순.
+    fn find_image<T>(
+        &self,
+        path: &str,
+        region: Option<&str>,
+        sheet: impl Fn(&SheetEntry, &str, &str, &str, bool) -> Result<Option<T>>,
+        set: impl Fn(&SetSpriteEntry) -> Result<T>,
+    ) -> Result<Option<T>> {
         // 스프라이트셋 소재(TW/UI/…, Common/UI/…)는 entries 에 없어 셋 열쇠 앞부분으로 맞춘다.
         if let Some((set_key, set_inner)) = split_set_asset_prefix(&self.catalog, path) {
             let asset = &self.catalog.image.set_assets[set_key];
             return match pick_set_sprite(asset, set_inner) {
-                Some(entry) => self.render_set_sprite(entry).map(Some),
+                Some(entry) => set(entry).map(Some),
                 None => Ok(None),
             };
         }
@@ -65,20 +105,19 @@ impl ClassicSource {
                 continue;
             };
             let per_image = candidate == image_key;
-            let mut image = self.render_sheet(entry, &candidate, image_key, inner, per_image)?;
-            if image.is_none() && !inner.is_empty() {
+            let mut found = sheet(entry, &candidate, image_key, inner, per_image)?;
+            if found.is_none() && !inner.is_empty() {
                 if let Some(common) = self.catalog.image.sheets_by_path[&candidate].get("COMMON") {
                     if !std::ptr::eq(entry, common) {
-                        image =
-                            self.render_sheet(common, &candidate, image_key, inner, per_image)?;
+                        found = sheet(common, &candidate, image_key, inner, per_image)?;
                     }
                 }
             }
-            return Ok(image);
+            return Ok(found);
         }
         if let Some(asset) = self.catalog.image.set_assets.get(image_key) {
             if let Some(entry) = pick_set_sprite(asset, inner) {
-                return self.render_set_sprite(entry).map(Some);
+                return set(entry).map(Some);
             }
         }
         Ok(None)
@@ -111,15 +150,15 @@ impl ClassicSource {
         variants.get(&region)
     }
 
-    /// 원본 `RenderSheet`: 프레임 하나를 자른다. 대응을 모르면 이미지 뿌리만 첫 페이지 전체를 낸다.
-    fn render_sheet(
+    /// 원본 `RenderSheet` 의 앞 절반: 색인에서 프레임 스프라이트를 찾는다. 못 찾으면 `None`.
+    fn sheet_sprite(
         &self,
         entry: &SheetEntry,
         sheet_key: &str,
         image_key: &str,
         inner: &str,
         per_image: bool,
-    ) -> Result<Option<RgbaImage>> {
+    ) -> Result<Option<WzssSprite>> {
         let index = entry
             .index_location
             .ok_or_else(|| unity_err!("SpriteSheet 이미지 색인이 없다: {sheet_key}"))?;
@@ -169,7 +208,19 @@ impl ClassicSource {
             }
             frame.and_then(|f| wzss.sprite(f))
         };
+        Ok(sprite)
+    }
 
+    /// 원본 `RenderSheet`: 프레임 하나를 자른다. 대응을 모르면 이미지 뿌리만 첫 페이지 전체를 낸다.
+    fn render_sheet(
+        &self,
+        entry: &SheetEntry,
+        sheet_key: &str,
+        image_key: &str,
+        inner: &str,
+        per_image: bool,
+    ) -> Result<Option<RgbaImage>> {
+        let sprite = self.sheet_sprite(entry, sheet_key, image_key, inner, per_image)?;
         // 목표 스프라이트가 든 페이지만 푼다(프레임이 없으면 이미지 뿌리만 첫 페이지).
         let wanted = sprite.map(|s| s.page);
         let mut pages = Vec::new();
@@ -200,6 +251,51 @@ impl ClassicSource {
             return RgbaImage::new(page.width as u32, page.height as u32, page.rgba).map(Some);
         }
         Ok(None)
+    }
+
+    /// [`Self::render_sheet`] 가 낼 그림의 크기. 프레임은 색인의 사각형, 대응을 모르는 이미지
+    /// 뿌리는 첫 페이지 Texture2D 머리의 크기다(픽셀은 풀지 않는다).
+    fn sheet_size(
+        &self,
+        entry: &SheetEntry,
+        sheet_key: &str,
+        image_key: &str,
+        inner: &str,
+        per_image: bool,
+    ) -> Result<Option<(u32, u32)>> {
+        if let Some(sprite) = self.sheet_sprite(entry, sheet_key, image_key, inner, per_image)? {
+            if !entry
+                .atlas_pages
+                .iter()
+                .any(|&(page, _)| page == sprite.page)
+            {
+                return Err(unity_err!(
+                    "아틀라스에 {} 페이지가 없다({} 페이지)",
+                    sprite.page,
+                    entry.atlas_pages.len()
+                ));
+            }
+            return rect_size(sprite.rect.width, sprite.rect.height).map(Some);
+        }
+        if !inner.is_empty() {
+            return Ok(None);
+        }
+        let &(_, loc) = entry
+            .atlas_pages
+            .first()
+            .ok_or_else(|| unity_err!("스프라이트시트에 아틀라스 페이지가 없다"))?;
+        let texture = parse_texture_2d(&self.read_entry(&loc)?, true)?;
+        rect_size(texture.width, texture.height).map(Some)
+    }
+
+    /// [`Self::render_set_sprite`] 가 낼 그림의 크기(Sprite 사각형, 아틀라스면 그 사각형).
+    fn set_sprite_size(&self, entry: &SetSpriteEntry) -> Result<(u32, u32)> {
+        let rect = match entry.atlas_rect {
+            Some(rect) => rect,
+            None => parse_sprite(&self.read_entry(&entry.sprite_location)?, true)?.rect,
+        };
+        let (_, _, width, height) = sprite_rect_to_pixels(rect)?;
+        rect_size(width, height)
     }
 
     /// 텍스처 하나를 RGBA(Unity 행 순서)로.
@@ -405,6 +501,13 @@ pub fn resolve_uol_target(source: &str, uol: &str) -> Option<String> {
         }
     }
     Some(segments.join("/"))
+}
+
+fn rect_size(width: i32, height: i32) -> Result<(u32, u32)> {
+    match (u32::try_from(width), u32::try_from(height)) {
+        (Ok(w), Ok(h)) => Ok((w, h)),
+        _ => Err(unity_err!("그림 크기가 이상하다: {width}x{height}")),
+    }
 }
 
 /// 원본 `SpriteRectToPixels`: 사각형이 정수 픽셀이어야 한다(0.001 안쪽).

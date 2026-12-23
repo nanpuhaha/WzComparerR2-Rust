@@ -571,6 +571,86 @@ mod tests {
         assert!(src.image("Nope/x.img", None).unwrap().is_none());
     }
 
+    /// `image_size` 는 그림을 풀어 잰 크기와 같다(#180): 시트(WZSS·TextAsset 색인, 지역판 둘,
+    /// 맵·몬스터·UI 시트), 스프라이트셋, 그림 없는 마디.
+    #[test]
+    fn image_sizes_match_the_decoded_pictures() {
+        use crate::sample::{write_sample, SampleSpec};
+        let specs = [
+            SampleSpec::default(),
+            SampleSpec {
+                text_sheet: true,
+                ..SampleSpec::default()
+            },
+            SampleSpec {
+                extra_region: Some("JP"),
+                ..SampleSpec::default()
+            },
+            SampleSpec {
+                minimap: true,
+                sprite_set: true,
+                ..SampleSpec::default()
+            },
+        ];
+        let mut checked = 0;
+        for (i, spec) in specs.iter().enumerate() {
+            let dir =
+                std::env::temp_dir().join(format!("wz-unity-size-{i}-{}", std::process::id()));
+            write_sample(&dir, spec).unwrap();
+            let decoded = ClassicSource::open(&dir).unwrap();
+            // 크기는 따로 연 원본에서 재 그림 캐시를 쓰지 않게 한다.
+            let sized = ClassicSource::open(&dir).unwrap();
+            let mut paths = Vec::new();
+            for key in decoded.catalog().entries.keys() {
+                let Ok(tree) = decoded.tree(key) else {
+                    continue;
+                };
+                fn walk(node: &WzjsNode, path: String, out: &mut Vec<String>) {
+                    for child in &node.children {
+                        let here = format!("{path}/{}", child.name);
+                        out.push(here.clone());
+                        walk(child, here, out);
+                    }
+                }
+                paths.push(key.clone());
+                walk(&tree, key.clone(), &mut paths);
+            }
+            for key in decoded.catalog().image.set_assets.keys() {
+                paths.push(key.clone());
+                paths.push(format!("{key}/0"));
+                paths.push(format!("{key}/nope"));
+            }
+            for path in &paths {
+                let mut regions = vec![None];
+                regions.extend(decoded.image_regions(path).into_iter().map(Some));
+                regions.push(Some("CN".to_string()));
+                for region in regions {
+                    let want = decoded
+                        .image(path, region.as_deref())
+                        .map(|i| i.map(|i| (i.width, i.height)));
+                    let got = sized.image_size(path, region.as_deref());
+                    match (want, got) {
+                        (Ok(want), Ok(got)) => assert_eq!(got, want, "{path} {region:?}"),
+                        (Err(_), Err(_)) => {}
+                        (want, got) => panic!("{path} {region:?}: {want:?} != {got:?}"),
+                    }
+                    checked += 1;
+                }
+            }
+            if spec.sprite_set {
+                assert_eq!(
+                    sized.image_size("UI/Basic.img/BtOK", None).unwrap(),
+                    Some((1, 2))
+                );
+            }
+            if spec.minimap {
+                assert!(paths.iter().any(|p| p.starts_with("Mob/0100100.img/")));
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        assert!(checked > 50, "{checked}");
+    }
+
     #[test]
     fn lru_evicts_oldest_by_count_and_weight() {
         let mut c: SmallLru<usize> = SmallLru::new();
