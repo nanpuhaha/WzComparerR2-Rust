@@ -1661,9 +1661,10 @@ fn output_node_value(
                     let _ = fs::create_dir_all(&dir);
                 }
                 let mut file_name = names.reserve(&dir, &stem, &suffix);
-                // 255 바이트에 딱 맞는 이름도 `~1` 이 붙으면 넘친다. 그때는 넘칠 때처럼 해시 이름으로 다시
+                // 파일 이름 한 조각은 어느 OS 에서도 255 바이트를 넘지 못한다. 딱 맞는 이름도 `~1` 이 붙으면
+                // 넘치므로, 그때는(그리고 원본이 해시하지 않는 Windows 밖의 긴 이름도) 해시 이름으로 다시
                 // 예약한다(먼저 예약한 이름은 쓰지 않는다).
-                if opts.windows && !hashed && file_name.len() > 255 {
+                if !hashed && file_name.len() > 255 {
                     file_name = names.reserve(&dir, &md5_hex(&path_stem), &suffix);
                 }
                 if let Some(sink) = assets {
@@ -2784,8 +2785,8 @@ mod tests {
         assert_eq!(names.reserve(dir, "ICON~1", "_new.png"), "ICON~1~1_new.png");
     }
 
-    /// Windows 에서 255 바이트에 딱 맞는 그림 이름이 겹치면 `~1` 을 붙이는 대신 해시 이름을 쓴다
-    /// (넘는 이름과 같은 길). 처음 것은 그대로다(#208 리뷰).
+    /// 255 바이트에 딱 맞는 그림 이름이 겹치면 `~1` 을 붙이는 대신 해시 이름을 쓴다(넘는 이름과 같은
+    /// 길). Windows 옵션과 상관없다. 처음 것은 그대로다(#208 리뷰).
     #[test]
     fn a_full_length_duplicate_png_name_falls_back_to_the_hash() {
         // `Etc.A.common.img.` 17 + 마디 230 + `_new.png` 8 = 255.
@@ -2800,38 +2801,40 @@ mod tests {
             root.children = vec![folder];
             EasyFile::new("Etc", "Etc.wz", root)
         };
-        let dir = temp_out("full_length");
-        let sink = Recorder::default();
-        let mut report = EasyReport::default();
-        let options = EasyOptions {
-            output_png: true,
-            windows: true,
-            ..opts()
-        };
-        let clock = FixedClock(String::new());
-        easy_compare_files(
-            &tree(5),
-            &tree(2),
-            &dir,
-            &mut report,
-            &options,
-            &clock,
-            Some(&sink),
-        )
-        .unwrap();
-        let _ = fs::remove_dir_all(&dir);
-        let saved: Vec<String> = sink
-            .0
-            .into_inner()
-            .iter()
-            .map(|(p, ..)| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        let plain = format!("Etc.A.common.img.{leaf}");
-        assert_eq!(saved[0], format!("{plain}_new.png"));
-        assert_eq!(saved[0].len(), 255);
-        assert_eq!(saved[2], format!("{}_new.png", md5_hex(&plain)));
-        assert_eq!(saved[3], format!("{}_old.png", md5_hex(&plain)));
-        assert!(saved.iter().all(|name| name.len() <= 255), "{saved:?}");
+        for windows in [true, false] {
+            let dir = temp_out("full_length");
+            let sink = Recorder::default();
+            let mut report = EasyReport::default();
+            let options = EasyOptions {
+                output_png: true,
+                windows,
+                ..opts()
+            };
+            let clock = FixedClock(String::new());
+            easy_compare_files(
+                &tree(5),
+                &tree(2),
+                &dir,
+                &mut report,
+                &options,
+                &clock,
+                Some(&sink),
+            )
+            .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            let saved: Vec<String> = sink
+                .0
+                .into_inner()
+                .iter()
+                .map(|(p, ..)| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            let plain = format!("Etc.A.common.img.{leaf}");
+            assert_eq!(saved[0], format!("{plain}_new.png"), "windows={windows}");
+            assert_eq!(saved[0].len(), 255);
+            assert_eq!(saved[2], format!("{}_new.png", md5_hex(&plain)));
+            assert_eq!(saved[3], format!("{}_old.png", md5_hex(&plain)));
+            assert!(saved.iter().all(|name| name.len() <= 255), "{saved:?}");
+        }
     }
 
     fn temp_out(tag: &str) -> std::path::PathBuf {
