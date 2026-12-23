@@ -831,6 +831,7 @@ pub struct UnityCompare;
 
 impl Operation for UnityCompare {
     const NAME: &'static str = "unity.compare";
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["old", "new"];
     type Input = UnityCompareInput;
     type Output = UnityCompareOutput;
 

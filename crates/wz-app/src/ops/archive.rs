@@ -69,6 +69,7 @@ pub struct ArchiveDetect;
 
 impl Operation for ArchiveDetect {
     const NAME: &'static str = "archive.detect";
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["path"];
     type Input = DetectInput;
     type Output = DetectOutput;
 
@@ -218,6 +219,7 @@ pub struct ArchiveTree;
 
 impl Operation for ArchiveTree {
     const NAME: &'static str = "archive.tree";
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["path"];
     type Input = TreeInput;
     type Output = TreeOutput;
 

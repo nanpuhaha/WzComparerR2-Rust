@@ -133,6 +133,7 @@ pub struct ArchiveEasyCompare;
 
 impl Operation for ArchiveEasyCompare {
     const NAME: &'static str = "archive.easy_compare";
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["old", "new"];
     type Input = EasyCompareInput;
     type Output = EasyCompareOutput;
 
