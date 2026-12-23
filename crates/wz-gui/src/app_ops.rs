@@ -162,6 +162,43 @@ pub struct AppOps {
     waker: Arc<OnceLock<egui::Context>>,
     /// 데몬 연결 상태. [`AppOps::start_daemon`] 전에는 [`DaemonStatus::Off`] 라 프로세스 안에서 돈다.
     daemon: Arc<Mutex<DaemonStatus>>,
+    /// 데몬과 말하는 방법(시험에서 바꾼다).
+    backend: Backend,
+}
+
+/// 연산을 데몬에 맡기는 함수: (연산, 입력, 산출물 폴더) → 중계 결과와 그 요청을 받은 데몬 pid.
+type RelayFn = Arc<dyn Fn(&str, &Value, &Path) -> wz_client::Traced + Send + Sync>;
+/// 데몬의 MCP HTTP 상태를 묻는 함수.
+type FetchMcpFn = Arc<dyn Fn() -> McpHttpView + Send + Sync>;
+
+/// [`AppOps`] 가 데몬과 말하는 방법. 기본은 `wz-client`, 시험은 가짜.
+#[derive(Clone)]
+struct Backend {
+    relay: RelayFn,
+    fetch_mcp: FetchMcpFn,
+}
+
+impl std::fmt::Debug for Backend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Backend")
+    }
+}
+
+impl Default for Backend {
+    fn default() -> Self {
+        Self {
+            relay: Arc::new(|op, input, artifact_dir| {
+                wz_client::relay_op_traced(
+                    wz_client::Mode::Auto,
+                    op,
+                    input,
+                    artifact_dir,
+                    &AtomicBool::new(false),
+                )
+            }),
+            fetch_mcp: Arc::new(fetch_mcp_http),
+        }
+    }
 }
 
 impl Default for AppOps {
@@ -173,6 +210,7 @@ impl Default for AppOps {
             done_rx,
             waker: Arc::default(),
             daemon: Arc::new(Mutex::new(DaemonStatus::Off)),
+            backend: Backend::default(),
         }
     }
 }
@@ -231,7 +269,10 @@ impl AppOps {
         self.set_daemon_status(DaemonStatus::Starting);
         let ops = self.clone();
         std::thread::spawn(move || match wz_client::ensure_running(&wz) {
-            Ok(info) => ops.connected(info.pid, fetch_mcp_http),
+            Ok(info) => {
+                let fetch = Arc::clone(&ops.backend.fetch_mcp);
+                ops.connected(info.pid, move || fetch());
+            }
             Err(why) => ops.set_daemon_status(DaemonStatus::Local(format!(
                 "데몬을 쓰지 못해 프로세스 안에서 실행한다: {why}"
             ))),
@@ -265,27 +306,32 @@ impl AppOps {
     /// 데몬에 연산을 맡긴다. 데몬을 쓰지 않으면(꺼짐·붙는 중·없음) `None` 이고, 호출자가 프로세스
     /// 안에서 돌린다. 결과에 따라 상태 표시줄도 고친다.
     fn relay(&self, op: &str, input: &Value) -> Option<Result<Value, AppError>> {
+        self.relay_in(op, input, &Self::artifact_dir())
+    }
+
+    /// [`Self::relay`] 이되 산출물 폴더를 정한다.
+    fn relay_in(
+        &self,
+        op: &str,
+        input: &Value,
+        artifact_dir: &Path,
+    ) -> Option<Result<Value, AppError>> {
         let before = self.daemon_status();
         if matches!(before, DaemonStatus::Off | DaemonStatus::Starting) {
             return None;
         }
-        match wz_client::relay_op(
-            wz_client::Mode::Auto,
-            op,
-            input,
-            &Self::artifact_dir(),
-            &AtomicBool::new(false),
-        ) {
+        let traced = (self.backend.relay)(op, input, artifact_dir);
+        match traced.relayed {
             wz_client::Relayed::Done(result) => {
-                if matches!(before, DaemonStatus::Local(_)) {
-                    // 끊겼던 데몬이 다시 답했다(사용자가 다시 띄웠다).
-                    // 결과는 바로 돌려주고, 다시 붙은 데몬의 pid·MCP HTTP 는 따로 묻는다.
-                    let ops = self.clone();
-                    std::thread::spawn(move || {
-                        if let Ok((_, info)) = wz_client::connect() {
-                            ops.connected(info.pid, fetch_mcp_http);
-                        }
-                    });
+                // 이 요청을 받은 데몬이 표시와 다르면(끊겼다 다시 붙음·데몬이 바뀜) 그 pid 로 고친다.
+                // 결과는 바로 돌려주고 MCP HTTP 는 따로 묻는다.
+                if let Some(pid) = traced.daemon_pid {
+                    let same =
+                        matches!(before, DaemonStatus::Connected { pid: now, .. } if now == pid);
+                    if !same {
+                        let fetch = Arc::clone(&self.backend.fetch_mcp);
+                        self.connected(pid, move || fetch());
+                    }
                 }
                 Some(result)
             }
@@ -353,17 +399,12 @@ impl AppOps {
             if let Some(cursor) = &cursor {
                 input["cursor"] = Value::from(cursor.as_str());
             }
-            // 첫 쪽에서 데몬을 쓰지 않기로 했으면 프로세스 안에서 처음부터 돈다. 쪽 사이에 끊기면
-            // 섞인 목록이 되지 않게 오류로 알린다(목록이 바뀌었을 수 있다).
+            // 데몬을 쓰지 않기로 했으면(첫 쪽이든 쪽 사이에 끊겼든) 받은 쪽을 버리고 프로세스
+            // 안에서 처음부터 전체를 읽는다. 두 곳의 쪽을 섞지 않는다.
             let page = match self.relay("node.list", &input) {
                 Some(Ok(page)) => page,
                 Some(Err(err)) => return Some(Err(err)),
-                None if out.is_empty() && cursor.is_none() => return None,
-                None => {
-                    return Some(Err(AppError::internal(
-                        "목록을 받는 도중 데몬 연결이 끊겼다",
-                    )))
-                }
+                None => return None,
             };
             for child in page["children"].as_array().into_iter().flatten() {
                 let Some(name) = child["name"].as_str() else {
@@ -399,14 +440,36 @@ impl AppOps {
     pub fn export_png(&self, root: &Path, path: &str) -> Result<Vec<u8>, AppError> {
         let path = path.trim_start_matches('/');
         if let Some(root_text) = root.to_str() {
-            // 데몬이 산출물(응답 안 Base64 나 산출물 폴더의 파일)로 돌려준다. IPC 로 바이너리를
-            // 보내지 않는다.
-            let input = json!({ "root": root_text, "path": path });
-            if let Some(result) = self.relay("canvas.export_png", &input) {
-                return result.and_then(|out| wz_app::read_artifact(&out["png"]));
+            if let Some(bytes) = self.export_png_via_daemon(root_text, path) {
+                return bytes;
             }
         }
         wz_app::ops::export_png(&self.engine, root, path, &Self::context()).map(|image| image.bytes)
+    }
+
+    /// `canvas.export_png` 를 데몬에 맡긴다. 데몬은 산출물(응답 안 Base64 나 파일)로 돌려준다(IPC 로
+    /// 바이너리를 보내지 않는다). 내보내기마다 전용 임시 폴더를 쓰고 읽은 뒤 그 폴더만 지운다.
+    ///
+    /// `None` 이면 프로세스 안에서 만든다: 데몬을 쓰지 않을 때, 그리고 산출물 파일을 쓰거나
+    /// 읽지 못했을 때(변환 자체의 오류 — 없는 경로·캔버스 아님 등 — 는 그대로 돌려준다).
+    fn export_png_via_daemon(&self, root: &str, path: &str) -> Option<Result<Vec<u8>, AppError>> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = Self::artifact_dir().join(format!(
+            "export-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let input = json!({ "root": root, "path": path });
+        let relayed = self.relay_in("canvas.export_png", &input, &dir);
+        let bytes = match relayed {
+            None => None,
+            Some(Ok(out)) => wz_app::read_artifact(&out["png"]).ok().map(Ok),
+            // 데몬이 산출물을 쓰지 못한 것은 내부 오류다. 변환 오류는 다른 코드다.
+            Some(Err(err)) if err.code == wz_app::ErrorCode::Internal => None,
+            Some(Err(err)) => Some(Err(err)),
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        bytes
     }
 
     /// 워커가 결과를 보낸 뒤 다시 그리게 할 컨텍스트. 처음 한 번만 정해진다.
@@ -745,6 +808,240 @@ mod tests {
         }
         assert_eq!(ops.children(&wz, "/canvas.img").unwrap(), expected);
         assert_eq!(ops.export_png(&wz, "/canvas.img").unwrap(), expected_png);
+    }
+
+    /// 가짜 데몬: 받은 연산을 이 프로세스의 엔진으로 돌린다(산출물은 늘 파일로). `script` 가
+    /// `Some` 을 돌려주면 그것으로 답한다(끊김·오류를 흉내 낸다).
+    type Script = dyn Fn(usize, &str, &Value, &Path) -> Option<wz_client::Traced> + Send + Sync;
+
+    fn fake_daemon(pid: u32, script: Arc<Script>) -> (AppOps, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&calls);
+        let engine = Arc::new(Engine::default());
+        let relay: RelayFn = Arc::new(move |op, input, dir| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(traced) = script(n, op, input, dir) {
+                return traced;
+            }
+            let mut policy = ArtifactPolicy::new(dir.to_path_buf());
+            policy.inline_limit = 0;
+            let cx = OpContext::new(Arc::new(AtomicBool::new(false)), policy);
+            let result = wz_app::Registry::builtin().dispatch(&engine, op, input.clone(), &cx);
+            wz_client::Traced {
+                relayed: wz_client::Relayed::Done(result),
+                daemon_pid: Some(pid),
+            }
+        });
+        let ops = AppOps {
+            backend: Backend {
+                relay,
+                fetch_mcp: Arc::new(|| McpHttpView::Known(wz_client::McpHttp::Off)),
+            },
+            ..AppOps::default()
+        };
+        ops.set_daemon_status(DaemonStatus::Connected {
+            pid,
+            mcp_http: McpHttpView::Known(wz_client::McpHttp::Off),
+        });
+        (ops, calls)
+    }
+
+    fn props(dir: &Path) -> PathBuf {
+        let wz = dir.join("Props.wz");
+        std::fs::write(&wz, corpus_builder::props_pkg1()).unwrap();
+        wz
+    }
+
+    fn wait_for(ops: &AppOps, want: impl Fn(&DaemonStatus) -> bool) -> DaemonStatus {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let status = ops.daemon_status();
+            if want(&status) {
+                return status;
+            }
+            assert!(std::time::Instant::now() < deadline, "{status:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// 붙어 있으면 트리와 PNG 가 실제로 데몬을 거치고, 내보내기 임시 폴더는 남지 않는다.
+    #[test]
+    fn connected_ops_go_through_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = props(dir.path());
+        let local = AppOps::default();
+        let seen_dirs = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let record = Arc::clone(&seen_dirs);
+        let (ops, calls) = fake_daemon(
+            7,
+            Arc::new(move |_, op, _, dir| {
+                if op == "canvas.export_png" {
+                    record.lock().unwrap().push(dir.to_path_buf());
+                }
+                None
+            }),
+        );
+        assert_eq!(
+            ops.children(&wz, "/canvas.img").unwrap(),
+            local.children(&wz, "/canvas.img").unwrap()
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            ops.export_png(&wz, "/canvas.img/canvas").unwrap(),
+            local.export_png(&wz, "/canvas.img/canvas").unwrap()
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let dirs = seen_dirs.lock().unwrap().clone();
+        assert_eq!(dirs.len(), 1);
+        assert!(
+            dirs[0].starts_with(AppOps::artifact_dir()) && dirs[0] != AppOps::artifact_dir(),
+            "내보내기마다 전용 폴더: {dirs:?}"
+        );
+        assert!(!dirs[0].exists(), "끝나면 그 폴더를 지운다");
+        assert!(matches!(
+            ops.daemon_status(),
+            DaemonStatus::Connected { pid: 7, .. }
+        ));
+    }
+
+    /// 데몬을 쓰지 못하면 `Local(까닭)` 이고 프로세스 안에서 같은 트리·PNG 를 만든다.
+    #[test]
+    fn unreachable_daemon_falls_back_to_the_same_local_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = props(dir.path());
+        let local = AppOps::default();
+        let (ops, calls) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, _| {
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Local(Some("끊김".into())),
+                    daemon_pid: None,
+                })
+            }),
+        );
+        assert_eq!(
+            ops.children(&wz, "/canvas.img").unwrap(),
+            local.children(&wz, "/canvas.img").unwrap()
+        );
+        assert_eq!(ops.daemon_status(), DaemonStatus::Local("끊김".into()));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            ops.export_png(&wz, "/canvas.img/canvas").unwrap(),
+            local.export_png(&wz, "/canvas.img/canvas").unwrap()
+        );
+    }
+
+    /// 산출물 파일을 읽지 못하거나 데몬이 내부 오류를 내면 PNG 는 프로세스 안에서 만든다.
+    /// 변환 자체의 오류(없는 경로)는 그대로 돌려준다.
+    #[test]
+    fn png_artifact_failures_fall_back_but_conversion_errors_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = props(dir.path());
+        let expected = AppOps::default()
+            .export_png(&wz, "/canvas.img/canvas")
+            .unwrap();
+        // 산출물 파일이 사라졌다(읽기 실패).
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, dir| {
+                let _ = std::fs::remove_dir_all(dir);
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Done(Ok(json!({ "png": {
+                        "mime": "image/png", "bytes_len": 10, "sha256": "0".repeat(64),
+                        "location": { "kind": "file", "path": dir.join("gone.png") } } }))),
+                    daemon_pid: Some(7),
+                })
+            }),
+        );
+        assert_eq!(ops.export_png(&wz, "/canvas.img/canvas").unwrap(), expected);
+        // 데몬이 산출물을 쓰지 못했다(내부 오류).
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, _| {
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Done(Err(AppError::internal("쓰기 실패"))),
+                    daemon_pid: Some(7),
+                })
+            }),
+        );
+        assert_eq!(ops.export_png(&wz, "/canvas.img/canvas").unwrap(), expected);
+        // 변환 오류는 그대로.
+        let (ops, calls) = fake_daemon(7, Arc::new(|_, _, _, _| None));
+        let err = ops.export_png(&wz, "/canvas.img/없음").unwrap_err();
+        assert_ne!(err.code, wz_app::ErrorCode::Internal, "{err:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// 데몬이 바뀌면 다음 요청에 쓴 연결의 pid 로 표시를 고친다(따로 묻지 않는다).
+    #[test]
+    fn status_follows_the_pid_that_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = props(dir.path());
+        let (ops, _) = fake_daemon(
+            1,
+            Arc::new(|n, op, input, dir| {
+                // 두 번째 요청부터는 pid 2 인 데몬이 답한다.
+                (n >= 1).then(|| {
+                    let mut policy = ArtifactPolicy::new(dir.to_path_buf());
+                    policy.inline_limit = 0;
+                    let cx = OpContext::new(Arc::new(AtomicBool::new(false)), policy);
+                    wz_client::Traced {
+                        relayed: wz_client::Relayed::Done(wz_app::Registry::builtin().dispatch(
+                            &Engine::default(),
+                            op,
+                            input.clone(),
+                            &cx,
+                        )),
+                        daemon_pid: Some(2),
+                    }
+                })
+            }),
+        );
+        ops.children(&wz, "/canvas.img").unwrap();
+        assert!(matches!(
+            ops.daemon_status(),
+            DaemonStatus::Connected { pid: 1, .. }
+        ));
+        let second = ops.children(&wz, "/canvas.img").unwrap();
+        assert!(!second.is_empty());
+        let status = wait_for(&ops, |s| {
+            matches!(
+                s,
+                DaemonStatus::Connected {
+                    pid: 2,
+                    mcp_http: McpHttpView::Known(_)
+                }
+            )
+        });
+        assert!(matches!(status, DaemonStatus::Connected { pid: 2, .. }));
+    }
+
+    /// 쪽 사이에 끊기면 받은 쪽을 버리고 프로세스 안에서 전체 목록을 읽는다.
+    #[test]
+    fn interrupted_paging_reads_the_whole_list_locally() {
+        let dir = tempfile::tempdir().unwrap();
+        let wz = props(dir.path());
+        let local = AppOps::default().children(&wz, "/canvas.img").unwrap();
+        let (ops, calls) = fake_daemon(
+            7,
+            Arc::new(|n, _, _, _| {
+                Some(wz_client::Traced {
+                    relayed: if n == 0 {
+                        // 첫 쪽만 받고 다음 쪽이 남았다.
+                        wz_client::Relayed::Done(Ok(json!({
+                            "children": [{ "name": "첫쪽만", "kind": "property" }],
+                            "truncated": true,
+                            "next_cursor": "c1",
+                        })))
+                    } else {
+                        wz_client::Relayed::Local(Some("끊김".into()))
+                    },
+                    daemon_pid: (n == 0).then_some(7),
+                })
+            }),
+        );
+        assert_eq!(ops.children(&wz, "/canvas.img").unwrap(), local);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

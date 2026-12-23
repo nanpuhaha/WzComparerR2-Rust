@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
@@ -263,46 +265,7 @@ fn mcp_session(
     dir: &Path,
     calls: &[serde_json::Value],
 ) -> Vec<serde_json::Value> {
-    use std::io::{BufRead, BufReader, Write};
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
-        .args(["--daemon", mode, "mcp", "--artifact-dir", "artifacts"])
-        .current_dir(dir)
-        .env("WZ_DAEMON_SOCKET", &daemon.socket)
-        .env_remove("WZ_DAEMON")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut requests = vec![
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": { "name": "wz-test", "version": "0" } } }),
-        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-    ];
-    requests.extend_from_slice(calls);
-    let mut responses = Vec::new();
-    for request in &requests {
-        writeln!(stdin, "{request}").unwrap();
-        stdin.flush().unwrap();
-        let Some(id) = request.get("id") else {
-            continue;
-        };
-        loop {
-            let message: serde_json::Value =
-                serde_json::from_str(&lines.next().expect("응답 없이 끝났다").unwrap()).unwrap();
-            if message.get("id") == Some(id) {
-                if id != 1 {
-                    responses.push(message);
-                }
-                break;
-            }
-        }
-    }
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
-    responses
+    common::mcp_stdio_session(&daemon.socket, mode, dir, calls)
 }
 
 /// `wz mcp` 도 데몬에 맡긴다(#60): `--daemon require` 의 도구 응답이 `off` 와 같고, 데몬 엔진이

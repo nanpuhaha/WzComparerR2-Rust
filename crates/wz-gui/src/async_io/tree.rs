@@ -286,6 +286,18 @@ fn sort_order(state: &mut AppState, parent_path: &str, names: &[String]) -> Arc<
 
 /// 이미지·속성 노드 `path` 의 자식 행. 아직 읽지 않았으면 워커에 맡기고 "불러오는 중" 행을 둔다.
 fn build_node_rows(rows: &mut Vec<TreeRow>, state: &mut AppState, depth: usize, path: &str) {
+    if !state.image_children.contains_key(path) && state.failed_children.contains(path) {
+        // 읽지 못했다. 매 프레임 다시 요청하지 않고, 접었다 펴면 다시 읽는다.
+        rows.push(TreeRow {
+            depth,
+            name: "읽지 못함 (접었다 펴면 다시 읽는다)".into(),
+            kind: "…".into(),
+            path: format!("{path}/"),
+            expandable: false,
+            expanded: false,
+        });
+        return;
+    }
     if !state.image_children.contains_key(path) {
         request_image_children(state, path);
         rows.push(TreeRow {
@@ -455,6 +467,14 @@ pub fn ancestors(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// 노드 하나를 펼치거나 접는다. 읽지 못했던 자식 목록은 이때 다시 읽게 한다(#192).
+fn toggle_expanded(state: &mut AppState, path: &str) {
+    state.failed_children.remove(path);
+    if !state.expanded.remove(path) {
+        state.expanded.insert(path.to_owned());
+    }
+}
+
 /// 범위의 노드를 펼치거나 접는다. 아직 읽지 않은 이미지·속성 노드는 펼치지 않는다(한꺼번에 수천
 /// 개를 읽지 않게). 고른 노드 자신은 원본처럼 늘 펼치거나 접는다.
 pub fn apply_scope(state: &mut AppState, target: &str, scope: TreeScope, expand: bool) {
@@ -462,6 +482,7 @@ pub fn apply_scope(state: &mut AppState, target: &str, scope: TreeScope, expand:
     for path in scope_paths(&nodes, target, scope) {
         let loaded =
             state.dir_blocks.contains_key(&path) || state.image_children.contains_key(&path);
+        state.failed_children.remove(&path);
         if !expand {
             state.expanded.remove(&path);
         } else if loaded || path == target {
@@ -551,11 +572,17 @@ pub fn poll_ops(state: &mut AppState, ctx: &egui::Context) {
                     continue;
                 }
                 state.pending_children.remove(&path);
-                let children = result.unwrap_or_else(|err| {
-                    state.status = format!("자식 목록을 읽지 못했다 ({path}): {err}");
-                    Vec::new()
-                });
-                state.image_children.insert(path, children);
+                match result {
+                    Ok(children) => {
+                        state.failed_children.remove(&path);
+                        state.image_children.insert(path, children);
+                    }
+                    // 빈 목록으로 캐시하지 않는다: 다시 펼치면 다시 읽는다(#192).
+                    Err(err) => {
+                        state.status = format!("자식 목록을 읽지 못했다 ({path}): {err}");
+                        state.failed_children.insert(path);
+                    }
+                }
             }
             OpsDone::Anim { out, result } => {
                 state.status = match result {
@@ -586,11 +613,7 @@ pub fn render_row(ui: &mut egui::Ui, state: &mut AppState, row: &TreeRow) {
         if row.expandable {
             let label = if row.expanded { "▼" } else { "▶" };
             if ui.small_button(label).clicked() {
-                if row.expanded {
-                    state.expanded.remove(&row.path);
-                } else {
-                    state.expanded.insert(row.path.clone());
-                }
+                toggle_expanded(state, &row.path);
             }
         } else {
             ui.add_space(18.0);
@@ -1206,6 +1229,47 @@ mod sort_cache_tests {
         rows.iter()
             .map(|r| format!("{}{} [{}]", "  ".repeat(r.depth), r.name, r.kind))
             .collect()
+    }
+
+    /// 자식 목록을 읽지 못하면 빈 목록으로 캐시하지 않고, 매 프레임 다시 요청하지도 않는다.
+    /// 접었다 펴면 다시 읽는다(#192).
+    #[test]
+    fn failed_children_are_not_cached_and_retry_on_reexpand() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Props.wz");
+        let mut state = AppState {
+            archive_path: Some(root.clone()),
+            ..AppState::default()
+        };
+        let path = "/canvas.img".to_owned();
+        state.pending_children.insert(path.clone());
+        state.ops.publish(crate::app_ops::OpsDone::Children {
+            root: root.clone(),
+            path: path.clone(),
+            result: Err("끊김".to_owned()),
+        });
+        poll_ops(&mut state, &egui::Context::default());
+        assert!(!state.image_children.contains_key(&path));
+        assert!(state.failed_children.contains(&path));
+
+        let mut rows = Vec::new();
+        build_node_rows(&mut rows, &mut state, 1, &path);
+        assert!(rows[0].name.starts_with("읽지 못함"), "{:?}", rows[0].name);
+        assert!(
+            !state.pending_children.contains(&path),
+            "다시 요청하지 않는다"
+        );
+
+        // 접었다 펴면 실패 표시를 지워 다시 읽는다.
+        state.expanded.insert(path.clone());
+        toggle_expanded(&mut state, &path);
+        assert!(!state.expanded.contains(&path));
+        toggle_expanded(&mut state, &path);
+        assert!(state.expanded.contains(&path));
+        let mut rows = Vec::new();
+        build_node_rows(&mut rows, &mut state, 1, &path);
+        assert_eq!(rows[0].name, "불러오는 중…");
+        assert!(state.pending_children.contains(&path));
     }
 
     #[test]

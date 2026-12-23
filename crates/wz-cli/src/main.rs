@@ -2002,7 +2002,11 @@ fn run_cli() {
             Ok(mode) => commands::cmd_call(&op, &input, artifact_dir.as_deref(), mode),
             Err(message) => Err(message.into()),
         },
-        Command::Gui { wait, args } => match commands::gui::cmd_gui(args, wait) {
+        Command::Gui { wait, args } => match commands::gui::cmd_gui(
+            args,
+            wait,
+            cli.daemon == Some(commands::daemon::DaemonMode::Off),
+        ) {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(err) => Err(err),

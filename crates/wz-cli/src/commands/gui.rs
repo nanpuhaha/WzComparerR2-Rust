@@ -1,7 +1,8 @@
 //! `wz gui`: 같은 폴더의 `wz-gui` 실행 파일을 띄운다 (#62, ADR-0007).
 //!
 //! GUI 는 `eframe`·`wgpu` 같은 무거운 의존성을 가진 별도 바이너리다. `wz` 는 그것들을 링크하지
-//! 않고 실행 파일만 찾아 띄운다. GUI 는 데몬 없이 `wz-app` 연산을 프로세스 안에서 쓴다.
+//! 않고 실행 파일만 찾아 띄운다. GUI 는 데몬에 붙거나 띄우고(#183), 띄울 때 쓸 `wz` 로 이 실행
+//! 파일의 경로를 `WZ_CLI_PATH` 로 받는다(#192).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -53,12 +54,17 @@ pub fn locate(env: Option<OsString>, wz_exe: &Path) -> Result<PathBuf, String> {
 /// # Errors
 ///
 /// 실행 파일을 찾지 못하거나 띄우지 못하면 오류.
-pub fn cmd_gui(args: Vec<OsString>, wait: bool) -> Result<i32, Box<dyn std::error::Error>> {
+pub fn cmd_gui(
+    args: Vec<OsString>,
+    wait: bool,
+    daemon_off: bool,
+) -> Result<i32, Box<dyn std::error::Error>> {
     let wz_exe = std::env::current_exe()?;
     let wz_exe = std::fs::canonicalize(&wz_exe).unwrap_or(wz_exe);
     let exe = locate(std::env::var_os(GUI_ENV), &wz_exe)?;
     let mut command = std::process::Command::new(&exe);
     command.args(&args);
+    command.envs(child_env(&wz_exe, daemon_off));
     if wait {
         let status = command
             .status()
@@ -80,9 +86,39 @@ pub fn cmd_gui(args: Vec<OsString>, wait: bool) -> Result<i32, Box<dyn std::erro
     Ok(0)
 }
 
+/// GUI 자식에게만 주는 환경(#192). 이 `wz` 의 절대 경로(GUI 가 데몬을 띄울 때 쓴다)와, 명령줄에서
+/// 데몬을 끈 경우(`wz --daemon off gui`)에만 `WZ_DAEMON=off`. 옵션을 생략하면 GUI 는 지금처럼
+/// 환경 변수를 따른다.
+#[must_use]
+pub fn child_env(wz_exe: &Path, daemon_off: bool) -> Vec<(OsString, OsString)> {
+    let mut env = vec![(
+        OsString::from(wz_client::CLI_PATH_ENV),
+        wz_exe.as_os_str().to_owned(),
+    )];
+    if daemon_off {
+        env.push((OsString::from("WZ_DAEMON"), OsString::from("off")));
+    }
+    env
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_env_carries_the_cli_path_and_only_an_explicit_off() {
+        let wz = Path::new("/opt/wz/bin/wz");
+        let on = child_env(wz, false);
+        assert_eq!(
+            on,
+            vec![(
+                OsString::from("WZ_CLI_PATH"),
+                OsString::from("/opt/wz/bin/wz")
+            )]
+        );
+        let off = child_env(wz, true);
+        assert!(off.contains(&(OsString::from("WZ_DAEMON"), OsString::from("off"))));
+    }
 
     #[test]
     fn finds_the_gui_next_to_wz_or_from_the_env() {

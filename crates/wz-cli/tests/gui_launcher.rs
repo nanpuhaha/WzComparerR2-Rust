@@ -44,3 +44,38 @@ fn missing_gui_is_a_clear_error() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("WZ_GUI"), "{stderr}");
 }
+
+/// `wz --daemon off gui` 는 GUI 자식에게 `WZ_DAEMON=off` 를 넘긴다(#192). 여기서는 GUI 자리의
+/// `wz` 가 물려받은 `WZ_DAEMON=require` 를 무시하고 프로세스 안에서 답하는지로 본다(없는 소켓이라
+/// require 이면 종료 코드 4). 옵션을 생략하면 물려받은 값 그대로다.
+#[test]
+fn explicit_daemon_off_reaches_the_gui() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = if cfg!(windows) {
+        format!("wz-gui-launcher-{}", std::process::id())
+    } else {
+        dir.path().join("none.sock").display().to_string()
+    };
+    let run = |extra: &[&str]| {
+        wz().env("WZ_GUI", env!("CARGO_BIN_EXE_wz"))
+            .env("WZ_DAEMON", "require")
+            .env("WZ_DAEMON_SOCKET", &socket)
+            .args(extra)
+            .args(["gui", "--wait", "--", "call", "engine.stats"])
+            .output()
+            .unwrap()
+    };
+    let off = run(&["--daemon", "off"]);
+    assert!(
+        off.status.success(),
+        "{}",
+        String::from_utf8_lossy(&off.stderr)
+    );
+    let inherited = run(&[]);
+    assert_eq!(
+        inherited.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&inherited.stderr)
+    );
+}
