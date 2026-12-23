@@ -27,8 +27,9 @@ on:
 permissions:
   contents: read
 
+# 이벤트까지 묶어, 같은 태그를 손으로 돌린 빌드가 태그 푸시 릴리스 실행을 취소하지 않게 한다.
 concurrency:
-  group: release-binaries-${{ github.ref }}
+  group: release-binaries-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -168,10 +169,13 @@ jobs:
             ${{ steps.package.outputs.archive }}.sha256
           if-no-files-found: error
           retention-days: 90
+          # "Re-run all jobs" 는 같은 실행 ID 를 써서, 첫 시도가 올린 같은 이름 산출물을 바꿔야 한다.
+          overwrite: true
 
   # 태그 푸시에서만 돈다. 다섯 묶음을 모아 체크섬을 다시 보고, 그 태그의 초안 릴리스에 붙인다.
-  # 초안이라 공개되지 않는다. 노트를 쓰고 공개하는 것은 사람이 한다. 같은 태그로 다시 돌면(Re-run)
-  # 이미 있는 릴리스에 같은 이름 파일을 덮어쓴다.
+  # 초안이라 공개되지 않는다. 노트를 쓰고 공개하는 것은 사람이 한다. 다시 돌면(Re-run) 아직 초안인
+  # 릴리스에만 같은 이름 파일을 덮어쓰고, 이미 공개한 릴리스는 건드리지 않는다. 태그가 빌드한 커밋을
+  # 더 가리키지 않으면(태그를 옮긴 뒤 옛 실행을 다시 돌린 경우) 아무것도 쓰지 않는다.
   publish:
     name: publish (draft release)
     needs: build
@@ -201,7 +205,16 @@ jobs:
             exit 1
           fi
           for sum in *.sha256; do sha256sum -c "$sum"; done
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          if [[ "$tagged" != "$GITHUB_SHA" ]]; then
+            echo "태그 $TAG 은 $tagged 을 가리키는데 이 실행은 $GITHUB_SHA 를 빌드했다"
+            exit 1
+          fi
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [[ "$draft" != "true" ]]; then
+              echo "$TAG 릴리스는 이미 공개돼 있어 묶음을 바꾸지 않는다"
+              exit 1
+            fi
             gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
