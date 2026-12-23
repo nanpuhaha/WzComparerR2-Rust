@@ -374,21 +374,31 @@ impl ActionDelays {
         name: &str,
         cx: &OpContext,
     ) -> Result<i64, AppError> {
-        if self.map.get().is_none() {
-            let loaded = load_action_delays(engine, ws, cx);
-            if let Err(err) = &loaded {
-                if err.code == ErrorCode::Cancelled {
-                    return Err(err.clone());
-                }
+        let map = load_once(&self.map, || load_action_delays(engine, ws, cx))?;
+        Ok(map.get(name).copied().unwrap_or(0))
+    }
+}
+
+/// 한 번 읽어 결과를 `cell` 에 둔다. 읽기 오류도 둬서 다시 읽지 않지만(데이터 루트는 그대로라 다시
+/// 읽어도 같다), 취소는 데이터가 아니라 그 호출의 상태라 두지 않는다. 그래서 취소된 뒤 같은 값으로
+/// 다시 부르면 처음부터 읽는다. 툴팁 그림의 딜레이 표·장비 분류가 함께 쓴다.
+pub(crate) fn load_once<T>(
+    cell: &std::cell::OnceCell<Result<T, AppError>>,
+    load: impl FnOnce() -> Result<T, AppError>,
+) -> Result<&T, AppError> {
+    if cell.get().is_none() {
+        match load() {
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            loaded => {
+                // 한 스레드에서만 쓰므로 위에서 비어 있던 칸이 그대로 비어 있다.
+                let _ = cell.set(loaded);
             }
-            // 한 스레드에서만 쓰므로 위에서 비어 있던 칸이 그대로 비어 있다.
-            let _ = self.map.set(loaded);
         }
-        match self.map.get() {
-            Some(Ok(map)) => Ok(map.get(name).copied().unwrap_or(0)),
-            Some(Err(err)) => Err(err.clone()),
-            None => Ok(0),
-        }
+    }
+    match cell.get() {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(err)) => Err(err.clone()),
+        None => Err(AppError::internal("한 번 읽은 값을 두지 못했다")),
     }
 }
 
@@ -613,7 +623,24 @@ impl Operation for TooltipImage {
 
 #[cfg(test)]
 mod tests {
-    use super::physical_lines;
+    use super::{load_once, physical_lines};
+    use crate::{AppError, ErrorCode};
+
+    /// 읽기 오류는 두어 다시 읽지 않고, 취소는 두지 않아 다음 호출이 처음부터 읽는다(#209 리뷰).
+    #[test]
+    fn load_once_keeps_errors_but_not_cancellation() {
+        let cell = std::cell::OnceCell::new();
+        let err = load_once::<i32>(&cell, || Err(AppError::cancelled())).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Cancelled);
+        assert!(cell.get().is_none());
+        assert_eq!(*load_once(&cell, || Ok(7)).unwrap(), 7);
+        assert_eq!(*load_once(&cell, || panic!("다시 읽었다")).unwrap(), 7);
+
+        let broken = std::cell::OnceCell::new();
+        let first = load_once::<i32>(&broken, || Err(AppError::internal("깨짐"))).unwrap_err();
+        let again = load_once::<i32>(&broken, || panic!("다시 읽었다")).unwrap_err();
+        assert_eq!(first.message, again.message);
+    }
 
     #[test]
     fn multiline_descriptions_become_separate_lines() {

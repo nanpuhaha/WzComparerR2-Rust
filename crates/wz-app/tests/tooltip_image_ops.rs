@@ -198,7 +198,7 @@ fn tooltip_image_follows_uol_icons() {
 }
 
 /// 구형 `Quest/QuestInfo.img/<ID>` 퀘스트도 보상은 같은 데이터 루트의 `Quest/Act.img/<ID>/1` 에서
-/// 찾아 적는다(#204 리뷰). 보상 줄이 붙어 그림이 더 높다.
+/// 찾아 적는다(#204 리뷰). 보상 줄(경험치·메소)이 붙고 그림이 더 높다(#209 리뷰).
 #[test]
 fn old_quest_info_draws_act_rewards() {
     use corpus_builder::{pkg1_with_images, WzBuilder};
@@ -228,7 +228,7 @@ fn old_quest_info_draws_act_rewards() {
     };
     let dir = tempfile::tempdir().unwrap();
     // `Quest/Quest_000.wz`(폴더 배치)와 루트의 `Quest.wz` 둘 다.
-    let height = |with_act: bool, pack: &str| {
+    let draw = |with_act: bool, pack: &str| {
         let data = dir.path().join(format!(
             "{}{}",
             if with_act { "with" } else { "without" },
@@ -250,11 +250,17 @@ fn old_quest_info_draws_act_rewards() {
         let out =
             call(json!({ "root": data, "kind": "quest", "paths": ["Quest/QuestInfo.img/1000"] }))
                 .unwrap();
-        let item = &out["items"][0];
+        let item = out["items"][0].clone();
         assert!(item.get("error").is_none(), "{item}");
-        item["height"].as_u64().unwrap()
+        item
     };
     for pack in ["Quest/Quest_000.wz", "Quest.wz"] {
-        assert!(height(true, pack) > height(false, pack), "{pack}");
+        let (with, without) = (draw(true, pack), draw(false, pack));
+        assert_eq!(with["lines"], json!(["경험치 100", "메소 50"]), "{pack}");
+        assert!(without.get("lines").is_none(), "{pack}: {without}");
+        assert!(
+            with["height"].as_u64().unwrap() > without["height"].as_u64().unwrap(),
+            "{pack}"
+        );
     }
 }

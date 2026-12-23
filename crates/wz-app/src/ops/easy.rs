@@ -244,7 +244,7 @@ impl Operation for ArchiveEasyCompare {
                 &summary
                     .pages
                     .iter()
-                    .map(|page| page.file.clone())
+                    .map(|page| page.file.as_str())
                     .collect::<Vec<_>>(),
                 Some(super::TooltipBudget {
                     limits: AssetLimits::ARTIFACTS,

@@ -72,7 +72,7 @@ pub struct EasyTooltipImages {
     /// 없고 위 수에는 들어간다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub action_skills: Vec<i32>,
-    /// 그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html` 링크).
+    /// 그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html`·타입 페이지 링크).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -243,7 +243,7 @@ struct GearCategory {
     name: String,
     /// 분류 자리에 바로 있는 이미지(`Character/01302000.img`).
     image: bool,
-    /// 이 분류의 이미지 이름. 읽지 못했으면 그 오류(다시 열지 않는다).
+    /// 이 분류의 이미지 이름. 읽지 못했으면 그 오류(다시 열지 않는다, 취소는 저장하지 않는다).
     images: std::cell::OnceCell<Result<std::collections::HashSet<String>, AppError>>,
 }
 
@@ -326,8 +326,8 @@ impl EasyTooltipImages {
 }
 
 /// `ids` 의 툴팁을 `sides` 에서 그려 `out` 아래 `<종류> 툴팁{_n}/` 에 쓴다. `budget` 이 있으면
-/// 그 남은 몫 안에서만 쓴다. 쓴 폴더는 `out/index.html` 과 이번 비교가 쓴 페이지(`pages`, `out` 안의
-/// 파일 이름)가 있으면 그 끝에 링크로 단다(이미 단 링크 절은 바꾼다). 그래서 같은 출력 폴더에 다시
+/// 그 남은 몫 안에서만 쓴다. 쓴 폴더는 `out/index.html` 과 이번 비교가 쓴 페이지(`pages`, `out` 바로
+/// 안의 파일 이름. 경로 조각이 하나가 아니면 건너뛰고 `warnings` 에 적는다)가 있으면 그 끝에 링크로 단다(이미 단 링크 절은 바꾼다). 그래서 같은 출력 폴더에 다시
 /// 비교해 인덱스가 바뀌어도, 지난 페이지(`String_1.html`)는 제 툴팁 폴더를 가리킨다. 링크를 달지
 /// 못하면 `warnings` 에 적고 집계는 그대로 돌려준다.
 ///
@@ -338,7 +338,8 @@ impl EasyTooltipImages {
 /// 동작을 쓰는 스킬을 찾아 스킬 ID 에 더하고(`action_skills`), 스킬 그림에 동작 딜레이 줄을 적는다
 /// (원본 비교의 `ShowDelay`). 한 쪽 스캔이 실패하면 `warnings` 에 적고 나머지를 그린다.
 ///
-/// 모든 ID 는 `written`·`missing`·`unsupported`·`skipped`·`failed` 중 정확히 하나에 들어간다.
+/// 고른 종류의 ID 는 모두 `written`·`missing`·`unsupported`·`skipped`·`failed` 중 정확히 하나에
+/// 들어간다(고르지 않은 종류의 ID 는 어디에도 세지 않는다).
 /// 한쪽만 그리지 못해도 그 ID 는 실패다(반쪽 그림에 `추가`·`삭제` 를 적으면 틀린 말이 된다).
 ///
 /// # Errors
@@ -349,7 +350,7 @@ pub fn save_tooltip_images(
     sides: &TooltipSides,
     ids: &EasyTooltipIds,
     out: &Path,
-    pages: &[String],
+    pages: &[&str],
     budget: Option<TooltipBudget>,
     cx: &OpContext,
 ) -> Result<EasyTooltipImages, AppError> {
@@ -510,7 +511,18 @@ pub fn save_tooltip_images(
             }
         }
     }
-    for page in std::iter::once("index.html").chain(pages.iter().map(String::as_str)) {
+    for page in std::iter::once("index.html").chain(pages.iter().copied()) {
+        // 출력 폴더 바로 안의 파일 이름만 받는다(`../x.html` 같은 이름이 폴더 밖 파일을 고치지 않게).
+        let mut parts = Path::new(page).components();
+        if !matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        ) {
+            counts.warnings.push(format!(
+                "{page} 는 출력 폴더 안의 파일 이름이 아니라 링크를 달지 않았다"
+            ));
+            continue;
+        }
         if let Err(err) = link_folders(&out.join(page), &counts.folders) {
             counts.warnings.push(format!(
                 "{page} 에 툴팁 폴더 링크를 달지 못했다: {}",
@@ -781,19 +793,18 @@ fn skill_books(id: i32) -> Vec<String> {
 
 /// 원본 `SaveGearTooltip`: `Character` 아래 분류(이름에 `canvas` 가 든 것은 빼고)마다
 /// `<ID:08>.img` 를 찾는다. 분류 자리에 바로 이미지가 있어도 된다. 분류 목록은 처음 찾을 때 한 번,
-/// 분류마다 이미지 이름은 처음 볼 때 한 번 읽어 둔다(앞 분류의 같은 이름이 이긴다). 앞 분류에서
-/// 찾으면 뒤 분류가 깨졌어도 돌려준다. 끝까지 못 찾았는데 읽지 못한 분류가 있으면 그 오류.
+/// 분류마다 이미지 이름은 처음 볼 때 한 번 읽어 둔다(둘 다에 있으면 앞 분류가 이긴다). 장비 ID 는
+/// 분류마다 앞자리가 달라(`0130` 무기, `0100` 모자 …) 한 분류에만 있으므로, 읽지 못한 분류가 앞에
+/// 있든 뒤에 있든 다른 분류에서 찾으면 그것을 돌려준다. 끝까지 못 찾았는데 읽지 못한 분류가 있으면
+/// "없음" 이 아니라 그 오류다. 취소는 저장하지 않는다([`super::tooltip_image::load_once`]).
 fn locate_gear(
     engine: &Engine,
     side: &Side,
     id: i32,
     cx: &OpContext,
 ) -> Result<Option<String>, AppError> {
-    let categories = side
-        .gear
-        .get_or_init(|| gear_categories(engine, &side.ws, cx))
-        .as_ref()
-        .map_err(Clone::clone)?;
+    let categories =
+        super::tooltip_image::load_once(&side.gear, || gear_categories(engine, &side.ws, cx))?;
     let want = format!("{id:08}.img");
     let mut unreadable: Option<AppError> = None;
     for category in categories {
@@ -804,17 +815,17 @@ fn locate_gear(
             }
             continue;
         }
-        let images = category
-            .images
-            .get_or_init(|| category_images(engine, &side.ws, &category.name, cx));
+        let images = super::tooltip_image::load_once(&category.images, || {
+            category_images(engine, &side.ws, &category.name, cx)
+        });
         match images {
             Ok(images) if images.contains(&want) => {
                 return Ok(Some(format!("Character/{}/{want}", category.name)));
             }
             Ok(_) => {}
-            Err(err) if err.code == ErrorCode::Cancelled => return Err(err.clone()),
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
             Err(err) => {
-                unreadable.get_or_insert_with(|| err.clone());
+                unreadable.get_or_insert(err);
             }
         }
     }

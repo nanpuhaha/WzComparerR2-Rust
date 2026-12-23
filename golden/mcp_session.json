@@ -5376,7 +5376,7 @@
                     "type": "integer"
                   },
                   "warnings": {
-                    "description": "그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html` 링크).",
+                    "description": "그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html`·타입 페이지 링크).",
                     "items": {
                       "type": "string"
                     },

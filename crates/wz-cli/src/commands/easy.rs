@@ -43,7 +43,7 @@ pub fn cmd_easy_compare(
     if let Some(ids) = &summary.tooltip_ids {
         print_tooltip_ids(ids);
         if let Some(sides) = &sides {
-            let pages: Vec<String> = summary.pages.iter().map(|p| p.file.clone()).collect();
+            let pages: Vec<&str> = summary.pages.iter().map(|p| p.file.as_str()).collect();
             let counts =
                 wz_app::ops::save_tooltip_images(&engine, sides, ids, out, &pages, None, &cx)?;
             println!(
@@ -60,10 +60,7 @@ pub fn cmd_easy_compare(
             for failure in &counts.failures {
                 println!(
                     "  실패 {} {}: {}",
-                    serde_json::to_value(failure.kind)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                        .unwrap_or_default(),
+                    failure.kind.as_str(),
                     failure.id,
                     failure.message
                 );

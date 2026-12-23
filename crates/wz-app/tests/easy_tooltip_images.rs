@@ -399,62 +399,66 @@ fn walkdir(root: &Path) -> Vec<String> {
     out
 }
 
-/// 정상 무기 뒤에 읽을 수 없는 분류 팩이 있어도, 앞 분류에서 찾은 장비는 그린다. 끝까지 못 찾은 장비는
-/// 그 분류를 읽지 못했으니 "없음" 이 아니라 실패다(#204 리뷰).
+/// 읽을 수 없는 분류 팩이 정상 무기 앞(`AUnused`)이나 뒤(`ZUnused`)에 있어도, 다른 분류에서 찾은
+/// 장비는 그린다(장비 ID 는 한 분류에만 있다). 끝까지 못 찾은 장비는 그 분류를 읽지 못했으니 "없음"
+/// 이 아니라 실패다(#204·#209 리뷰).
 #[test]
-fn gear_found_before_an_unreadable_category_is_drawn() {
+fn gear_found_beside_an_unreadable_category_is_drawn() {
     let Some(font) = system_font() else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
-    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
-    for root in [&old, &new] {
-        write(
-            root,
-            vec![
-                ("String/String_000.wz", corpus_builder::strings_pkg1()),
-                ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
-                (
-                    "Character/Weapon/Weapon_000.wz",
-                    corpus_builder::models_pkg1(),
-                ),
-                (
-                    "Character/ZUnused/ZUnused_000.wz",
-                    b"not a wz file".to_vec(),
-                ),
-            ],
-        );
+    for broken in ["AUnused", "ZUnused"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        let pack = format!("Character/{broken}/{broken}_000.wz");
+        for root in [&old, &new] {
+            write(
+                root,
+                vec![
+                    ("String/String_000.wz", corpus_builder::strings_pkg1()),
+                    ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
+                    (
+                        "Character/Weapon/Weapon_000.wz",
+                        corpus_builder::models_pkg1(),
+                    ),
+                    (pack.as_str(), b"not a wz file".to_vec()),
+                ],
+            );
+        }
+        let kinds = wz_diff::TooltipKinds {
+            gear: true,
+            ..wz_diff::TooltipKinds::default()
+        };
+        let sides = TooltipSides::open(
+            &Engine::default(),
+            TooltipRoots {
+                old: &old,
+                new: &new,
+            },
+            &kinds,
+            &cx(dir.path()),
+        )
+        .unwrap();
+        let counts = save_tooltip_images(
+            &Engine::default(),
+            &sides,
+            &EasyTooltipIds {
+                gear: vec![1_302_000, 1_302_001],
+                ..EasyTooltipIds::default()
+            },
+            &dir.path().join("out"),
+            // 출력 폴더 밖을 가리키는 페이지 이름은 링크를 달지 않고 경고로 남는다(#209 리뷰).
+            &["../escape.html"],
+            None,
+            &cx(dir.path()),
+        )
+        .unwrap();
+        assert_eq!(counts.warnings.len(), 1, "{broken}: {counts:?}");
+        assert!(counts.warnings[0].contains("../escape.html"), "{counts:?}");
+        assert_eq!(counts.written, 1, "{broken}: {counts:?}");
+        assert_eq!(counts.failed, 1, "{broken}: {counts:?}");
+        assert_eq!(counts.failures[0].id, 1_302_001, "{broken}: {counts:?}");
     }
-    let kinds = wz_diff::TooltipKinds {
-        gear: true,
-        ..wz_diff::TooltipKinds::default()
-    };
-    let sides = TooltipSides::open(
-        &Engine::default(),
-        TooltipRoots {
-            old: &old,
-            new: &new,
-        },
-        &kinds,
-        &cx(dir.path()),
-    )
-    .unwrap();
-    let counts = save_tooltip_images(
-        &Engine::default(),
-        &sides,
-        &EasyTooltipIds {
-            gear: vec![1_302_000, 1_302_001],
-            ..EasyTooltipIds::default()
-        },
-        &dir.path().join("out"),
-        &[],
-        None,
-        &cx(dir.path()),
-    )
-    .unwrap();
-    assert_eq!(counts.written, 1, "{counts:?}");
-    assert_eq!(counts.failed, 1, "{counts:?}");
-    assert_eq!(counts.failures[0].id, 1_302_001, "{counts:?}");
 }
 
 /// 분할 팩(`Skill001`)에만 있는 스킬도 바뀐 동작으로 찾아 그린다(#204 리뷰).
