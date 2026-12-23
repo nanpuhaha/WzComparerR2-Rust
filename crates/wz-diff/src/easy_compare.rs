@@ -1225,7 +1225,8 @@ fn output_file(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("{kind}.html"));
-    let page = markup_text(&page);
+    // 링크는 파일 이름을 경로 조각으로 바꾼다(`Map#Test.html` 의 `#` 가 조각 시작이 되지 않게).
+    let page = path_segment(&page);
     let kind_text = markup_text(kind);
     let mut row = String::new();
     let _ = write!(
@@ -1685,6 +1686,33 @@ fn node_value_to_string(v: &NodeValue) -> String {
         NodeValue::Sound(s) => format!("오디오 {}ms", s.duration),
         NodeValue::Convex(p) => format!("convex {}", p.len()),
     }
+}
+
+/// 파일 이름 하나를 상대 URL 의 경로 조각으로 바꾼다. 경로·속성을 깨는 글자(`%`·`#`·`?`·공백·
+/// `"`·`'`·`<`·`>`·`&`·`\`·제어 문자)만 `%XX` 로 바꾸고, 나머지(영숫자·`_`·`.`·한글 등)는 그대로라
+/// 보통 이름(`Character.html`)은 원본과 같은 바이트다. `url_encode` 와 달리 공백을 `+` 로 쓰지 않는다.
+fn path_segment(name: &str) -> std::borrow::Cow<'_, str> {
+    let unsafe_char = |c: char| {
+        matches!(
+            c,
+            '%' | '#' | '?' | ' ' | '"' | '\'' | '<' | '>' | '&' | '\\'
+        ) || c.is_control()
+    };
+    if !name.contains(unsafe_char) {
+        return name.into();
+    }
+    let mut out = String::with_capacity(name.len() + 8);
+    for c in name.chars() {
+        if unsafe_char(c) {
+            let mut buf = [0u8; 4];
+            for byte in c.encode_utf8(&mut buf).bytes() {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.into()
 }
 
 /// 경로·이름을 HTML 에 글자로 넣는다. 원본은 경로를 그대로 쓰지만 이름(Unity TextAsset 의 JSON 키,
@@ -2173,6 +2201,55 @@ mod tests {
 
     /// 같은 이름 형제는 차례로 짝지어, 뒤쪽 것만 바뀌어도 찾는다.
     #[test]
+    fn page_links_are_path_segments() {
+        assert_eq!(path_segment("Character.html"), "Character.html");
+        assert_eq!(path_segment("Map#Test.html"), "Map%23Test.html");
+        assert_eq!(path_segment("a b&c?.html"), "a%20b%26c%3F.html");
+        assert_eq!(path_segment("가.html"), "가.html");
+        // `#` 든 분류: 쓴 파일 이름과 인덱스 링크가 맞는다.
+        let tree = |w: i32| {
+            let mut root = EasyNode::new("Map#Test");
+            root.children = vec![dir_with_image("A", w)];
+            EasyFile::new("Map#Test", "Map#Test.wz", root)
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "wz_easy_hash_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut report = EasyReport::default();
+        easy_compare_files(
+            &tree(5),
+            &tree(2),
+            &dir,
+            &mut report,
+            &opts(),
+            &FixedClock(String::new()),
+            None,
+        )
+        .unwrap();
+        let written = report.pages[0].path.clone();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            written.file_name().and_then(|n| n.to_str()),
+            Some("Map#Test.html")
+        );
+        assert!(
+            report
+                .index_rows
+                .contains("<a href=\"Map%23Test.html\">Map#Test.wz</a>")
+                && report
+                    .index_rows
+                    .contains("<a href=\"Map%23Test.html#m_0\">"),
+            "{}",
+            report.index_rows
+        );
+    }
+
+    #[test]
     fn same_named_siblings_pair_in_order() {
         let tree = |second: i32| {
             let mut root = EasyNode::new("Etc");
@@ -2540,7 +2617,7 @@ mod tests {
         assert!(
             report
                 .index_rows
-                .contains("<a href=\"a&amp;b.html\">a&amp;b.wz</a>"),
+                .contains("<a href=\"a%26b.html\">a&amp;b.wz</a>"),
             "{}",
             report.index_rows
         );
