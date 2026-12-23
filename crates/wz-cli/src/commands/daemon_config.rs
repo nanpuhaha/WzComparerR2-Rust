@@ -18,7 +18,7 @@
 //! data_roots = ["C:/Nexon/Maple/Data"]    # 이 밖의 경로는 도구가 거부한다. 꼭 준다
 //! data_root = "C:/Nexon/Maple/Data"       # `root` 를 생략한 도구의 기본값(없으면 data_roots 첫째)
 //! allowed_hosts = ["my-pc.tailnet.ts.net"] # tailscale serve 가 넘기는 Host
-//! token_file = "..."                      # 없으면 설정 폴더의 mcp-token, 없으면 새로 만든다
+//! token_file = "..."                      # 없으면 읽은 daemon.toml 옆의 mcp-token, 없으면 새로 만든다
 //! ```
 //!
 //! 기본 위치에 파일이 없으면 기본값을 쓴다. 명령줄 인자가 파일보다 앞선다. 모르는 키는 오류다
@@ -98,7 +98,7 @@ impl McpHttpFile {
     ///
     /// 주소가 루프백이 아니거나 틀렸을 때, `data_roots` 가 비었거나 없는 폴더일 때, 기본
     /// 데이터 루트가 그 밖일 때, 토큰 파일 위치를 정할 수 없을 때.
-    pub fn resolve(&self) -> Result<Option<McpHttp>, String> {
+    pub fn resolve(&self, config_file: Option<&Path>) -> Result<Option<McpHttp>, String> {
         if self.enabled != Some(true) {
             return Ok(None);
         }
@@ -137,9 +137,12 @@ impl McpHttpFile {
                 data_root.display()
             ));
         }
+        // 기본 위치는 실제로 읽은 설정 파일 옆(WZ_DAEMON_CONFIG 로 고른 파일 포함).
         let token_file = match &self.token_file {
             Some(path) => path.clone(),
-            None => default_path()
+            None => config_file
+                .map(Path::to_path_buf)
+                .or_else(default_path)
                 .and_then(|p| p.parent().map(|d| d.join("mcp-token")))
                 .ok_or("[mcp_http] 설정 폴더를 몰라 token_file 을 적어야 한다")?,
         };
@@ -323,6 +326,10 @@ pub fn merge(
     flags: &Overrides,
 ) -> Result<Effective, String> {
     let nonzero = |secs: Option<u64>| secs.filter(|s| *s > 0);
+    let mcp_http = match &file.mcp_http {
+        Some(http) => http.resolve(file_path.as_deref())?,
+        None => None,
+    };
     Ok(Effective {
         file: file_path,
         artifact_dir: flags
@@ -341,10 +348,7 @@ pub fn merge(
             .unwrap_or_else(|| wz_app::EngineConfig::default().max_open_archives),
         log_file: flags.log_file.clone().or_else(|| file.log_file.clone()),
         log_level: flags.log_level.or(file.log_level).unwrap_or_default(),
-        mcp_http: match &file.mcp_http {
-            Some(http) => http.resolve()?,
-            None => None,
-        },
+        mcp_http,
     })
 }
 
@@ -538,6 +542,18 @@ mod tests {
             .contains("밖"));
         // 모르는 키는 오류.
         assert!(parse("[mcp_http]\nenable = true\n").is_err());
+        // token_file 을 생략하면 실제로 읽은 설정 파일 옆이다.
+        let no_token = parse(&format!(
+            "[mcp_http]\nenabled = true\ndata_roots = [{:?}]\n",
+            data.display().to_string()
+        ))
+        .unwrap();
+        let chosen = dir.join("custom").join("daemon.toml");
+        let http = merge(Some(chosen), &no_token, &Overrides::default())
+            .unwrap()
+            .mcp_http
+            .unwrap();
+        assert_eq!(http.token_file, dir.join("custom").join("mcp-token"));
 
         // 토큰 파일은 없으면 만들고, 있으면 그대로 읽는다.
         let tok = dir.join("tok");

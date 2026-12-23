@@ -200,6 +200,8 @@ pub fn daemon_stats() -> Result<Value, Unavailable> {
 pub enum McpHttp {
     /// `daemon.toml` 의 `[mcp_http]` 가 꺼져 있다.
     Off,
+    /// 켰고 데몬이 여는 중이다.
+    Starting,
     /// 듣고 있다.
     Listening {
         /// `http://127.0.0.1:<포트>/mcp`.
@@ -216,13 +218,23 @@ impl McpHttp {
     #[must_use]
     pub fn from_stats(stats: &Value) -> Self {
         let http = &stats["services"]["mcp_http"];
-        match (http["url"].as_str(), http["error"].as_str()) {
-            (Some(url), _) => Self::Listening {
+        if http.is_null() {
+            return Self::Off;
+        }
+        match (
+            http["state"].as_str(),
+            http["url"].as_str(),
+            http["error"].as_str(),
+        ) {
+            (_, Some(url), _) => Self::Listening {
                 url: url.to_owned(),
                 token_file: http["token_file"].as_str().map(str::to_owned),
             },
-            (None, Some(err)) => Self::Failed(err.to_owned()),
-            (None, None) => Self::Off,
+            (_, None, Some(err)) => Self::Failed(err.to_owned()),
+            (Some("starting"), None, None) => Self::Starting,
+            (state, None, None) => {
+                Self::Failed(format!("알 수 없는 상태 {}", state.unwrap_or("(없음)")))
+            }
         }
     }
 
@@ -516,5 +528,9 @@ mod tests {
             McpHttp::from_stats(&json!({ "services": { "mcp_http": { "error": "busy" } } }));
         assert_eq!(failed, McpHttp::Failed("busy".into()));
         assert_eq!(failed.serve_target(), None);
+        let starting =
+            McpHttp::from_stats(&json!({ "services": { "mcp_http": { "state": "starting" } } }));
+        assert_eq!(starting, McpHttp::Starting);
+        assert_eq!(starting.serve_target(), None);
     }
 }

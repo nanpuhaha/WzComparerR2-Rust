@@ -165,13 +165,17 @@ fn mcp_http_service(
     let token =
         super::daemon_config::load_or_create_token(&http.token_file, wz_mcp::http::new_token)?;
     let http = http.clone();
-    Ok(Box::new(move |handle: wz_daemon::Handle| {
-        Box::pin(async move {
+    Ok(wz_daemon::Service::new(
+        "mcp_http",
+        move |handle| async move {
             let listener = match wz_mcp::http::bind(http.listen).await {
                 Ok(listener) => listener,
                 Err(err) => {
                     tracing::error!("MCP HTTP 를 열지 못했다: {err}");
-                    handle.announce("mcp_http", json!({ "error": err.to_string() }));
+                    handle.announce(
+                        "mcp_http",
+                        json!({ "state": "failed", "error": err.to_string() }),
+                    );
                     return;
                 }
             };
@@ -183,6 +187,7 @@ fn mcp_http_service(
             handle.announce(
                 "mcp_http",
                 json!({
+                    "state": "ready",
                     "url": url,
                     "token_file": http.token_file,
                     "data_roots": http.data_roots,
@@ -205,10 +210,13 @@ fn mcp_http_service(
             };
             if let Err(err) = wz_mcp::http::serve(listener, config, options, stop).await {
                 tracing::error!("MCP HTTP 가 멈췄다: {err}");
-                handle.announce("mcp_http", json!({ "error": err.to_string() }));
+                handle.announce(
+                    "mcp_http",
+                    json!({ "state": "failed", "error": err.to_string() }),
+                );
             }
-        })
-    }))
+        },
+    ))
 }
 
 /// MCP HTTP 의 도구 호출을 데몬 엔진에 그대로 넘긴다.
@@ -444,6 +452,7 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
                     println!("    tailscale serve --bg {target}");
                 }
             }
+            wz_client::McpHttp::Starting => println!("  MCP HTTP: 시작 중"),
             wz_client::McpHttp::Failed(err) => println!("  MCP HTTP: 열지 못함 ({err})"),
             wz_client::McpHttp::Off => println!("  MCP HTTP: 꺼짐 (daemon.toml [mcp_http])"),
         }

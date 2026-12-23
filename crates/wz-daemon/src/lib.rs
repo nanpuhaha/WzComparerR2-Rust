@@ -121,19 +121,49 @@ pub fn lock_path(endpoint: &Endpoint) -> PathBuf {
 
 /// 데몬 런타임 안에서 함께 도는 서비스(#185, 예: MCP HTTP). 표면 크레이트(`wz`)가 만들어 넘긴다.
 /// 데몬은 그 서비스가 무엇인지 모른다: [`Handle`] 로 같은 엔진에 연산을 맡길 뿐이다.
-pub type Service = Box<
+pub struct Service {
+    name: String,
+    run: ServiceFn,
+}
+
+type ServiceFn = Box<
     dyn FnOnce(Handle) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send,
 >;
+
+impl Service {
+    /// `name` 은 `stats.services` 의 키다. 데몬이 소켓을 열기 전에 `{"state": "starting"}` 으로
+    /// 등록해 두므로, 서비스가 [`Handle::announce`] 하기 전에 상태를 물어도 "시작 중" 이 보인다.
+    pub fn new<F, Fut>(name: impl Into<String>, run: F) -> Self
+    where
+        F: FnOnce(Handle) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        Self {
+            name: name.into(),
+            run: Box::new(move |handle| Box::pin(run(handle))),
+        }
+    }
+}
+
+impl std::fmt::Debug for Service {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Service")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
 
 /// 서비스가 데몬 엔진을 쓰는 손잡이.
 #[derive(Debug, Clone)]
 pub struct Handle {
     state: Arc<State>,
+    runtime: tokio::runtime::Handle,
 }
 
 impl Handle {
-    /// 연산 하나를 데몬 엔진으로 돌린다. IPC `call` 과 같은 규칙(reload 문, 비용 등급 한도,
-    /// 종료 때 취소, 유휴 계산)을 따른다. 블로킹 스레드(`spawn_blocking`)에서 불러야 한다.
+    /// 연산 하나를 데몬 엔진으로 돌린다. IPC `call` 과 같은 흐름([`Call`]: reload 문, 비용 등급
+    /// 한도, 종료 때 취소, 유휴 계산, 로그)을 탄다. 이 스레드를 막으므로 비동기 작업 안이 아니라
+    /// 블로킹 스레드(`spawn_blocking`)나 보통 스레드에서 부른다.
     ///
     /// # Errors
     ///
@@ -145,38 +175,11 @@ impl Handle {
         artifact_dir: &Path,
         cancel: Arc<AtomicBool>,
     ) -> Result<Value, AppError> {
-        let state = &self.state;
-        let Some(entry) = state.registry.get(op).filter(|e| e.meta().surfaces.daemon) else {
-            return Err(AppError::new(
-                wz_app::ErrorCode::UnknownOperation,
-                format!("알 수 없는 연산 `{op}`"),
-            ));
-        };
-        let cost = entry.meta().cost;
-        let call_no = state.next_call.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut all) = state.all_calls.lock() {
-            all.insert(call_no, Arc::clone(&cancel));
-        }
-        state.calls.fetch_add(1, Ordering::SeqCst);
-        state.touch();
-        let _done = CallGuard { state, call_no };
-        let runtime = tokio::runtime::Handle::current();
-        let (_gate, permit) = runtime.block_on(async {
-            let gate = state.reload_gate.read().await;
-            (gate, state.semaphore(cost).acquire().await)
-        });
-        if permit.is_err() {
-            return Err(AppError::internal("데몬이 닫히는 중이다"));
-        }
-        let begun = Instant::now();
-        let cx = OpContext::new(cancel, ArtifactPolicy::new(artifact_dir.to_path_buf()));
-        let result = state.registry.dispatch(&state.engine, op, input, &cx);
-        let ms = begun.elapsed().as_millis();
-        match &result {
-            Ok(_) => info!(op, ms, "호출 완료"),
-            Err(error) if error.code == wz_app::ErrorCode::Cancelled => info!(op, ms, "호출 취소"),
-            Err(error) => warn!(op, ms, code = ?error.code, "호출 실패"),
-        }
+        let call = Call::begin(&self.state, op, cancel)?;
+        let admitted = self.runtime.block_on(call.admit());
+        let result =
+            admitted.and_then(|_admission| call.execute(input, artifact_dir.to_path_buf(), |_| {}));
+        call.log(&result);
         result
     }
 
@@ -194,19 +197,101 @@ impl Handle {
         }
     }
 
+    /// 연산이 아닌 일(예: MCP `tools/list`)도 활동으로 센다. 유휴 해제·종료 시간을 다시 잰다.
+    pub fn touch(&self) {
+        self.state.touch();
+    }
+
     /// 데몬이 끝날 때 켜진다.
     pub async fn stopped(&self) {
         self.state.stopping.notified().await;
     }
 }
 
-/// [`Handle::call`] 이 끝나면(오류·패닉 포함) 진행 중 호출 표에서 지운다.
-struct CallGuard<'a> {
-    state: &'a Arc<State>,
+/// 데몬이 연산 하나를 돌리는 공통 흐름. IPC `call`([`run_call`])과 [`Handle::call`](MCP HTTP)이
+/// 함께 쓴다: 연산 찾기 → 진행 중 호출로 세기(종료 때 취소, 유휴 계산) → reload 문·비용 등급 자리
+/// 기다리기 → 실행 → 로그. 진행률·하트비트·응답 형식처럼 전송에 따른 것은 각 어댑터가 맡는다.
+#[derive(Debug)]
+struct Call {
+    state: Arc<State>,
     call_no: usize,
+    op: String,
+    cost: Cost,
+    cancel: Arc<AtomicBool>,
+    begun: Instant,
 }
 
-impl Drop for CallGuard<'_> {
+impl Call {
+    /// 연산을 찾고 진행 중 호출로 센다. 모르는 연산이면 세지 않는다.
+    fn begin(state: &Arc<State>, op: &str, cancel: Arc<AtomicBool>) -> Result<Self, AppError> {
+        let Some(entry) = state.registry.get(op).filter(|e| e.meta().surfaces.daemon) else {
+            return Err(AppError::new(
+                wz_app::ErrorCode::UnknownOperation,
+                format!("알 수 없는 연산 `{op}`"),
+            ));
+        };
+        let call_no = state.next_call.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut all) = state.all_calls.lock() {
+            all.insert(call_no, Arc::clone(&cancel));
+        }
+        state.calls.fetch_add(1, Ordering::SeqCst);
+        state.touch();
+        Ok(Self {
+            state: Arc::clone(state),
+            call_no,
+            op: op.to_owned(),
+            cost: entry.meta().cost,
+            cancel,
+            begun: Instant::now(),
+        })
+    }
+
+    /// reload 문(읽기)과 비용 등급 자리를 기다린다. 돌려준 값을 쥐고 있는 동안 실행한다.
+    async fn admit(&self) -> Result<Admission<'_>, AppError> {
+        let gate = self.state.reload_gate.read().await;
+        let Ok(permit) = self.state.semaphore(self.cost).acquire().await else {
+            return Err(AppError::internal("데몬이 닫히는 중이다"));
+        };
+        Ok(Admission {
+            _gate: gate,
+            _permit: permit,
+        })
+    }
+
+    /// 연산을 이 스레드에서 돌린다(블로킹 스레드에서 부른다).
+    fn execute(
+        &self,
+        input: Value,
+        artifact_dir: PathBuf,
+        progress: impl Fn(String) + Send + Sync + 'static,
+    ) -> Result<Value, AppError> {
+        execute(
+            &self.state,
+            &self.op,
+            input,
+            artifact_dir,
+            Arc::clone(&self.cancel),
+            progress,
+        )
+    }
+
+    /// 결과를 한 줄로 남긴다. 오류 메시지는 입력(경로·커서)을 담을 수 있어 남기지 않는다.
+    fn log(&self, result: &Result<Value, AppError>) {
+        let op = self.op.as_str();
+        let ms = self.begun.elapsed().as_millis();
+        match result {
+            Ok(_) => info!(op = %op, ms, "호출 완료"),
+            // 취소는 호출한 쪽이 원한 결과라 경고가 아니다.
+            Err(error) if error.code == wz_app::ErrorCode::Cancelled => {
+                info!(op = %op, ms, "호출 취소");
+            }
+            Err(error) => warn!(op = %op, ms, code = ?error.code, "호출 실패"),
+        }
+    }
+}
+
+impl Drop for Call {
+    /// 끝나면(오류·패닉 포함) 진행 중 호출 표에서 지운다.
     fn drop(&mut self) {
         if let Ok(mut all) = self.state.all_calls.lock() {
             all.remove(&self.call_no);
@@ -214,6 +299,26 @@ impl Drop for CallGuard<'_> {
         self.state.calls.fetch_sub(1, Ordering::SeqCst);
         self.state.touch();
     }
+}
+
+/// [`Call::admit`] 이 잡은 reload 문과 자리.
+struct Admission<'a> {
+    _gate: tokio::sync::RwLockReadGuard<'a, ()>,
+    _permit: tokio::sync::SemaphorePermit<'a>,
+}
+
+/// 엔진으로 연산 하나를 돌린다.
+fn execute(
+    state: &State,
+    op: &str,
+    input: Value,
+    artifact_dir: PathBuf,
+    cancel: Arc<AtomicBool>,
+    progress: impl Fn(String) + Send + Sync + 'static,
+) -> Result<Value, AppError> {
+    let cx = OpContext::new(cancel, ArtifactPolicy::new(artifact_dir))
+        .with_progress(move |p| progress(p.message.clone()));
+    state.registry.dispatch(&state.engine, op, input, &cx)
 }
 
 /// 데몬을 띄우고 끝날 때까지 막는다.
@@ -260,7 +365,12 @@ pub fn run_with(config: DaemonConfig, services: Vec<Service>) -> Result<(), Daem
         idle_releases: AtomicUsize::new(0),
         shutdown: Notify::new(),
         stopping: Notify::new(),
-        services: Mutex::new(serde_json::Map::new()),
+        services: Mutex::new(
+            services
+                .iter()
+                .map(|service| (service.name.clone(), json!({ "state": "starting" })))
+                .collect(),
+        ),
         started: Instant::now(),
     });
     let result = runtime.block_on(serve(&config, Arc::clone(&state), services));
@@ -411,8 +521,9 @@ async fn serve(
     for service in services {
         let handle = Handle {
             state: Arc::clone(&state),
+            runtime: tokio::runtime::Handle::current(),
         };
-        tokio::spawn(service(handle));
+        tokio::spawn((service.run)(handle));
     }
     info!(
         "{} 에서 수신 (pid {}, 연산 목록 {})",
@@ -654,34 +765,30 @@ fn spawn_call(state: &Arc<State>, writer: &Writer, in_flight: &InFlight, id: Val
         }
     };
     let cancel = Arc::new(AtomicBool::new(false));
+    let call = match Call::begin(state, &params.op, Arc::clone(&cancel)) {
+        Ok(call) => call,
+        Err(error) => {
+            let writer = writer.clone();
+            tokio::spawn(async move { writer.send(&operation_failed(id, &error)).await });
+            return;
+        }
+    };
     let key = id.to_string();
     if let Ok(mut map) = in_flight.lock() {
-        map.insert(key.clone(), Arc::clone(&cancel));
+        map.insert(key.clone(), cancel);
     }
-    let call_no = state.next_call.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut all) = state.all_calls.lock() {
-        all.insert(call_no, Arc::clone(&cancel));
-    }
-    let state = Arc::clone(state);
     let writer = writer.clone();
     let in_flight = Arc::clone(in_flight);
-    let result_dir = params
+    let artifact_dir = params
         .artifact_dir
-        .as_ref()
         .map_or_else(|| state.artifact_dir.clone(), PathBuf::from);
-    state.calls.fetch_add(1, Ordering::SeqCst);
     tokio::spawn(async move {
-        let reply = run_call(&state, &writer, id.clone(), params, cancel).await;
+        let reply = run_call(call, &writer, id, params.input, artifact_dir.clone()).await;
         if let Ok(mut map) = in_flight.lock() {
             map.remove(&key);
         }
-        if let Ok(mut all) = state.all_calls.lock() {
-            all.remove(&call_no);
-        }
-        state.calls.fetch_sub(1, Ordering::SeqCst);
-        state.touch();
         if let Err(FrameError::TooLarge { limit }) = writer.send(&reply).await {
-            let fallback = oversized_reply(&result_dir, reply, limit);
+            let fallback = oversized_reply(&artifact_dir, reply, limit);
             let _ = writer.send(&fallback).await;
         }
     });
@@ -752,96 +859,61 @@ fn write_result_file(dir: &Path, result: &Value) -> std::io::Result<PathBuf> {
     ))
 }
 
+/// IPC 어댑터: [`Call`] 을 돌리며 하트비트·진행률을 보내고, 자리를 기다리다 취소되면 그만둔다.
+/// 응답을 만들기 전에 `call` 을 놓아 진행 중 호출 수가 응답보다 먼저 줄어든다.
 async fn run_call(
-    state: &Arc<State>,
+    call: Call,
     writer: &Writer,
     id: Value,
-    params: CallParams,
-    cancel: Arc<AtomicBool>,
+    input: Value,
+    artifact_dir: PathBuf,
 ) -> Response {
-    let Some(entry) = state
-        .registry
-        .get(&params.op)
-        .filter(|e| e.meta().surfaces.daemon)
-    else {
-        let error = AppError::new(
-            wz_app::ErrorCode::UnknownOperation,
-            format!("알 수 없는 연산 `{}`", params.op),
-        );
-        return operation_failed(id, &error);
-    };
-    let cost = entry.meta().cost;
-    let op_name = params.op.clone();
-    let begun = Instant::now();
     // 진행률은 blocking 스레드에서 채널로 넘기고, 하트비트와 함께 이 작업이 보낸다.
     let (progress_tx, mut progress_rx) = mpsc::unbounded_channel::<String>();
-    let artifact_dir = params
-        .artifact_dir
-        .map_or_else(|| state.artifact_dir.clone(), PathBuf::from);
-    let worker_state = Arc::clone(state);
-    let worker_cancel = Arc::clone(&cancel);
-    let started = Arc::new(AtomicBool::new(false));
-    let worker_started = Arc::clone(&started);
-    let op = params.op;
-    let input = params.input;
+    let started = AtomicBool::new(false);
+    let call = Arc::new(call);
     // reload 문·비용 등급 자리를 기다리는 동안에도 하트비트와 취소가 살아 있어야 한다.
     // 그래서 기다림과 실행을 한 future 로 묶고 아래 루프에서 하트비트와 함께 돌린다.
-    let work = async move {
-        let _gate = worker_state.reload_gate.read().await;
-        let Ok(_permit) = worker_state.semaphore(cost).acquire().await else {
-            return Err(AppError::internal("데몬이 닫히는 중이다"));
+    let result = {
+        let work = async {
+            let _admission = call.admit().await?;
+            started.store(true, Ordering::SeqCst);
+            let worker = Arc::clone(&call);
+            tokio::task::spawn_blocking(move || {
+                worker.execute(input, artifact_dir, move |message| {
+                    let _ = progress_tx.send(message);
+                })
+            })
+            .await
+            .unwrap_or_else(|join| Err(AppError::internal(format!("연산이 끝나지 않았다: {join}"))))
         };
-        worker_started.store(true, Ordering::SeqCst);
-        let blocking_state = Arc::clone(&worker_state);
-        tokio::task::spawn_blocking(move || {
-            let cx = OpContext::new(worker_cancel, ArtifactPolicy::new(artifact_dir))
-                .with_progress(move |p| {
-                    let _ = progress_tx.send(p.message.clone());
-                });
-            blocking_state
-                .registry
-                .dispatch(&blocking_state.engine, &op, input, &cx)
-        })
-        .await
-        .unwrap_or_else(|join| Err(AppError::internal(format!("연산이 끝나지 않았다: {join}"))))
-    };
-    tokio::pin!(work);
+        tokio::pin!(work);
 
-    let mut heartbeat = tokio::time::interval(state.heartbeat);
-    heartbeat.tick().await; // 첫 틱은 바로 온다.
-    let mut cancel_poll = tokio::time::interval(Duration::from_millis(100));
-    let result = loop {
-        tokio::select! {
-            result = &mut work => break result,
-            Some(message) = progress_rx.recv() => {
-                send_progress(writer, &id, Some(message)).await;
-                heartbeat.reset();
-            }
-            _ = heartbeat.tick() => send_progress(writer, &id, None).await,
-            // 자리를 기다리다 취소되면 기다림을 그만둔다(실행 중이면 연산이 스스로 멈춘다).
-            _ = cancel_poll.tick() => {
-                if cancel.load(Ordering::Relaxed) && !started.load(Ordering::SeqCst) {
-                    break Err(AppError::new(wz_app::ErrorCode::Cancelled, "취소됐다"));
+        let mut heartbeat = tokio::time::interval(call.state.heartbeat);
+        heartbeat.tick().await; // 첫 틱은 바로 온다.
+        let mut cancel_poll = tokio::time::interval(Duration::from_millis(100));
+        loop {
+            tokio::select! {
+                result = &mut work => break result,
+                Some(message) = progress_rx.recv() => {
+                    send_progress(writer, &id, Some(message)).await;
+                    heartbeat.reset();
+                }
+                _ = heartbeat.tick() => send_progress(writer, &id, None).await,
+                // 자리를 기다리다 취소되면 기다림을 그만둔다(실행 중이면 연산이 스스로 멈춘다).
+                _ = cancel_poll.tick() => {
+                    if call.cancel.load(Ordering::Relaxed) && !started.load(Ordering::SeqCst) {
+                        break Err(AppError::new(wz_app::ErrorCode::Cancelled, "취소됐다"));
+                    }
                 }
             }
         }
     };
-    let ms = begun.elapsed().as_millis();
+    call.log(&result);
+    drop(call);
     match result {
-        Ok(output) => {
-            info!(op = %op_name, ms, "호출 완료");
-            Response::ok(id, output)
-        }
-        Err(error) => {
-            // 취소는 호출한 쪽이 원한 결과라 경고가 아니다.
-            if error.code == wz_app::ErrorCode::Cancelled {
-                info!(op = %op_name, ms, "호출 취소");
-            } else {
-                // 오류 메시지는 입력(경로·커서)을 담을 수 있어 남기지 않는다. 코드만으로 분류한다.
-                warn!(op = %op_name, ms, code = ?error.code, "호출 실패");
-            }
-            operation_failed(id, &error)
-        }
+        Ok(output) => Response::ok(id, output),
+        Err(error) => operation_failed(id, &error),
     }
 }
 

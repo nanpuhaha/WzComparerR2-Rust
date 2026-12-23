@@ -67,8 +67,33 @@ impl Daemon {
     }
 }
 
+impl Daemon {
+    /// `wz daemon stop` 이 성공하고 같은 프로세스가 강제 종료 없이 제한 시간 안에 정상으로
+    /// 끝나는지 본다. 실패하면 `Drop` 이 정리한다.
+    fn stop_gracefully(&mut self) {
+        let out = self.wz(&["daemon", "stop"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "데몬 종료 코드: {status}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "데몬이 15초 안에 끝나지 않았다");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
+        if let Ok(Some(_)) = self.child.try_wait() {
+            return;
+        }
         let _ = self.wz(&["daemon", "stop"]);
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
@@ -108,7 +133,30 @@ fn data_root(dir: &Path) -> PathBuf {
         corpus_builder::props_pkg1(),
     )
     .unwrap();
+    std::fs::create_dir_all(data.join("Mob")).unwrap();
+    std::fs::write(data.join("Mob").join("Mob_000.wz"), big_canvas_pkg()).unwrap();
     data
+}
+
+/// PNG 가 256 KiB(산출물 인라인 한도)를 넘도록 잡음 픽셀을 채운 캔버스(`big.img/canvas`).
+fn big_canvas_pkg() -> Vec<u8> {
+    const SIDE: i32 = 360;
+    let mut seed = 0x2545_f491_u32;
+    let texels: Vec<u8> = (0..SIDE * SIDE * 4)
+        .map(|_| {
+            // xorshift: 결정적이고 압축이 거의 안 된다.
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 24) as u8
+        })
+        .collect();
+    let mut b = corpus_builder::WzBuilder::new();
+    let root = b.root_property_begin();
+    b.canvas_plain_with_props("canvas", SIDE, SIDE, &texels, |_| 0);
+    b.root_property_end(root, 1);
+    let body = b.into_vec();
+    corpus_builder::pkg1_with_images(&[("big.img", &body)])
 }
 
 fn write_config(dir: &Path, data: &Path, listen: &str) -> PathBuf {
@@ -325,7 +373,7 @@ fn http_session_matches_golden_and_rejects_strangers() {
     let dir = tempfile::tempdir().unwrap();
     let data = data_root(dir.path());
     let config = write_config(dir.path(), &data, "127.0.0.1:0");
-    let daemon = Daemon::start(dir.path(), &config);
+    let mut daemon = Daemon::start(dir.path(), &config);
     let url = daemon.mcp_url();
     let addr = url
         .strip_prefix("http://")
@@ -380,10 +428,36 @@ fn http_session_matches_golden_and_rejects_strangers() {
     let mut tailnet = client(Some(&token), TAILNET_HOST);
     initialize(&mut tailnet);
 
-    // 골든 세션.
+    // CLI 가 먼저 연 아카이브를 HTTP 가 다시 쓴다(#184 캐시 공유를 HTTP 까지).
+    let cli = daemon.wz(&[
+        "--daemon",
+        "require",
+        "call",
+        "node.get",
+        "--input",
+        &json!({ "root": data, "path": "Item/01000000.img", "depth": 1 }).to_string(),
+    ]);
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    let engine = |daemon: &Daemon| {
+        let out = daemon.wz(&["daemon", "status", "--json"]);
+        let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+        status["stats"]["engine"].clone()
+    };
+    let after_cli = engine(&daemon);
+
+    // 골든 세션. 도구 목록은 stdio 골든에서 `required` 의 `root` 를 뺀 것과 같아야 한다
+    // (HTTP 는 기본 데이터 루트를 주므로). 목록을 두 곳에 두지 않는다.
     let mut c = client(Some(&token), "127.0.0.1");
     let mut session = vec![initialize(&mut c)];
-    session.push(c.call(2, "tools/list", json!({})));
+    let tools = c.call(2, "tools/list", json!({}));
+    assert!(
+        tools["result"] == expected_http_tools(),
+        "HTTP 도구 목록이 stdio 골든(root 선택)과 다르다"
+    );
     session.push(c.call(
         3,
         "tools/call",
@@ -394,6 +468,15 @@ fn http_session_matches_golden_and_rejects_strangers() {
         "tools/call",
         json!({ "name": "wz_node_get", "arguments": { "path": "Item/01000000.img", "depth": 2 } }),
     ));
+    let after_http = engine(&daemon);
+    assert_eq!(
+        after_http["archive_misses"], after_cli["archive_misses"],
+        "HTTP 가 아카이브를 새로 열었다: {after_cli} → {after_http}"
+    );
+    assert!(
+        after_http["archive_hits"].as_u64() > after_cli["archive_hits"].as_u64(),
+        "{after_cli} → {after_http}"
+    );
     let actual = Value::Array(session);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/mcp_http_session.json");
     let text = serde_json::to_string_pretty(&actual).unwrap() + "\n";
@@ -408,6 +491,39 @@ fn http_session_matches_golden_and_rejects_strangers() {
             "MCP HTTP 세션이 골든과 다르다. 의도한 변경이면 WZ_UPDATE_GOLDEN=1 로 갱신"
         );
     }
+
+    // 256 KiB 를 넘는 PNG 는 파일 산출물이 되고, 같은 클라이언트가 그 링크를 읽는다.
+    let png = c.call(
+        5,
+        "tools/call",
+        json!({ "name": "wz_canvas_export_png", "arguments": { "path": "Mob/big.img/canvas" } }),
+    );
+    assert_eq!(png["result"]["isError"], json!(false), "{png}");
+    let artifact = png["result"]["structuredContent"]["png"].clone();
+    assert_eq!(artifact["location"]["kind"], "file", "{artifact}");
+    let link = png["result"]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "resource_link")
+        .unwrap_or_else(|| panic!("산출물 링크가 없다: {png}"));
+    let uri = link["uri"].as_str().unwrap();
+    assert_eq!(
+        uri,
+        format!("wz://artifact/{}", artifact["sha256"].as_str().unwrap())
+    );
+    let read = c.call(6, "resources/read", json!({ "uri": uri }));
+    let contents = &read["result"]["contents"][0];
+    assert_eq!(contents["mimeType"], "image/png", "{read}");
+    // 받은 바이트의 길이·sha256 이 도구 결과와 같은지 wz-app 의 검사로 본다.
+    let fetched = json!({
+        "sha256": artifact["sha256"],
+        "bytes_len": artifact["bytes_len"],
+        "location": { "kind": "inline", "base64": contents["blob"] },
+    });
+    let bytes = wz_app::read_artifact(&fetched).unwrap();
+    assert!(bytes.len() > 256 * 1024, "{}", bytes.len());
+    assert!(bytes.starts_with(b"\x89PNG"));
 
     // data_roots 밖 경로는 도구 오류다(root·path·old/new 모두).
     let outside = dir.path().join("Outside");
@@ -444,6 +560,32 @@ fn http_session_matches_golden_and_rejects_strangers() {
         status["stats"]["engine"]["open_archives"].as_u64().unwrap() >= 1,
         "{status}"
     );
+    drop(c);
+    drop(tailnet);
+    daemon.stop_gracefully();
+}
+
+/// stdio 골든의 도구 목록에서 `root` 를 필수에서 뺀 것(HTTP 는 기본 데이터 루트가 있다).
+fn expected_http_tools() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/mcp_session.json");
+    let stdio: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut result = stdio
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == 2)
+        .unwrap()["result"]
+        .clone();
+    for tool in result["tools"].as_array_mut().unwrap() {
+        let schema = &mut tool["inputSchema"];
+        let takes_root = schema["properties"].get("root").is_some();
+        // `schema["required"]` 로 쓰면 없는 키가 null 로 생긴다.
+        let required = schema.get_mut("required").and_then(Value::as_array_mut);
+        if let (true, Some(required)) = (takes_root, required) {
+            required.retain(|r| r != "root");
+        }
+    }
+    result
 }
 
 /// 루프백 밖 주소·빈 data_roots 는 데몬을 띄우지 않고 무엇이 틀렸는지 알린다.
