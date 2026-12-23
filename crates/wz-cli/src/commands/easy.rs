@@ -43,10 +43,12 @@ pub fn cmd_easy_compare(
     if let Some(ids) = &summary.tooltip_ids {
         print_tooltip_ids(ids);
         if let Some(sides) = &sides {
-            let counts = wz_app::ops::save_tooltip_images(&engine, sides, ids, out, None, &cx)?;
+            let pages: Vec<&str> = summary.pages.iter().map(|p| p.file.as_str()).collect();
+            let counts =
+                wz_app::ops::save_tooltip_images(&engine, sides, ids, out, &pages, None, &cx)?;
             println!(
-                "툴팁 그림: {}개, 두 쪽 모두 없음 {}, 렌더러 없음(NPC·업적) {}, 실패 {}",
-                counts.written, counts.missing, counts.unsupported, counts.failed
+                "툴팁 그림: {}개, 두 쪽 모두 없음 {}, 렌더러 없음(NPC·업적) {}, 건너뜀 {}, 실패 {}",
+                counts.written, counts.missing, counts.unsupported, counts.skipped, counts.failed
             );
             if !counts.folders.is_empty() {
                 println!("  폴더: {}", counts.folders.join(", "));
@@ -58,7 +60,7 @@ pub fn cmd_easy_compare(
             for failure in &counts.failures {
                 println!(
                     "  실패 {} {}: {}",
-                    format!("{:?}", failure.kind).to_lowercase(),
+                    failure.kind.as_str(),
                     failure.id,
                     failure.message
                 );
