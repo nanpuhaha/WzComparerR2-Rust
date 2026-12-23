@@ -147,6 +147,55 @@ pub fn open() -> Result<(Client, Result<HelloResult, Mismatch>), Unavailable> {
     }
 }
 
+/// 데몬에 붙는다. 떠 있지 않으면 `wz daemon start` 로 띄운 뒤 붙는다(GUI 가 켜질 때, #183).
+///
+/// `wz` 는 이 프로그램 옆의 `wz`(Windows `wz.exe`)를 먼저 찾고, 없으면 `PATH` 의 `wz` 를 쓴다
+/// ([`wz_program`]). 띄운 데몬은 이 프로세스가 끝나도 남는다(GUI 를 닫아도 에이전트가 계속 쓴다).
+///
+/// # Errors
+/// 데몬이 다른 빌드이거나 응답이 없으면 [`Unavailable::Unusable`]. `wz` 를 실행하지 못했거나
+/// 시작에 실패하면 그 까닭을 담은 [`Unavailable::Unusable`]
+/// ([`ClientError::Connect`]).
+pub fn ensure_running(wz: &Path) -> Result<HelloResult, Unavailable> {
+    match connect() {
+        Ok((_, info)) => return Ok(info),
+        Err(Unavailable::NotRunning) => {}
+        Err(other) => return Err(other),
+    }
+    let failed = |why: String| Unavailable::Unusable(ClientError::Connect(io::Error::other(why)));
+    let output = std::process::Command::new(wz)
+        .args(["daemon", "start"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|err| {
+            failed(format!(
+                "{} daemon start 를 실행하지 못했다: {err}",
+                wz.display()
+            ))
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(failed(format!(
+            "`wz daemon start` 가 실패했다({}): {}",
+            output.status,
+            stderr.trim()
+        )));
+    }
+    connect().map(|(_, info)| info)
+}
+
+/// GUI 가 데몬을 띄울 때 쓰는 `wz` 프로그램. 이 프로그램과 같은 폴더의 `wz`(Windows `wz.exe`)가
+/// 있으면 그것을, 없으면 `PATH` 에서 찾게 `wz` 를 돌려준다.
+#[must_use]
+pub fn wz_program() -> PathBuf {
+    let name = if cfg!(windows) { "wz.exe" } else { "wz" };
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
 /// 소켓이 없거나 아무도 듣지 않는다(데몬이 없다는 평범한 경우).
 fn is_absent(err: &io::Error) -> bool {
     matches!(

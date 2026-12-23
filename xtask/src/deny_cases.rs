@@ -160,13 +160,20 @@ const CASES: &[Case] = &[
         r#"log = "0.4""#,
         Expect::Pass,
     ),
-    // #62: GUI 는 데몬 없이 wz-app 만 쓴다.
+    // #183: GUI 는 wz-client 로만 데몬에 붙는다. 소켓 크레이트를 직접 쓰면 막힌다.
     case(
         "gui wz-gui->wz-ipc",
         Graph::Gui,
         Some("wz-gui"),
         r#"wz-ipc = { path = "../../crates/wz-ipc" }"#,
         Expect::Banned("wz-ipc"),
+    ),
+    case(
+        "gui wz-gui->wz-daemon",
+        Graph::Gui,
+        Some("wz-gui"),
+        r#"wz-daemon = { path = "../../crates/wz-daemon" }"#,
+        Expect::Banned("wz-daemon"),
     ),
     case(
         "gui wz-core->wz-render",

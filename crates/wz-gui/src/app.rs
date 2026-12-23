@@ -25,6 +25,8 @@ pub struct PocApp {
     /// 메인 트리에서 Unity 마디를 골라 Unity 묶음을 펼쳐야 하는지(한 번).
     unity_show: bool,
     about_open: bool,
+    /// 데몬에 붙기를 시작했는지(한 번). 스모크 모드에서는 붙지 않는다.
+    daemon_started: bool,
     options: options::OptionsState,
     pub smoke: Option<crate::SmokeConfig>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
@@ -33,6 +35,14 @@ pub struct PocApp {
 
 impl eframe::App for PocApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 켜질 때 데몬에 붙거나 띄운다(#183). GUI 를 닫아도 데몬은 남아 에이전트가 계속 쓴다.
+        if !self.daemon_started {
+            self.daemon_started = true;
+            self.state.ops.set_waker(ui.ctx());
+            if self.smoke.is_none() {
+                self.state.ops.start_daemon();
+            }
+        }
         // Unity 패널과 메인 트리가 같은 엔진(같은 Classic World 원본)을 쓴다.
         self.unity.share_engine(self.state.ops.engine());
         // 원본처럼 시작할 때 Setting.config 의 정렬 옵션을 읽는다.
@@ -279,6 +289,12 @@ impl eframe::App for PocApp {
                 ui.label(&self.state.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label("WzComparerR2-Rust");
+                    ui.separator();
+                    let daemon = self.state.ops.daemon_status();
+                    let label = ui.label(daemon.label());
+                    if let Some(why) = daemon.detail() {
+                        label.on_hover_text(why);
+                    }
                 });
             });
         });

@@ -23,7 +23,7 @@ pub mod ops;
 mod registry;
 mod workspace;
 
-pub use artifact::{Artifact, ArtifactLocation, ArtifactPolicy};
+pub use artifact::{read_artifact, Artifact, ArtifactLocation, ArtifactPolicy};
 pub use context::{OpContext, Progress};
 pub use engine::{Engine, EngineConfig, EngineStats};
 pub use error::{AppError, ErrorCode};
