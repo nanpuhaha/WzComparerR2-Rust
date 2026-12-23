@@ -241,6 +241,11 @@ impl Operation for ArchiveEasyCompare {
                 sides,
                 ids,
                 &scratch.0,
+                &summary
+                    .pages
+                    .iter()
+                    .map(|page| page.file.clone())
+                    .collect::<Vec<_>>(),
                 Some(super::TooltipBudget {
                     limits: AssetLimits::ARTIFACTS,
                     files: summary.assets.written,

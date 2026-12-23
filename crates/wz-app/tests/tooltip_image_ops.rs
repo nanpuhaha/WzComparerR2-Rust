@@ -196,3 +196,58 @@ fn tooltip_image_follows_uol_icons() {
     assert_ne!(with_icon[0], without[0], "skill");
     assert_ne!(with_icon[1], without[1], "gear");
 }
+
+/// 구형 `Quest/QuestInfo.img/<ID>` 퀘스트도 보상은 같은 데이터 루트의 `Quest/Act.img/<ID>/1` 에서
+/// 찾아 적는다(#204 리뷰). 보상 줄이 붙어 그림이 더 높다.
+#[test]
+fn old_quest_info_draws_act_rewards() {
+    use corpus_builder::{pkg1_with_images, WzBuilder};
+    let Some(font) = system_font() else {
+        return;
+    };
+    let info = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let quest = b.property_begin("1000");
+        b.value_string("name", "Roger's Apple");
+        b.property_end(quest, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let act = {
+        let mut b = WzBuilder::new();
+        let root = b.root_property_begin();
+        let quest = b.property_begin("1000");
+        let end = b.property_begin("1");
+        b.value_int("exp", 100);
+        b.value_int("money", 50);
+        b.property_end(end, 2);
+        b.property_end(quest, 1);
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let height = |with_act: bool| {
+        let data = dir.path().join(if with_act { "with" } else { "without" });
+        let mut images: Vec<(&str, &[u8])> = vec![("QuestInfo.img", &info)];
+        if with_act {
+            images.push(("Act.img", &act));
+        }
+        for (rel, bytes) in [
+            ("Quest/Quest_000.wz", pkg1_with_images(&images)),
+            ("String/String_000.wz", corpus_builder::world_strings_pkg1()),
+            ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
+        ] {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let out =
+            call(json!({ "root": data, "kind": "quest", "paths": ["Quest/QuestInfo.img/1000"] }))
+                .unwrap();
+        let item = &out["items"][0];
+        assert!(item.get("error").is_none(), "{item}");
+        item["height"].as_u64().unwrap()
+    };
+    assert!(height(true) > height(false));
+}

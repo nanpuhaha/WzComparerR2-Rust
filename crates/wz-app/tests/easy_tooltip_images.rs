@@ -218,6 +218,7 @@ fn tooltip_images_find_old_layouts_and_count_every_id() {
         &sides,
         &ids(),
         &out,
+        &[],
         None,
         &cx(dir.path()),
     )
@@ -306,6 +307,7 @@ fn tooltip_images_skip_over_the_budget_and_duplicates() {
         &sides,
         &only_items,
         &dir.path().join("dup"),
+        &[],
         None,
         &cx(dir.path()),
     )
@@ -326,6 +328,7 @@ fn tooltip_images_skip_over_the_budget_and_duplicates() {
         &sides,
         &only_items,
         &dir.path().join("full"),
+        &[],
         Some(full),
         &cx(dir.path()),
     )
@@ -358,6 +361,7 @@ fn tooltip_sides_do_not_open_roots_when_nothing_can_be_drawn() {
             ..EasyTooltipIds::default()
         },
         &dir.path().join("out"),
+        &[],
         None,
         &cx(dir.path()),
     )
@@ -393,4 +397,180 @@ fn walkdir(root: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// 정상 무기 뒤에 읽을 수 없는 분류 팩이 있어도, 앞 분류에서 찾은 장비는 그린다. 끝까지 못 찾은 장비는
+/// 그 분류를 읽지 못했으니 "없음" 이 아니라 실패다(#204 리뷰).
+#[test]
+fn gear_found_before_an_unreadable_category_is_drawn() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    for root in [&old, &new] {
+        write(
+            root,
+            vec![
+                ("String/String_000.wz", corpus_builder::strings_pkg1()),
+                ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
+                (
+                    "Character/Weapon/Weapon_000.wz",
+                    corpus_builder::models_pkg1(),
+                ),
+                (
+                    "Character/ZUnused/ZUnused_000.wz",
+                    b"not a wz file".to_vec(),
+                ),
+            ],
+        );
+    }
+    let kinds = wz_diff::TooltipKinds {
+        gear: true,
+        ..wz_diff::TooltipKinds::default()
+    };
+    let sides = TooltipSides::open(
+        &Engine::default(),
+        TooltipRoots {
+            old: &old,
+            new: &new,
+        },
+        &kinds,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let counts = save_tooltip_images(
+        &Engine::default(),
+        &sides,
+        &EasyTooltipIds {
+            gear: vec![1_302_000, 1_302_001],
+            ..EasyTooltipIds::default()
+        },
+        &dir.path().join("out"),
+        &[],
+        None,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(counts.written, 1, "{counts:?}");
+    assert_eq!(counts.failed, 1, "{counts:?}");
+    assert_eq!(counts.failures[0].id, 1_302_001, "{counts:?}");
+}
+
+/// 분할 팩(`Skill001`)에만 있는 스킬도 바뀐 동작으로 찾아 그린다(#204 리뷰).
+#[test]
+fn changed_actions_find_skills_in_split_skill_packs() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    for (root, delay) in [(&old, 300), (&new, 450)] {
+        write(
+            root,
+            vec![
+                ("String/String_000.wz", corpus_builder::strings_pkg1()),
+                ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(&font)),
+                (
+                    "Skill001/Skill001_000.wz",
+                    pkg1_with_images(&[("100.img", &skill_image())]),
+                ),
+                (
+                    "Character/Character_000.wz",
+                    pkg1_with_images(&[("00002000.img", &action_image(delay))]),
+                ),
+            ],
+        );
+    }
+    let kinds = wz_diff::TooltipKinds {
+        skill: true,
+        ..wz_diff::TooltipKinds::default()
+    };
+    let sides = TooltipSides::open(
+        &Engine::default(),
+        TooltipRoots {
+            old: &old,
+            new: &new,
+        },
+        &kinds,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let counts = save_tooltip_images(
+        &Engine::default(),
+        &sides,
+        &EasyTooltipIds {
+            changed_actions: vec!["swingO1".into()],
+            ..EasyTooltipIds::default()
+        },
+        &dir.path().join("out"),
+        &[],
+        None,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(counts.action_skills, [1_001_003], "{counts:?}");
+    assert_eq!(counts.written, 1, "{counts:?}");
+}
+
+/// 고르지 않은 종류의 ID 는 그리지도 세지도 않는다. 상한이 이미 찼으면 바뀐 동작 스캔도 하지
+/// 않는다(#204 리뷰).
+#[test]
+fn ids_outside_the_opened_kinds_and_a_full_budget_do_nothing() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = roots(dir.path(), &font);
+    let kinds = wz_diff::TooltipKinds {
+        skill: true,
+        ..wz_diff::TooltipKinds::default()
+    };
+    let sides = TooltipSides::open(
+        &Engine::default(),
+        TooltipRoots {
+            old: &old,
+            new: &new,
+        },
+        &kinds,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    let ids = EasyTooltipIds {
+        mob: vec![100_100],
+        changed_actions: vec!["swingO1".into()],
+        ..EasyTooltipIds::default()
+    };
+    let free = save_tooltip_images(
+        &Engine::default(),
+        &sides,
+        &ids,
+        &dir.path().join("free"),
+        &[],
+        None,
+        &cx(dir.path()),
+    )
+    .unwrap();
+    // 몬스터는 고르지 않았으니 어느 칸에도 없다. 스킬은 바뀐 동작으로 찾아 그린다.
+    assert_eq!(total(&free), 1, "{free:?}");
+    assert_eq!(free.action_skills, [1_001_003], "{free:?}");
+    let full = save_tooltip_images(
+        &Engine::default(),
+        &sides,
+        &ids,
+        &dir.path().join("full"),
+        &[],
+        Some(TooltipBudget {
+            limits: AssetLimits {
+                max_files: 1,
+                ..AssetLimits::ARTIFACTS
+            },
+            files: 1,
+            bytes: 0,
+        }),
+        &cx(dir.path()),
+    )
+    .unwrap();
+    assert!(full.action_skills.is_empty(), "{full:?}");
+    assert_eq!(total(&full), 0, "{full:?}");
 }

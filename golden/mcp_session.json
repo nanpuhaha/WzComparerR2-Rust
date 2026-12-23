@@ -5364,7 +5364,7 @@
                     "type": "integer"
                   },
                   "skipped": {
-                    "description": "산출물 상한으로 쓰지 않은 그림 수.",
+                    "description": "건너뛴 ID 수: 산출물 상한에 닿았거나, 같은 ID 가 두 번 나왔거나, 같은 이름 파일이 이미 있다.",
                     "format": "uint",
                     "minimum": 0,
                     "type": "integer"

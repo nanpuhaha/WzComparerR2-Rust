@@ -145,6 +145,19 @@ fn easy_compare_writes_tooltip_pictures_next_to_the_report() {
     let index = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(index.contains("<a href=\"몬스터%20툴팁_1/\">"), "{index}");
     assert!(!index.contains("<a href=\"몬스터%20툴팁/\">"), "{index}");
+    // 세 번째 비교 뒤에도 지난 타입 페이지는 제 툴팁 폴더를 가리킨다(인덱스만 바뀐다, #204 리뷰).
+    assert!(run().status.success());
+    for (page, folder) in [
+        ("String.html", "몬스터%20툴팁/"),
+        ("String_1.html", "몬스터%20툴팁_1/"),
+        ("String_2.html", "몬스터%20툴팁_2/"),
+    ] {
+        let html = std::fs::read_to_string(out.join(page)).unwrap();
+        assert!(
+            html.contains(&format!("<a href=\"{folder}\">")),
+            "{page}: {html}"
+        );
+    }
 
     // `--new-root` 없이 `--old-root` 만 주면 clap 이 막는다.
     let output = Command::new(env!("CARGO_BIN_EXE_wz"))
