@@ -3,9 +3,7 @@
 //! 원본처럼 `//` 줄 주석을 건너뛰고, 객체 키는 나온 순서대로(같은 키도 그대로) 자식이 되고, 배열은
 //! `0`, `1` … 자식이 된다. `true`/`false` 는 정수 1/0, `null` 은 값이 없다. 정수는 `i32` 에 들면
 //! `Int`, 아니면 `Long`, 소수점·지수가 있거나 `i64` 를 넘으면 `Double` 이다. 원본과 달리 수는 JSON
-//! 문법만 받는다(`01`·`+1`·`1.` 은 JSON 이 아니라 본문으로 비교된다).
-
-use std::fmt::Write as _;
+//! 문법만 받고 짝 없는 대리 문자 이스케이프도 받지 않는다(그런 본문은 본문 한 마디로 비교된다).
 
 /// 값.
 #[derive(Debug, Clone, PartialEq)]
@@ -240,14 +238,12 @@ impl Parser {
                         }
                         self.index = save;
                     }
-                    match char::from_u32(code) {
-                        Some(c) => out.push(c),
-                        // 원본(.NET 문자열)은 짝 없는 대리 문자도 그대로 둔다. Rust 문자열에 담을 수
-                        // 없으니 이스케이프 글자 그대로 남겨 서로 다른 값이 같아지지 않게 한다.
-                        None => {
-                            let _ = write!(out, "\\u{code:04x}");
-                        }
-                    }
+                    // 원본(.NET 문자열)은 짝 없는 대리 문자도 그대로 두지만 Rust 문자열에는 담을 수
+                    // 없다. 다른 글자로 바꾸면 서로 다른 본문이 같아지므로 JSON 으로 읽지 않고 본문
+                    // 비교로 남긴다.
+                    let c = char::from_u32(code)
+                        .ok_or_else(|| self.error("짝 없는 대리 문자 이스케이프"))?;
+                    out.push(c);
                 }
                 other => return Err(self.error(&format!("모르는 이스케이프 '\\{other}'"))),
             }
@@ -416,11 +412,7 @@ mod tests {
 
     #[test]
     fn surrogate_pairs_become_one_character() {
-        let root = parse(
-            "x",
-            br#"{"a": "\ud83d\ude00", "b": "\ud83d\ude01", "c": "\ud83d", "d": "\ude00x"}"#,
-        )
-        .unwrap();
+        let root = parse("x", br#"{"a": "\ud83d\ude00", "b": "\ud83d\ude01"}"#).unwrap();
         let values: Vec<Option<&JsonValue>> =
             root.children.iter().map(|c| c.value.as_ref()).collect();
         assert_eq!(
@@ -428,10 +420,12 @@ mod tests {
             [
                 Some(&JsonValue::Str("\u{1F600}".into())),
                 Some(&JsonValue::Str("\u{1F601}".into())),
-                Some(&JsonValue::Str("\\ud83d".into())),
-                Some(&JsonValue::Str("\\ude00x".into())),
             ]
         );
+        // 짝 없는 대리 문자는 담을 수 없어 JSON 으로 읽지 않는다(본문 비교로 남는다).
+        for lone in [r#""\ud83d""#, r#""\ude00x""#, r#""\ud83dx""#] {
+            assert!(parse("x", lone.as_bytes()).is_err(), "{lone}");
+        }
     }
 
     #[test]
