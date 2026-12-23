@@ -67,6 +67,17 @@ fn require(data: &[u8], needed: usize, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// [`decode_pixels`] 가 이 형식·크기를 풀 수 있는지(픽셀은 보지 않는다). 크기 한도와 지원 형식만
+/// 본다. 데이터가 모자라거나 깨진 것은 풀어야 안다.
+pub fn check_decodable(format: i32, width: i32, height: i32) -> Result<()> {
+    pixel_count(width, height)?;
+    match format {
+        FORMAT_RGBA32 | FORMAT_RGB24 | FORMAT_ARGB32 | FORMAT_BGRA32 | FORMAT_ALPHA8
+        | FORMAT_DXT5 => Ok(()),
+        other => Err(unity_err!("지원하지 않는 TextureFormat: {other}")),
+    }
+}
+
 /// 형식별 픽셀을 RGBA8 로 푼다. 행 순서는 원본 그대로(Unity 는 아래에서 위).
 pub fn decode_pixels(format: i32, width: i32, height: i32, data: &[u8]) -> Result<Vec<u8>> {
     let pixels = pixel_count(width, height)?;

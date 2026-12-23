@@ -101,13 +101,12 @@ pub use tooltip_image::{
 
 pub use unity::{
     list_items as unity_list_items, unity_catalog_paths, unity_client_info, unity_compare,
-    unity_info, unity_list, unity_ogg, unity_png, unity_regions, unity_rgba, unity_size,
-    UnityCompare, UnityCompareInput, UnityCompareOptions, UnityCompareOutput, UnityDump,
-    UnityDumpInput, UnityDumpOutput, UnityImage, UnityImageChange, UnityImageInput,
-    UnityImageOutput, UnityInfo, UnityInfoOutput, UnityList, UnityListInput, UnityListItem,
-    UnityListOutput, UnityNode, UnityNodeChange, UnityOgg, UnityRootInput, UnitySound,
-    UnitySoundInput, UnitySoundOutput, UnitySource, MAX_COMPARE_IMAGES, MAX_DUMP_DEPTH,
-    MAX_DUMP_NODES,
+    unity_info, unity_list, unity_ogg, unity_png, unity_regions, unity_rgba, UnityCompare,
+    UnityCompareInput, UnityCompareOptions, UnityCompareOutput, UnityDump, UnityDumpInput,
+    UnityDumpOutput, UnityImage, UnityImageChange, UnityImageInput, UnityImageOutput, UnityInfo,
+    UnityInfoOutput, UnityList, UnityListInput, UnityListItem, UnityListOutput, UnityNode,
+    UnityNodeChange, UnityOgg, UnityRootInput, UnitySound, UnitySoundInput, UnitySoundOutput,
+    UnitySource, MAX_COMPARE_IMAGES, MAX_DUMP_DEPTH, MAX_DUMP_NODES,
 };
 pub use unity_easy::{
     unity_easy_compare, UnityEasyCompare, UnityEasyCompareInput, UnityEasyCompareOutput,

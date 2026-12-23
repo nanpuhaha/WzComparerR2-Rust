@@ -76,6 +76,28 @@ pub struct SampleSpec {
     /// 스프라이트셋 `UI/Basic.img/BtOK`(#180): 고정 칸 둘(`0` 만 프리팹 Sprite 를 가리킴) 셋 에셋.
     /// 프리팹 Sprite(1x2)·텍스처를 함께 둔다.
     pub sprite_set: bool,
+    /// 크기 시험(#180)용 `Npc/9000000.img`: KR·JP 시트가 같은 경로에 다른 크기의 프레임을 둔다.
+    /// KR 은 `stand/0`(1x2), UOL `say/0 → ../move/0` 로만 찾는 `move/0`(2x2), 너비 0 인 `zero/0`,
+    /// 텍스처 밖으로 나가는 `wide/0` 를, JP 는 `stand/0`(2x1)만 둔다. 둘 다 2x2 텍스처 하나.
+    pub npc_sheets: Option<NpcTexture>,
+}
+
+/// [`SampleSpec::npc_sheets`] 텍스처.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NpcTexture {
+    /// TextureFormat(기본 RGBA32 = 4).
+    pub format: i32,
+    /// 픽셀 데이터를 모자라게(머리는 정상) 둔다. 그림은 풀지 못하고 크기만 안다.
+    pub truncated: bool,
+}
+
+impl Default for NpcTexture {
+    fn default() -> Self {
+        Self {
+            format: crate::texture::FORMAT_RGBA32,
+            truncated: false,
+        }
+    }
 }
 
 impl Default for SampleSpec {
@@ -99,6 +121,7 @@ impl Default for SampleSpec {
             prefab_icon: "mark",
             minimap: false,
             sprite_set: false,
+            npc_sheets: None,
         }
     }
 }
@@ -239,6 +262,19 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
     }
     if spec.sprite_set {
         container.push(("Assets/WzAssets/SpriteSet/UI/Basic.img/BtOK.asset", 26));
+    }
+    if spec.npc_sheets.is_some() {
+        container.push(("Assets/WzAssets/Json/Npc/9000000.img.wzjson", 50));
+        container.push((
+            "Assets/WzAssets/SpriteSheet/KR/Npc/9000000.img.wzspritesheet",
+            51,
+        ));
+        container.push(("Assets/WzAssets/SpriteSheet/KR/Npc/9000000.img_0.png", 53));
+        container.push((
+            "Assets/WzAssets/SpriteSheet/JP/Npc/9000000.img.wzspritesheet",
+            52,
+        ));
+        container.push(("Assets/WzAssets/SpriteSheet/JP/Npc/9000000.img_0.png", 53));
     }
     if spec.prefab {
         container.push(("Assets/Prefabs/UI/UIMiniMap.prefab", 20));
@@ -467,6 +503,63 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         },
     ];
     objects.extend(prefab_objects);
+    if let Some(npc) = spec.npc_sheets {
+        let canvas = |name: &'static str| wzdir(name, vec![leaf("0", WzjsValue::Canvas)]);
+        let tree = wzjs(&wzdir(
+            "9000000.img",
+            vec![
+                canvas("stand"),
+                canvas("move"),
+                canvas("zero"),
+                canvas("wide"),
+                wzdir("say", vec![leaf("0", WzjsValue::Uol("../move/0".into()))]),
+            ],
+        ));
+        let rect = |x, y, width, height| WzssRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        // `move/0` 은 열쇠 없이 UOL 로만 가리키는 프레임이다. 프레임 순서는 열쇠 순서를 따르므로
+        // 숨은 열쇠 `hidden/0` 의 자리를 열쇠로 정렬해 구한다.
+        let kr_nodes = [
+            ("stand/0", rect(0, 0, 1, 2)),
+            ("hidden/0", rect(0, 0, 2, 2)),
+            ("zero/0", rect(0, 0, 0, 1)),
+            ("wide/0", rect(1, 0, 2, 1)),
+        ];
+        let mut keys: Vec<String> = kr_nodes
+            .iter()
+            .map(|(n, _)| crate::classic::wzss::compute_node_key(&format!("Npc/9000000.img/{n}")))
+            .collect();
+        let hidden = keys[1].clone();
+        keys.sort();
+        let hidden_frame = keys.iter().position(|k| *k == hidden);
+        let kr = crate::classic::wzss::testing::build(
+            "Npc/9000000.img",
+            &kr_nodes,
+            &[("../move/0", hidden_frame)],
+        );
+        let jp = crate::classic::wzss::testing::build(
+            "Npc/9000000.img",
+            &[("stand/0", rect(0, 0, 2, 1))],
+            &[],
+        );
+        let pixels = vec![9u8; if npc.truncated { 4 } else { 16 }];
+        for (path_id, payload) in [(50, tree), (51, kr), (52, jp)] {
+            objects.push(ObjSpec {
+                path_id,
+                class_id: 114,
+                data: mono(&payload),
+            });
+        }
+        objects.push(ObjSpec {
+            path_id: 53,
+            class_id: 28,
+            data: texture("npc", 2, 2, npc.format, Some(&pixels), None),
+        });
+    }
     if spec.minimap {
         let int = |name: &'static str, v: i32| leaf(name, WzjsValue::Int(v));
         let map = wzjs(&wzdir(

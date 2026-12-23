@@ -15,14 +15,14 @@ use super::{region_priority, Catalog, EntryLocation};
 use crate::error::{unity_err, Result};
 use crate::objects::{class_id, parse_sprite, parse_text_asset, parse_texture_2d, RectF};
 use crate::spritesheet::{SpriteSheetAsset, WzssSprite};
-use crate::texture::{crop_rgba, fetch_pixels, flip_vertical, RgbaImage};
+use crate::texture::{check_decodable, crop_rgba, fetch_pixels, flip_vertical, RgbaImage};
 use crate::wzjs::{WzjsNode, WzjsValue};
 
 impl ClassicSource {
     /// 원본 `GetImage`: canvas·uol 마디의 그림. 그림이 없으면 `None`.
     /// `region` 이 없으면 원본 우선순위(Common·CN·TW·JP·KR)로 고른다.
     pub fn image(&self, path: &str, region: Option<&str>) -> Result<Option<Arc<RgbaImage>>> {
-        let cache_key = format!("{}\0{path}", region.unwrap_or_default().to_uppercase());
+        let cache_key = image_cache_key(path, region);
         if let Some(hit) = lock(&self.images).get(&cache_key) {
             return Ok(Some(hit));
         }
@@ -54,13 +54,15 @@ impl ClassicSource {
 
     /// 그림 크기(너비, 높이)를 픽셀을 풀지 않고 얻는다(#180). [`Self::image`] 와 같은 시트·셋·지역판·
     /// 프레임을 고르고, 크기는 스프라이트시트 색인(WZSS·SpriteSheet `.asset`)의 프레임 사각형,
-    /// 스프라이트셋은 Sprite 오브젝트의 사각형에서 읽는다. 대응을 모르는 이미지 뿌리만 첫 아틀라스
-    /// 페이지의 Texture2D 머리에서 크기를 읽는다. 그림이 없으면 `None`.
+    /// 스프라이트셋은 Sprite(아틀라스면 그 사각형)에서 읽는다. 대응을 모르는 이미지 뿌리만 첫 아틀라스
+    /// 페이지의 크기다. 그림이 없으면 `None`.
     ///
-    /// 풀어 둔 그림이 캐시에 있으면 그 크기를 쓴다.
+    /// 오류는 [`Self::image`] 와 같게 맞춘다: 자를 텍스처의 머리(Texture2D)를 읽어 형식을 풀 수 있는지,
+    /// 사각형이 0 이 아니고 텍스처 안에 드는지 본다(텍스처 머리는 위치마다 한 번만 읽는다). 다른 점은
+    /// 하나다: 픽셀 데이터가 모자라거나 깨진 것은 풀어야 알므로, 그때 `image` 는 오류여도 크기는
+    /// 돌려준다. 풀어 둔 그림이 캐시에 있으면 그 크기를 쓴다.
     pub fn image_size(&self, path: &str, region: Option<&str>) -> Result<Option<(u32, u32)>> {
-        let cache_key = format!("{}\0{path}", region.unwrap_or_default().to_uppercase());
-        if let Some(hit) = lock(&self.images).get(&cache_key) {
+        if let Some(hit) = lock(&self.images).get(&image_cache_key(path, region)) {
             return Ok(Some((hit.width, hit.height)));
         }
         self.find_image(
@@ -73,8 +75,8 @@ impl ClassicSource {
         )
     }
 
-    /// [`Self::image`]·[`Self::image_size`] 가 함께 쓰는 고르기: 스프라이트셋 소재, 시트 후보(지역판,
-    /// 없으면 COMMON), 이미지의 스프라이트셋 순.
+    /// [`Self::image`]·[`Self::image_size`] 가 함께 쓰는 고르기: 셋 열쇠로 시작하는 경로는 스프라이트셋,
+    /// 그 밖은 시트 후보(지역판, 프레임이 없으면 COMMON) 순.
     fn find_image<T>(
         &self,
         path: &str,
@@ -115,11 +117,7 @@ impl ClassicSource {
             }
             return Ok(found);
         }
-        if let Some(asset) = self.catalog.image.set_assets.get(image_key) {
-            if let Some(entry) = pick_set_sprite(asset, inner) {
-                return set(entry).map(Some);
-            }
-        }
+        // 이미지 열쇠가 셋 열쇠인 경로는 맨 앞 셋 갈래에서 이미 끝났다.
         Ok(None)
     }
 
@@ -254,7 +252,7 @@ impl ClassicSource {
     }
 
     /// [`Self::render_sheet`] 가 낼 그림의 크기. 프레임은 색인의 사각형, 대응을 모르는 이미지
-    /// 뿌리는 첫 페이지 Texture2D 머리의 크기다(픽셀은 풀지 않는다).
+    /// 뿌리는 첫 페이지 전체다. 자를 페이지의 머리로 형식·경계를 본다(픽셀은 풀지 않는다).
     fn sheet_size(
         &self,
         entry: &SheetEntry,
@@ -264,18 +262,20 @@ impl ClassicSource {
         per_image: bool,
     ) -> Result<Option<(u32, u32)>> {
         if let Some(sprite) = self.sheet_sprite(entry, sheet_key, image_key, inner, per_image)? {
-            if !entry
+            let &(_, loc) = entry
                 .atlas_pages
                 .iter()
-                .any(|&(page, _)| page == sprite.page)
-            {
-                return Err(unity_err!(
-                    "아틀라스에 {} 페이지가 없다({} 페이지)",
-                    sprite.page,
-                    entry.atlas_pages.len()
-                ));
-            }
-            return rect_size(sprite.rect.width, sprite.rect.height).map(Some);
+                .find(|&&(page, _)| page == sprite.page)
+                .ok_or_else(|| {
+                    unity_err!(
+                        "아틀라스에 {} 페이지가 없다({} 페이지)",
+                        sprite.page,
+                        entry.atlas_pages.len()
+                    )
+                })?;
+            let (pw, ph) = self.texture_size(&loc)?;
+            let r = sprite.rect;
+            return fit_rect(pw, ph, r.x, r.y, r.width, r.height).map(Some);
         }
         if !inner.is_empty() {
             return Ok(None);
@@ -284,18 +284,33 @@ impl ClassicSource {
             .atlas_pages
             .first()
             .ok_or_else(|| unity_err!("스프라이트시트에 아틀라스 페이지가 없다"))?;
-        let texture = parse_texture_2d(&self.read_entry(&loc)?, true)?;
-        rect_size(texture.width, texture.height).map(Some)
+        let (w, h) = self.texture_size(&loc)?;
+        fit_rect(w, h, 0, 0, w, h).map(Some)
     }
 
     /// [`Self::render_set_sprite`] 가 낼 그림의 크기(Sprite 사각형, 아틀라스면 그 사각형).
-    fn set_sprite_size(&self, entry: &SetSpriteEntry) -> Result<(u32, u32)> {
-        let rect = match entry.atlas_rect {
-            Some(rect) => rect,
-            None => parse_sprite(&self.read_entry(&entry.sprite_location)?, true)?.rect,
+    pub(crate) fn set_sprite_size(&self, entry: &SetSpriteEntry) -> Result<(u32, u32)> {
+        let sprite = parse_sprite(&self.read_entry(&entry.sprite_location)?, true)?;
+        let (tw, th) = self.texture_size(&entry.texture_location)?;
+        let (x, y, width, height) = sprite_rect_to_pixels(entry.atlas_rect.unwrap_or(sprite.rect))?;
+        fit_rect(tw, th, x, y, width, height)
+    }
+
+    /// 텍스처 머리의 크기. 그 형식·크기를 풀 수 없으면 [`Self::texture_pixels`] 처럼 오류다.
+    /// 위치마다 한 번만 읽는다.
+    fn texture_size(&self, loc: &EntryLocation) -> Result<(i32, i32)> {
+        let key = (loc.bundle_index, loc.node_index, loc.absolute_offset);
+        if let Some(hit) = lock(&self.texture_sizes).get(&key) {
+            return hit.clone().map_err(|e| unity_err!("{e}"));
+        }
+        let read = || -> Result<(i32, i32)> {
+            let texture = parse_texture_2d(&self.read_entry(loc)?, true)?;
+            check_decodable(texture.texture_format, texture.width, texture.height)?;
+            Ok((texture.width, texture.height))
         };
-        let (_, _, width, height) = sprite_rect_to_pixels(rect)?;
-        rect_size(width, height)
+        let size = read();
+        lock(&self.texture_sizes).insert(key, size.as_ref().copied().map_err(ToString::to_string));
+        size
     }
 
     /// 텍스처 하나를 RGBA(Unity 행 순서)로.
@@ -503,11 +518,24 @@ pub fn resolve_uol_target(source: &str, uol: &str) -> Option<String> {
     Some(segments.join("/"))
 }
 
-fn rect_size(width: i32, height: i32) -> Result<(u32, u32)> {
-    match (u32::try_from(width), u32::try_from(height)) {
-        (Ok(w), Ok(h)) => Ok((w, h)),
-        _ => Err(unity_err!("그림 크기가 이상하다: {width}x{height}")),
+/// `crop_rgba` 가 받아들이는 사각형인지(0 이 아니고 텍스처 안) 보고 크기를 낸다.
+fn fit_rect(tw: i32, th: i32, x: i32, y: i32, width: i32, height: i32) -> Result<(u32, u32)> {
+    let inside = width > 0
+        && height > 0
+        && x >= 0
+        && y >= 0
+        && i64::from(x) + i64::from(width) <= i64::from(tw)
+        && i64::from(y) + i64::from(height) <= i64::from(th);
+    if !inside {
+        return Err(unity_err!(
+            "자를 사각형이 텍스처 밖이다: ({x},{y}) {width}x{height} / {tw}x{th}"
+        ));
     }
+    Ok((width as u32, height as u32))
+}
+
+fn image_cache_key(path: &str, region: Option<&str>) -> String {
+    format!("{}\0{path}", region.unwrap_or_default().to_uppercase())
 }
 
 /// 원본 `SpriteRectToPixels`: 사각형이 정수 픽셀이어야 한다(0.001 안쪽).

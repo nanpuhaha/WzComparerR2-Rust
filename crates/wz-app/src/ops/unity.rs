@@ -648,26 +648,6 @@ pub fn unity_rgba(
     image.map_err(|err| AppError::invalid_input(err.to_string()))
 }
 
-/// 그림 마디의 크기(너비, 높이). 열쇠 안 그림은 픽셀을 풀지 않고 스프라이트시트 색인·Sprite
-/// 사각형에서 읽는다(#180, [`ClassicSource::image_size`]). 열쇠 밖 그림(프리팹 Texture2D·Sprite,
-/// 시트 아틀라스, 셋 페이지)은 [`unity_rgba`] 로 풀어 잰다.
-///
-/// # Errors
-///
-/// 색인이나 그림을 읽지 못하면 [`AppError`].
-pub fn unity_size(
-    source: &ClassicSource,
-    path: &str,
-    region: Option<&str>,
-) -> Result<Option<(u32, u32)>, AppError> {
-    if wz_unity::classic::assets::is_asset_path(path) {
-        return Ok(unity_rgba(source, path, region)?.map(|i| (i.width, i.height)));
-    }
-    source
-        .image_size(path, region)
-        .map_err(|err| AppError::invalid_input(err.to_string()))
-}
-
 /// 그림 마디의 지역판(열쇠 밖 그림은 페이지 이름). 없으면 빈 목록. GUI 도 쓴다.
 #[must_use]
 pub fn unity_regions(source: &ClassicSource, path: &str) -> Vec<String> {

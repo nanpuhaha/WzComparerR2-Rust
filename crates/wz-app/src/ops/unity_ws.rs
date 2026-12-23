@@ -297,8 +297,9 @@ pub(crate) fn size_canvas(source: &ClassicSource, path: &str, node: &mut Node) {
     let Some(ImageValue::Png(png)) = &mut node.value else {
         return;
     };
-    // 크기만 쓰므로 픽셀은 풀지 않는다(#180).
-    match super::unity::unity_size(source, path, None) {
+    // 크기만 쓰므로 픽셀은 풀지 않는다(#180). 이미지 트리의 캔버스는 늘 열쇠 안 그림이라 열쇠 밖
+    // 그림(프리팹·아틀라스 페이지)은 오지 않는다.
+    match source.image_size(path, None) {
         Ok(Some((width, height))) => {
             png.width = i32::try_from(width).unwrap_or(i32::MAX);
             png.height = i32::try_from(height).unwrap_or(i32::MAX);
