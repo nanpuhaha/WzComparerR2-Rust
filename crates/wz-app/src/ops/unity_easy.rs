@@ -120,7 +120,7 @@ pub fn unity_easy_compare(
         Some(wz_diff::TooltipOptions {
             kinds: opts.tooltips,
             unity_languages: Some([language(&new_source)?, language(&old_source)?]),
-            wz_parent: Vec::new(),
+            wz_parents: Default::default(),
         })
     } else {
         None
@@ -282,12 +282,26 @@ impl Builder<'_> {
                 image_entry(item.name, Ok(root), self.side)
             }
             "image" => {
+                // 원본 `WzjsNodeBuilder` 는 WZJS·TextAsset 이미지 이름에 `.img` 를 붙인다(툴팁 정규식도
+                // `Mob.img` 를 기대한다). 읽기는 카탈로그 열쇠(`path`)로 한다.
+                let wz_image = matches!(
+                    item.class_id,
+                    Some(
+                        wz_unity::objects::class_id::MONO_BEHAVIOUR
+                            | wz_unity::objects::class_id::TEXT_ASSET
+                    )
+                );
+                let name = if wz_image && !item.name.to_ascii_lowercase().ends_with(".img") {
+                    format!("{}.img", item.name)
+                } else {
+                    item.name.clone()
+                };
                 let content = match item.class_id {
                     Some(wz_unity::objects::class_id::MONO_BEHAVIOUR) => {
-                        self.wzjs_root(path, &item.name)?.map(Some)
+                        self.wzjs_root(path, &name)?.map(Some)
                     }
                     Some(wz_unity::objects::class_id::TEXT_ASSET) => {
-                        self.text_root(path, &item.name)?.map(Some)
+                        self.text_root(path, &name)?.map(Some)
                     }
                     _ => Ok(None),
                 };
@@ -311,7 +325,7 @@ impl Builder<'_> {
                         return Ok(self.raw_entry(path, item.name));
                     }
                 };
-                image_entry(item.name, root, self.side)
+                image_entry(name, root, self.side)
             }
             // 프리팹 안 마디(설명 줄·캔버스).
             "info" => EasyNode {
@@ -412,12 +426,15 @@ impl Builder<'_> {
         })
     }
 
-    /// TextAsset 은 본문 한 마디.
+    /// TextAsset 은 JSON 이면 원본 `UnityJson.Populate` 처럼 속성 트리, 아니면 본문 한 마디.
     fn text_root(&self, path: &str, name: &str) -> Result<Result<EasyNode, String>, AppError> {
         let asset = match self.source.read_text_asset(path) {
             Ok(asset) => asset,
             Err(err) => return Ok(Err(err.to_string())),
         };
+        if let Ok(tree) = wz_unity::classic::json::parse(name, &asset.script) {
+            return Ok(Ok(json_node(&tree)));
+        }
         // UTF-8 이 아닌 본문은 잃는 글자가 생기므로 바이트 지문을 붙여 비교한다.
         let body = match std::str::from_utf8(&asset.script) {
             Ok(body) => body.to_owned(),
@@ -488,6 +505,30 @@ impl Builder<'_> {
             value.push_str(&format!(" {label}:{shown}"));
         }
         Ok(value)
+    }
+}
+
+/// JSON 마디. 같은 이름의 형제는 첫 것만(WZJS 마디와 같게).
+fn json_node(node: &wz_unity::classic::json::JsonNode) -> EasyNode {
+    use wz_unity::classic::json::JsonValue;
+    let value = node.value.as_ref().map(|value| {
+        EasyValue::Value(match value {
+            JsonValue::Str(v) => text(v.as_str()),
+            JsonValue::Int(v) => NodeValue::Int(*v),
+            JsonValue::Long(v) => NodeValue::Long(*v),
+            JsonValue::Double(v) => NodeValue::Double(*v),
+        })
+    });
+    let mut seen = std::collections::HashSet::new();
+    EasyNode {
+        value,
+        children: node
+            .children
+            .iter()
+            .filter(|child| seen.insert(child.name.as_str()))
+            .map(json_node)
+            .collect(),
+        ..EasyNode::new(node.name.clone())
     }
 }
 

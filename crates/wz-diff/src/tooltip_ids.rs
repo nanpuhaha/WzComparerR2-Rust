@@ -13,8 +13,9 @@
 //! 원본에 있지만 아직 하지 않는 것: 월드 아카이브(`EnableWorldArchive`, 형제 `id` 마디의 값을 읽는다),
 //! 캐시 상품 가격 비교(`CompareCommodities`, `Etc/Commodity.img` 전체를 읽는다).
 
+use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use regex::{Captures, Regex};
 use wz_db::NodeValue;
@@ -47,6 +48,12 @@ impl TooltipKinds {
         achievement: true,
     };
 
+    /// `String` 정규식을 쓰는 종류(스킬·아이템·장비·맵·몬스터·NPC)가 있는지.
+    #[must_use]
+    pub fn uses_strings(&self) -> bool {
+        self.skill || self.item || self.gear || self.map || self.mob || self.npc
+    }
+
     /// 하나라도 켜졌는지.
     #[must_use]
     pub fn any(&self) -> bool {
@@ -70,8 +77,9 @@ pub struct TooltipOptions {
     pub unity_languages: Option<[Option<String>; 2]>,
     /// WZ 파일 하나의 논리 경로 위쪽(`Map/Map/Map1/Map1_000.wz` 면 `["Map", "Map"]`). 행 경로는
     /// 파일 이름(`Map1`)에서 시작하므로 이것을 앞에 붙여 원본 Base 비교의 경로(`Map\Map\Map1\…`)로
-    /// 맞춘다. 최상위 타입 파일(`String_000.wz`)이나 예전 배치(`Map.wz`)면 비어 있다.
-    pub wz_parent: Vec<String>,
+    /// 맞춘다. 최상위 타입 파일(`String_000.wz`)이나 예전 배치(`Map.wz`)면 비어 있다. 두 파일이
+    /// 다른 배치에 있을 수 있어 새·옛 쪽마다 따로 둔다.
+    pub wz_parents: [Vec<String>; 2],
 }
 
 /// 원본 `List<int>` 처럼 처음 본 순서를 지키는 ID 목록.
@@ -281,6 +289,37 @@ struct StringRegexes {
 }
 
 impl StringRegexes {
+    /// 같은 설정(Unity 인지·언어)이면 한 번 만든 정규식을 나눠 쓴다.
+    fn shared(unity: bool, language: Option<&str>) -> Arc<Self> {
+        type Cache = HashMap<(bool, Option<String>), Arc<StringRegexes>>;
+        static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+        let mut cache = CACHE
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
+            cache
+                .entry((unity, language.map(str::to_owned)))
+                .or_insert_with(|| Arc::new(Self::new(unity, language))),
+        )
+    }
+
+    /// 아무것도 맞추지 않는 정규식(문자열 정규식을 쓰는 종류를 모으지 않을 때).
+    fn empty() -> &'static Self {
+        static EMPTY: OnceLock<StringRegexes> = OnceLock::new();
+        EMPTY.get_or_init(|| {
+            let none = || Pattern(None);
+            Self {
+                skill: none(),
+                item: none(),
+                gear: none(),
+                map: none(),
+                mob: none(),
+                npc: none(),
+            }
+        })
+    }
+
     fn new(unity: bool, language: Option<&str>) -> Self {
         let mut prefix = r"^String\\".to_string();
         if let Some(language) = language.filter(|l| unity && !l.trim().is_empty() && *l != "기본")
@@ -344,9 +383,11 @@ impl TooltipNode<'_> {
 pub struct TooltipCollector {
     kinds: TooltipKinds,
     unity: bool,
-    /// `wz_parent` 를 `\` 로 이은 앞부분(끝에 `\`). 없으면 빈 문자열.
-    parent: String,
-    strings: [StringRegexes; 2],
+    /// 새·옛 `wz_parents` 를 `\` 로 이은 앞부분(끝에 `\`). 없으면 빈 문자열.
+    parents: [String; 2],
+    /// 새·옛 쪽 `String` 정규식. 이 종류를 하나도 모으지 않으면 없다. 같은 설정이면 비교 내내
+    /// (Unity 는 분류 페이지마다 수집기를 만든다) 한 번 만든 것을 나눠 쓴다.
+    strings: Option<[Arc<StringRegexes>; 2]>,
     ids: TooltipIds,
 }
 
@@ -363,15 +404,18 @@ impl TooltipCollector {
         Self {
             kinds: options.kinds,
             unity,
-            parent: options
-                .wz_parent
-                .iter()
-                .map(|segment| format!("{segment}\\"))
-                .collect(),
-            strings: [
-                StringRegexes::new(unity, language(0)),
-                StringRegexes::new(unity, language(1)),
-            ],
+            parents: options.wz_parents.clone().map(|parent| {
+                parent
+                    .iter()
+                    .map(|segment| format!("{segment}\\"))
+                    .collect()
+            }),
+            strings: options.kinds.uses_strings().then(|| {
+                [
+                    StringRegexes::shared(unity, language(0)),
+                    StringRegexes::shared(unity, language(1)),
+                ]
+            }),
             ids: TooltipIds::default(),
         }
     }
@@ -406,11 +450,13 @@ impl TooltipCollector {
             // 원본 Base 분할 비교는 경로가 타입 이름(`String\…`)으로 시작한다. 나눈 파일 하나
             // (`String_000.wz`)를 비교하면 첫 조각이 파일 이름이라 그 번호를 떼고, 하위 폴더의
             // 파일(`Map1_000.wz`)이면 논리 경로 위쪽(`Map\Map\`)을 붙인다.
-            let parent = self.parent.clone();
-            let logical = |path: &str| format!("{parent}{}", type_root(path));
-            let img_name = logical(img_name);
-            for node in [new, old].into_iter().flatten() {
-                let path = logical(node.path_to_file);
+            for (side, node) in [new, old].into_iter().enumerate() {
+                let Some(node) = node else {
+                    continue;
+                };
+                let parent = &self.parents[side];
+                let img_name = format!("{parent}{}", type_root(img_name));
+                let path = format!("{parent}{}", type_root(node.path_to_file));
                 let node = TooltipNode {
                     path_to_file: &path,
                     value: node.value,
@@ -515,11 +561,18 @@ impl TooltipCollector {
         }
     }
 
+    fn strings(&self, side: usize) -> &StringRegexes {
+        match &self.strings {
+            Some(strings) => &strings[side],
+            None => StringRegexes::empty(),
+        }
+    }
+
     /// 원본 `GetSkillID`.
     fn skill_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
         let mut tag: Option<String> = None;
-        let mut found = self.strings[side].skill.captures(path);
+        let mut found = self.strings(side).skill.captures(path);
         if found.is_none() {
             found = skill_attack_info().captures(path);
             if let Some(m) = &found {
@@ -563,7 +616,7 @@ impl TooltipCollector {
     /// 원본 `GetItemID`.
     fn item_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
-        let mut found = self.strings[side].item.captures(path);
+        let mut found = self.strings(side).item.captures(path);
         let unity_item = self.unity
             && found
                 .as_ref()
@@ -588,7 +641,7 @@ impl TooltipCollector {
     /// 원본 `GetGearID`.
     fn gear_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
-        let mut found = self.strings[side].gear.captures(path);
+        let mut found = self.strings(side).gear.captures(path);
         let unity_item = self.unity
             && found
                 .as_ref()
@@ -609,7 +662,8 @@ impl TooltipCollector {
     /// 원본 `GetMapID`.
     fn map_id(&mut self, node: TooltipNode<'_>, changed: bool, side: usize) {
         let path = node.path_to_file;
-        let mut found = self.strings[side]
+        let mut found = self
+            .strings(side)
             .map
             .captures(path)
             .or_else(|| map_info().captures(path));
@@ -628,7 +682,7 @@ impl TooltipCollector {
     fn mob_id(&mut self, node: TooltipNode<'_>, _changed: bool, side: usize) {
         let path = node.path_to_file;
         let mut tag = None;
-        let mut found = self.strings[side].mob.captures(path);
+        let mut found = self.strings(side).mob.captures(path);
         if found.is_none() {
             found = mob_info().captures(path);
             tag = Some(node.text().to_string());
@@ -653,7 +707,8 @@ impl TooltipCollector {
     /// 원본 `GetNpcID`(월드 아카이브 갈래 빼고).
     fn npc_id(&mut self, node: TooltipNode<'_>, side: usize) {
         let path = node.path_to_file;
-        let found = self.strings[side]
+        let found = self
+            .strings(side)
             .npc
             .captures(path)
             .or_else(|| npc_entry().captures(path))
@@ -892,16 +947,41 @@ mod tests {
     fn nested_split_files_get_their_logical_parent() {
         let mut c = TooltipCollector::new(&TooltipOptions {
             kinds: TooltipKinds::ALL,
-            wz_parent: vec!["Map".into(), "Map".into()],
+            // 새 팩은 따로 떼어 두었고 옛 팩만 `Map/Map/Map1` 아래에 있다.
+            wz_parents: [Vec::new(), vec!["Map".into(), "Map".into()]],
             ..TooltipOptions::default()
         });
         c.collect(
             r"Map1_000\100000000.img",
+            None,
             node(r"Map1_000\100000000.img\info\barrier"),
+            true,
+        );
+        c.collect(
+            r"Map1_000\100000001.img",
+            node(r"Map1_000\100000001.img\info\barrier"),
             None,
             true,
         );
+        // 옛 쪽은 논리 경로가 맞아 모이고, 새 쪽 경로(`Map1\…`)는 맵 정규식에 맞지 않는다.
         assert_eq!(c.ids().map.ids(), [100000000]);
+    }
+
+    #[test]
+    fn string_patterns_are_built_once_and_only_when_needed() {
+        assert!(Arc::ptr_eq(
+            &StringRegexes::shared(true, Some("KR")),
+            &StringRegexes::shared(true, Some("KR"))
+        ));
+        let quest_only = TooltipCollector::new(&TooltipOptions {
+            kinds: TooltipKinds {
+                quest: true,
+                ..TooltipKinds::default()
+            },
+            ..TooltipOptions::default()
+        });
+        assert!(quest_only.strings.is_none());
+        assert!(quest_only.strings(0).mob.0.is_none());
     }
 
     #[test]

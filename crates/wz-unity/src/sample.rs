@@ -80,6 +80,9 @@ pub struct SampleSpec {
     /// KR 은 `stand/0`(1x2), UOL `say/0 → ../move/0` 로만 찾는 `move/0`(2x2), 너비 0 인 `zero/0`,
     /// 텍스처 밖으로 나가는 `wide/0` 를, JP 는 `stand/0`(2x1)만 둔다. 둘 다 2x2 텍스처 하나.
     pub npc_sheets: Option<NpcTexture>,
+    /// 더 올릴 TextAsset(`Json/` 아래 경로, 원문). 툴팁 시험(#174)이 `String/KR/Mob`·`String/Eqp.img`
+    /// 같은 문자열 JSON 을 둔다. 경로 ID 는 60 부터.
+    pub texts: &'static [(&'static str, &'static [u8])],
 }
 
 /// [`SampleSpec::npc_sheets`] 텍스처.
@@ -122,6 +125,7 @@ impl Default for SampleSpec {
             minimap: false,
             sprite_set: false,
             npc_sheets: None,
+            texts: &[],
         }
     }
 }
@@ -337,6 +341,13 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         container.push((bare_mob_sheet_index.as_str(), 40));
         container.push((bare_mob_sheet_page.as_str(), 4));
     }
+    let text_keys: Vec<(String, i64)> = spec
+        .texts
+        .iter()
+        .zip(60..)
+        .map(|((path, _), id)| (format!("Assets/WzAssets/Json/{path}.json"), id))
+        .collect();
+    container.extend(text_keys.iter().map(|(key, id)| (key.as_str(), *id)));
     let mut ab = W::default();
     ab.string("data").i32(0).i32(container.len() as i32);
     for (path, id) in container {
@@ -503,6 +514,16 @@ pub fn write_sample(dir: &Path, spec: &SampleSpec) -> std::io::Result<()> {
         },
     ];
     objects.extend(prefab_objects);
+    for ((path, body), id) in spec.texts.iter().zip(60..) {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let mut t = W::default();
+        t.string(name).u32(body.len() as u32).bytes(body);
+        objects.push(ObjSpec {
+            path_id: id,
+            class_id: 49,
+            data: t.0,
+        });
+    }
     if let Some(npc) = spec.npc_sheets {
         let canvas = |name: &'static str| wzdir(name, vec![leaf("0", WzjsValue::Canvas)]);
         let tree = wzjs(&wzdir(

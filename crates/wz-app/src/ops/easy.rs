@@ -410,9 +410,9 @@ impl AssetSink for EasyAssetWriter<'_> {
 }
 
 /// 분할 팩 배치에서 WZ 파일의 논리 경로 위쪽. `Data/Map/Map/Map1/Map1_000.wz` 는 `Map1` 폴더 안의
-/// `Map1` 팩이고, 그 위 폴더 `Map`(`Map_000.wz` 가 있음)·`Map` 도 팩 폴더라 `["Map", "Map"]` 이다.
-/// 팩이 없는 폴더(데이터 루트)에서 멈춘다. 파일 이름과 폴더 이름이 다르면(예전 배치 `Map.wz`,
-/// 따로 떼어 둔 파일) 비어 있다.
+/// `Map1` 팩이고, 그 위 폴더 `Map`·`Map` 은 자기 팩(`Map_000.wz`)이 있거나 WZ 타입 이름이라
+/// `["Map", "Map"]` 이다. 둘 다 아닌 폴더(데이터 루트)에서 멈춘다. 파일 이름과 폴더 이름이 다르면
+/// (예전 배치 `Map.wz`, 따로 떼어 둔 파일) 비어 있다.
 fn wz_parent(file: &Path) -> Vec<String> {
     let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else {
         return Vec::new();
@@ -429,7 +429,7 @@ fn wz_parent(file: &Path) -> Vec<String> {
         let Some(name) = up.file_name().and_then(|n| n.to_str()) else {
             break;
         };
-        if !has_pack(up, name) {
+        if !has_pack(up, name) && !is_wz_type(name) {
             break;
         }
         parent.push(name.to_owned());
@@ -437,6 +437,32 @@ fn wz_parent(file: &Path) -> Vec<String> {
     }
     parent.reverse();
     parent
+}
+
+/// 원본 `Wz_Type` 의 맨 위 타입 이름(`Map2`·`Skill001` 처럼 번호가 붙은 것 포함).
+fn is_wz_type(name: &str) -> bool {
+    const TYPES: [&str; 16] = [
+        "Base",
+        "Character",
+        "Effect",
+        "Etc",
+        "Item",
+        "List",
+        "Map",
+        "Mob",
+        "Morph",
+        "Npc",
+        "Quest",
+        "Reactor",
+        "Skill",
+        "Sound",
+        "String",
+        "TamingMob",
+    ];
+    TYPES.iter().any(|ty| {
+        name.strip_prefix(ty)
+            .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit()))
+    }) || name == "UI"
 }
 
 /// `Map1_000` → `Map1`. 번호가 없으면 `None`.
@@ -511,7 +537,7 @@ pub fn easy_compare(
         tooltips: images.tooltips.any().then(|| wz_diff::TooltipOptions {
             kinds: images.tooltips,
             unity_languages: None,
-            wz_parent: wz_parent(new),
+            wz_parents: [wz_parent(new), wz_parent(old)],
         }),
         ..EasyOptions::default()
     };
@@ -591,5 +617,16 @@ mod tests {
         assert_eq!(wz_parent(&data.join("Map/Map/Map_000.wz")), ["Map"]);
         assert!(wz_parent(&data.join("String/String_000.wz")).is_empty());
         assert!(wz_parent(&data.join("Loose/Mob_000.wz")).is_empty());
+
+        // 가운데 `Map/Map` 폴더에 자기 팩이 없어도 타입 이름이라 올라간다(`map_minimap_cli` 배치).
+        let other = dir.path().join("Other");
+        let file = other.join("Map/Map/Map1/Map1_000.wz");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(wz_parent(&file), ["Map", "Map"]);
+        let file = other.join("Character/Weapon/Weapon_000.wz");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(wz_parent(&file), ["Character"]);
     }
 }
