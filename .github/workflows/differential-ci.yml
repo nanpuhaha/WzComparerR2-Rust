@@ -110,7 +110,7 @@ jobs:
       # CI 에서 GUI 렌더 경로를 검증하려면 xvfb-run (Linux) + 캐시된 WZ fixture 가 필요하다.
 
       - name: cargo-deny 설치
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-deny
 
@@ -118,7 +118,7 @@ jobs:
         run: cargo deny check
 
       - name: cargo-audit 설치
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-audit
 
@@ -262,7 +262,7 @@ jobs:
           key: differential-ci-windows-diff
 
       - name: .NET SDK (.NET 8.0 Windows 데스크톱)
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: ${{ inputs.dotnet_version }}
 
