@@ -280,6 +280,11 @@ impl UnityPanelState {
     fn show_list(&mut self, path: String, items: Vec<UnityListItem>) {
         self.items = items;
         self.path = path;
+        self.drop_selection();
+    }
+
+    /// 고른 항목과 그 미리보기·지역판·소리·값 줄을 놓는다.
+    fn drop_selection(&mut self) {
         self.selected = None;
         self.selected_sound = false;
         self.selected_fields.clear();
@@ -362,11 +367,13 @@ impl UnityPanelState {
         self.pending.is_some()
     }
 
-    /// `path` 로 들어가 목록을 뒤 스레드에서 다시 읽는다.
+    /// `path` 로 들어가 목록을 뒤 스레드에서 다시 읽는다. 떠나는 화면의 고른 항목·미리보기·지역판은
+    /// 바로 놓아, 새 목록을 기다리는 동안 앞 미리보기의 지역판 단추가 이동을 덮어쓰지 못하게 한다.
     pub fn navigate(&mut self, path: String) {
         let Some(root) = self.root.clone() else {
             return;
         };
+        self.drop_selection();
         self.start_view(move |ops| ViewDone::List {
             result: ops.unity_list(&root, &path).map_err(|e| e.message),
             path,
@@ -398,6 +405,8 @@ impl UnityPanelState {
         if item.is_some_and(|i| has_picture(i) || i.kind == "image") {
             self.select(path);
         } else {
+            // 미리보기가 없는 항목도 마지막 고르기다: 기다리던 목록·찾기·미리보기 결과를 버린다.
+            self.view = None;
             self.selected = Some(path);
             self.preview = None;
             self.regions.clear();
@@ -412,6 +421,7 @@ impl UnityPanelState {
             return false;
         };
         let target = path.to_owned();
+        self.drop_selection();
         self.start_view(move |ops| {
             if target.is_empty() {
                 // 맨 위 줄: 맨 위 목록을 보이고 앞서 고른 그림·소리는 놓는다.
@@ -832,5 +842,53 @@ mod tests {
         assert!(state.items.is_empty() && state.region.is_none());
         settle(&mut state, &ctx);
         assert!(state.items.iter().any(|i| i.name == "Character"));
+    }
+
+    /// 폴더를 옮기는 동안에는 앞 미리보기의 지역판·저장 단추가 남지 않아 이동이 끝까지 간다.
+    #[test]
+    fn moving_drops_the_old_preview_so_its_controls_cannot_cancel_the_move() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let mut state = UnityPanelState::default();
+        state.open(dir.path().to_path_buf());
+        settle(&mut state, &ctx);
+        assert!(state.reveal("Character/00002000.img/stand/0"));
+        settle(&mut state, &ctx);
+        assert!(state.selected.is_some() && state.preview.is_some());
+
+        state.navigate("Sound".into());
+        // 목록을 받기 전: 지역판 고르기(고른 항목을 다시 읽는다)와 PNG 저장이 그려질 것이 없다.
+        assert!(state.selected.is_none() && state.preview.is_none());
+        assert!(state.regions.is_empty());
+        settle(&mut state, &ctx);
+        assert_eq!(state.path, "Sound");
+    }
+
+    /// 메인 트리에서 찾는 중에 패널에서 소리 항목을 고르면, 늦게 끝난 찾기가 그 고르기를 덮지 않는다.
+    #[test]
+    fn a_later_sound_pick_wins_over_an_earlier_reveal() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let mut state = UnityPanelState::default();
+        state.open(dir.path().to_path_buf());
+        settle(&mut state, &ctx);
+        state.navigate("Sound/Bgm00.img".into());
+        settle(&mut state, &ctx);
+        let sound = "Sound/Bgm00.img/GoPicnic".to_owned();
+        assert!(state
+            .items
+            .iter()
+            .any(|i| child_path(&state.path, &i.name) == sound && i.kind == "sound"));
+
+        assert!(state.reveal("Character/00002000.img/stand/0"));
+        // 찾기 결과를 받기 전에 소리를 고른다(결과는 poll 에서만 반영된다).
+        state.pick(sound.clone());
+        settle(&mut state, &ctx);
+        assert_eq!(state.selected.as_deref(), Some(sound.as_str()));
+        assert!(state.selected_sound);
+        assert_eq!(state.path, "Sound/Bgm00.img");
+        assert_eq!(state.take_revealed(), None);
     }
 }
