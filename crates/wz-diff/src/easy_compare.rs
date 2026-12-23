@@ -208,7 +208,7 @@ pub struct EasyNode {
     pub children: Vec<EasyNode>,
     /// 두 쪽 형제를 짝지을 때 쓰는 열쇠. `None` 이면 `name`. Unity 카탈로그는 표시 이름에 `.img` 를
     /// 붙이므로(`Mob` → `Mob.img`), 폴더가 아닌 항목에 카탈로그 열쇠로 만든 열쇠(폴더 이름과 겹치지
-    /// 않게 구분한 것, `wz-app` 의 `image_key`)를 둔다. 그래야 옛 쪽 `Mob`·`Mob.img` 중 하나만 빠져도,
+    /// 않게 구분한 것, `wz-app` 의 `catalog_key`)를 둔다. 그래야 옛 쪽 `Mob`·`Mob.img` 중 하나만 빠져도,
     /// 같은 이름의 폴더가 있어도 엉뚱한 짝이 생기지 않는다. 짝짓기(`easy_compare_files`)에서만 쓰고,
     /// WZ 구조 비교용 `VNode` 변환은 이 열쇠를 쓰지 않는다(WZ 마디는 늘 `None`).
     pub match_key: Option<String>,
@@ -1309,8 +1309,12 @@ fn join_file_info(files: &[&EasyFile], extractor: fn(&FileMeta) -> String) -> St
 /// `~2` … 중 아직 안 쓴 것을 붙인다. 처음 나온 이름은 그대로라 보통은 원본과 같은 이름이다.
 /// 그림·소리를 실제로 낼 때(`output_png`)만 예약한다.
 ///
-/// 대소문자만 다른 이름(`Icon`·`icon`)은 같은 이름으로 본다. Windows(NTFS)와 기본 macOS 볼륨에서는
-/// 같은 파일이기 때문이다. 파일 이름 표기는 처음 쓴 대로 둔다.
+/// 파일 시스템이 같은 파일로 보는 이름은 같은 이름으로 본다: 대소문자만 다른 이름(NTFS, 기본 macOS
+/// 볼륨)과 유니코드 조합 방식만 다른 이름(APFS 는 NFC·NFD 를 같은 이름으로 본다). 예약 열쇠는 NFC 로
+/// 맞춘 뒤 대문자로 바꾼다(NTFS 도 대문자 표로 견준다). 파일 이름 표기는 처음 쓴 대로 둔다.
+///
+/// 파일 이름 한 조각은 어느 OS 에서도 255 바이트를 넘을 수 없으므로, 예약한 이름이 넘으면(딱 맞는
+/// 이름에 `~1` 이 붙었거나 처음부터 긴 이름) 해시 이름으로 다시 예약한다.
 #[derive(Default)]
 struct AssetNames {
     taken: std::collections::HashSet<String>,
@@ -1318,19 +1322,43 @@ struct AssetNames {
     next: std::collections::HashMap<String, usize>,
 }
 
+/// 파일 이름 한 조각의 바이트 상한(NTFS·APFS·ext4).
+const FILE_NAME_MAX: usize = 255;
+
 impl AssetNames {
-    /// 예약 집합의 열쇠: 폴더와 이름을 이은 경로를 소문자로.
+    /// 예약 집합의 열쇠: 폴더와 이름을 이은 경로를 NFC 로 맞추고 대문자로.
     fn key(dir: &Path, name: &str) -> String {
-        dir.join(name).to_string_lossy().to_lowercase()
+        use unicode_normalization::UnicodeNormalization;
+        dir.join(name)
+            .to_string_lossy()
+            .nfc()
+            .collect::<String>()
+            .to_uppercase()
     }
 
-    /// `dir` 안에서 `stem` + `suffix` 를 예약해 파일 이름을 돌려준다.
-    fn reserve(&mut self, dir: &Path, stem: &str, suffix: &str) -> String {
+    /// `dir` 안에서 `stem` + `suffix` 를 예약해 파일 이름을 돌려준다. 그 이름이 [`FILE_NAME_MAX`] 를
+    /// 넘으면 `hashed()`(해시 줄기) + `suffix` 로 다시 예약한다(처음 예약한 이름은 쓰지 않는다).
+    fn reserve(
+        &mut self,
+        dir: &Path,
+        stem: &str,
+        suffix: &str,
+        hashed: impl FnOnce() -> String,
+    ) -> String {
+        let name = self.reserve_name(dir, stem, suffix);
+        if name.len() <= FILE_NAME_MAX {
+            return name;
+        }
+        self.reserve_name(dir, &hashed(), suffix)
+    }
+
+    fn reserve_name(&mut self, dir: &Path, stem: &str, suffix: &str) -> String {
         let plain = format!("{stem}{suffix}");
-        if self.taken.insert(Self::key(dir, &plain)) {
+        let plain_key = Self::key(dir, &plain);
+        if self.taken.insert(plain_key.clone()) {
             return plain;
         }
-        let next = self.next.entry(Self::key(dir, &plain)).or_insert(1);
+        let next = self.next.entry(plain_key).or_insert(1);
         loop {
             let candidate = format!("{stem}~{next}{suffix}");
             *next += 1;
@@ -1660,13 +1688,8 @@ fn output_node_value(
                     dir = output_dir.join(canvas);
                     let _ = fs::create_dir_all(&dir);
                 }
-                let mut file_name = names.reserve(&dir, &stem, &suffix);
-                // 파일 이름 한 조각은 어느 OS 에서도 255 바이트를 넘지 못한다. 딱 맞는 이름도 `~1` 이 붙으면
-                // 넘치므로, 그때는(그리고 원본이 해시하지 않는 Windows 밖의 긴 이름도) 해시 이름으로 다시
-                // 예약한다(먼저 예약한 이름은 쓰지 않는다).
-                if !hashed && file_name.len() > 255 {
-                    file_name = names.reserve(&dir, &md5_hex(&path_stem), &suffix);
-                }
+                // 255 바이트를 넘는 이름은 해시 이름으로 다시 예약한다([`AssetNames`]).
+                let file_name = names.reserve(&dir, &stem, &suffix, || md5_hex(&path_stem));
                 if let Some(sink) = assets {
                     sink.save_png(&dir.join(&file_name), side, png);
                 }
@@ -1700,8 +1723,12 @@ fn output_node_value(
                     1 => "old".to_string(),
                     n => n.to_string(),
                 };
-                let stem = remove_invalid_chars(&full_path.replace('\\', "."));
-                let file_path = names.reserve(output_dir, &stem, &format!("_{col_name}.mp3"));
+                let path_stem = full_path.replace('\\', ".");
+                let stem = remove_invalid_chars(&path_stem);
+                let file_path =
+                    names.reserve(output_dir, &stem, &format!("_{col_name}.mp3"), || {
+                        md5_hex(&path_stem)
+                    });
 
                 if let Some(sink) = assets {
                     sink.save_sound(&output_dir.join(&file_path), side, sound);
@@ -2765,7 +2792,7 @@ mod tests {
             let mut names = AssetNames::default();
             let got: Vec<String> = order
                 .iter()
-                .map(|stem| names.reserve(dir, stem, "_new.png"))
+                .map(|stem| names.reserve(dir, stem, "_new.png", String::new))
                 .collect();
             let unique: std::collections::HashSet<&String> = got.iter().collect();
             assert_eq!(unique.len(), 3, "{order:?} -> {got:?}");
@@ -2773,28 +2800,64 @@ mod tests {
         }
         // 다른 폴더(`_Canvas`)의 같은 이름은 겹치지 않는다.
         let mut names = AssetNames::default();
-        assert_eq!(names.reserve(dir, "a", "_new.png"), "a_new.png");
         assert_eq!(
-            names.reserve(&dir.join("_Canvas"), "a", "_new.png"),
+            names.reserve(dir, "a", "_new.png", String::new),
+            "a_new.png"
+        );
+        assert_eq!(
+            names.reserve(&dir.join("_Canvas"), "a", "_new.png", String::new),
             "a_new.png"
         );
         // 대소문자만 다른 이름은 Windows·macOS 에서 같은 파일이라 겹친 것으로 본다. 표기는 그대로다.
         let mut names = AssetNames::default();
-        assert_eq!(names.reserve(dir, "Icon", "_new.png"), "Icon_new.png");
-        assert_eq!(names.reserve(dir, "icon", "_new.png"), "icon~1_new.png");
-        assert_eq!(names.reserve(dir, "ICON~1", "_new.png"), "ICON~1~1_new.png");
+        assert_eq!(
+            names.reserve(dir, "Icon", "_new.png", String::new),
+            "Icon_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "icon", "_new.png", String::new),
+            "icon~1_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "ICON~1", "_new.png", String::new),
+            "ICON~1~1_new.png"
+        );
+        // 유니코드 조합 방식만 다른 이름(NFC `é` 와 NFD `e`+`\u{301}`)도 APFS 에서 같은 파일이다.
+        let mut names = AssetNames::default();
+        assert_eq!(
+            names.reserve(dir, "caf\u{e9}", "_new.png", String::new),
+            "caf\u{e9}_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "cafe\u{301}", "_new.png", String::new),
+            "cafe\u{301}~1_new.png"
+        );
+        // 255 바이트를 넘는 이름은 해시 줄기로 다시 예약한다.
+        let mut names = AssetNames::default();
+        let long = "x".repeat(247);
+        assert_eq!(
+            names.reserve(dir, &long, "_new.png", || "h".into()).len(),
+            255
+        );
+        assert_eq!(
+            names.reserve(dir, &long, "_new.png", || "h".into()),
+            "h_new.png"
+        );
     }
 
-    /// 255 바이트에 딱 맞는 그림 이름이 겹치면 `~1` 을 붙이는 대신 해시 이름을 쓴다(넘는 이름과 같은
-    /// 길). Windows 옵션과 상관없다. 처음 것은 그대로다(#208 리뷰).
+    /// 255 바이트에 딱 맞는 그림·소리 이름이 겹치면 `~1` 을 붙이는 대신 해시 이름을 쓴다(넘는 이름과
+    /// 같은 길). Windows 옵션과 상관없다. 처음 것은 그대로다(#208 리뷰).
     #[test]
-    fn a_full_length_duplicate_png_name_falls_back_to_the_hash() {
-        // `Etc.A.common.img.` 17 + 마디 230 + `_new.png` 8 = 255.
+    fn a_full_length_duplicate_asset_name_falls_back_to_the_hash() {
+        // `Etc.A.common.img.` 17 + 마디 230 + `_new.png`·`_new.mp3` 8 = 255.
         let leaf = "x".repeat(230);
+        let sound_leaf = "y".repeat(230);
         let tree = |w: i32| {
-            let mut folder = dir_with_image("A", w);
+            let mut folder = with_sound(dir_with_image("A", w), &sound_leaf, w);
             folder.children[0].image_root.as_mut().unwrap().children[0].name = leaf.clone();
-            let mut second = dir_with_image("A", w + 10).children.remove(0);
+            let mut second = with_sound(dir_with_image("A", w + 10), &sound_leaf, w + 10)
+                .children
+                .remove(0);
             second.image_root.as_mut().unwrap().children[0].name = leaf.clone();
             folder.children.push(second);
             let mut root = EasyNode::new("Etc");
@@ -2828,12 +2891,24 @@ mod tests {
                 .iter()
                 .map(|(p, ..)| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect();
-            let plain = format!("Etc.A.common.img.{leaf}");
-            assert_eq!(saved[0], format!("{plain}_new.png"), "windows={windows}");
+            let png = format!("Etc.A.common.img.{leaf}");
+            let mp3 = format!("Etc.A.common.img.{sound_leaf}");
+            assert_eq!(
+                saved,
+                [
+                    format!("{png}_new.png"),
+                    format!("{png}_old.png"),
+                    format!("{mp3}_new.mp3"),
+                    format!("{mp3}_old.mp3"),
+                    format!("{}_new.png", md5_hex(&png)),
+                    format!("{}_old.png", md5_hex(&png)),
+                    format!("{}_new.mp3", md5_hex(&mp3)),
+                    format!("{}_old.mp3", md5_hex(&mp3)),
+                ],
+                "windows={windows}"
+            );
             assert_eq!(saved[0].len(), 255);
-            assert_eq!(saved[2], format!("{}_new.png", md5_hex(&plain)));
-            assert_eq!(saved[3], format!("{}_old.png", md5_hex(&plain)));
-            assert!(saved.iter().all(|name| name.len() <= 255), "{saved:?}");
+            assert_eq!(saved[2].len(), 255);
         }
     }
 

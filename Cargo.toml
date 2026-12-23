@@ -106,6 +106,8 @@ serde_json = "1.0"
 # 연산 입력·출력의 JSON Schema(2020-12). MCP 도구 스키마와 `wz ops` 가 여기서 나온다.
 schemars = "1.2"
 regex = "1.11"
+# 그림·소리 파일 이름 예약 열쇠의 유니코드 정규화(#208). rmcp 를 거쳐 이미 잠금 파일에 있다.
+unicode-normalization = "0.1"
 # Updater 의 zip 해제 계획/검증. 압축 해제는 deflate 만 켠다 — 원본
 # `ZipFile.ExtractToDirectory` 가 쓰는 방식과 같고, 불필요한 bzip2/lzma/zstd
 # 전이 의존성을 끌어오지 않는다. (쓰기 기능은 쓰지 않는다.)

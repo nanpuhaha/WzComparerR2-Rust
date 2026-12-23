@@ -2956,6 +2956,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "unicode-normalization",
  "wz-core",
  "wz-db",
  "wz-error",

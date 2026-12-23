@@ -278,7 +278,7 @@ impl Builder<'_> {
         // 짝짓기 열쇠는 여기 한곳에서 단다. 폴더가 아닌 카탈로그 항목(프리팹, 이미지와 그 안의 raw·소리
         // 가지 모두)은 원래 카탈로그 열쇠로 짝짓는다. 표시 이름(`.img` 를 붙임)으로 짝지으면 옛 쪽의
         // `Mob`·`Mob.img` 중 `Mob` 만 빠졌을 때 새 `Mob.img` 를 옛 `Mob` 과 잘못 짝짓는다. 열쇠는 같은
-        // 이름의 폴더(`Mob/Other` 의 `Mob`)와도 겹치지 않는다([`image_key`]).
+        // 이름의 폴더(`Mob/Other` 의 `Mob`)와도 겹치지 않는다([`catalog_key`]).
         let key = item_match_key(&item.kind, &item.name);
         let mut node = self.item_node(path, item)?;
         node.match_key = key;
@@ -576,12 +576,12 @@ const ROOT_VALUE: &str = "(뿌리 값)";
 /// 카탈로그 항목의 짝짓기 열쇠. 폴더 안 항목(프리팹·이미지)만 열쇠를 받고, 폴더와 프리팹 안
 /// 마디(`info`·`canvas`)는 이름으로 짝짓는다.
 fn item_match_key(kind: &str, name: &str) -> Option<String> {
-    matches!(kind, "prefab" | "image").then(|| image_key(name))
+    matches!(kind, "prefab" | "image").then(|| catalog_key(name))
 }
 
-/// Unity 이미지 항목의 짝짓기 열쇠: 카탈로그 이름 + 이름에 들 수 없는 글자. 같은 카탈로그 이름의
-/// 폴더(`Mob/Other` 의 `Mob`, 열쇠는 이름 그대로)와 겹치지 않는다.
-fn image_key(catalog_name: &str) -> String {
+/// 폴더가 아닌 카탈로그 항목(이미지·프리팹)의 짝짓기 열쇠: 카탈로그 이름 + 이름에 들 수 없는 글자.
+/// 같은 카탈로그 이름의 폴더(`Mob/Other` 의 `Mob`, 열쇠는 이름 그대로)와 겹치지 않는다.
+fn catalog_key(catalog_name: &str) -> String {
     format!("{catalog_name}\u{0}")
 }
 
@@ -802,7 +802,7 @@ mod tests {
         // 폴더가 아닌 항목은 종류와 상관없이 같은 열쇠를 받고, 폴더는 받지 않는다. raw·소리 가지도
         // `"image"` 종류라 `Builder::item` 이 모든 가지 뒤에서 이 열쇠를 단다.
         for kind in ["image", "prefab"] {
-            assert_eq!(item_match_key(kind, "Mob"), Some(image_key("Mob")));
+            assert_eq!(item_match_key(kind, "Mob"), Some(catalog_key("Mob")));
         }
         for kind in ["dir", "info", "canvas"] {
             assert_eq!(item_match_key(kind, "Mob"), None);

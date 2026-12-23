@@ -19,6 +19,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 md-5.workspace = true
 regex.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
