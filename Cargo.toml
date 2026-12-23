@@ -77,7 +77,7 @@ mlua = { version = "0.9", features = ["lua54", "vendored"] }
 
 
 memmap2 = "0.9"
-thiserror = "1.0"
+thiserror = "2.0"
 bytes = "1.7"
 indexmap = "2.5"
 compact_str = "0.9"
@@ -96,10 +96,9 @@ md-5 = "0.10"
 # `Calculator.Parse`/`SummaryParser`의 0.1+0.2 같은 케이스가 f64와 다르다.
 rust_decimal = { version = "1.36", default-features = false, features = ["std"] }
 fontdue = "0.9"
-aes = "0.8"
+aes = "0.9"
 # Unity 번들 블록 압축(#148). 순수 Rust, 블록 형식만 쓴다.
 lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
-chacha20 = "0.9"
 flate2 = "1.0"
 crc32fast = "1.4"
 serde = { version = "1.0", features = ["derive"] }
@@ -121,7 +120,7 @@ tempfile = "3.13"
 # ── 렌더링 (Tier 3) ──────────────────────────────────────────────────────
 # wgpu = Vulkan / Metal / DX12 3백엔드 → 크로스플랫폼 (리포트 §8.3)
 wgpu = "30"
-glam = "0.29"
+glam = "0.34"
 bytemuck = { version = "1.20", features = ["derive"] }
 pollster = "1.0"
 # WGSL 검증 — 셰이더 문법 오류를 빌드 타임에 잡는다

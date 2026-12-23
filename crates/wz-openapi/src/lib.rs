@@ -13,7 +13,7 @@ pub mod http;
 pub mod look;
 pub use http::{parse_api_error, ApiError, ApiErrorBody, HttpResponse, OpenApiConfig, Region};
 
-use aes::cipher::{BlockDecrypt, KeyInit};
+use aes::cipher::{BlockCipherDecrypt, KeyInit};
 use aes::Aes128;
 
 const AES_KEY: [u8; 16] = [
@@ -59,7 +59,7 @@ pub fn decrypt(data: &str) -> Option<Vec<u8>> {
     let mut prev = IV;
     let mut out = Vec::with_capacity(crypt.len());
     for chunk in crypt.as_chunks::<16>().0 {
-        let mut block = aes::cipher::Block::<Aes128>::clone_from_slice(chunk);
+        let mut block = aes::cipher::Block::<Aes128>::from(*chunk);
         cipher.decrypt_block(&mut block);
         for i in 0..16 {
             out.push(block[i] ^ prev[i]);
@@ -94,6 +94,17 @@ pub fn get_item_id(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Python `cryptography`(OpenSSL) 의 AES-128-CBC 로 따로 암호화한 고정 문자열.
+    /// aes 크레이트를 올려도 복호 결과가 같은지 본다.
+    #[test]
+    fn decrypt_matches_independent_aes() {
+        let enc = "HCPIPGHLCJDFJEKJLOGIGELLLPLHJLEADGGHLLHAEBFIGPIIBAACJDLMFEDENHLH";
+        assert_eq!(
+            decrypt(enc).as_deref(),
+            Some(&b"WzComparerR2-Rust openapi KAT!!!"[..])
+        );
+    }
 
     #[test]
     fn check_ver_reads_tail_index() {

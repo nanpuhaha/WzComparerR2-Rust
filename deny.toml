@@ -85,11 +85,14 @@ allow = [
 confidence-threshold = 0.93
 # 추출된 게임 셰이더/에셋이 실수로 번들에 들어가는 것을 이력에서 차단
 #
-# 예외는 하나뿐이다: `rusty_spine`(공식 Spine 런타임을 옮긴 코드, Spine Runtimes License).
+# 예외 1: `rusty_spine`(공식 Spine 런타임을 옮긴 코드, Spine Runtimes License).
 # `wz-spine` 의 `runtime` 기능(= wz-app·wz-cli 의 `spine` 기능)으로만 들어오고 기본 빌드에는 없다.
 # 원본 WzComparerR2 의 spine-monogame.dll 과 같은 처리이며, 이 기능을 켠 빌드를 쓰는 사람마다
 # Spine Editor 라이선스가 필요하다(#111, docs/spine.md).
+# 예외 2: `doctest-file`·`recvmsg` 는 0BSD(고지 의무도 없는 BSD 계열). wz-ipc 의 `interprocess` 가 끌어온다.
 exceptions = [
+    { crate = "doctest-file", allow = ["0BSD"] },
+    { crate = "recvmsg", allow = ["0BSD"] },
     { crate = "rusty_spine", allow = ["LicenseRef-Spine-Runtimes", "MIT", "Apache-2.0", "BSD-3-Clause"] },
 ]
 

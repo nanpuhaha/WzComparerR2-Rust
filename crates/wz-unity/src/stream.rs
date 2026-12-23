@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::Mutex;
 
-use aes::cipher::{BlockDecrypt, KeyInit};
+use aes::cipher::{BlockCipherDecrypt, KeyInit};
 use aes::Aes256;
 use sha2::{Digest, Sha256};
 
@@ -232,7 +232,7 @@ pub(crate) fn shield_for_test(
     key: [u8; 32],
     iv: [u8; 16],
 ) -> Vec<u8> {
-    use aes::cipher::BlockEncrypt;
+    use aes::cipher::BlockCipherEncrypt;
     let header = &plain[..header_len];
     let pad = 16 - header.len() % 16;
     let mut padded = header.to_vec();

@@ -3,7 +3,7 @@ name = "wz-gui"
 description = "WzComparerR2 Rust 데스크톱 GUI (Phase 8 PoC)"
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/nanpuhaha/WzComparerR2-Rust"
 authors = ["Seo, Jang-won <nanpuhaha@gmail.com>"]
@@ -34,7 +34,7 @@ wz-network = { path = "../../crates/wz-network" }
 wz-openapi = { path = "../../crates/wz-openapi" }
 eframe = { version = "0.37", features = ["wgpu"] }
 egui = "0.37"
-glam = "0.29"
+glam = "0.34"
 rfd = "0.15"
 wgpu = "30"
 pollster = "1.0"
