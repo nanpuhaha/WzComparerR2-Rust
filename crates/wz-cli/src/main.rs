@@ -2052,6 +2052,7 @@ fn run_cli() {
                     std::sync::Arc::new(commands::daemon::McpRelay { mode })
                         as std::sync::Arc<dyn wz_mcp::Relay>
                 }),
+                data_roots: None,
             })
             .map_err(Into::into),
             Err(message) => Err(message.into()),

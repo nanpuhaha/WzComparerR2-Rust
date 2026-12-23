@@ -6,10 +6,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::daemon_config::Overrides;
-use serde_json::Value;
+use serde_json::{json, Value};
 use wz_app::AppError;
 use wz_client::{connect, open, Mode, Unavailable};
 use wz_ipc::{method, Endpoint};
@@ -117,7 +118,7 @@ impl wz_mcp::Relay for McpRelay {
         op: &str,
         input: &Value,
         artifact_dir: &Path,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
     ) -> Option<Result<Value, AppError>> {
         match relay_op(self.mode, op, input, artifact_dir, cancel) {
             Relayed::Done(result) => Some(result),
@@ -139,7 +140,7 @@ pub fn cmd_daemon_run(flags: &Overrides) -> Result<(), Box<dyn std::error::Error
     let endpoint = Endpoint::for_current_user()?;
     // 명령줄 > `daemon.toml` > 기본값.
     let (file_path, file) = super::daemon_config::load()?;
-    let effective = super::daemon_config::merge(file_path, &file, flags);
+    let effective = super::daemon_config::merge(file_path, &file, flags)?;
     // 로그 파일이 소켓 폴더 안이면 로그가 그 폴더를 먼저 일반 권한으로 만들어 버린다.
     // 사용자 전용(0700) 폴더를 먼저 준비한다.
     endpoint.prepare_for_listen()?;
@@ -149,8 +150,84 @@ pub fn cmd_daemon_run(flags: &Overrides) -> Result<(), Box<dyn std::error::Error
     }
     let mut config = wz_daemon::DaemonConfig::new(endpoint, effective.artifact_dir.clone());
     effective.apply(&mut config);
-    wz_daemon::run(config)?;
+    let mut services = Vec::new();
+    if let Some(http) = &effective.mcp_http {
+        services.push(mcp_http_service(http)?);
+    }
+    wz_daemon::run_with(config, services)?;
     Ok(())
+}
+
+/// 데몬 안의 MCP Streamable HTTP(#185). 도구 호출은 데몬 엔진으로 바로 간다(IPC 를 거치지 않는다).
+fn mcp_http_service(
+    http: &super::daemon_config::McpHttp,
+) -> Result<wz_daemon::Service, Box<dyn std::error::Error>> {
+    let token =
+        super::daemon_config::load_or_create_token(&http.token_file, wz_mcp::http::new_token)?;
+    let http = http.clone();
+    Ok(Box::new(move |handle: wz_daemon::Handle| {
+        Box::pin(async move {
+            let listener = match wz_mcp::http::bind(http.listen).await {
+                Ok(listener) => listener,
+                Err(err) => {
+                    tracing::error!("MCP HTTP 를 열지 못했다: {err}");
+                    handle.announce("mcp_http", json!({ "error": err.to_string() }));
+                    return;
+                }
+            };
+            let url = listener
+                .local_addr()
+                .map_or_else(|_| http.listen.to_string(), |addr| addr.to_string());
+            let url = format!("http://{url}{}", wz_mcp::http::PATH);
+            tracing::info!("MCP HTTP {url}");
+            handle.announce(
+                "mcp_http",
+                json!({
+                    "url": url,
+                    "token_file": http.token_file,
+                    "data_roots": http.data_roots,
+                    "allowed_hosts": http.allowed_hosts,
+                }),
+            );
+            let config = wz_mcp::Config {
+                data_root: Some(http.data_root.clone()),
+                artifact_dir: handle.artifact_dir().to_path_buf(),
+                relay: Some(Arc::new(EngineRelay(handle.clone()))),
+                data_roots: Some(http.data_roots.clone()),
+            };
+            let options = wz_mcp::http::HttpConfig {
+                token,
+                extra_hosts: http.allowed_hosts.clone(),
+            };
+            let stop = {
+                let handle = handle.clone();
+                async move { handle.stopped().await }
+            };
+            if let Err(err) = wz_mcp::http::serve(listener, config, options, stop).await {
+                tracing::error!("MCP HTTP 가 멈췄다: {err}");
+                handle.announce("mcp_http", json!({ "error": err.to_string() }));
+            }
+        })
+    }))
+}
+
+/// MCP HTTP 의 도구 호출을 데몬 엔진에 그대로 넘긴다.
+#[derive(Debug)]
+struct EngineRelay(wz_daemon::Handle);
+
+impl wz_mcp::Relay for EngineRelay {
+    fn call(
+        &self,
+        op: &str,
+        input: &Value,
+        artifact_dir: &Path,
+        cancel: &Arc<AtomicBool>,
+    ) -> Option<Result<Value, AppError>> {
+        Some(
+            self.0
+                .call(op, input.clone(), artifact_dir, Arc::clone(cancel)),
+        )
+    }
 }
 
 /// `wz daemon start`: 백그라운드로 띄우고 응답할 때까지 기다린다.
@@ -174,7 +251,7 @@ pub fn cmd_daemon_start(flags: &Overrides) -> Result<(), Box<dyn std::error::Err
     let (file_path, file) = super::daemon_config::load()?;
     // 로그 파일이 소켓 폴더 안일 수 있으니 사용자 전용 폴더를 먼저 만든다(`cmd_daemon_run` 과 같은 이유).
     Endpoint::for_current_user()?.prepare_for_listen()?;
-    let log = match super::daemon_config::merge(file_path, &file, flags).log_file {
+    let log = match super::daemon_config::merge(file_path, &file, flags)?.log_file {
         Some(path) => path,
         None => log_path()?,
     };
@@ -350,6 +427,15 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             "  연결: {}, 진행 중 호출: {}",
             stats["connections"], stats["calls_in_flight"]
         );
+        let http = &stats["services"]["mcp_http"];
+        match (http["url"].as_str(), http["error"].as_str()) {
+            (Some(url), _) => println!(
+                "  MCP HTTP: {url} (토큰 파일 {})",
+                http["token_file"].as_str().unwrap_or("?")
+            ),
+            (None, Some(err)) => println!("  MCP HTTP: 열지 못함 ({err})"),
+            (None, None) => println!("  MCP HTTP: 꺼짐 (daemon.toml [mcp_http])"),
+        }
     }
     Ok(())
 }

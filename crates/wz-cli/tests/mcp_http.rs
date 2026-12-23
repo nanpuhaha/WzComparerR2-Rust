@@ -1,0 +1,471 @@
+//! 데몬 안의 MCP Streamable HTTP(#185). `daemon.toml` 의 `[mcp_http]` 로 켜고, 맨 HTTP/1.1 로
+//! `initialize` → `tools/list` → `tools/call` 을 주고받아 `golden/mcp_http_session.json` 과 비교한다
+//! (`WZ_UPDATE_GOLDEN=1` 이면 다시 만든다). 토큰 없음·틀림, 모르는 Host, data_roots 밖 경로,
+//! 루프백 밖 주소는 거부한다. CI 의 3 OS 테스트 잡에서 돈다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+const TAILNET_HOST: &str = "wz-test.tailnet.ts.net";
+
+struct Daemon {
+    socket: String,
+    config: PathBuf,
+    child: Child,
+}
+
+impl Daemon {
+    fn start(dir: &Path, config: &Path) -> Self {
+        let socket = socket_name(dir);
+        let child = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(["daemon", "run", "--idle-exit", "120"])
+            .env("WZ_DAEMON_SOCKET", &socket)
+            .env("WZ_DAEMON_CONFIG", config)
+            .spawn()
+            .unwrap();
+        Self {
+            socket,
+            config: config.to_path_buf(),
+            child,
+        }
+    }
+
+    fn wz(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(args)
+            .env("WZ_DAEMON_SOCKET", &self.socket)
+            .env("WZ_DAEMON_CONFIG", &self.config)
+            .env_remove("WZ_DAEMON")
+            .output()
+            .unwrap()
+    }
+
+    /// `wz daemon status --json` 의 `stats.services.mcp_http` 에 주소가 뜰 때까지 기다린다.
+    fn mcp_url(&self) -> String {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            let out = self.wz(&["daemon", "status", "--json"]);
+            if out.status.success() {
+                let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+                let http = &status["stats"]["services"]["mcp_http"];
+                assert!(http.get("error").is_none(), "MCP HTTP 오류: {http}");
+                if let Some(url) = http["url"].as_str() {
+                    return url.to_owned();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("MCP HTTP 주소가 30초 안에 뜨지 않았다");
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.wz(&["daemon", "stop"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+    }
+}
+
+fn socket_name(dir: &Path) -> String {
+    if cfg!(windows) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        format!(
+            "wz-mcp-http-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        )
+    } else {
+        dir.join("sock").join("d.sock").display().to_string()
+    }
+}
+
+fn data_root(dir: &Path) -> PathBuf {
+    let data = dir.join("Data");
+    std::fs::create_dir_all(data.join("String")).unwrap();
+    std::fs::create_dir_all(data.join("Item")).unwrap();
+    std::fs::write(
+        data.join("String").join("String_000.wz"),
+        corpus_builder::strings_pkg1(),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("Item").join("Item_000.wz"),
+        corpus_builder::props_pkg1(),
+    )
+    .unwrap();
+    data
+}
+
+fn write_config(dir: &Path, data: &Path, listen: &str) -> PathBuf {
+    let config = dir.join("daemon.toml");
+    let text = format!(
+        "artifact_dir = {artifacts:?}\n\n[mcp_http]\nenabled = true\nlisten = {listen:?}\ndata_roots = [{data:?}]\nallowed_hosts = [{TAILNET_HOST:?}]\ntoken_file = {token:?}\n",
+        artifacts = dir.join("artifacts").display().to_string(),
+        data = data.display().to_string(),
+        token = dir.join("mcp-token").display().to_string(),
+    );
+    std::fs::write(&config, text).unwrap();
+    config
+}
+
+/// HTTP 응답 하나.
+struct Reply {
+    status: u16,
+    headers: HashMap<String, String>,
+    /// SSE 면 `id` 가 맞는 메시지, JSON 이면 본문.
+    message: Option<Value>,
+}
+
+struct Client {
+    addr: String,
+    token: Option<String>,
+    host: String,
+    session: Option<String>,
+}
+
+impl Client {
+    fn post(&self, path: &str, body: &Value) -> Reply {
+        let body = body.to_string();
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nConnection: close\r\nContent-Length: {len}\r\n",
+            host = self.host,
+            len = body.len(),
+        );
+        if let Some(token) = &self.token {
+            head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
+        if let Some(session) = &self.session {
+            head.push_str(&format!("Mcp-Session-Id: {session}\r\n"));
+        }
+        head.push_str("\r\n");
+        let mut stream = TcpStream::connect(&self.addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(body.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        let want_id = serde_json::from_str::<Value>(&body)
+            .unwrap()
+            .get("id")
+            .cloned();
+        read_reply(&mut stream, want_id.as_ref())
+    }
+
+    fn call(&self, id: u64, method: &str, params: Value) -> Value {
+        let reply = self.post(
+            "/mcp",
+            &json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+        );
+        assert_eq!(reply.status, 200, "{method}");
+        reply.message.expect("응답 메시지가 없다")
+    }
+}
+
+/// 헤더를 읽고, 본문(고정 길이·chunked)을 풀어 SSE `data:` 나 JSON 에서 `want_id` 응답을 찾는다.
+/// SSE 스트림이 바로 닫히지 않을 수 있어 응답을 찾으면 그만 읽는다.
+fn read_reply(stream: &mut TcpStream, want_id: Option<&Value>) -> Reply {
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 8192];
+    let header_end = loop {
+        if let Some(pos) = find(&raw, b"\r\n\r\n") {
+            break pos;
+        }
+        let n = stream.read(&mut buf).unwrap();
+        assert!(n > 0, "헤더 전에 연결이 끊겼다");
+        raw.extend_from_slice(&buf[..n]);
+    };
+    let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let status: u16 = lines
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let headers: HashMap<String, String> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+        .collect();
+    let mut rest = raw[header_end + 4..].to_vec();
+    let chunked = headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.contains("chunked"));
+    let length: Option<usize> = headers.get("content-length").map(|v| v.parse().unwrap());
+    let is_sse = headers
+        .get("content-type")
+        .is_some_and(|v| v.starts_with("text/event-stream"));
+    let mut body = Vec::new();
+    let mut done = false;
+    loop {
+        if chunked {
+            // 끝난 chunk 들을 body 로 옮긴다.
+            while let Some(line_end) = find(&rest, b"\r\n") {
+                let size_text = String::from_utf8_lossy(&rest[..line_end]).into_owned();
+                let size =
+                    usize::from_str_radix(size_text.split(';').next().unwrap().trim(), 16).unwrap();
+                if size == 0 {
+                    done = true;
+                    break;
+                }
+                if rest.len() < line_end + 2 + size + 2 {
+                    break;
+                }
+                body.extend_from_slice(&rest[line_end + 2..line_end + 2 + size]);
+                rest.drain(..line_end + 2 + size + 2);
+            }
+        } else {
+            body.append(&mut rest);
+            if length.is_some_and(|len| body.len() >= len) {
+                done = true;
+            }
+        }
+        if is_sse {
+            if let Some(message) = sse_message(&body, want_id) {
+                return Reply {
+                    status,
+                    headers,
+                    message: Some(message),
+                };
+            }
+        }
+        if done {
+            break;
+        }
+        let n = stream.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            if !chunked {
+                body.append(&mut rest);
+            }
+            break;
+        }
+        rest.extend_from_slice(&buf[..n]);
+    }
+    let message = if is_sse {
+        sse_message(&body, want_id)
+    } else {
+        serde_json::from_slice(&body).ok()
+    };
+    Reply {
+        status,
+        headers,
+        message,
+    }
+}
+
+fn sse_message(body: &[u8], want_id: Option<&Value>) -> Option<Value> {
+    let text = String::from_utf8_lossy(body).replace("\r\n", "\n");
+    // 끝난 이벤트(빈 줄로 끝남)만 본다.
+    let complete = &text[..text.rfind("\n\n")? + 2];
+    complete.split("\n\n").find_map(|event| {
+        let data: Vec<&str> = event
+            .lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .map(str::trim_start)
+            .collect();
+        let message: Value = serde_json::from_str(&data.join("\n")).ok()?;
+        (want_id.is_none() || message.get("id") == want_id).then_some(message)
+    })
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn initialize(client: &mut Client) -> Value {
+    let reply = client.post(
+        "/mcp",
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "wz-test", "version": "0" }
+        }}),
+    );
+    assert_eq!(reply.status, 200, "initialize");
+    client.session = reply.headers.get("mcp-session-id").cloned();
+    assert!(client.session.is_some(), "세션 id 가 없다");
+    let notified = client.post(
+        "/mcp",
+        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    );
+    assert!(
+        notified.status == 202 || notified.status == 200,
+        "initialized: {}",
+        notified.status
+    );
+    reply.message.unwrap()
+}
+
+fn tool_text(result: &Value) -> String {
+    result["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn http_session_matches_golden_and_rejects_strangers() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = data_root(dir.path());
+    let config = write_config(dir.path(), &data, "127.0.0.1:0");
+    let daemon = Daemon::start(dir.path(), &config);
+    let url = daemon.mcp_url();
+    let addr = url
+        .strip_prefix("http://")
+        .and_then(|u| u.strip_suffix("/mcp"))
+        .unwrap()
+        .to_owned();
+    let token = std::fs::read_to_string(dir.path().join("mcp-token"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert_eq!(token.len(), 64, "새로 만든 토큰");
+
+    // 사람이 읽는 상태에도 주소가 보인다(#186 이 tailscale 안내를 붙인다).
+    let human = daemon.wz(&["daemon", "status"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(human.contains(&format!("MCP HTTP: {url}")), "{human}");
+
+    let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": { "name": "wz-test", "version": "0" } } });
+    let client = |token: Option<&str>, host: &str| Client {
+        addr: addr.clone(),
+        token: token.map(str::to_owned),
+        host: host.to_owned(),
+        session: None,
+    };
+
+    // 토큰 없음·틀림은 401, 다른 경로는 404.
+    assert_eq!(client(None, "127.0.0.1").post("/mcp", &init).status, 401);
+    let wrong = "0".repeat(64);
+    assert_eq!(
+        client(Some(&wrong), "127.0.0.1").post("/mcp", &init).status,
+        401
+    );
+    assert_eq!(
+        client(Some(&token), "127.0.0.1")
+            .post("/other", &init)
+            .status,
+        404
+    );
+    // 모르는 Host(DNS 리바인딩)는 거부, 설정한 tailnet 이름은 받는다.
+    let evil = client(Some(&token), "evil.example").post("/mcp", &init);
+    assert!(
+        (400..500).contains(&evil.status),
+        "모르는 Host: {}",
+        evil.status
+    );
+    let mut tailnet = client(Some(&token), TAILNET_HOST);
+    initialize(&mut tailnet);
+
+    // 골든 세션.
+    let mut c = client(Some(&token), "127.0.0.1");
+    let mut session = vec![initialize(&mut c)];
+    session.push(c.call(2, "tools/list", json!({})));
+    session.push(c.call(
+        3,
+        "tools/call",
+        json!({ "name": "wz_node_list", "arguments": {} }),
+    ));
+    session.push(c.call(
+        4,
+        "tools/call",
+        json!({ "name": "wz_node_get", "arguments": { "path": "Item/01000000.img", "depth": 2 } }),
+    ));
+    let actual = Value::Array(session);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/mcp_http_session.json");
+    let text = serde_json::to_string_pretty(&actual).unwrap() + "\n";
+    if std::env::var_os("WZ_UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    } else {
+        let expected = std::fs::read_to_string(&path)
+            .expect("golden/mcp_http_session.json 이 없다. WZ_UPDATE_GOLDEN=1 로 만든다")
+            .replace("\r\n", "\n");
+        assert_eq!(
+            text, expected,
+            "MCP HTTP 세션이 골든과 다르다. 의도한 변경이면 WZ_UPDATE_GOLDEN=1 로 갱신"
+        );
+    }
+
+    // data_roots 밖 경로는 도구 오류다(root·path·old/new 모두).
+    let outside = dir.path().join("Outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("x.wz"), corpus_builder::strings_pkg1()).unwrap();
+    let cases = [
+        json!({ "name": "wz_node_list", "arguments": { "root": outside } }),
+        json!({ "name": "wz_node_list", "arguments": { "root": data.join("..").join("Outside") } }),
+        json!({ "name": "wz_archive_detect", "arguments": { "path": outside.join("x.wz") } }),
+        json!({ "name": "wz_archive_diff", "arguments": {
+            "old": data.join("String").join("String_000.wz"), "new": outside.join("x.wz") } }),
+    ];
+    for (i, case) in cases.iter().enumerate() {
+        let result = c.call(10 + i as u64, "tools/call", case.clone());
+        assert_eq!(result["result"]["isError"], json!(true), "{case}: {result}");
+        assert!(
+            tool_text(&result).contains("data_roots"),
+            "{case}: {result}"
+        );
+    }
+    // 안쪽 경로는 그대로 된다.
+    let inside = c.call(
+        20,
+        "tools/call",
+        json!({ "name": "wz_archive_detect", "arguments": {
+            "path": data.join("Item").join("Item_000.wz") } }),
+    );
+    assert_eq!(inside["result"]["isError"], json!(false), "{inside}");
+
+    // 도구 호출은 데몬 엔진을 쓴다: 위에서 연 아카이브가 데몬 통계에 보인다.
+    let status = daemon.wz(&["daemon", "status", "--json"]);
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        status["stats"]["engine"]["open_archives"].as_u64().unwrap() >= 1,
+        "{status}"
+    );
+}
+
+/// 루프백 밖 주소·빈 data_roots 는 데몬을 띄우지 않고 무엇이 틀렸는지 알린다.
+#[test]
+fn non_loopback_listen_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = data_root(dir.path());
+    for listen in ["0.0.0.0:0", "[::]:0"] {
+        let config = write_config(dir.path(), &data, listen);
+        let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(["daemon", "run", "--idle-exit", "5"])
+            .env("WZ_DAEMON_SOCKET", socket_name(dir.path()))
+            .env("WZ_DAEMON_CONFIG", &config)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{listen}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("루프백"), "{listen}: {stderr}");
+    }
+    let config = dir.path().join("empty.toml");
+    std::fs::write(&config, "[mcp_http]\nenabled = true\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(["daemon", "config"])
+        .env("WZ_DAEMON_CONFIG", &config)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("data_roots"));
+}

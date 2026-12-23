@@ -242,8 +242,20 @@ const RULES: &[Rule] = &[
     },
     Rule {
         // MCP 표면(ADR-0007): wz-app 연산을 rmcp 도구로 내보낸다. 도메인·렌더러를 직접 쓰지 않는다.
+        // `http` 기능(#185)은 Streamable HTTP 를 hyper 로 연다(데몬 안, 루프백만).
         krate: "wz-mcp",
-        allowed_deps: &["wz-app", "rmcp", "tokio", "serde_json"],
+        allowed_deps: &[
+            "wz-app",
+            "rmcp",
+            "tokio",
+            "serde_json",
+            "hyper",
+            "hyper-util",
+            "http-body-util",
+            "tokio-util",
+            "tower-service",
+            "uuid",
+        ],
         forbidden_source: &[
             "wz_core",
             "wz_db",

@@ -14,6 +14,25 @@ wz-app.workspace = true
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "io-std", "macros"] }
 serde_json.workspace = true
+# `http` 기능(#185): 데몬 안에서 Streamable HTTP 로 연다. 127.0.0.1 에만 묶고 토큰을 요구한다.
+hyper = { version = "1", default-features = false, features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+tokio-util = { version = "0.7", default-features = false, optional = true }
+tower-service = { version = "0.3", optional = true }
+uuid = { version = "1", default-features = false, features = ["v4"], optional = true }
+
+[features]
+http = [
+    "rmcp/transport-streamable-http-server",
+    "tokio/net",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http-body-util",
+    "dep:tokio-util",
+    "dep:tower-service",
+    "dep:uuid",
+]
 
 [lints]
 workspace = true
