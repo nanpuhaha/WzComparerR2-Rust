@@ -41,9 +41,45 @@ pub struct EasyCompareInput {
     #[serde(default)]
     pub hash_png_file_name: bool,
     /// 바뀐 행에서 툴팁 ID 를 모을 종류(원본 "툴팁 출력", 예: `["all"]`, `["skill","mob"]`).
-    /// 모은 ID 는 출력의 `tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.
+    /// 모은 ID 는 출력의 `tooltip_ids`.
     #[serde(default)]
     pub tooltips: Vec<super::TooltipKindName>,
+    /// 툴팁 그림을 그릴 이전 버전 데이터 루트 폴더(`String`·`Skill`·`Mob`… 와 게임 폰트가 든 폴더).
+    /// `new_root` 와 함께 주면 모은 ID 의 툴팁을 `<종류> 툴팁/` PNG 로 낸다(원본 `SaveTooltips`).
+    // 스키마는 문자열(파일 경로 필드는 문자열이어야 데몬·MCP 가 경로를 바꾸고 검사한다).
+    #[serde(default)]
+    #[schemars(with = "String")]
+    pub old_root: Option<String>,
+    /// 툴팁 그림을 그릴 새 버전 데이터 루트 폴더.
+    // 스키마는 문자열(파일 경로 필드는 문자열이어야 데몬·MCP 가 경로를 바꾸고 검사한다).
+    #[serde(default)]
+    #[schemars(with = "String")]
+    pub new_root: Option<String>,
+}
+
+/// `old_root`·`new_root` 는 둘 다 주거나 둘 다 빼고, 주면 `tooltips` 도 있어야 한다.
+///
+/// # Errors
+///
+/// 하나만 주었거나 `tooltips` 없이 주면 `invalid_input`.
+pub fn tooltip_roots<'a>(
+    tooltips: &[super::TooltipKindName],
+    old_root: Option<&'a str>,
+    new_root: Option<&'a str>,
+) -> Result<Option<super::TooltipRoots<'a>>, AppError> {
+    match (old_root, new_root) {
+        (None, None) => Ok(None),
+        (Some(old), Some(new)) if !tooltips.is_empty() => Ok(Some(super::TooltipRoots {
+            old: Path::new(old),
+            new: Path::new(new),
+        })),
+        (Some(_), Some(_)) => Err(AppError::invalid_input(
+            "old_root·new_root 는 툴팁 그림용이라 tooltips 와 함께 주어야 한다",
+        )),
+        _ => Err(AppError::invalid_input(
+            "old_root 와 new_root 는 함께 주어야 한다",
+        )),
+    }
 }
 
 /// 보고서 옵션(원본 `EasyComparer` 의 이미지 산출 옵션).
@@ -131,6 +167,9 @@ pub struct EasyCompareOutput {
     /// 모은 툴팁 ID(`tooltips` 를 주었을 때).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tooltip_ids: Option<super::EasyTooltipIds>,
+    /// 툴팁 그림 집계(`old_root`·`new_root` 를 주었을 때). 그림은 `files` 의 `<종류> 툴팁/…`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip_images: Option<super::EasyTooltipImages>,
     /// `index.html`·`style.css`·타입 페이지, 그다음 이미지·사운드(`<타입>_files/…`, 이름순).
     /// 이름은 `/` 로 나눈 상대 경로라 같은 구조로 두면 서로 링크된다.
     pub files: Vec<EasyCompareFile>,
@@ -142,7 +181,7 @@ pub struct ArchiveEasyCompare;
 
 impl Operation for ArchiveEasyCompare {
     const NAME: &'static str = "archive.easy_compare";
-    const FILESYSTEM_FIELDS: &'static [&'static str] = &["old", "new"];
+    const FILESYSTEM_FIELDS: &'static [&'static str] = &["old", "new", "old_root", "new_root"];
     type Input = EasyCompareInput;
     type Output = EasyCompareOutput;
 
@@ -157,10 +196,20 @@ impl Operation for ArchiveEasyCompare {
     }
 
     fn run(
-        _engine: &Engine,
+        engine: &Engine,
         input: EasyCompareInput,
         cx: &OpContext,
     ) -> Result<EasyCompareOutput, AppError> {
+        let roots = tooltip_roots(
+            &input.tooltips,
+            input.old_root.as_deref(),
+            input.new_root.as_deref(),
+        )?;
+        // 데이터 루트·폰트·`String` 은 비교하기 전에 확인한다.
+        let tooltip_kinds = super::tooltip_kinds(&input.tooltips);
+        let sides = roots
+            .map(|roots| super::TooltipSides::open(engine, roots, &tooltip_kinds, cx))
+            .transpose()?;
         let scratch = Scratch::new()?;
         // 보고서에 찍히는 시각은 두 입력 파일 중 늦은 수정 시각(UTC)이다. 같은 입력을 다시
         // 비교하면 같은 바이트·같은 산출물 이름이 나와, 큰 페이지가 파일 산출물로 저장될 때
@@ -175,7 +224,7 @@ impl Operation for ArchiveEasyCompare {
             output_added_img: input.output_added_img,
             output_removed_img: input.output_removed_img,
             hash_png_file_name: input.hash_png_file_name,
-            tooltips: super::tooltip_kinds(&input.tooltips),
+            tooltips: tooltip_kinds,
         };
         let summary = easy_compare(
             Path::new(&input.old),
@@ -186,6 +235,21 @@ impl Operation for ArchiveEasyCompare {
             Some(AssetLimits::ARTIFACTS),
             cx,
         )?;
+        let tooltip_images = match (&sides, &summary.tooltip_ids) {
+            (Some(sides), Some(ids)) => Some(super::save_tooltip_images(
+                engine,
+                sides,
+                ids,
+                &scratch.0,
+                Some(super::TooltipBudget {
+                    limits: AssetLimits::ARTIFACTS,
+                    files: summary.assets.written,
+                    bytes: summary.assets.bytes,
+                }),
+                cx,
+            )?),
+            _ => None,
+        };
         let mut names = vec!["index.html".to_owned(), "style.css".to_owned()];
         names.extend(summary.pages.iter().map(|page| page.file.clone()));
         let mut assets = Vec::new();
@@ -213,6 +277,7 @@ impl Operation for ArchiveEasyCompare {
             pages: summary.pages,
             assets: summary.assets,
             tooltip_ids: summary.tooltip_ids,
+            tooltip_images,
             files,
         })
     }

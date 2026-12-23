@@ -146,6 +146,176 @@ pub fn gear_type_string(name: &str) -> Option<&'static str> {
     })
 }
 
+/// `GearType` 값 → 원본 enum 이름(`GearType.ToString()`). `gear_type_string` 에 넘겨 라벨을 얻는다.
+/// 원본 `CharaSim/GearType.cs` 에서 옮긴 표. 없는 값은 `None`.
+pub fn gear_type_name(code: i32) -> Option<&'static str> {
+    Some(match code {
+        0 => "body",
+        1 => "head",
+        2 => "face",
+        3 => "hair",
+        4 => "hair2",
+        5 => "face2",
+        6 => "hair3",
+        7 => "hair4",
+        8 => "face3",
+        101 => "faceAccessory",
+        102 => "eyeAccessory",
+        103 => "earrings",
+        112 => "pendant",
+        113 => "belt",
+        114 => "medal",
+        115 => "shoulderPad",
+        100 => "cap",
+        110 => "cape",
+        104 => "coat",
+        194 => "dragonMask",
+        195 => "dragonPendant",
+        196 => "dragonWings",
+        197 => "dragonTail",
+        108 => "glove",
+        105 => "longcoat",
+        161 => "machineEngine",
+        162 => "machineArms",
+        163 => "machineLegs",
+        164 => "machineBody",
+        165 => "machineTransistors",
+        166 => "android",
+        167 => "machineHeart",
+        116 => "pocket",
+        118 => "badge",
+        119 => "emblem",
+        119020 => "powerSource",
+        106 => "pants",
+        111 => "ring",
+        109 => "shield",
+        1098 => "soulShield",
+        1099 => "demonShield",
+        107 => "shoes",
+        1212 => "shiningRod",
+        1213 => "tuner",
+        1214 => "breathShooter",
+        1215 => "longSword",
+        1216 => "carta",
+        122 => "soulShooter",
+        123 => "desperado",
+        124 => "energySword",
+        1252 => "memorialStaff",
+        1253 => "celestialLight",
+        1254 => "onmyouSen",
+        1259 => "magicStick",
+        126 => "espLimiter",
+        127 => "chain2",
+        128 => "magicGauntlet",
+        129 => "handFan",
+        130 => "ohSword",
+        131 => "ohAxe",
+        132 => "ohBlunt",
+        133 => "dagger",
+        134 => "katara",
+        135200 => "magicArrow",
+        135210 => "card",
+        135220 => "heroMedal",
+        135221 => "rosario",
+        135222 => "chain",
+        135223 => "book1",
+        135224 => "book2",
+        135225 => "book3",
+        135226 => "bowMasterFeather",
+        135227 => "crossBowThimble",
+        135228 => "shadowerSheath",
+        135229 => "nightLordPoutch",
+        135230 => "box",
+        135240 => "orb",
+        135250 => "novaMarrow",
+        135260 => "soulBangle",
+        135270 => "mailin",
+        135280 => "kodachi",
+        135281 => "whistle",
+        135282 => "boxingClaw",
+        135283 => "kodachi2",
+        135284 => "whistle2",
+        135286 => "boxingSky",
+        135287 => "compass",
+        135288 => "keir",
+        135290 => "viperWristband",
+        135291 => "captainSight",
+        135292 => "connonGunPowder",
+        135293 => "aranPendulum",
+        135294 => "evanPaper",
+        135295 => "battlemageBall",
+        135296 => "wildHunterArrowHead",
+        135297 => "cygnusGem",
+        135298 => "connonGunPowder2",
+        135300 => "controller",
+        135310 => "foxPearl",
+        135320 => "chess",
+        135330 => "transmitter",
+        135340 => "ExplosivePill",
+        135350 => "magicWing",
+        135360 => "pathOfAbyss",
+        135370 => "relic",
+        135380 => "fanTassel",
+        135400 => "bracelet",
+        135401 => "weaponBelt",
+        135402 => "ornament",
+        135403 => "hexSeeker",
+        135404 => "sacredJewel",
+        135430 => "kannaReifu",
+        136 => "cane",
+        137 => "wand",
+        138 => "staff",
+        139 => "barehand",
+        140 => "thSword",
+        1403 => "boxingCannon",
+        1404 => "chakram",
+        141 => "thAxe",
+        142 => "thBlunt",
+        143 => "spear",
+        1433 => "gram",
+        144 => "polearm",
+        145 => "bow",
+        146 => "crossbow",
+        147 => "throwingGlove",
+        148 => "knuckle",
+        149 => "gun",
+        150 => "shovel",
+        151 => "pickaxe",
+        152 => "dualBow",
+        153 => "handCannon",
+        154 => "katana",
+        155 => "fan",
+        156 => "swordZB",
+        157 => "swordZL",
+        158 => "GauntletBuster",
+        159 => "ancientBow",
+        168 => "bit",
+        170 => "cashWeapon",
+        -1 => "weapon",
+        -2 => "subWeapon",
+        120 => "totem",
+        1712 => "arcaneSymbol",
+        1713 => "authenticSymbol",
+        1714 => "grandAuthenticSymbol",
+        1715 => "primeAuthenticSymbol",
+        17237 => "hourGlass",
+        1726 => "magicQuill",
+        178 => "jewel",
+        1790 => "face_n",
+        1791 => "hair_n",
+        1792 => "head_n",
+        1793 => "hair2_n",
+        180 => "petEquip",
+        184 => "equipBag",
+        190 => "taming",
+        191 => "saddle",
+        193 => "taming2",
+        198 => "tamingChair",
+        199 => "taming3",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::gear_type_string;
@@ -159,5 +329,38 @@ mod tests {
         // `body`는 원본에서 주석 처리되어 라벨이 없다.
         assert_eq!(gear_type_string("body"), None);
         assert_eq!(gear_type_string("not_a_gear_type"), None);
+    }
+
+    /// `GearType` 이름 162개는 서로 다르고, 라벨이 없는 것은 6개뿐이다(이 장비의 툴팁 그림 이름은
+    /// `[기타]`·`[무기]` 로 떨어진다). 라벨은 C# 실행 결과(`tests/fixtures/gear_type_names_expected.json`)를
+    /// 따른다. 그 뒤의 원본은 `equipBag`·`primeAuthenticSymbol` 에 라벨을 더했으므로, 픽스처를 다시
+    /// 만들면(#119) 이 목록도 줄어든다.
+    #[test]
+    fn gear_type_names_have_labels_except_six() {
+        let names: Vec<&str> = (-10..1_000_000).filter_map(super::gear_type_name).collect();
+        assert_eq!(names.len(), 162);
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len());
+        let mut unlabeled: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| gear_type_string(name).is_none())
+            .collect();
+        unlabeled.sort_unstable();
+        assert_eq!(
+            unlabeled,
+            [
+                "barehand",
+                "bit",
+                "body",
+                "cashWeapon",
+                "equipBag",
+                "primeAuthenticSymbol"
+            ]
+        );
+        assert_eq!(super::gear_type_name(130), Some("ohSword"));
+        assert_eq!(gear_type_string("ohSword"), Some("한손검"));
     }
 }

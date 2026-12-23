@@ -243,9 +243,18 @@ enum Command {
         hash_png_file_name: bool,
 
         /// 바뀐 행에서 툴팁 ID 를 모을 종류, 쉼표로 (all·skill·item·gear·map·mob·npc·quest·achievement).
-        /// 원본 "툴팁 출력"의 ID 모으기. 툴팁 그림은 아직 그리지 않는다
+        /// 원본 "툴팁 출력"의 ID 모으기
         #[arg(long, value_delimiter = ',')]
         tooltips: Vec<wz_app::ops::TooltipKindName>,
+
+        /// 툴팁 그림을 그릴 이전 버전 데이터 루트 폴더. `--new-root` 와 함께 주면 모은 ID 의 툴팁을
+        /// `<out>/<종류> 툴팁/` PNG 로 낸다
+        #[arg(long, requires = "new_root")]
+        old_root: Option<PathBuf>,
+
+        /// 툴팁 그림을 그릴 새 버전 데이터 루트 폴더
+        #[arg(long, requires = "old_root")]
+        new_root: Option<PathBuf>,
     },
 
     /// 이미지 내부 리소스 / 캔버스 덤프
@@ -2128,10 +2137,16 @@ fn run_cli() {
             output_removed_img,
             hash_png_file_name,
             tooltips,
+            old_root,
+            new_root,
         } => cmd_easy_compare(
             &old_wz,
             &new_wz,
             &out,
+            old_root
+                .as_deref()
+                .zip(new_root.as_deref())
+                .map(|(old, new)| wz_app::ops::TooltipRoots { old, new }),
             &wz_app::ops::EasyImageOptions {
                 output_png,
                 output_added_img,

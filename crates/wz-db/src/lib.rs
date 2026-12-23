@@ -186,7 +186,7 @@ pub use format_parser::{parse as parse_format, DocElement, Span};
 pub use fps_counter::{ticks_from_millis, FpsCounter, TICKS_PER_SECOND};
 pub use gear_prop::{GearPropType, ALL as GEAR_PROP_TYPES};
 pub use gear_stats::extract_gear_props;
-pub use gear_type_names::gear_type_string;
+pub use gear_type_names::{gear_type_name, gear_type_string};
 pub use help_tooltip::{
     format_desc as format_help_desc, help_group_at, help_groups_from_image, help_nodes_from_image,
     FormatDescError, HelpTooltipText, TooltipHelp, TooltipHelpEntry, TooltipHelpGroup,

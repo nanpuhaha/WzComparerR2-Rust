@@ -9,18 +9,22 @@ pub fn cmd_easy_compare(
     old_wz: &Path,
     new_wz: &Path,
     out: &Path,
+    tooltip_roots: Option<wz_app::ops::TooltipRoots<'_>>,
     images: &wz_app::ops::EasyImageOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if tooltip_roots.is_some() && !images.tooltips.any() {
+        return Err(
+            "--old-root·--new-root 는 툴팁 그림용이라 --tooltips 와 함께 주어야 한다".into(),
+        );
+    }
+    let cx = super::ops::local_context();
+    let engine = wz_app::Engine::default();
+    // 툴팁 데이터 루트·폰트·`String` 은 보고서를 쓰기 전에 확인한다(실패하면 아무것도 쓰지 않는다).
+    let sides = tooltip_roots
+        .map(|roots| wz_app::ops::TooltipSides::open(&engine, roots, &images.tooltips, &cx))
+        .transpose()?;
     // 읽기·비교·HTML 쓰기는 `archive.easy_compare` 와 같은 `wz_app::ops::easy_compare` 가 한다.
-    let summary = wz_app::ops::easy_compare(
-        old_wz,
-        new_wz,
-        out,
-        &SystemClock,
-        images,
-        None,
-        &super::ops::local_context(),
-    )?;
+    let summary = wz_app::ops::easy_compare(old_wz, new_wz, out, &SystemClock, images, None, &cx)?;
     println!(
         "=== EasyComparer HTML 출력 ===\n대상: {} ({} ← {})",
         summary.kind, summary.new_version, summary.old_version
@@ -38,6 +42,31 @@ pub fn cmd_easy_compare(
     println!("index.html, style.css, {}.html", summary.kind);
     if let Some(ids) = &summary.tooltip_ids {
         print_tooltip_ids(ids);
+        if let Some(sides) = &sides {
+            let counts = wz_app::ops::save_tooltip_images(&engine, sides, ids, out, None, &cx)?;
+            println!(
+                "툴팁 그림: {}개, 두 쪽 모두 없음 {}, 렌더러 없음(NPC·업적) {}, 실패 {}",
+                counts.written, counts.missing, counts.unsupported, counts.failed
+            );
+            if !counts.folders.is_empty() {
+                println!("  폴더: {}", counts.folders.join(", "));
+            }
+            if !counts.action_skills.is_empty() {
+                let ids: Vec<String> = counts.action_skills.iter().map(i32::to_string).collect();
+                println!("  바뀐 동작으로 더한 스킬: {}", ids.join(", "));
+            }
+            for failure in &counts.failures {
+                println!(
+                    "  실패 {} {}: {}",
+                    format!("{:?}", failure.kind).to_lowercase(),
+                    failure.id,
+                    failure.message
+                );
+            }
+            for warning in &counts.warnings {
+                println!("  경고: {warning}");
+            }
+        }
     }
     if images.output_png {
         let assets = summary.assets;
@@ -100,7 +129,14 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        super::cmd_easy_compare(&wz, &wz, &out, &wz_app::ops::EasyImageOptions::default()).unwrap();
+        super::cmd_easy_compare(
+            &wz,
+            &wz,
+            &out,
+            None,
+            &wz_app::ops::EasyImageOptions::default(),
+        )
+        .unwrap();
         let html = std::fs::read_to_string(out.join("Map.html")).unwrap();
         assert!(html.contains("<a name=\"m_0\">변경:0</a>"));
         assert!(html.contains("<a name=\"m_1\">추가:0</a>"));

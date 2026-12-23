@@ -139,6 +139,45 @@ pub fn item_tooltip_image(
 ) -> Result<RenderedItemTooltip, AppError> {
     let ws = Workspace::open(root)?;
     ws.require_wz("툴팁 그림")?;
+    let bitmap = item_tooltip_bitmap(
+        engine,
+        &ws,
+        path,
+        || string_table(engine, &ws, strings, cx),
+        cx,
+    )?;
+    let (width, height) = (bitmap.width, bitmap.height);
+    Ok(RenderedItemTooltip {
+        path: bitmap.path,
+        id: bitmap.id,
+        text: bitmap.text,
+        image: PngImage {
+            width,
+            height,
+            bytes: wz_image::encode_png_rgba8(width, height, &bitmap.rgba),
+        },
+    })
+}
+
+/// [`item_tooltip_bitmap`] 결과(RGBA8).
+pub(crate) struct ItemTooltipBitmap {
+    pub path: String,
+    pub id: String,
+    pub text: ItemTooltipText,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// 열어 둔 데이터 루트에서 아이템 툴팁을 RGBA 로 그린다. `linker` 는 경로가 아이템인 것을 확인한
+/// 뒤에 부른다(아이템이 아니면 `String` 을 읽지 않고 `invalid_input`).
+pub(crate) fn item_tooltip_bitmap(
+    engine: &Engine,
+    ws: &Workspace,
+    path: &str,
+    linker: impl FnOnce() -> Result<std::sync::Arc<StringLinker>, AppError>,
+    cx: &OpContext,
+) -> Result<ItemTooltipBitmap, AppError> {
     let segments = workspace::split_path(path)?;
     let not_item = || {
         AppError::invalid_input(format!(
@@ -169,7 +208,7 @@ pub fn item_tooltip_image(
         Located::Image(image) if child.is_none() => image,
         _ => return Err(not_item()),
     };
-    let linker = string_table(engine, &ws, strings, cx)?;
+    let linker = linker()?;
     cx.check_cancelled()?;
 
     let image_root = workspace::parse(&image)?;
@@ -229,15 +268,13 @@ pub fn item_tooltip_image(
         )
         })?;
     cx.check_cancelled()?;
-    Ok(RenderedItemTooltip {
+    Ok(ItemTooltipBitmap {
         path: segments.join("/"),
         id: id_text,
         text,
-        image: PngImage {
-            width,
-            height,
-            bytes: wz_image::encode_png_rgba8(width, height, &rgba),
-        },
+        width,
+        height,
+        rgba,
     })
 }
 

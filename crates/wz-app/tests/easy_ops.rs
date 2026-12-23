@@ -385,3 +385,140 @@ fn easy_compare_finds_map_ids_in_nested_split_packs() {
         );
     }
 }
+
+/// 툴팁 시험 데이터 루트(`tooltip_image_ops.rs` 와 같은 팩). `mob` 이 거짓이면 `Mob` 을 뺀다.
+fn tooltip_root(dir: &Path, strings: Vec<u8>, mob: bool, font: &[u8]) -> std::path::PathBuf {
+    let mut packs = vec![
+        ("Npc/Npc_000.wz", corpus_builder::models_pkg1()),
+        ("Map/Map/Map1/Map1_000.wz", corpus_builder::models_pkg1()),
+        ("String/String_000.wz", strings),
+        ("Etc/Etc_000.wz", corpus_builder::mob_location_pkg1()),
+        ("Etc/Etc_001.wz", corpus_builder::font_etc_pkg1(font)),
+        ("Skill/Skill_000.wz", corpus_builder::models_pkg1()),
+        (
+            "Quest/QuestData/QuestData_000.wz",
+            corpus_builder::quests_pkg1(),
+        ),
+        (
+            "Character/Weapon/Weapon_000.wz",
+            corpus_builder::models_pkg1(),
+        ),
+    ];
+    if mob {
+        packs.push(("Mob/Mob_000.wz", corpus_builder::models_pkg1()));
+    }
+    for (rel, bytes) in packs {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    dir.to_path_buf()
+}
+
+/// 운영체제 기본 TrueType 폰트(Linux DejaVu, macOS·Windows Arial).
+fn system_font() -> Option<Vec<u8>> {
+    let font = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+    .into_iter()
+    .find_map(|path| std::fs::read(path).ok());
+    // CI 에서는 꼭 있어야 한다(없으면 그림 시험이 조용히 빠진다).
+    assert!(
+        font.is_some() || std::env::var_os("CI").is_none(),
+        "CI 에 시험 폰트가 없다"
+    );
+    font
+}
+
+/// `old_root`·`new_root` 를 주면 모은 ID 의 툴팁을 `<종류> 툴팁/` 그림으로 낸다(원본 `SaveTooltips`).
+#[test]
+fn easy_compare_draws_tooltips_from_the_data_roots() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let old_root = tooltip_root(
+        &dir.path().join("old"),
+        corpus_builder::strings_pkg1(),
+        false,
+        &font,
+    );
+    let new_root = tooltip_root(
+        &dir.path().join("new"),
+        corpus_builder::world_strings_pkg1(),
+        true,
+        &font,
+    );
+    let out = call(
+        dir.path(),
+        json!({
+            "old": old_root.join("String/String_000.wz"),
+            "new": new_root.join("String/String_000.wz"),
+            "output_added_img": true,
+            "output_removed_img": true,
+            "tooltips": ["all"],
+            "old_root": old_root,
+            "new_root": new_root,
+        }),
+    )
+    .unwrap();
+    // 장비·맵·스킬은 두 쪽에, 몬스터 8800000 은 새 쪽에만 있다. 100100·100101 은 어느 쪽에도
+    // 이미지가 없고, NPC 는 그릴 렌더러가 없다.
+    assert_eq!(
+        out["tooltip_images"],
+        json!({ "written": 4, "bytes": out["tooltip_images"]["bytes"], "missing": 2,
+                "unsupported": 1, "skipped": 0, "failed": 0,
+                "folders": ["스킬 툴팁", "장비 툴팁", "맵 툴팁", "몬스터 툴팁"] })
+    );
+    let pictures: Vec<(&str, (u32, u32))> = out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["name"].as_str().unwrap().contains(" 툴팁/"))
+        .map(|f| {
+            let bytes = base64_decode(f["content"]["location"]["base64"].as_str().unwrap());
+            let (w, h, _) = wz_image::decode_png_rgba8(&bytes).unwrap();
+            (f["name"].as_str().unwrap(), (w, h))
+        })
+        .collect();
+    let names: Vec<&str> = pictures.iter().map(|(n, _)| *n).collect();
+    assert_eq!(
+        names,
+        [
+            "맵 툴팁/맵_100000000_변경.png",
+            "몬스터 툴팁/몬스터_8800000_추가.png",
+            "스킬 툴팁/스킬_1001003[검사]_변경.png",
+            "장비 툴팁/장비_1302000[한손검]_변경.png",
+        ]
+    );
+    // `변경` 은 옛·새 그림을 나란히 붙인다(툴팁 한 장은 너비 160 이상).
+    for (name, (w, _)) in &pictures {
+        if name.ends_with("_변경.png") {
+            assert!(*w >= 320, "{name}: {w}");
+        } else {
+            assert!(*w >= 160, "{name}: {w}");
+        }
+    }
+    // 데이터 루트는 둘 다, 그리고 `tooltips` 와 함께.
+    let base = json!({
+        "old": old_root.join("String/String_000.wz"),
+        "new": new_root.join("String/String_000.wz"),
+    });
+    for extra in [
+        json!({ "tooltips": ["all"], "old_root": old_root }),
+        json!({ "old_root": old_root, "new_root": new_root }),
+    ] {
+        let mut input = base.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        assert_eq!(
+            call(dir.path(), input).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+    }
+}

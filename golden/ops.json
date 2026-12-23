@@ -5234,8 +5234,18 @@
           "description": "새 버전 WZ 파일.",
           "type": "string"
         },
+        "new_root": {
+          "default": null,
+          "description": "툴팁 그림을 그릴 새 버전 데이터 루트 폴더.",
+          "type": "string"
+        },
         "old": {
           "description": "이전 버전 WZ 파일(단일 타입, `Character_000.wz` 등).",
+          "type": "string"
+        },
+        "old_root": {
+          "default": null,
+          "description": "툴팁 그림을 그릴 이전 버전 데이터 루트 폴더(`String`·`Skill`·`Mob`… 와 게임 폰트가 든 폴더).\n`new_root` 와 함께 주면 모은 ID 의 툴팁을 `<종류> 툴팁/` PNG 로 낸다(원본 `SaveTooltips`).",
           "type": "string"
         },
         "output_added_img": {
@@ -5255,7 +5265,7 @@
         },
         "tooltips": {
           "default": [],
-          "description": "바뀐 행에서 툴팁 ID 를 모을 종류(원본 \"툴팁 출력\", 예: `[\"all\"]`, `[\"skill\",\"mob\"]`).\n모은 ID 는 출력의 `tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.",
+          "description": "바뀐 행에서 툴팁 ID 를 모을 종류(원본 \"툴팁 출력\", 예: `[\"all\"]`, `[\"skill\",\"mob\"]`).\n모은 ID 는 출력의 `tooltip_ids`.",
           "items": {
             "$ref": "#/$defs/TooltipKindName"
           },
@@ -5435,6 +5445,30 @@
           ],
           "type": "object"
         },
+        "EasyTooltipFailure": {
+          "description": "툴팁 그림 하나를 그리지 못한 이유.",
+          "properties": {
+            "id": {
+              "description": "ID.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/TooltipKindName",
+              "description": "종류."
+            },
+            "message": {
+              "description": "오류 메시지.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "message"
+          ],
+          "type": "object"
+        },
         "EasyTooltipIds": {
           "description": "모은 툴팁 ID(처음 본 순서). 원본은 이 ID 의 새·옛 툴팁 그림을 `<종류> 툴팁/` 에 저장한다.",
           "properties": {
@@ -5539,6 +5573,108 @@
             "achievement"
           ],
           "type": "object"
+        },
+        "EasyTooltipImages": {
+          "description": "툴팁 그림 집계.",
+          "properties": {
+            "action_skills": {
+              "description": "바뀐 동작(`tooltip_ids.changed_actions`)을 써서 그림에 더한 스킬 ID. `tooltip_ids.skill` 에는\n없고 위 수에는 들어간다.",
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "bytes": {
+              "description": "쓴 바이트 합.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failed": {
+              "description": "그리지 못한 ID 수(원본 `ExceptionTooltipIDs`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failures": {
+              "description": "그리지 못한 ID(앞의 50개).",
+              "items": {
+                "$ref": "#/$defs/EasyTooltipFailure"
+              },
+              "type": "array"
+            },
+            "folders": {
+              "description": "그림을 쓴 폴더(`스킬 툴팁` …). 같은 출력 폴더에 이미 툴팁 폴더가 있으면 이번 비교는\n`스킬 툴팁_1` 처럼 번호를 붙인 새 폴더에 쓴다(보고서 페이지가 `Character_1.html` 이 되듯).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "missing": {
+              "description": "새·옛 어느 쪽에도 없는 ID 수(원본도 건너뛴다).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "description": "산출물 상한으로 쓰지 않은 그림 수.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unsupported": {
+              "description": "그릴 렌더러가 없어 건너뛴 ID 수(NPC·업적).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "warnings": {
+              "description": "그림은 냈지만 하지 못한 일(바뀐 동작 스캔, `index.html` 링크).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "written": {
+              "description": "쓴 그림 수.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "written",
+            "bytes",
+            "missing",
+            "unsupported",
+            "skipped",
+            "failed"
+          ],
+          "type": "object"
+        },
+        "TooltipKindName": {
+          "description": "모을 툴팁 종류(원본 비교 창의 \"툴팁 출력\" 선택).",
+          "oneOf": [
+            {
+              "enum": [
+                "skill",
+                "item",
+                "gear",
+                "map",
+                "mob",
+                "npc",
+                "quest",
+                "achievement"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "아래 모두.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5586,6 +5722,17 @@
             }
           ],
           "description": "모은 툴팁 ID(`tooltips` 를 주었을 때)."
+        },
+        "tooltip_images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EasyTooltipImages"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "툴팁 그림 집계(`old_root`·`new_root` 를 주었을 때). 그림은 `files` 의 `<종류> 툴팁/…`."
         }
       },
       "required": [
