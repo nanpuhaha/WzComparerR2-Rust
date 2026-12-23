@@ -15,6 +15,14 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    ignore:
+      # parlance 0.1.2 부터 Rust 1.96 이 필요하다(wz-gui rust-version 1.95, #206).
+      # eframe 이 1.96 이상을 요구하게 되면 rust-version 과 함께 이 줄을 푼다.
+      # parlance 는 fontique 를 거친 전이 의존이라 이 줄이 묶음 업데이트까지 막는지는 확인하지
+      # 못했다(최선 노력). 막지 못해도 ci.yml 의 msrv 단계가 잡는다. ignore 는 보안 업데이트 PR 도
+      # 막으므로 parlance 보안 알림은 손으로 본다.
+      - dependency-name: "parlance"
+        versions: [">=0.1.2"]
     groups:
       cargo-minor-patch:
         patterns: ["*"]
