@@ -23,7 +23,9 @@ multiple-versions = "warn"
 wildcards = "deny"
 deny = [
     # 랜덤 크레이트를 쓰지 않는다. 결정성(§ADR-6)이 깨진다.
-    { name = "rand" },
+    # 예외: rmcp 의 Streamable HTTP 서버(`wz-mcp` 의 `http` 기능, #185)가 의존한다. 세션·이벤트
+    # 식별자 같은 전송 계층 값일 뿐 WZ 파싱/비교 결과에는 쓰이지 않는다. 다른 크레이트는 여전히 못 쓴다.
+    { name = "rand", wrappers = ["rmcp"] },
     # getrandom 은 두 경로로만 들어온다.
     # - tempfile: 테스트의 임시 디렉터리 정리 (dev-dependency)
     # - zip: `wz updater-plan` 의 아카이브 읽기. `ZipWriter` 임시 이름 생성용이며
@@ -31,8 +33,9 @@ deny = [
     #   의존하므로 wrapper 로 명시한다.
     # - uuid: rmcp 서버가 세션·요청 식별자(v4)를 만든다. MCP 전송 계층의 식별자일 뿐
     #   WZ 파싱/비교 결과에는 쓰이지 않는다(#59).
-    # 세 경로 모두 운영 파이프라인의 결정론에 영향을 주지 않는다.
-    { name = "getrandom", wrappers = ["tempfile", "zip", "uuid"] },
+    # - rand: 위의 rmcp HTTP 서버 예외(#185).
+    # 네 경로 모두 운영 파이프라인의 결정론에 영향을 주지 않는다.
+    { name = "getrandom", wrappers = ["tempfile", "zip", "uuid", "rand"] },
     # unsafe wrapper 금지 — #[allow(unsafe_code)]는 크레이트별로 명시적 opt-in 한다.
     { name = "rusticata-tiny-badgers" },
     # ADR-4(crates/wz-render/src/lib.rs 의 "리포트 ADR-4", docs/gui-architecture.md §3.3):

@@ -10,6 +10,7 @@
 
 ```text
  AI 에이전트 ──stdio──▶ wz mcp (wz-mcp) ─┐
+ 원격 에이전트 ─tailscale serve─▶ 127.0.0.1 MCP HTTP (wz-mcp `http`, 데몬 안) ─▶ 데몬 엔진
  터미널·스크립트 ─────▶ wz <명령> (wz-cli)─┤ 실행기: 데몬이 있으면 IPC, 없으면 프로세스 안
                                            ├──────────────▶ wz-app (프로세스 안)
                                            └─ 로컬 소켓 ──▶ wz daemon run (wz-daemon) ─▶ wz-app (상주 캐시)
@@ -59,7 +60,14 @@ pub trait Operation: Send + Sync + 'static {
 
 ## 4. MCP (`wz-mcp`, `wz mcp`)
 
-- 전송: stdio만. rmcp HTTP 서버 기능은 `rand`를 끌어와 ADR-0005와 충돌한다.
+- 전송: stdio(`wz mcp`)와, 데몬 안의 Streamable HTTP(#185, `daemon.toml` 의 `[mcp_http]`, 기본 꺼짐).
+  - HTTP 는 `wz-mcp` 의 `http` 기능(`rmcp` `transport-streamable-http-server` + `hyper`)이다. 데몬이 `wz_daemon::run_with` 로 받은 서비스로 같은 tokio 런타임에서 돌고, 도구 호출은 `wz_daemon::Handle::call` 로 데몬 엔진에 바로 간다(IPC 를 거치지 않는다, 같은 reload 문·비용 등급 한도·종료 취소). `wz-daemon` 은 MCP 를 모른다: 서비스를 조립하는 것은 `wz-cli` 다.
+  - 루프백(`127.0.0.1`, `::1`)에만 묶는다(설정·`wz_mcp::http::bind` 가 함께 거부). tailnet 에 열 때는 `tailscale serve` 가 이 주소로 넘긴다.
+  - 모든 요청에 `Authorization: Bearer <토큰>`. 토큰은 `token_file`(기본 설정 폴더의 `mcp-token`, 없으면 데몬이 0600 으로 만든다). 없거나 틀리면 401.
+  - `Host` 는 루프백과 `allowed_hosts`(예: tailnet 이름)만 받는다(rmcp DNS 리바인딩 검사).
+  - 파일 경로 입력(`wz_app::filesystem_fields`)은 실제 위치로 풀어 `data_roots` 안이어야 한다. 밖이면 도구 오류(`isError`). `root` 를 생략하면 `data_root`(기본 `data_roots` 첫째).
+  - `rand` 는 rmcp 경유로만 들어온다(ADR-0005 예외, deny 케이스 `wz-mcp->rand`).
+  - `wz daemon status` 가 주소·토큰 파일 위치를 보인다(`stats.services.mcp_http`).
 - 라이브러리: `rmcp` 3.x, `server`·`macros`·`transport-io`, default-features 끔. 도구는 레지스트리에서 동적으로 등록한다.
 - 데몬이 있으면 IPC로 중계하고 없으면 프로세스 안 `Engine`을 쓴다. 로그는 stderr만(stdout은 프로토콜 전용).
   - 구현: `wz-mcp`는 IPC를 모르고 `Config::relay`(`Relay` 트레이트)만 안다. `wz mcp`가 `--daemon`/`WZ_DAEMON` 모드로 `McpRelay`(`wz-cli`의 데몬 클라이언트)를 넘긴다. 도구 호출마다 데몬에 연결하고(연결 하나는 요청 하나씩), MCP 요청 취소는 `Client::call_cancellable`로 데몬의 `cancel`이 된다. `auto`에서 데몬이 없거나 읽기 전용 연산 호출이 실패하면 프로세스 안에서 돌리고, `require`면 도구 오류 결과(`isError`)로 알린다. `wz://engine/stats`도 같은 길이라 중계 중에는 데몬 엔진 통계다.
@@ -120,8 +128,8 @@ pub trait Operation: Send + Sync + 'static {
 | 도메인 (`wz-core` 등) | 지금 규칙 그대로 | `wz-app` 이상, `tokio` |
 | `wz-app` | 도메인, `serde`, `serde_json`, `schemars`; 기능 `render`·`lua`·`network` | `tokio`, `rmcp`, `interprocess`, `clap`, `wz-ipc`, `wz-client`, `wz-mcp`, `wz-daemon` |
 | `wz-ipc` | `serde`, `serde_json`, `interprocess`, `tokio`(`server` 기능) | 모든 `wz-*` |
-| `wz-mcp` | `wz-app`, `wz-ipc`, `rmcp`, `tokio`, `tracing` | `wz-daemon`, `clap` |
-| `wz-daemon` | `wz-app`, `wz-ipc`, `tokio`, `tracing`, `toml` | `rmcp`, `clap` |
+| `wz-mcp` | `wz-app`, `rmcp`, `tokio`, `serde_json`; `http` 기능은 `hyper`, `hyper-util`, `http-body-util`, `tokio-util`, `tower-service`, `uuid` | `wz-ipc`, `wz-daemon`, `clap` |
+| `wz-daemon` | `wz-app`, `wz-ipc`, `tokio`, `tracing`; 서비스(`run_with`)는 `wz-cli` 가 넘긴다 | `rmcp`, `wz-mcp`, `clap` |
 | `wz-client` | `wz-app`, `wz-ipc` | `tokio`, `rmcp`, `clap`, `wz-mcp`, `wz-daemon`, 도메인 |
 | `wz-cli` | 위 전부 | — |
 | `wz-gui` | `wz-client`, `wz-app` 및 기존 의존성 | `wz-ipc`(직접), `wz-mcp`, `wz-daemon`, `tokio` |

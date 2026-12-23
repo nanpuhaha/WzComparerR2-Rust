@@ -10,6 +10,7 @@
 //!   PNG 같은 산출물은 작으면 이미지 콘텐츠, 크면 `wz://artifact/{sha256}` 리소스 링크로 붙인다.
 //! * [`Config::relay`] 를 주면 연산을 그쪽(예: `wz` 의 데몬 클라이언트)에 먼저 맡긴다. 이 크레이트는
 //!   IPC 를 모른다: 중계 방법은 [`Relay`] 를 구현한 쪽이 정한다(#60).
+//! * `http` 기능을 켜면 [`http`] 가 같은 도구를 Streamable HTTP 로 연다(#185).
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -30,6 +31,9 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use wz_app::{AppError, ArtifactPolicy, Cost, Effect, Engine, OpContext, OpDescription, Registry};
 
+#[cfg(feature = "http")]
+pub mod http;
+
 /// 연산을 이 프로세스 밖(데몬)에서 실행하는 방법. 블로킹 작업 스레드에서 불린다.
 pub trait Relay: std::fmt::Debug + Send + Sync {
     /// 연산을 맡긴다. `None` 이면 맡지 않은 것이고(데몬이 없는 등) 서버가 프로세스 안에서 돌린다.
@@ -39,7 +43,7 @@ pub trait Relay: std::fmt::Debug + Send + Sync {
         op: &str,
         input: &Value,
         artifact_dir: &Path,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
     ) -> Option<Result<Value, AppError>>;
 }
 
@@ -52,6 +56,9 @@ pub struct Config {
     pub artifact_dir: PathBuf,
     /// 연산을 먼저 맡길 곳(데몬). 없으면 언제나 프로세스 안에서 돌린다.
     pub relay: Option<Arc<dyn Relay>>,
+    /// 주면 파일 경로 입력(`wz_app::filesystem_fields`)이 이 폴더들 안이어야 한다. 밖이면 도구
+    /// 오류다. stdio 는 같은 사용자가 띄우므로 `None`, HTTP 는 언제나 준다(#185).
+    pub data_roots: Option<Vec<PathBuf>>,
 }
 
 /// 서버 실행 오류.
@@ -169,6 +176,11 @@ impl WzServer {
             }
         }
         let op_name = op.name;
+        if let Some(roots) = &self.inner.config.data_roots {
+            if let Err(err) = check_paths(op_name, &input, roots) {
+                return error_result(&err);
+            }
+        }
         let joined = self
             .blocking(op.meta.cost, move |inner| {
                 inner.dispatch(op_name, Value::Object(input), cancel)
@@ -271,6 +283,33 @@ impl Inner {
         );
         self.registry.dispatch(&self.engine, op, input, &cx)
     }
+}
+
+/// 파일 경로 입력이 모두 `roots` 안인지 본다. 경로를 실제 위치로 풀어(`..`·심볼릭 링크)
+/// 비교하므로 없는 경로도 거부한다.
+fn check_paths(op: &str, input: &JsonObject, roots: &[PathBuf]) -> Result<(), AppError> {
+    for field in wz_app::filesystem_fields(op) {
+        let Some(Value::String(path)) = input.get(*field) else {
+            continue;
+        };
+        if outside_roots(Path::new(path), roots) {
+            return Err(AppError::new(
+                wz_app::ErrorCode::InvalidInput,
+                format!("`{field}` 는 이 서버가 연 데이터 폴더(data_roots) 안이어야 한다: {path}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `path` 가 어느 `roots` 안에도 없거나 실제 위치를 알 수 없으면 참.
+pub(crate) fn outside_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return true;
+    };
+    !roots
+        .iter()
+        .any(|root| std::fs::canonicalize(root).is_ok_and(|root| path.starts_with(root)))
 }
 
 fn read_artifact(dir: &Path, sha: &str, uri: &str) -> Result<ResourceContents, McpError> {
@@ -614,6 +653,7 @@ mod tests {
                 data_root: Some(PathBuf::from("/data")),
                 artifact_dir: std::env::temp_dir(),
                 relay: None,
+                data_roots: None,
             },
             Registry::builtin(),
         );
@@ -664,7 +704,7 @@ mod tests {
             op: &str,
             input: &Value,
             _artifact_dir: &Path,
-            cancel: &AtomicBool,
+            cancel: &Arc<AtomicBool>,
         ) -> Option<Result<Value, AppError>> {
             self.calls.lock().unwrap().push(op.to_owned());
             match op {
@@ -686,6 +726,7 @@ mod tests {
                 data_root: Some(PathBuf::from("/data")),
                 artifact_dir: std::env::temp_dir(),
                 relay: Some(relay.clone()),
+                data_roots: None,
             },
             Registry::builtin(),
         );

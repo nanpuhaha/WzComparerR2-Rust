@@ -121,6 +121,14 @@ const CASES: &[Case] = &[
         r#"rmcp = { version = "3.16.0", default-features = false, features = ["server"] }"#,
         Expect::Banned("rmcp"),
     ),
+    // #185: rand 는 rmcp(HTTP 서버) 경유로만 들어온다. 다른 크레이트가 직접 쓰면 막힌다.
+    case(
+        "wz-mcp->rand",
+        Graph::Root,
+        Some("wz-mcp"),
+        r#"rand = "0.10""#,
+        Expect::Banned("rand"),
+    ),
     // #64: wz-app 은 wz-avatar 를 렌더러 없이 쓴다. 렌더러를 직접 들이면 막힌다.
     case(
         "wz-app->wz-render",

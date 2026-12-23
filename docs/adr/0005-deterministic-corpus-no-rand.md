@@ -7,3 +7,10 @@ render/parse output stable across runs.
 
 **Consequences**: any new nondeterministic dependency needs an explicit, documented
 exception in `deny.toml`. Test fixtures should be seeded or generated, not random.
+
+**Exceptions recorded in `deny.toml`**: `getrandom` through `tempfile`, `zip` and `uuid`
+(transport identifiers), and since #185 `rand` through `rmcp` only. The latter comes from
+rmcp's Streamable HTTP server (the `http` feature of `wz-mcp`, run inside the daemon), which
+uses it for session and event identifiers. No WZ parse, diff or render output depends on it,
+and a direct `rand` dependency in any workspace crate is still banned (deny case
+`wz-mcp->rand`).

@@ -119,11 +119,117 @@ pub fn lock_path(endpoint: &Endpoint) -> PathBuf {
     }
 }
 
+/// 데몬 런타임 안에서 함께 도는 서비스(#185, 예: MCP HTTP). 표면 크레이트(`wz`)가 만들어 넘긴다.
+/// 데몬은 그 서비스가 무엇인지 모른다: [`Handle`] 로 같은 엔진에 연산을 맡길 뿐이다.
+pub type Service = Box<
+    dyn FnOnce(Handle) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send,
+>;
+
+/// 서비스가 데몬 엔진을 쓰는 손잡이.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    state: Arc<State>,
+}
+
+impl Handle {
+    /// 연산 하나를 데몬 엔진으로 돌린다. IPC `call` 과 같은 규칙(reload 문, 비용 등급 한도,
+    /// 종료 때 취소, 유휴 계산)을 따른다. 블로킹 스레드(`spawn_blocking`)에서 불러야 한다.
+    ///
+    /// # Errors
+    ///
+    /// 연산 오류, 모르는 연산, 데몬이 닫히는 중이면 [`AppError`].
+    pub fn call(
+        &self,
+        op: &str,
+        input: Value,
+        artifact_dir: &Path,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Value, AppError> {
+        let state = &self.state;
+        let Some(entry) = state.registry.get(op).filter(|e| e.meta().surfaces.daemon) else {
+            return Err(AppError::new(
+                wz_app::ErrorCode::UnknownOperation,
+                format!("알 수 없는 연산 `{op}`"),
+            ));
+        };
+        let cost = entry.meta().cost;
+        let call_no = state.next_call.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut all) = state.all_calls.lock() {
+            all.insert(call_no, Arc::clone(&cancel));
+        }
+        state.calls.fetch_add(1, Ordering::SeqCst);
+        state.touch();
+        let _done = CallGuard { state, call_no };
+        let runtime = tokio::runtime::Handle::current();
+        let (_gate, permit) = runtime.block_on(async {
+            let gate = state.reload_gate.read().await;
+            (gate, state.semaphore(cost).acquire().await)
+        });
+        if permit.is_err() {
+            return Err(AppError::internal("데몬이 닫히는 중이다"));
+        }
+        let begun = Instant::now();
+        let cx = OpContext::new(cancel, ArtifactPolicy::new(artifact_dir.to_path_buf()));
+        let result = state.registry.dispatch(&state.engine, op, input, &cx);
+        let ms = begun.elapsed().as_millis();
+        match &result {
+            Ok(_) => info!(op, ms, "호출 완료"),
+            Err(error) if error.code == wz_app::ErrorCode::Cancelled => info!(op, ms, "호출 취소"),
+            Err(error) => warn!(op, ms, code = ?error.code, "호출 실패"),
+        }
+        result
+    }
+
+    /// 데몬 기본 산출물 디렉터리.
+    #[must_use]
+    pub fn artifact_dir(&self) -> &Path {
+        &self.state.artifact_dir
+    }
+
+    /// `stats` 의 `services.<name>` 에 보일 정보를 둔다(예: MCP HTTP 주소). `wz daemon status`
+    /// 가 읽는다.
+    pub fn announce(&self, name: &str, info: Value) {
+        if let Ok(mut services) = self.state.services.lock() {
+            services.insert(name.to_owned(), info);
+        }
+    }
+
+    /// 데몬이 끝날 때 켜진다.
+    pub async fn stopped(&self) {
+        self.state.stopping.notified().await;
+    }
+}
+
+/// [`Handle::call`] 이 끝나면(오류·패닉 포함) 진행 중 호출 표에서 지운다.
+struct CallGuard<'a> {
+    state: &'a Arc<State>,
+    call_no: usize,
+}
+
+impl Drop for CallGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.state.all_calls.lock() {
+            all.remove(&self.call_no);
+        }
+        self.state.calls.fetch_sub(1, Ordering::SeqCst);
+        self.state.touch();
+    }
+}
+
 /// 데몬을 띄우고 끝날 때까지 막는다.
 ///
 /// # Errors
 /// 이미 떠 있으면 [`DaemonError::AlreadyRunning`], 잠금·소켓 실패면 [`DaemonError::Io`].
 pub fn run(config: DaemonConfig) -> Result<(), DaemonError> {
+    run_with(config, Vec::new())
+}
+
+/// [`run`] 과 같고, 소켓을 연 뒤 `services` 를 같은 런타임에서 돌린다. 서비스는 데몬이 끝나면
+/// 런타임과 함께 멈춘다([`Handle::stopped`] 로 미리 알 수 있다).
+///
+/// # Errors
+/// [`run`] 과 같다.
+pub fn run_with(config: DaemonConfig, services: Vec<Service>) -> Result<(), DaemonError> {
     let registry = config.registry;
     let fingerprint = registry.fingerprint().map_err(DaemonError::App)?;
     // 소켓 폴더(Unix 0700)를 먼저 만들어야 그 안에 잠금 파일을 둔다.
@@ -153,9 +259,11 @@ pub fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         released: AtomicBool::new(true),
         idle_releases: AtomicUsize::new(0),
         shutdown: Notify::new(),
+        stopping: Notify::new(),
+        services: Mutex::new(serde_json::Map::new()),
         started: Instant::now(),
     });
-    let result = runtime.block_on(serve(&config, Arc::clone(&state)));
+    let result = runtime.block_on(serve(&config, Arc::clone(&state), services));
     // 남은 호출은 취소 토큰이 켜졌다. blocking 작업이 끝나길 잠시 기다린다.
     runtime.shutdown_timeout(Duration::from_secs(5));
     info!("종료");
@@ -241,6 +349,10 @@ struct State {
     /// 유휴 해제 횟수(`stats`).
     idle_releases: AtomicUsize,
     shutdown: Notify,
+    /// 끝날 때 서비스에 알린다.
+    stopping: Notify,
+    /// 서비스가 알린 정보(`stats.services`).
+    services: Mutex<serde_json::Map<String, Value>>,
     started: Instant,
 }
 
@@ -290,8 +402,18 @@ impl State {
     }
 }
 
-async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonError> {
+async fn serve(
+    config: &DaemonConfig,
+    state: Arc<State>,
+    services: Vec<Service>,
+) -> Result<(), DaemonError> {
     let listener = Listener::bind(&config.endpoint)?;
+    for service in services {
+        let handle = Handle {
+            state: Arc::clone(&state),
+        };
+        tokio::spawn(service(handle));
+    }
     info!(
         "{} 에서 수신 (pid {}, 연산 목록 {})",
         config.endpoint,
@@ -329,6 +451,7 @@ async fn serve(config: &DaemonConfig, state: Arc<State>) -> Result<(), DaemonErr
         }
     }
     drop(listener);
+    state.stopping.notify_waiters();
     // 진행 중인 호출을 모두 취소하고 끝나길 잠시 기다린다. 잠금은 그 뒤 run 이 끝날 때 푼다.
     if let Ok(calls) = state.all_calls.lock() {
         for flag in calls.values() {
@@ -516,6 +639,7 @@ fn stats(state: &State) -> Value {
         "calls_in_flight": state.calls.load(Ordering::SeqCst),
         "idle_releases": state.idle_releases.load(Ordering::SeqCst),
         "engine": state.engine.stats(),
+        "services": state.services.lock().map(|s| Value::Object(s.clone())).unwrap_or_default(),
     })
 }
 

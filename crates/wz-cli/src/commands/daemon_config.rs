@@ -9,7 +9,17 @@
 //! | Windows | `%APPDATA%\wzcr\daemon.toml` |
 //!
 //! 키: `artifact_dir`, `idle_exit_secs`, `idle_release_secs`, `max_open_archives`, `log_file`,
-//! `log_level`(로그는 [`super::daemon_log`]).
+//! `log_level`(로그는 [`super::daemon_log`]), `[mcp_http]`(데몬 안의 MCP Streamable HTTP, #185).
+//!
+//! ```toml
+//! [mcp_http]
+//! enabled = true
+//! listen = "127.0.0.1:52187"              # 루프백만. 기본값
+//! data_roots = ["C:/Nexon/Maple/Data"]    # 이 밖의 경로는 도구가 거부한다. 꼭 준다
+//! data_root = "C:/Nexon/Maple/Data"       # `root` 를 생략한 도구의 기본값(없으면 data_roots 첫째)
+//! allowed_hosts = ["my-pc.tailnet.ts.net"] # tailscale serve 가 넘기는 Host
+//! token_file = "..."                      # 없으면 설정 폴더의 mcp-token, 없으면 새로 만든다
+//! ```
 //!
 //! 기본 위치에 파일이 없으면 기본값을 쓴다. 명령줄 인자가 파일보다 앞선다. 모르는 키는 오류다
 //! (오타가 조용히 무시되지 않게).
@@ -39,6 +49,146 @@ pub struct DaemonFile {
     pub log_file: Option<PathBuf>,
     /// 로그 수준.
     pub log_level: Option<LogLevel>,
+    /// MCP Streamable HTTP(#185). 없거나 `enabled = false` 면 열지 않는다.
+    pub mcp_http: Option<McpHttpFile>,
+}
+
+/// `daemon.toml` 의 `[mcp_http]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpHttpFile {
+    /// 켜기(기본 꺼짐).
+    pub enabled: Option<bool>,
+    /// 묶을 주소. 루프백만 받는다.
+    pub listen: Option<String>,
+    /// 도구가 읽을 수 있는 폴더들.
+    #[serde(default)]
+    pub data_roots: Vec<PathBuf>,
+    /// `root` 를 생략한 도구의 기본 데이터 루트.
+    pub data_root: Option<PathBuf>,
+    /// 루프백 밖에서 받을 `Host` 이름.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    /// 토큰 파일.
+    pub token_file: Option<PathBuf>,
+}
+
+/// MCP HTTP 기본 주소.
+pub const DEFAULT_MCP_LISTEN: &str = "127.0.0.1:52187";
+
+/// 검사를 마친 MCP HTTP 설정.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpHttp {
+    /// 묶을 주소(루프백).
+    pub listen: std::net::SocketAddr,
+    /// 도구가 읽을 수 있는 폴더들.
+    pub data_roots: Vec<PathBuf>,
+    /// 기본 데이터 루트.
+    pub data_root: PathBuf,
+    /// 루프백 밖에서 받을 `Host` 이름.
+    pub allowed_hosts: Vec<String>,
+    /// 토큰 파일.
+    pub token_file: PathBuf,
+}
+
+impl McpHttpFile {
+    /// 켜져 있으면 값을 검사해 돌려준다.
+    ///
+    /// # Errors
+    ///
+    /// 주소가 루프백이 아니거나 틀렸을 때, `data_roots` 가 비었거나 없는 폴더일 때, 기본
+    /// 데이터 루트가 그 밖일 때, 토큰 파일 위치를 정할 수 없을 때.
+    pub fn resolve(&self) -> Result<Option<McpHttp>, String> {
+        if self.enabled != Some(true) {
+            return Ok(None);
+        }
+        let listen_text = self.listen.as_deref().unwrap_or(DEFAULT_MCP_LISTEN);
+        let listen: std::net::SocketAddr = listen_text
+            .parse()
+            .map_err(|err| format!("[mcp_http] listen `{listen_text}`: {err}"))?;
+        if !listen.ip().is_loopback() {
+            return Err(format!(
+                "[mcp_http] listen 은 루프백(127.0.0.1, ::1)만 쓴다: {listen}. 밖에서 쓰려면 tailscale serve 로 넘긴다"
+            ));
+        }
+        if self.data_roots.is_empty() {
+            return Err("[mcp_http] data_roots 에 도구가 읽을 폴더를 하나 이상 적는다".into());
+        }
+        for root in &self.data_roots {
+            if !root.is_dir() {
+                return Err(format!(
+                    "[mcp_http] data_roots 의 {} 가 폴더가 아니다",
+                    root.display()
+                ));
+            }
+        }
+        let data_root = self
+            .data_root
+            .clone()
+            .unwrap_or_else(|| self.data_roots[0].clone());
+        let inside = std::fs::canonicalize(&data_root).is_ok_and(|root| {
+            self.data_roots.iter().any(|allowed| {
+                std::fs::canonicalize(allowed).is_ok_and(|allowed| root.starts_with(allowed))
+            })
+        });
+        if !inside {
+            return Err(format!(
+                "[mcp_http] data_root {} 가 data_roots 밖이다",
+                data_root.display()
+            ));
+        }
+        let token_file = match &self.token_file {
+            Some(path) => path.clone(),
+            None => default_path()
+                .and_then(|p| p.parent().map(|d| d.join("mcp-token")))
+                .ok_or("[mcp_http] 설정 폴더를 몰라 token_file 을 적어야 한다")?,
+        };
+        Ok(Some(McpHttp {
+            listen,
+            data_roots: self.data_roots.clone(),
+            data_root,
+            allowed_hosts: self.allowed_hosts.clone(),
+            token_file,
+        }))
+    }
+}
+
+/// 토큰 파일을 읽는다. 없으면 `make` 로 만든 토큰을 사용자만 읽을 수 있게 새로 쓴다.
+///
+/// # Errors
+///
+/// 읽거나 쓰지 못하면, 또는 파일이 비었으면.
+pub fn load_or_create_token(path: &Path, make: impl FnOnce() -> String) -> Result<String, String> {
+    use std::io::Write as _;
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let token = text.trim().to_owned();
+            if token.is_empty() {
+                return Err(format!("토큰 파일 {} 이 비었다", path.display()));
+            }
+            return Ok(token);
+        }
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("토큰 파일 {}: {err}", path.display()));
+        }
+        Err(_) => {}
+    }
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    }
+    let token = make();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|err| format!("토큰 파일 {}: {err}", path.display()))?;
+    writeln!(file, "{token}").map_err(|err| format!("토큰 파일 {}: {err}", path.display()))?;
+    Ok(token)
 }
 
 /// 로그 수준. `info` 는 시작·종료·호출마다 한 줄, `debug` 는 그보다 자세히.
@@ -92,6 +242,8 @@ pub struct Effective {
     pub log_file: Option<PathBuf>,
     /// 로그 수준.
     pub log_level: LogLevel,
+    /// MCP HTTP(켜져 있을 때만).
+    pub mcp_http: Option<McpHttp>,
 }
 
 /// 명령줄에서 받은 값(주지 않은 것은 `None`).
@@ -161,10 +313,17 @@ pub fn parse(text: &str) -> Result<DaemonFile, String> {
 }
 
 /// 파일 값과 명령줄 값을 합친다. 0 초는 "하지 않음"이다.
-#[must_use]
-pub fn merge(file_path: Option<PathBuf>, file: &DaemonFile, flags: &Overrides) -> Effective {
+///
+/// # Errors
+///
+/// `[mcp_http]` 를 켰는데 값이 틀리면([`McpHttpFile::resolve`]).
+pub fn merge(
+    file_path: Option<PathBuf>,
+    file: &DaemonFile,
+    flags: &Overrides,
+) -> Result<Effective, String> {
     let nonzero = |secs: Option<u64>| secs.filter(|s| *s > 0);
-    Effective {
+    Ok(Effective {
         file: file_path,
         artifact_dir: flags
             .artifact_dir
@@ -182,7 +341,11 @@ pub fn merge(file_path: Option<PathBuf>, file: &DaemonFile, flags: &Overrides) -
             .unwrap_or_else(|| wz_app::EngineConfig::default().max_open_archives),
         log_file: flags.log_file.clone().or_else(|| file.log_file.clone()),
         log_level: flags.log_level.or(file.log_level).unwrap_or_default(),
-    }
+        mcp_http: match &file.mcp_http {
+            Some(http) => http.resolve()?,
+            None => None,
+        },
+    })
 }
 
 impl Effective {
@@ -202,7 +365,7 @@ impl Effective {
 /// 설정 파일을 읽지 못하거나 틀리면 오류.
 pub fn cmd_daemon_config(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (path, file) = load()?;
-    let effective = merge(path, &file, &Overrides::default());
+    let effective = merge(path, &file, &Overrides::default())?;
     if json {
         let report = serde_json::json!({
             "default_path": default_path(),
@@ -237,7 +400,25 @@ pub fn cmd_daemon_config(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             .as_str()
             .unwrap_or("info")
     );
+    match &effective.mcp_http {
+        None => println!("  mcp_http          = 꺼짐"),
+        Some(http) => {
+            println!("  mcp_http          = http://{}/mcp", http.listen);
+            println!("    data_roots      = {}", join_paths(&http.data_roots));
+            println!("    data_root       = {}", http.data_root.display());
+            println!("    allowed_hosts   = {}", http.allowed_hosts.join(", "));
+            println!("    token_file      = {}", http.token_file.display());
+        }
+    }
     Ok(())
+}
+
+fn join_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -259,6 +440,7 @@ mod tests {
                 max_open_archives: Some(8),
                 log_file: Some(PathBuf::from("/tmp/wzd.log")),
                 log_level: Some(LogLevel::Debug),
+                mcp_http: None,
             }
         );
         let err = parse("log_level = \"loud\"\n").unwrap_err();
@@ -278,8 +460,9 @@ mod tests {
             max_open_archives: Some(8),
             log_file: Some(PathBuf::from("/from/file.log")),
             log_level: Some(LogLevel::Warn),
+            mcp_http: None,
         };
-        let merged = merge(None, &file, &Overrides::default());
+        let merged = merge(None, &file, &Overrides::default()).unwrap();
         assert_eq!(merged.log_file, Some(PathBuf::from("/from/file.log")));
         assert_eq!(merged.log_level, LogLevel::Warn);
         assert_eq!(merged.artifact_dir, PathBuf::from("/from/file"));
@@ -294,7 +477,7 @@ mod tests {
             log_file: Some(PathBuf::from("/from/flag.log")),
             log_level: Some(LogLevel::Debug),
         };
-        let merged = merge(None, &file, &flags);
+        let merged = merge(None, &file, &flags).unwrap();
         assert_eq!(merged.log_file, Some(PathBuf::from("/from/flag.log")));
         assert_eq!(merged.log_level, LogLevel::Debug);
         assert_eq!(merged.artifact_dir, PathBuf::from("/from/flag"));
@@ -302,11 +485,72 @@ mod tests {
         assert_eq!(merged.idle_release_secs, Some(30));
 
         // 아무것도 없으면 기본값: 유휴 해제 300초, 종료 없음.
-        let merged = merge(None, &DaemonFile::default(), &Overrides::default());
+        let merged = merge(None, &DaemonFile::default(), &Overrides::default()).unwrap();
         assert_eq!(merged.idle_release_secs, Some(300));
         assert_eq!(merged.idle_exit_secs, None);
         assert_eq!(merged.max_open_archives, 64);
         assert_eq!(merged.log_file, None);
         assert_eq!(merged.log_level, LogLevel::Info);
+        assert_eq!(merged.mcp_http, None);
+    }
+
+    #[test]
+    fn mcp_http_is_off_unless_enabled_and_checked_when_on() {
+        let dir = std::env::temp_dir().join(format!("wzcr-mcp-http-cfg-{}", std::process::id()));
+        let data = dir.join("Data");
+        std::fs::create_dir_all(&data).unwrap();
+        let toml = |extra: &str| {
+            format!(
+                "[mcp_http]\nenabled = true\ndata_roots = [{data:?}]\ntoken_file = {tok:?}\n{extra}",
+                data = data.display().to_string(),
+                tok = dir.join("tok").display().to_string(),
+            )
+        };
+        // 꺼짐이 기본.
+        let off = parse("[mcp_http]\ndata_roots = []\n").unwrap();
+        assert_eq!(
+            merge(None, &off, &Overrides::default()).unwrap().mcp_http,
+            None
+        );
+        // 켜면 기본 주소·기본 루트.
+        let on = merge(None, &parse(&toml("")).unwrap(), &Overrides::default())
+            .unwrap()
+            .mcp_http
+            .unwrap();
+        assert_eq!(on.listen.to_string(), DEFAULT_MCP_LISTEN);
+        assert_eq!(on.data_root, data);
+        // 루프백 밖은 거부.
+        for listen in ["0.0.0.0:1234", "100.64.0.1:1234", "[::]:1234"] {
+            let file = parse(&toml(&format!("listen = {listen:?}"))).unwrap();
+            let err = merge(None, &file, &Overrides::default()).unwrap_err();
+            assert!(err.contains("루프백"), "{listen}: {err}");
+        }
+        // data_roots 가 비거나 기본 루트가 그 밖이면 거부.
+        let empty = parse("[mcp_http]\nenabled = true\n").unwrap();
+        assert!(merge(None, &empty, &Overrides::default()).is_err());
+        let outside = parse(&toml(&format!(
+            "data_root = {:?}",
+            std::env::temp_dir().display().to_string()
+        )))
+        .unwrap();
+        assert!(merge(None, &outside, &Overrides::default())
+            .unwrap_err()
+            .contains("밖"));
+        // 모르는 키는 오류.
+        assert!(parse("[mcp_http]\nenable = true\n").is_err());
+
+        // 토큰 파일은 없으면 만들고, 있으면 그대로 읽는다.
+        let tok = dir.join("tok");
+        let _ = std::fs::remove_file(&tok);
+        let first = load_or_create_token(&tok, || "a".repeat(64)).unwrap();
+        let again = load_or_create_token(&tok, || "b".repeat(64)).unwrap();
+        assert_eq!(first, again);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&tok).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
