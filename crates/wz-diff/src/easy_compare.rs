@@ -206,6 +206,12 @@ pub struct EasyNode {
     /// `.img` 내부 트리의 루트. 디렉터리 엔트리의 `children` 과는 별개다.
     pub image_root: Option<Box<EasyNode>>,
     pub children: Vec<EasyNode>,
+    /// 두 쪽 형제를 짝지을 때 쓰는 열쇠. `None` 이면 `name`. Unity 카탈로그는 표시 이름에 `.img` 를
+    /// 붙이므로(`Mob` → `Mob.img`), 폴더가 아닌 항목에 카탈로그 열쇠로 만든 열쇠(폴더 이름과 겹치지
+    /// 않게 구분한 것, `wz-app` 의 `catalog_key`)를 둔다. 그래야 옛 쪽 `Mob`·`Mob.img` 중 하나만 빠져도,
+    /// 같은 이름의 폴더가 있어도 엉뚱한 짝이 생기지 않는다. 짝짓기(`easy_compare_files`)에서만 쓰고,
+    /// WZ 구조 비교용 `VNode` 변환은 이 열쇠를 쓰지 않는다(WZ 마디는 늘 `None`).
+    pub match_key: Option<String>,
 }
 
 impl EasyNode {
@@ -216,7 +222,13 @@ impl EasyNode {
             link: None,
             image_root: None,
             children: Vec::new(),
+            match_key: None,
         }
+    }
+
+    /// 짝짓기 열쇠([`EasyNode::match_key`], 없으면 이름).
+    pub fn match_key(&self) -> &str {
+        self.match_key.as_deref().unwrap_or(&self.name)
     }
 
     pub fn with_value(name: impl Into<String>, value: EasyValue) -> Self {
@@ -531,29 +543,61 @@ pub fn values_equal_easy(
     }
 }
 
-/// 이름 → 그 이름의 자식들(나온 차례). 형제가 수만 개인 표(JSON TextAsset 의 ID 표 등)에서도 한
-/// 번만 훑는다.
-fn children_by_name(node: &EasyNode) -> std::collections::HashMap<&str, Vec<&EasyNode>> {
-    let mut map: std::collections::HashMap<&str, Vec<&EasyNode>> =
-        std::collections::HashMap::with_capacity(node.children.len());
-    for child in &node.children {
-        map.entry(child.name.as_str()).or_default().push(child);
-    }
-    map
+/// 두 쪽 자식을 짝짓기 열쇠([`EasyNode::match_key`])로 묶은 무리. 같은 열쇠의 형제는 나온 차례로 짝짓는다.
+struct ChildGroup<'a> {
+    name: &'a str,
+    key: &'a str,
+    news: Vec<&'a EasyNode>,
+    olds: Vec<&'a EasyNode>,
 }
 
-/// 두 쪽 자식 이름(중복 없이, 새 쪽부터 처음 본 순서)을 자연 정렬(원본 `StrCmpLogicalW`)로
-/// 합친다. 정렬은 안정이라 자연 정렬이 같다고 보는 이름은 처음 본 순서를 지킨다.
-fn merged_child_names<'a>(new: &'a EasyNode, old: &'a EasyNode) -> Vec<&'a str> {
-    let mut seen = std::collections::HashSet::with_capacity(new.children.len());
-    let mut names: Vec<&str> = Vec::with_capacity(new.children.len());
-    for child in new.children.iter().chain(old.children.iter()) {
-        if seen.insert(child.name.as_str()) {
-            names.push(child.name.as_str());
+/// 자식이 이만큼 이하면 해시 없이 줄로 찾는다(보통 노드는 자식이 몇 개뿐이다).
+const LINEAR_GROUPING_MAX: usize = 16;
+
+/// 두 쪽 자식을 열쇠로 묶어(새 쪽부터 처음 본 순서), 이름 자연 정렬(원본 `StrCmpLogicalW`)로 늘어놓는다.
+/// 정렬은 안정이라 자연 정렬이 같다고 보는 이름은 처음 본 순서를 지킨다. 형제가 수만 개인 표(JSON
+/// TextAsset 의 ID 표 등)는 해시로 한 번만 훑고, 자식이 적은 보통 노드는 할당을 줄이려 줄로 찾는다.
+fn group_children<'a>(new: &'a EasyNode, old: &'a EasyNode) -> Vec<ChildGroup<'a>> {
+    let total = new.children.len() + old.children.len();
+    let linear = total <= LINEAR_GROUPING_MAX;
+    let mut groups: Vec<ChildGroup<'a>> = Vec::with_capacity(new.children.len().max(1));
+    let mut index: std::collections::HashMap<&'a str, usize> = if linear {
+        std::collections::HashMap::new()
+    } else {
+        std::collections::HashMap::with_capacity(total)
+    };
+    let sides = new
+        .children
+        .iter()
+        .map(|c| (true, c))
+        .chain(old.children.iter().map(|c| (false, c)));
+    for (is_new, child) in sides {
+        let key = child.match_key();
+        let at = if linear {
+            groups.iter().position(|g| g.key == key)
+        } else {
+            index.get(key).copied()
+        };
+        let at = at.unwrap_or_else(|| {
+            groups.push(ChildGroup {
+                name: child.name.as_str(),
+                key,
+                news: Vec::new(),
+                olds: Vec::new(),
+            });
+            if !linear {
+                index.insert(key, groups.len() - 1);
+            }
+            groups.len() - 1
+        });
+        if is_new {
+            groups[at].news.push(child);
+        } else {
+            groups[at].olds.push(child);
         }
     }
-    names.sort_by(|a, b| wz_core::text::natural_cmp(a, b));
-    names
+    groups.sort_by(|a, b| wz_core::text::natural_cmp(a.name, b.name));
+    groups
 }
 
 /// `WzFileComparer.Compare` 의 기본 경로 포팅.
@@ -578,23 +622,13 @@ fn compare_into(
     png: PngComparison,
     out: &mut Vec<EasyDiff>,
 ) {
-    // 같은 이름의 형제는 차례로 짝짓는다(원본은 이름순으로 정렬한 두 목록을 나란히 걷는다).
-    // Unity 카탈로그의 `Mob`·`Mob.img` 처럼 `.img` 를 붙인 뒤 이름이 겹친 항목도 둘 다 비교된다.
-    let (new_children, old_children) = (children_by_name(new), children_by_name(old));
-    let none: Vec<&EasyNode> = Vec::new();
-    for name in merged_child_names(new, old) {
-        let news = new_children.get(name).unwrap_or(&none);
-        let olds = old_children.get(name).unwrap_or(&none);
-        for at in 0..news.len().max(olds.len()) {
-            compare_pair(
-                news.get(at).copied(),
-                olds.get(at).copied(),
-                new_path,
-                old_path,
-                name,
-                png,
-                out,
-            );
+    // 같은 열쇠의 형제는 차례로 짝짓는다(원본은 이름순으로 정렬한 두 목록을 나란히 걷는다).
+    // Unity 카탈로그의 `Mob`·`Mob.img` 는 표시 이름이 같아도 열쇠가 달라 서로 짝지어지지 않는다.
+    for group in group_children(new, old) {
+        for at in 0..group.news.len().max(group.olds.len()) {
+            let (n, o) = (group.news.get(at).copied(), group.olds.get(at).copied());
+            let name = n.or(o).map_or(group.name, |node| node.name.as_str());
+            compare_pair(n, o, new_path, old_path, name, png, out);
         }
     }
 }
@@ -788,6 +822,7 @@ impl VNode {
 
     fn into_easy_node(self) -> EasyNode {
         EasyNode {
+            match_key: None,
             name: self.name,
             value: self.value,
             link: None,
@@ -1141,6 +1176,7 @@ fn output_file(
         let _ = fs::create_dir_all(&src_dir);
     }
 
+    let mut asset_names = AssetNames::default();
     for diff in diffs {
         match diff.diff_type {
             EasyDiffType::Changed => {
@@ -1152,8 +1188,11 @@ fn output_file(
                         &mut s,
                         Some(img_new),
                         Some(img_old),
-                        &diff.new_path_to_file,
-                        &diff.old_path_to_file,
+                        crate::tooltip_ids::NewOld {
+                            new: diff.new_path_to_file.as_str(),
+                            old: diff.old_path_to_file.as_str(),
+                        },
+                        &mut asset_names,
                         &anchor,
                         &menu_anchor,
                         &src_dir,
@@ -1173,8 +1212,11 @@ fn output_file(
                         &mut s,
                         Some(img_new),
                         None,
-                        &diff.new_path_to_file,
-                        &diff.new_path_to_file,
+                        crate::tooltip_ids::NewOld {
+                            new: diff.new_path_to_file.as_str(),
+                            old: diff.new_path_to_file.as_str(),
+                        },
+                        &mut asset_names,
                         &anchor,
                         &menu_anchor,
                         &src_dir,
@@ -1194,8 +1236,11 @@ fn output_file(
                         &mut s,
                         None,
                         Some(img_old),
-                        &diff.old_path_to_file,
-                        &diff.old_path_to_file,
+                        crate::tooltip_ids::NewOld {
+                            new: diff.old_path_to_file.as_str(),
+                            old: diff.old_path_to_file.as_str(),
+                        },
+                        &mut asset_names,
                         &anchor,
                         &menu_anchor,
                         &src_dir,
@@ -1258,13 +1303,84 @@ fn join_file_info(files: &[&EasyFile], extractor: fn(&FileMeta) -> String) -> St
         .join("<br/>")
 }
 
+/// 한 쪽(`{page}_files`)에서 이미 쓴 그림·소리 파일. 파일 이름이 정해진 뒤(`\\`→`.`, 금지 글자 정리,
+/// 해시)에 예약하므로, 정리하면 같아지는 두 경로나 원래 이름이 `icon~1` 인 마디와도 겹치지 않는다.
+/// 같은 이름 형제(같은 이름의 이미지 둘, 이미지 안 같은 이름 마디 둘)는 두 번째부터 이름 끝에 `~1`,
+/// `~2` … 중 아직 안 쓴 것을 붙인다. 처음 나온 이름은 그대로라 보통은 원본과 같은 이름이다.
+/// 그림·소리를 실제로 낼 때(`output_png`)만 예약한다.
+///
+/// 파일 시스템이 같은 파일로 보는 이름은 같은 이름으로 본다: 대소문자만 다른 이름(NTFS, 기본 macOS
+/// 볼륨)과 유니코드 조합 방식만 다른 이름(APFS 는 NFC·NFD 를 같은 이름으로 본다). 예약 열쇠는 NFC 로
+/// 맞춘 뒤 소문자로 접고 다시 대문자로 바꾼다. 소문자 접기가 APFS 처럼 `ß`·`ẞ` 를 하나로, 대문자가
+/// NTFS 처럼 `ſ`·`s`, `µ`·`μ` 를 하나로 모은다. 파일 이름 표기는 처음 쓴 대로 둔다.
+///
+/// 파일 이름 한 조각은 어느 OS 에서도 255 바이트를 넘을 수 없으므로, 예약한 이름이 넘으면(딱 맞는
+/// 이름에 `~1` 이 붙었거나 처음부터 긴 이름) 해시 이름으로 다시 예약한다.
+#[derive(Default)]
+struct AssetNames {
+    taken: std::collections::HashSet<String>,
+    /// 이름마다 다음에 붙여 볼 번호.
+    next: std::collections::HashMap<String, usize>,
+}
+
+/// 파일 이름 한 조각의 바이트 상한(NTFS·APFS·ext4).
+const FILE_NAME_MAX: usize = 255;
+
+impl AssetNames {
+    /// 예약 집합의 열쇠: 폴더와 이름을 이은 경로를 NFC 로 맞추고, 소문자로 접은 뒤 대문자로.
+    fn key(dir: &Path, name: &str) -> String {
+        use unicode_normalization::UnicodeNormalization;
+        let folded = dir
+            .join(name)
+            .to_string_lossy()
+            .nfc()
+            .collect::<String>()
+            .to_lowercase()
+            .to_uppercase();
+        // 대소문자를 바꾸면 조합이 풀릴 수 있어 한 번 더 맞춘다.
+        folded.nfc().collect()
+    }
+
+    /// `dir` 안에서 `stem` + `suffix` 를 예약해 파일 이름을 돌려준다. 그 이름이 [`FILE_NAME_MAX`] 를
+    /// 넘으면 `hashed()`(해시 줄기) + `suffix` 로 다시 예약한다(처음 예약한 이름은 쓰지 않는다).
+    fn reserve(
+        &mut self,
+        dir: &Path,
+        stem: &str,
+        suffix: &str,
+        hashed: impl FnOnce() -> String,
+    ) -> String {
+        let name = self.reserve_name(dir, stem, suffix);
+        if name.len() <= FILE_NAME_MAX {
+            return name;
+        }
+        self.reserve_name(dir, &hashed(), suffix)
+    }
+
+    fn reserve_name(&mut self, dir: &Path, stem: &str, suffix: &str) -> String {
+        let plain = format!("{stem}{suffix}");
+        let plain_key = Self::key(dir, &plain);
+        if self.taken.insert(plain_key.clone()) {
+            return plain;
+        }
+        let next = self.next.entry(plain_key).or_insert(1);
+        loop {
+            let candidate = format!("{stem}~{next}{suffix}");
+            *next += 1;
+            if self.taken.insert(Self::key(dir, &candidate)) {
+                return candidate;
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_img_table(
     s: &mut String,
     img_new: Option<&EasyNode>,
     img_old: Option<&EasyNode>,
-    img_name: &str,
-    old_img_name: &str,
+    img_names: crate::tooltip_ids::NewOld<&str>,
+    asset_names: &mut AssetNames,
     anchor_name: &str,
     menu_anchor_name: &str,
     output_dir: &Path,
@@ -1273,6 +1389,7 @@ fn render_img_table(
     flattened: Option<EasyDiffType>,
     mut tooltips: Option<&mut TooltipCollector>,
 ) {
+    let (img_name, old_img_name) = (img_names.new, img_names.old);
     // `None` = CompareImg (양쪽), `Some` = OutputImg (한쪽 펼침).
     let diffs = match (img_new, img_old, flattened) {
         (Some(new), Some(old), None) => compare_nodes(new, old, opts.png_comparison),
@@ -1349,6 +1466,7 @@ fn render_img_table(
                     output_dir,
                     opts,
                     assets,
+                    asset_names,
                 ),
                 _ => output_node_value(
                     full_path_to_file,
@@ -1360,6 +1478,7 @@ fn render_img_table(
                     output_dir,
                     opts,
                     assets,
+                    asset_names,
                 ),
             };
             let _ = write!(rows, "<td>{}</td>", text.unwrap_or_else(|| " ".to_string()));
@@ -1378,6 +1497,7 @@ fn render_img_table(
             output_dir,
             opts,
             assets,
+            asset_names,
         );
         let old_text = output_node_value(
             full_path_to_file,
@@ -1389,6 +1509,7 @@ fn render_img_table(
             output_dir,
             opts,
             assets,
+            asset_names,
         );
         let _ = write!(
             rows,
@@ -1518,6 +1639,7 @@ fn output_node_value(
     output_dir: &Path,
     opts: &EasyOptions,
     assets: Option<&dyn AssetSink>,
+    names: &mut AssetNames,
 ) -> Option<String> {
     if !present {
         return None;
@@ -1533,6 +1655,7 @@ fn output_node_value(
             output_dir,
             opts,
             assets,
+            names,
         )
         .unwrap_or_default();
         return Some(format!("(link) {inner}"));
@@ -1549,39 +1672,45 @@ fn output_node_value(
                     1 => "old".to_string(),
                     n => n.to_string(),
                 };
-                let mut file_name = full_path.replace('\\', ".");
+                let path_stem = full_path.replace('\\', ".");
                 let suffix = format!("_{col_name}.png");
                 let canvas = "_Canvas";
-                if opts.hash_png_file_name || (opts.windows && file_name.len() + suffix.len() > 255)
-                {
-                    file_name = md5_hex(&file_name);
+                let hashed = opts.hash_png_file_name
+                    || (opts.windows && path_stem.len() + suffix.len() > 255);
+                let stem = if hashed {
+                    md5_hex(&path_stem)
                 } else {
-                    file_name = sanitize_file_name(&file_name);
-                }
-                file_name.push_str(&suffix);
+                    sanitize_file_name(&path_stem)
+                };
 
                 let output_dir_name = output_dir
                     .file_name()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let is_canvas = file_name.contains(canvas);
+                let is_canvas = stem.contains(canvas);
                 let mut dir = output_dir.to_path_buf();
                 if is_canvas {
                     dir = output_dir.join(canvas);
                     let _ = fs::create_dir_all(&dir);
                 }
+                // 255 바이트를 넘는 이름은 해시 이름으로 다시 예약한다([`AssetNames`]).
+                let file_name = names.reserve(&dir, &stem, &suffix, || md5_hex(&path_stem));
                 if let Some(sink) = assets {
                     sink.save_png(&dir.join(&file_name), side, png);
                 }
+                // 링크의 폴더·파일 조각은 경로 조각으로 인코딩한다(`#`·`&`·공백 등). 원본은 폴더를 그대로,
+                // 파일 이름을 `UrlEncode` 해 공백이 `+` 가 되는데, 경로에서 `+` 는 글자 그대로라 파일을 못
+                // 찾는다. 그래서 파일 이름의 공백만 `%20` 으로 바꾼다. 보통 이름은 원본과 같은 바이트다.
+                let output_dir_name = path_segment(&output_dir_name);
                 let prefix = if is_canvas {
                     // 원본 `Path.Combine(outputDirName, canvas)`.
                     format!("{output_dir_name}{}{canvas}", std::path::MAIN_SEPARATOR)
                 } else {
-                    output_dir_name
+                    output_dir_name.into_owned()
                 };
                 Some(format!(
                     "<img src=\"{prefix}/{}\" />",
-                    url_encode(&file_name)
+                    url_encode(&file_name).replace('+', "%20")
                 ))
             } else {
                 Some(format!(
@@ -1599,11 +1728,12 @@ fn output_node_value(
                     1 => "old".to_string(),
                     n => n.to_string(),
                 };
-                let mut file_path = full_path.replace('\\', ".");
-                file_path.push('_');
-                file_path.push_str(&col_name);
-                file_path.push_str(".mp3");
-                file_path = remove_invalid_chars(&file_path);
+                let path_stem = full_path.replace('\\', ".");
+                let stem = remove_invalid_chars(&path_stem);
+                let file_path =
+                    names.reserve(output_dir, &stem, &format!("_{col_name}.mp3"), || {
+                        md5_hex(&path_stem)
+                    });
 
                 if let Some(sink) = assets {
                     sink.save_sound(&output_dir.join(&file_path), side, sound);
@@ -1613,7 +1743,9 @@ fn output_node_value(
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
                 Some(format!(
-                    "<audio controls src=\"{dir_name}/{file_path}\" type=\"audio/mpeg\">오디오 {}ms\n</audio>",
+                    "<audio controls src=\"{}/{}\" type=\"audio/mpeg\">오디오 {}ms\n</audio>",
+                    path_segment(&dir_name),
+                    path_segment(&file_path),
                     sound.duration
                 ))
             } else {
@@ -2025,6 +2157,7 @@ fn file_name_prefix(name: &str) -> Option<String> {
 pub fn easy_node_from_wz(node: &wz_core::image::Node) -> EasyNode {
     let value = node.value.as_ref().and_then(easy_value_from_image_value);
     EasyNode {
+        match_key: None,
         name: node.name.to_string(),
         value,
         link: None,
@@ -2085,6 +2218,7 @@ where
         Box::new(node)
     });
     EasyNode {
+        match_key: None,
         name,
         value: Some(EasyValue::Image {
             size: entry.data_len as i64,
@@ -2199,7 +2333,7 @@ mod tests {
         }
     }
 
-    /// 같은 이름 형제는 차례로 짝지어, 뒤쪽 것만 바뀌어도 찾는다.
+    /// 인덱스 링크는 파일 이름을 경로 조각으로 인코딩한다(`#` 가 조각 시작이 되지 않게).
     #[test]
     fn page_links_are_path_segments() {
         assert_eq!(path_segment("Character.html"), "Character.html");
@@ -2249,6 +2383,7 @@ mod tests {
         );
     }
 
+    /// 같은 이름 형제는 차례로 짝지어, 뒤쪽 것만 바뀌어도 찾는다.
     #[test]
     fn same_named_siblings_pair_in_order() {
         let tree = |second: i32| {
@@ -2462,7 +2597,38 @@ mod tests {
                 .borrow_mut()
                 .push((path.to_path_buf(), side, png.width));
         }
-        fn save_sound(&self, _: &Path, _: AssetSide, _: &SoundRef) {}
+        fn save_sound(&self, path: &Path, side: AssetSide, sound: &SoundRef) {
+            self.0
+                .borrow_mut()
+                .push((path.to_path_buf(), side, sound.duration));
+        }
+    }
+
+    /// 길이가 `duration` ms 인 소리.
+    fn sound(duration: i32) -> SoundRef {
+        SoundRef {
+            offset: 0,
+            data_len: 10,
+            duration,
+            sound_decl: 0,
+            major_type: [0; 16],
+            sub_type: [0; 16],
+            fixed_size_samples: false,
+            temporal_compression: false,
+            format_type: [0; 16],
+            fmt_ex: Vec::new(),
+        }
+    }
+
+    /// `dir_with_image` 로 만든 폴더의 각 이미지 안에 `name` 소리(`duration` ms)를 더한다.
+    fn with_sound(mut folder: EasyNode, name: &str, duration: i32) -> EasyNode {
+        for image in &mut folder.children {
+            let root = image.image_root.as_mut().unwrap();
+            let mut bgm = EasyNode::new(name);
+            bgm.value = Some(EasyValue::Value(NodeValue::Sound(sound(duration).into())));
+            root.children.push(bgm);
+        }
+        folder
     }
 
     fn png(width: i32) -> PngRef {
@@ -2620,6 +2786,273 @@ mod tests {
                 .contains("<a href=\"a%26b.html\">a&amp;b.wz</a>"),
             "{}",
             report.index_rows
+        );
+    }
+
+    /// 붙여 만든 이름이 원래 `icon~1` 인 마디와 겹치지 않는다(어느 차례로 나와도).
+    #[test]
+    fn asset_names_never_hand_out_a_taken_name() {
+        let dir = Path::new("out");
+        for order in [["icon", "icon", "icon~1"], ["icon", "icon~1", "icon"]] {
+            let mut names = AssetNames::default();
+            let got: Vec<String> = order
+                .iter()
+                .map(|stem| names.reserve(dir, stem, "_new.png", String::new))
+                .collect();
+            let unique: std::collections::HashSet<&String> = got.iter().collect();
+            assert_eq!(unique.len(), 3, "{order:?} -> {got:?}");
+            assert_eq!(got[0], "icon_new.png");
+        }
+        // 다른 폴더(`_Canvas`)의 같은 이름은 겹치지 않는다.
+        let mut names = AssetNames::default();
+        assert_eq!(
+            names.reserve(dir, "a", "_new.png", String::new),
+            "a_new.png"
+        );
+        assert_eq!(
+            names.reserve(&dir.join("_Canvas"), "a", "_new.png", String::new),
+            "a_new.png"
+        );
+        // 대소문자만 다른 이름은 Windows·macOS 에서 같은 파일이라 겹친 것으로 본다. 표기는 그대로다.
+        let mut names = AssetNames::default();
+        assert_eq!(
+            names.reserve(dir, "Icon", "_new.png", String::new),
+            "Icon_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "icon", "_new.png", String::new),
+            "icon~1_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "ICON~1", "_new.png", String::new),
+            "ICON~1~1_new.png"
+        );
+        // 유니코드 조합 방식만 다른 이름(NFC `é` 와 NFD `e`+`\u{301}`)도 APFS 에서 같은 파일이다.
+        let mut names = AssetNames::default();
+        assert_eq!(
+            names.reserve(dir, "caf\u{e9}", "_new.png", String::new),
+            "caf\u{e9}_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "cafe\u{301}", "_new.png", String::new),
+            "cafe\u{301}~1_new.png"
+        );
+        // 대소문자 접기로만 같아지는 이름(`ß`·`ẞ`, `ſ`·`s`)도 겹친 것으로 본다.
+        let mut names = AssetNames::default();
+        assert_eq!(
+            names.reserve(dir, "stra\u{df}e", "_new.png", String::new),
+            "stra\u{df}e_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "stra\u{1e9e}e", "_new.png", String::new),
+            "stra\u{1e9e}e~1_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "\u{17f}", "_new.png", String::new),
+            "\u{17f}_new.png"
+        );
+        assert_eq!(
+            names.reserve(dir, "s", "_new.png", String::new),
+            "s~1_new.png"
+        );
+        // 255 바이트를 넘는 이름은 해시 줄기로 다시 예약한다.
+        let mut names = AssetNames::default();
+        let long = "x".repeat(247);
+        assert_eq!(
+            names.reserve(dir, &long, "_new.png", || "h".into()).len(),
+            255
+        );
+        assert_eq!(
+            names.reserve(dir, &long, "_new.png", || "h".into()),
+            "h_new.png"
+        );
+    }
+
+    /// 255 바이트에 딱 맞는 그림·소리 이름이 겹치면 `~1` 을 붙이는 대신 해시 이름을 쓴다(넘는 이름과
+    /// 같은 길). Windows 옵션과 상관없다. 처음 것은 그대로다(#208 리뷰).
+    #[test]
+    fn a_full_length_duplicate_asset_name_falls_back_to_the_hash() {
+        // `Etc.A.common.img.` 17 + 마디 230 + `_new.png`·`_new.mp3` 8 = 255.
+        let leaf = "x".repeat(230);
+        let sound_leaf = "y".repeat(230);
+        let tree = |w: i32| {
+            let mut folder = with_sound(dir_with_image("A", w), &sound_leaf, w);
+            folder.children[0].image_root.as_mut().unwrap().children[0].name = leaf.clone();
+            let mut second = with_sound(dir_with_image("A", w + 10), &sound_leaf, w + 10)
+                .children
+                .remove(0);
+            second.image_root.as_mut().unwrap().children[0].name = leaf.clone();
+            folder.children.push(second);
+            let mut root = EasyNode::new("Etc");
+            root.children = vec![folder];
+            EasyFile::new("Etc", "Etc.wz", root)
+        };
+        for windows in [true, false] {
+            let dir = temp_out("full_length");
+            let sink = Recorder::default();
+            let mut report = EasyReport::default();
+            let options = EasyOptions {
+                output_png: true,
+                windows,
+                ..opts()
+            };
+            let clock = FixedClock(String::new());
+            easy_compare_files(
+                &tree(5),
+                &tree(2),
+                &dir,
+                &mut report,
+                &options,
+                &clock,
+                Some(&sink),
+            )
+            .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            let saved: Vec<String> = sink
+                .0
+                .into_inner()
+                .iter()
+                .map(|(p, ..)| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            let png = format!("Etc.A.common.img.{leaf}");
+            let mp3 = format!("Etc.A.common.img.{sound_leaf}");
+            assert_eq!(
+                saved,
+                [
+                    format!("{png}_new.png"),
+                    format!("{png}_old.png"),
+                    format!("{mp3}_new.mp3"),
+                    format!("{mp3}_old.mp3"),
+                    format!("{}_new.png", md5_hex(&png)),
+                    format!("{}_old.png", md5_hex(&png)),
+                    format!("{}_new.mp3", md5_hex(&mp3)),
+                    format!("{}_old.mp3", md5_hex(&mp3)),
+                ],
+                "windows={windows}"
+            );
+            assert_eq!(saved[0].len(), 255);
+            assert_eq!(saved[2].len(), 255);
+        }
+    }
+
+    fn temp_out(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "wz_easy_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    /// 같은 폴더의 같은 이름 이미지 둘(WZ 형제)은 그림 파일이 서로 덮어쓰지 않는다. 처음 것은 원본과 같은
+    /// 이름이고 두 번째는 `~1` 이 붙으며, 상세 표의 링크도 각자 제 파일을 가리킨다(#205 리뷰).
+    #[test]
+    fn same_named_image_siblings_get_their_own_files() {
+        let tree = |w: i32| {
+            let mut folder = with_sound(dir_with_image("A", w), "bgm", w);
+            let second = with_sound(dir_with_image("A", w + 10), "bgm", w + 10)
+                .children
+                .remove(0);
+            folder.children.push(second);
+            let mut root = EasyNode::new("Etc");
+            root.children = vec![folder];
+            EasyFile::new("Etc", "Etc.wz", root)
+        };
+        let (old, new) = (tree(2), tree(5));
+        let dir = temp_out("siblings");
+        let sink = Recorder::default();
+        let mut report = EasyReport::default();
+        let options = EasyOptions {
+            output_png: true,
+            ..opts()
+        };
+        let clock = FixedClock("2026-11-08 12:34:56.789".into());
+        easy_compare_files(&new, &old, &dir, &mut report, &options, &clock, Some(&sink)).unwrap();
+        let html = fs::read_to_string(&report.pages[0].path).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let names: Vec<String> = sink
+            .0
+            .into_inner()
+            .iter()
+            .map(|(p, side, w)| {
+                format!("{}:{side:?}:{w}", p.file_name().unwrap().to_string_lossy())
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Etc.A.common.img.bgm_new.mp3:New:5",
+                "Etc.A.common.img.bgm_old.mp3:Old:2",
+                "Etc.A.common.img.icon_new.png:New:5",
+                "Etc.A.common.img.icon_old.png:Old:2",
+                "Etc.A.common.img.bgm~1_new.mp3:New:15",
+                "Etc.A.common.img.bgm~1_old.mp3:Old:12",
+                "Etc.A.common.img.icon~1_new.png:New:15",
+                "Etc.A.common.img.icon~1_old.png:Old:12",
+            ]
+        );
+        assert!(
+            html.contains("src=\"Etc_files/Etc.A.common.img.icon_new.png\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("src=\"Etc_files/Etc.A.common.img.icon%7E1_new.png\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("src=\"Etc_files/Etc.A.common.img.bgm~1_new.mp3\""),
+            "{html}"
+        );
+    }
+
+    /// 그림 링크의 폴더·파일 조각도 경로 조각으로 인코딩한다. `#` 든 분류에서 `Map#Test_files` 의 `#` 가
+    /// 조각 시작이 되지 않고, 파일 이름의 공백은 `+` 가 아니라 `%20` 이다(#205 리뷰).
+    #[test]
+    fn asset_links_are_path_segments() {
+        let tree = |w: i32| {
+            let mut root = EasyNode::new("Map#Test");
+            root.children = vec![with_sound(dir_with_image("A B", w), "b#gm 1", w)];
+            EasyFile::new("Map#Test", "Map#Test.wz", root)
+        };
+        let dir = temp_out("asset_links");
+        let sink = Recorder::default();
+        let mut report = EasyReport::default();
+        let options = EasyOptions {
+            output_png: true,
+            ..opts()
+        };
+        let clock = FixedClock(String::new());
+        easy_compare_files(
+            &tree(5),
+            &tree(2),
+            &dir,
+            &mut report,
+            &options,
+            &clock,
+            Some(&sink),
+        )
+        .unwrap();
+        let html = fs::read_to_string(&report.pages[0].path).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let saved: Vec<String> = sink
+            .0
+            .into_inner()
+            .iter()
+            .map(|(p, ..)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(saved[0], "Map#Test.A B.common.img.b#gm 1_new.mp3");
+        assert_eq!(saved[2], "Map#Test.A B.common.img.icon_new.png");
+        assert!(
+            html.contains("src=\"Map%23Test_files/Map%23Test.A%20B.common.img.icon_new.png\""),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "src=\"Map%23Test_files/Map%23Test.A%20B.common.img.b%23gm%201_new.mp3\""
+            ),
+            "{html}"
         );
     }
 

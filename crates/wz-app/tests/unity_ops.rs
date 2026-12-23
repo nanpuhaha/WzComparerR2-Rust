@@ -1259,3 +1259,42 @@ fn unity_easy_compare_finds_changes_in_both_catalog_keys_named_alike() {
     assert_eq!(string["changed"], 1, "{out}");
     assert_eq!(out["tooltip_ids"]["mob"], json!([100100]), "{out}");
 }
+
+/// 옛 쪽의 `Mob`·`Mob.img` 중 `Mob` 만 빠졌으면 `Mob` 하나만 제거다. 표시 이름이 같아도 새 `Mob.img` 를
+/// 옛 `Mob` 과 짝지어 변경으로 적으면 안 된다(#205 리뷰, 짝짓기는 카탈로그 열쇠로).
+#[test]
+fn unity_easy_compare_pairs_by_catalog_key_when_one_alike_key_goes() {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let old_texts: &'static [(&'static str, &'static [u8])] = &[
+        ("String/KR/Mob", br#"{"100101": {"name": "A"}}"#),
+        ("String/KR/Mob.img", br#"{"100100": {"name": "B"}}"#),
+    ];
+    let new_texts: &'static [(&'static str, &'static [u8])] =
+        &[("String/KR/Mob.img", br#"{"100100": {"name": "B"}}"#)];
+    for (dir, texts) in [(&old, old_texts), (&new, new_texts)] {
+        write_sample(
+            dir.path(),
+            &SampleSpec {
+                texts,
+                ..SampleSpec::default()
+            },
+        )
+        .unwrap();
+    }
+    let out = call(
+        &Engine::default(),
+        "unity.easy_compare",
+        json!({ "old": old.path(), "new": new.path() }),
+    )
+    .unwrap();
+    let string = out["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "String")
+        .unwrap();
+    assert_eq!(string["changed"], 0, "{out}");
+    assert_eq!(string["removed"], 1, "{out}");
+    assert_eq!(string["added"], 0, "{out}");
+}
