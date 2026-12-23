@@ -64,29 +64,19 @@ jobs:
         env:
           WZ_DAEMON: "off"
 
-  # 선언한 최소 Rust 버전(`rust-version`)으로 실제 빌드되는지 본다(#207). `cargo update` 의
-  # `incompatible-rust-versions = "fallback"` 은 맞는 버전을 고르려 할 뿐 보장하지 않으므로,
-  # 잠금 파일 그대로(`--locked`) 워크스페이스는 1.90, wz-gui 는 1.95 로 검사한다.
-  msrv:
-    name: msrv
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Rust 1.90, 1.95
+      # 선언한 최소 Rust 버전(`rust-version`)으로 실제 빌드되는지 본다(#207). `cargo update` 의
+      # `incompatible-rust-versions = "fallback"` 은 맞는 버전을 먼저 고를 뿐 보장하지 않으므로,
+      # 잠금 파일 그대로(`--locked`) 워크스페이스는 1.90, wz-gui 는 1.95 로 검사한다. 필수 검사인
+      # `test (ubuntu-latest)` 안에서 돌려 이 검사가 깨지면 병합할 수 없게 한다.
+      - name: msrv toolchains
+        if: matrix.os == 'ubuntu-latest'
         run: rustup toolchain install 1.90 1.95 --profile minimal
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: msrv
-          workspaces: |
-            .
-            crates/wz-gui
-
-      - name: workspace (rust-version 1.90)
+      - name: msrv workspace (rust-version 1.90)
+        if: matrix.os == 'ubuntu-latest'
         run: cargo +1.90 check --workspace --all-targets --locked
 
-      - name: wz-gui (rust-version 1.95)
+      - name: msrv wz-gui (rust-version 1.95)
+        if: matrix.os == 'ubuntu-latest'
         working-directory: crates/wz-gui
         run: cargo +1.95 check --no-default-features --all-targets --locked
