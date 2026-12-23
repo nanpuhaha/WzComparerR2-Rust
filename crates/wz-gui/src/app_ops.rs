@@ -447,29 +447,69 @@ impl AppOps {
         wz_app::ops::export_png(&self.engine, root, path, &Self::context()).map(|image| image.bytes)
     }
 
-    /// `canvas.export_png` 를 데몬에 맡긴다. 데몬은 산출물(응답 안 Base64 나 파일)로 돌려준다(IPC 로
-    /// 바이너리를 보내지 않는다). 내보내기마다 전용 임시 폴더를 쓰고 읽은 뒤 그 폴더만 지운다.
+    /// `canvas.export_png` 를 데몬에 맡긴다([`Self::artifact_via_daemon`]).
+    fn export_png_via_daemon(&self, root: &str, path: &str) -> Option<Result<Vec<u8>, AppError>> {
+        self.artifact_via_daemon(
+            "canvas.export_png",
+            &json!({ "root": root, "path": path }),
+            "png",
+        )
+    }
+
+    /// `canvas.export_anim` 을 데몬에 맡긴다([`Self::artifact_via_daemon`]).
+    fn export_anim_via_daemon(
+        &self,
+        root: &str,
+        path: &str,
+        as_gif: bool,
+    ) -> Option<Result<Vec<u8>, AppError>> {
+        let format = if as_gif { "gif" } else { "apng" };
+        self.artifact_via_daemon(
+            "canvas.export_anim",
+            &json!({ "root": root, "path": path, "format": format }),
+            "animation",
+        )
+    }
+
+    /// 파일을 만드는 연산을 데몬에 맡기고 출력의 `field` 산출물 바이트를 받는다. 데몬은 산출물(응답
+    /// 안 Base64 나 파일)로 돌려준다(IPC 로 바이너리를 보내지 않는다). 내보내기마다 전용 임시 폴더를
+    /// 쓰고 읽은 뒤 그 폴더만 지운다.
     ///
     /// `None` 이면 프로세스 안에서 만든다: 데몬을 쓰지 않을 때, 그리고 산출물 파일을 쓰거나
     /// 읽지 못했을 때(변환 자체의 오류 — 없는 경로·캔버스 아님 등 — 는 그대로 돌려준다).
-    fn export_png_via_daemon(&self, root: &str, path: &str) -> Option<Result<Vec<u8>, AppError>> {
+    fn artifact_via_daemon(
+        &self,
+        op: &str,
+        input: &Value,
+        field: &str,
+    ) -> Option<Result<Vec<u8>, AppError>> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = Self::artifact_dir().join(format!(
             "export-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        let input = json!({ "root": root, "path": path });
-        let relayed = self.relay_in("canvas.export_png", &input, &dir);
+        let relayed = self.relay_in(op, input, &dir);
         let bytes = match relayed {
             None => None,
-            Some(Ok(out)) => wz_app::read_artifact(&out["png"]).ok().map(Ok),
+            Some(Ok(out)) => wz_app::read_artifact(&out[field]).ok().map(Ok),
             // 데몬이 산출물을 쓰지 못한 것은 내부 오류다. 변환 오류는 다른 코드다.
             Some(Err(err)) if err.code == wz_app::ErrorCode::Internal => None,
             Some(Err(err)) => Some(Err(err)),
         };
         let _ = std::fs::remove_dir_all(&dir);
         bytes
+    }
+
+    /// 인스펙터 저장이 데몬에 맡길 수 있으면 맡긴다. `at` 은 고른 노드가 든 파일과 그 안 가상
+    /// 경로다. 경로를 모르거나(디스크에 없는 아카이브) UTF-8 이 아니거나 데몬을 쓰지 않으면 `None`.
+    fn saved_via_daemon(
+        &self,
+        at: Option<&(PathBuf, String)>,
+        relay: impl FnOnce(&Self, &str, &str) -> Option<Result<Vec<u8>, AppError>>,
+    ) -> Option<Result<Vec<u8>, AppError>> {
+        let (root, path) = at?;
+        relay(self, root.to_str()?, path.trim_start_matches('/'))
     }
 
     /// 워커가 결과를 보낸 뒤 다시 그리게 할 컨텍스트. 처음 한 번만 정해진다.
@@ -518,8 +558,12 @@ impl AppOps {
 
     /// 워커에서 `image_root` 의 첫 캔버스를 PNG 로 `out` 에 쓰고 [`OpsDone::Png`] 을 보낸다.
     /// `canvas.export_png` 처럼 `_outlink` 등 링크를 따라간다.
+    ///
+    /// `at`(노드가 든 파일과 가상 경로)을 알면 `canvas.export_png` 를 데몬에 맡겨 에이전트와 같은
+    /// 캐시를 쓰고(#195), 데몬을 쓰지 않으면 들고 있는 파싱된 노드로 만든다.
     pub fn request_canvas_png(
         &self,
+        at: Option<(PathBuf, String)>,
         archive: Arc<wz_core::WzArchive>,
         archive_path: Option<PathBuf>,
         image_root: wz_core::image::Node,
@@ -527,25 +571,37 @@ impl AppOps {
     ) {
         let ops = self.clone();
         std::thread::spawn(move || {
-            let result = wz_app::ops::export_png_in(
-                &ops.engine,
-                archive,
-                &image_root,
-                &image_root,
-                archive_path.as_deref(),
-                &Self::context(),
-            )
-            .map_err(|err| err.message)
-            .and_then(|png| std::fs::write(&out, png.bytes).map_err(|err| err.to_string()));
+            let bytes = ops
+                .saved_via_daemon(at.as_ref(), |ops, root, path| {
+                    ops.export_png_via_daemon(root, path)
+                })
+                .unwrap_or_else(|| {
+                    wz_app::ops::export_png_in(
+                        &ops.engine,
+                        archive,
+                        &image_root,
+                        &image_root,
+                        archive_path.as_deref(),
+                        &Self::context(),
+                    )
+                    .map(|png| png.bytes)
+                });
+            let result = bytes
+                .map_err(|err| err.message)
+                .and_then(|png| std::fs::write(&out, png).map_err(|err| err.to_string()));
             ops.publish(OpsDone::Png { out, result });
         });
     }
 
     /// 워커에서 `image_root` 의 애니메이션을 GIF(`as_gif`) 또는 APNG 로 `out` 에
-    /// 쓰고 [`OpsDone::Anim`] 을 보낸다. 프레임은 `wz export-anim` 과 같은 `wz-app` 함수가 푼다
-    /// (`_outlink` 픽셀은 `archive_path` 위 데이터 루트에서 찾는다).
+    /// 쓰고 [`OpsDone::Anim`] 을 보낸다. 프레임은 `wz export-anim` 과 같은 `wz-app` 함수가 풀고
+    /// (`_outlink` 픽셀은 `archive_path` 위 데이터 루트에서 찾는다), 인코딩은 `canvas.export_anim`
+    /// 과 같은 [`wz_app::ops::encode_anim`] 이다.
+    ///
+    /// `at` 을 알면 `canvas.export_anim` 을 데몬에 맡긴다(#195).
     pub fn request_anim(
         &self,
+        at: Option<(PathBuf, String)>,
         archive: Arc<wz_core::WzArchive>,
         archive_path: Option<PathBuf>,
         image_root: wz_core::image::Node,
@@ -554,17 +610,25 @@ impl AppOps {
     ) {
         let ops = self.clone();
         std::thread::spawn(move || {
-            let result = wz_app::ops::anim_frames_in(
-                &ops.engine,
-                archive,
-                &image_root,
-                &image_root,
-                archive_path.as_deref(),
-                &Self::context(),
-            )
-            .map_err(|err| err.message)
-            .and_then(|frames| encode_anim(&frames, as_gif))
-            .and_then(|bytes| std::fs::write(&out, bytes).map_err(|err| err.to_string()));
+            let bytes = ops
+                .saved_via_daemon(at.as_ref(), |ops, root, path| {
+                    ops.export_anim_via_daemon(root, path, as_gif)
+                })
+                .unwrap_or_else(|| {
+                    let frames = wz_app::ops::anim_frames_in(
+                        &ops.engine,
+                        archive,
+                        &image_root,
+                        &image_root,
+                        archive_path.as_deref(),
+                        &Self::context(),
+                    )?;
+                    wz_app::ops::encode_anim(&frames, as_gif, &image_root.name)
+                        .map(|anim| anim.bytes)
+                });
+            let result = bytes
+                .map_err(|err| err.message)
+                .and_then(|bytes| std::fs::write(&out, bytes).map_err(|err| err.to_string()));
             ops.publish(OpsDone::Anim { out, result });
         });
     }
@@ -573,30 +637,6 @@ impl AppOps {
     pub fn try_recv(&self) -> Option<OpsDone> {
         self.done_rx.try_recv().ok()
     }
-}
-
-/// 프레임을 origin 에 맞춰 한 캔버스에 놓고 GIF 또는 APNG 로.
-fn encode_anim(frames: &[wz_image::ExportFrame], as_gif: bool) -> Result<Vec<u8>, String> {
-    if frames.is_empty() {
-        return Err("애니메이션 프레임을 찾지 못했다".to_owned());
-    }
-    let (width, height, composed) = wz_image::compose_anim_frames(frames);
-    let anim: Vec<wz_image::AnimFrame<'_>> = composed
-        .iter()
-        .zip(frames)
-        .map(|(rgba, f)| wz_image::AnimFrame {
-            width,
-            height,
-            rgba: rgba.as_slice(),
-            delay_ms: f.delay_ms,
-        })
-        .collect();
-    let encoded = if as_gif {
-        wz_image::encode_gif_rgba8(width, height, &anim, 0)
-    } else {
-        wz_image::encode_apng_rgba8(width, height, &anim, 0)
-    };
-    encoded.map_err(|err| err.to_string())
 }
 
 /// `node.list` 의 한 줄을 트리 줄로. 프로세스 안 결과와 데몬 결과가 같은 규칙을 쓴다.
@@ -1190,6 +1230,7 @@ mod tests {
         let ops = AppOps::default();
         let png_out = dir.path().join("canvas.png");
         ops.request_canvas_png(
+            None,
             Arc::clone(&archive),
             Some(pack.clone()),
             move_node.clone(),
@@ -1197,6 +1238,7 @@ mod tests {
         );
         let gif_out = dir.path().join("move.gif");
         ops.request_anim(
+            None,
             archive,
             Some(pack.clone()),
             move_node,
@@ -1243,5 +1285,105 @@ mod tests {
             ),
             (3, 3)
         );
+    }
+
+    /// 인스펙터 저장(#195): 노드가 든 파일과 경로를 알면 `canvas.export_png`·`canvas.export_anim` 을
+    /// 데몬에 맡기고, 데몬을 쓰지 못하면 들고 있는 파싱된 노드로 같은 바이트를 만든다.
+    #[test]
+    fn inspector_saves_go_through_the_daemon_when_the_path_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let mob = dir.path().join("Data").join("Mob");
+        std::fs::create_dir_all(mob.join("_Canvas")).unwrap();
+        let (main, canvas) = corpus_builder::outlink_mob_pkg1();
+        let pack = mob.join("Mob_000.wz");
+        std::fs::write(&pack, main).unwrap();
+        std::fs::write(mob.join("_Canvas").join("_Canvas_000.wz"), canvas).unwrap();
+        let archive = Arc::new(wz_core::WzArchive::open(&pack).unwrap());
+        let image = archive
+            .parse_image_at(archive.find_entry_offset("0100100.img").unwrap())
+            .unwrap();
+        let move_node = image
+            .object_children()
+            .iter()
+            .find(|c| c.name.as_ref() == "move")
+            .unwrap()
+            .clone();
+        let at = Some((pack.clone(), "/0100100.img/move".to_owned()));
+
+        // 세 저장을 하고 바이트와 연산 이름을 돌려준다.
+        let save_all = |ops: &AppOps| {
+            let (png, gif, apng) = (
+                dir.path().join("a.png"),
+                dir.path().join("a.gif"),
+                dir.path().join("a.apng.png"),
+            );
+            let wait = |ops: &AppOps| match ops
+                .done_rx
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap()
+            {
+                OpsDone::Png { result, .. } | OpsDone::Anim { result, .. } => result.unwrap(),
+                OpsDone::Children { .. } => panic!("자식 목록은 요청하지 않았다"),
+            };
+            ops.request_canvas_png(
+                at.clone(),
+                Arc::clone(&archive),
+                Some(pack.clone()),
+                move_node.clone(),
+                png.clone(),
+            );
+            wait(ops);
+            for (out, gif) in [(&gif, true), (&apng, false)] {
+                ops.request_anim(
+                    at.clone(),
+                    Arc::clone(&archive),
+                    Some(pack.clone()),
+                    move_node.clone(),
+                    out.clone(),
+                    gif,
+                );
+                wait(ops);
+            }
+            [png, gif, apng].map(|p| std::fs::read(p).unwrap())
+        };
+
+        let local = save_all(&AppOps::default());
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let record = Arc::clone(&seen);
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(move |_, op, input, _| {
+                record
+                    .lock()
+                    .unwrap()
+                    .push(format!("{op} {}", input["format"].as_str().unwrap_or("-")));
+                None
+            }),
+        );
+        assert_eq!(save_all(&ops), local);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "canvas.export_png -",
+                "canvas.export_anim gif",
+                "canvas.export_anim apng"
+            ]
+        );
+        assert_eq!(&local[1][..3], b"GIF");
+
+        // 데몬이 끊겼으면 파싱된 노드로 같은 바이트.
+        let (ops, calls) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, _| {
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Local(Some("끊김".into())),
+                    daemon_pid: None,
+                })
+            }),
+        );
+        assert_eq!(save_all(&ops), local);
+        // 저장마다 다시 붙어 보고(데몬이 돌아오면 바로 쓴다) 프로세스 안에서 만들었다.
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(ops.daemon_status(), DaemonStatus::Local("끊김".into()));
     }
 }

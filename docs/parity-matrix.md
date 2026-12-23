@@ -36,7 +36,7 @@
 | 메인 창 조작(여러 WZ, 검색 결과 탭, 미리보기 자동 경로) | `MainForm` | GUI: 여러 파일 열기·전환·닫기, 검색 패널, KMST1125 `Base.wz` 를 열면 `Data/Packs` 의 `.ms`·`.mn` 도 이어서 열기 | 부분 | #109. `.mn` 실데이터 확인은 Windows |
 | 노드·문자열 검색, 질의 | `SearchWzNode`·`SearchString` | `node.search`·`node.query`, `wz query`, GUI 질의 패널 | 구현됨 | `crates/wz-app/tests/query_ops.rs` |
 | PNG·UOL 링크 따라가기(`source`·`_inlink`·`_outlink`) | `GetLinkedSourceNode` | `wz_app::ops::CanvasPixels` | 구현됨 | `crates/wz-app/tests/canvas_link_ops.rs`(#52) |
-| PNG·오디오 내보내기 | `PNG, 오디오 파일 출력` | `canvas.export_png`·`sound.export`, `wz export-png`·`sound` | 구현됨 | `crates/wz-app/tests/export_ops.rs`, `crates/wz-cli/tests/export_cli.rs` |
+| PNG·오디오 내보내기 | `PNG, 오디오 파일 출력` | `canvas.export_png`·`canvas.export_anim`·`sound.export`, `wz export-png`·`export-anim`·`sound` | 구현됨 | `crates/wz-app/tests/export_ops.rs`, `crates/wz-app/tests/canvas_link_ops.rs`, `crates/wz-cli/tests/export_cli.rs` |
 | XML 내보내기 | `XML로 내보내기` | `node.export_xml`, `wz export-xml` | 구현됨 | `export_ops.rs` |
 | 사운드 재생 | `SoundPlayer/*` | `wz-gui::sound_player` | 구현됨 | `csharp-coverage.md` WzComparerR2 표 |
 | 애니메이션 미리보기·GIF/APNG 내보내기 | `FrmGifMaker`, `AnimateEncoderFactory`(BuildIn GIF·APNG) | `wz export-anim`, GUI 인스펙터 | 구현됨 | `export_ops.rs`, `wz-db::common_controls`(`common_controls_parity.rs`, C# 대조) |

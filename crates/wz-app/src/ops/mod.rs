@@ -36,7 +36,8 @@ pub use balloon::{
     MergeError, MAX_PIXELS as BALLOON_MAX_PIXELS, MAX_SIDE as BALLOON_MAX_SIDE, REQUIRED_PARTS,
 };
 pub use canvas::{
-    anim_frames, anim_frames_in, export_png, export_png_in, CanvasExportPng, CanvasPixels, PngImage,
+    anim_frames, anim_frames_in, encode_anim, export_png, export_png_in, AnimImage,
+    CanvasExportAnim, CanvasExportPng, CanvasPixels, ExportAnimInput, ExportAnimOutput, PngImage,
 };
 pub use character::{
     character_stats_json, parse_formula_version, simulate_character, CharacterRequest,
@@ -124,6 +125,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<NodeQuery>(),
     OpEntry::of::<StringLookup>(),
     OpEntry::of::<CanvasExportPng>(),
+    OpEntry::of::<CanvasExportAnim>(),
     OpEntry::of::<NodeExportXml>(),
     OpEntry::of::<SoundExport>(),
     OpEntry::of::<MobModel>(),

@@ -201,13 +201,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 if ui.button("Canvas PNG 저장").clicked() {
-                                    save_selected_canvas(state, &arch, &node);
+                                    save_selected_canvas(state, &sel, &arch, &node);
                                 }
                                 if ui.button("GIF 저장").clicked() {
-                                    save_selected_anim(state, &arch, &node, true);
+                                    save_selected_anim(state, &sel, &arch, &node, true);
                                 }
                                 if ui.button("APNG 저장").clicked() {
-                                    save_selected_anim(state, &arch, &node, false);
+                                    save_selected_anim(state, &sel, &arch, &node, false);
                                 }
                                 if ui.button("XML 내보내기").clicked() {
                                     if let Some(out) = rfd::FileDialog::new()
@@ -277,13 +277,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 if ui.button("Canvas PNG 저장").clicked() {
-                                    save_selected_canvas(state, &arch, &node);
+                                    save_selected_canvas(state, &sel, &arch, &node);
                                 }
                                 if ui.button("GIF 저장").clicked() {
-                                    save_selected_anim(state, &arch, &node, true);
+                                    save_selected_anim(state, &sel, &arch, &node, true);
                                 }
                                 if ui.button("APNG 저장").clicked() {
-                                    save_selected_anim(state, &arch, &node, false);
+                                    save_selected_anim(state, &sel, &arch, &node, false);
                                 }
                                 if ui.button("XML 내보내기").clicked() {
                                     if let Some(out) = rfd::FileDialog::new()
@@ -560,10 +560,25 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     crate::panels::avatar_panel::show(ui, state);
 }
 
+/// 고른 이미지(`sel`)가 든 파일과 그 안 경로. 데몬에 저장을 맡길 때 쓴다(#195).
+///
+/// 경로의 어느 조각이든 같은 이름이 둘 이상이면 `None` 이다. 인스펙터는 같은 이름 중 첫 이미지를
+/// 파싱해 보이지만 가상 경로 연산은 마지막 것을 고르므로, 그때는 들고 있는 파싱된 노드로 만든다.
+fn selected_at(state: &AppState, sel: &str) -> Option<(std::path::PathBuf, String)> {
+    if !state.tree.as_ref()?.path_is_unambiguous(sel) {
+        return None;
+    }
+    state
+        .archive_path
+        .clone()
+        .map(|root| (root, sel.to_owned()))
+}
+
 /// 고른 이미지의 첫 캔버스를 PNG 로 저장한다. `_outlink` 등 링크는 워커가 따라간다
 /// (`AppOps::request_canvas_png`).
 fn save_selected_canvas(
     state: &AppState,
+    sel: &str,
     arch: &std::sync::Arc<wz_core::WzArchive>,
     node: &wz_core::image::Node,
 ) {
@@ -578,6 +593,7 @@ fn save_selected_canvas(
         return;
     };
     state.ops.request_canvas_png(
+        selected_at(state, sel),
         std::sync::Arc::clone(arch),
         state.archive_path.clone(),
         node.clone(),
@@ -589,6 +605,7 @@ fn save_selected_canvas(
 /// (`_outlink` 해석 포함)와 인코딩은 워커가 한다(`AppOps::request_anim`).
 fn save_selected_anim(
     state: &AppState,
+    sel: &str,
     arch: &std::sync::Arc<wz_core::WzArchive>,
     node: &wz_core::image::Node,
     as_gif: bool,
@@ -603,6 +620,7 @@ fn save_selected_anim(
         return;
     };
     state.ops.request_anim(
+        selected_at(state, sel),
         std::sync::Arc::clone(arch),
         state.archive_path.clone(),
         node.clone(),

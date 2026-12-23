@@ -204,3 +204,73 @@ fn cancelled_anim_export_is_an_error() {
         .unwrap_err();
     assert_eq!(err.code, wz_app::ErrorCode::Cancelled);
 }
+
+#[test]
+fn canvas_export_anim_op_matches_encoding_the_parsed_frames() {
+    // GUI 인스펙터의 GIF·APNG 저장이 데몬에 맡기는 연산(#195): 경로로 연 결과가 파싱한 노드에서
+    // 같은 함수로 만든 바이트와 같다.
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let pack = root.join("Mob").join("Mob_000.wz");
+    let archive = Arc::new(wz_core::WzArchive::open(&pack).unwrap());
+    let image = archive
+        .parse_image_at(archive.find_entry_offset("0100100.img").unwrap())
+        .unwrap();
+    let mv = image
+        .object_children()
+        .iter()
+        .find(|c| c.name.as_ref() == "move")
+        .unwrap();
+    let frames = wz_app::ops::anim_frames_in(
+        &Engine::default(),
+        archive,
+        &image,
+        mv,
+        Some(&pack),
+        &context(),
+    )
+    .unwrap();
+    for (format, gif) in [(None, false), (Some("apng"), false), (Some("gif"), true)] {
+        let mut input = json!({ "root": root, "path": "Mob/0100100.img/move" });
+        if let Some(format) = format {
+            input["format"] = Value::from(format);
+        }
+        let out: Value = Registry::builtin()
+            .dispatch(&Engine::default(), "canvas.export_anim", input, &context())
+            .unwrap();
+        let local = wz_app::ops::encode_anim(&frames, gif, "move").unwrap();
+        assert_eq!(out["frames"], 2);
+        assert_eq!(out["delays_ms"], json!([180, 180]));
+        assert_eq!(
+            (out["width"].as_u64(), out["height"].as_u64()),
+            (Some(u64::from(local.width)), Some(u64::from(local.height)))
+        );
+        assert_eq!(
+            out["animation"]["mime"],
+            if gif { "image/gif" } else { "image/apng" }
+        );
+        assert_eq!(
+            wz_app::read_artifact(&out["animation"]).unwrap(),
+            local.bytes
+        );
+    }
+}
+
+#[test]
+fn canvas_export_anim_rejects_unknown_formats_and_empty_nodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let run = |input: Value| {
+        Registry::builtin()
+            .dispatch(&Engine::default(), "canvas.export_anim", input, &context())
+            .unwrap_err()
+    };
+    let err = run(json!({ "root": root, "path": "Mob/0100100.img/move", "format": "webp" }));
+    assert_eq!(err.code, wz_app::ErrorCode::InvalidInput);
+    assert!(err.message.contains("webp"), "{}", err.message);
+    let err = run(json!({ "root": root, "path": "Mob" }));
+    assert_eq!(err.code, wz_app::ErrorCode::InvalidInput);
+    let err = wz_app::ops::encode_anim(&[], false, "Mob/x.img/none").unwrap_err();
+    assert_eq!(err.code, wz_app::ErrorCode::InvalidInput);
+    assert!(err.message.contains("Mob/x.img/none"), "{}", err.message);
+}

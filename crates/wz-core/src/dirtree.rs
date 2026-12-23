@@ -147,6 +147,54 @@ impl DirTree {
         None
     }
 
+    /// 경로의 조각마다 그 블록에서 맞는 엔트리가 하나뿐인지([`Self::find_offset`] 이 고른 엔트리가 이름만으로
+    /// 정해지는지). 같은 이름의 이미지·디렉터리가 둘 이상이면 false 다. 경로가 없어도 false.
+    ///
+    /// `find_offset` 은 같은 이름 중 첫 것을, 가상 경로 연산(`wz-app`)은 마지막 것을 고르므로 GUI 는
+    /// 이름이 겹치는 경로를 데몬에 넘기지 않는다.
+    pub fn path_is_unambiguous(&self, path: &str) -> bool {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let Some((last, dirs)) = segs.split_last() else {
+            return false;
+        };
+        let mut cursor = 0usize;
+        let mut block = &self.root;
+        let matches = |e: &RawEntry, seg: &str| {
+            let name = e.name.as_deref();
+            name == Some(seg) || name.and_then(|n| n.strip_suffix(".img")) == Some(seg)
+        };
+        for (i, seg) in dirs.iter().chain(std::iter::once(last)).enumerate() {
+            let mut found = block
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| matches(e, seg));
+            let Some((idx, entry)) = found.next() else {
+                return false;
+            };
+            if found.next().is_some() {
+                return false;
+            }
+            if i == dirs.len() {
+                return true;
+            }
+            if entry.node_type != node_type::DIRECTORY {
+                return false;
+            }
+            for e in &block.entries[..idx] {
+                if e.node_type == node_type::DIRECTORY {
+                    self.skip_subtree(&mut cursor, 0);
+                }
+            }
+            let Some(next) = self.blocks.get(cursor) else {
+                return false;
+            };
+            block = next;
+            cursor += 1;
+        }
+        false
+    }
+
     /// `cursor` 의 블록과 그 아래 블록을 모두 건너뛴다.
     fn skip_subtree(&self, cursor: &mut usize, depth: usize) {
         let Some(block) = self.blocks.get(*cursor) else {
@@ -209,6 +257,34 @@ mod find_offset_tests {
         assert_eq!(tree.find_offset("/B/x.img"), None);
         assert_eq!(tree.find_offset("/A/A1/x.img/y"), None);
         assert_eq!(tree.find_offset(""), None);
+        assert!(tree.path_is_unambiguous("/A/A1/x.img"));
+        assert!(tree.path_is_unambiguous("B/b"));
+        assert!(!tree.path_is_unambiguous("/B/x.img"));
+        assert!(!tree.path_is_unambiguous(""));
+    }
+
+    #[test]
+    fn repeated_names_are_ambiguous() {
+        // /A/x.img 와 /A/x.img(같은 이름 둘), /A/y.img 하나. `find_offset` 은 첫 것을 고른다.
+        let tree = DirTree {
+            root: DirBlock {
+                entries: vec![
+                    entry(node_type::IMAGE, "top.img", 5),
+                    entry(node_type::DIRECTORY, "A", 1),
+                ],
+            },
+            blocks: vec![DirBlock {
+                entries: vec![
+                    entry(node_type::IMAGE, "x.img", 100),
+                    entry(node_type::IMAGE, "x.img", 101),
+                    entry(node_type::IMAGE, "y.img", 102),
+                ],
+            }],
+        };
+        assert_eq!(tree.find_offset("/A/x.img"), Some(100));
+        assert!(!tree.path_is_unambiguous("/A/x.img"));
+        assert!(tree.path_is_unambiguous("/A/y.img"));
+        assert!(tree.path_is_unambiguous("/top.img"));
     }
 }
 
