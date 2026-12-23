@@ -45,6 +45,10 @@ pub trait Relay: std::fmt::Debug + Send + Sync {
         artifact_dir: &Path,
         cancel: &Arc<AtomicBool>,
     ) -> Option<Result<Value, AppError>>;
+
+    /// 도구 호출이 아닌 요청(`tools/list`·리소스 목록·산출물 읽기 등)이 성공했다. 데몬 안에서
+    /// 돌 때 유휴 시간을 다시 재게 알린다. 기본은 아무것도 하지 않는다.
+    fn activity(&self) {}
 }
 
 /// 서버 설정.
@@ -143,6 +147,13 @@ impl WzServer {
                 seconds: Semaphore::new(4),
                 heavy: Semaphore::new(1),
             }),
+        }
+    }
+
+    /// 성공한 요청을 중계(데몬)에 알린다([`Relay::activity`]).
+    fn activity(&self) {
+        if let Some(relay) = &self.inner.config.relay {
+            relay.activity();
         }
     }
 
@@ -358,6 +369,7 @@ impl ServerHandler for WzServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
+        self.activity();
         Ok(ListToolsResult::with_all_items(self.tools()))
     }
 
@@ -385,6 +397,7 @@ impl ServerHandler for WzServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
+        self.activity();
         Ok(ListResourcesResult::with_all_items(vec![Resource::new(
             "wz://engine/stats",
             "engine-stats",
@@ -398,6 +411,7 @@ impl ServerHandler for WzServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourceTemplatesResult, McpError> {
+        self.activity();
         let mut templates = vec![ResourceTemplate::new("wz://artifact/{sha256}", "artifact")
             .with_description("도구가 파일로 남긴 산출물(PNG 등)")];
         if self.inner.config.data_root.is_some() {
@@ -419,6 +433,7 @@ impl ServerHandler for WzServer {
         let contents = self.read(&request.uri, cancel).await;
         watcher.abort();
         let contents = contents?;
+        self.activity();
         Ok(ReadResourceResponse::Complete(ReadResourceResult::new(
             vec![contents],
         )))

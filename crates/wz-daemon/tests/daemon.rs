@@ -444,3 +444,131 @@ fn caller_cancel_reaches_the_operation() {
     drop(client);
     shutdown(&ep, daemon);
 }
+
+/// 서비스와 함께 띄운다(`run_with`). [`start`] 처럼 소켓이 열릴 때까지 기다린다.
+fn start_with(
+    config: DaemonConfig,
+    services: Vec<wz_daemon::Service>,
+) -> JoinHandle<Result<(), DaemonError>> {
+    let endpoint = config.endpoint.clone();
+    let handle = std::thread::spawn(move || wz_daemon::run_with(config, services));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if connect(&endpoint).is_ok() {
+            return handle;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("데몬이 뜨지 않았다");
+}
+
+fn stats(endpoint: &Endpoint) -> Value {
+    connect(endpoint)
+        .unwrap()
+        .request(method::STATS, Value::Null, Duration::from_secs(5))
+        .unwrap()
+}
+
+/// 서비스(MCP HTTP 등)의 `Handle::call` 과 IPC `call` 은 같은 실행 흐름을 탄다: 같은 결과·같은
+/// 오류이고, 끝나면 진행 중 호출 수가 0 으로 돌아온다(#191).
+#[test]
+fn service_calls_and_ipc_calls_share_one_path() {
+    let ep = endpoint();
+    let (tx, rx) = std::sync::mpsc::channel::<wz_daemon::Handle>();
+    let service = wz_daemon::Service::new("probe", move |handle| async move {
+        let _ = tx.send(handle);
+    });
+    let daemon = start_with(config(&ep), vec![service]);
+    let handle = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let artifacts = std::env::temp_dir().join("wz-daemon-test-artifacts");
+
+    // 보통 스레드에서 불러도 된다(데몬 런타임을 쓴다).
+    let via_handle = |op: &str, input: Value| {
+        handle.call(op, input, &artifacts, Arc::new(AtomicBool::new(false)))
+    };
+    let mut client = connect(&ep).unwrap();
+    let via_ipc = |client: &mut Client, op: &str, input: Value| {
+        let params = CallParams {
+            op: op.into(),
+            input,
+            artifact_dir: None,
+        };
+        client.call(&params, CallOptions::default(), |_| {})
+    };
+
+    let ok_handle = via_handle("test.sleep", json!({ "ms": 1 })).unwrap();
+    let ok_ipc = via_ipc(&mut client, "test.sleep", json!({ "ms": 1 })).unwrap();
+    assert_eq!(ok_handle, ok_ipc);
+
+    let err_handle = via_handle("nope.op", json!({})).unwrap_err();
+    let err_ipc = match via_ipc(&mut client, "nope.op", json!({})) {
+        Err(ClientError::Rpc(err)) => err,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(err_handle.code, wz_app::ErrorCode::UnknownOperation);
+    assert_eq!(err_ipc.code, error_code::OPERATION_FAILED);
+    let ipc_error: AppError = serde_json::from_value(err_ipc.data.unwrap()).unwrap();
+    assert_eq!(ipc_error.code, err_handle.code);
+    assert_eq!(ipc_error.message, err_handle.message);
+
+    let bad_input = via_handle("test.sleep", json!({ "ms": "x" })).unwrap_err();
+    assert_eq!(bad_input.code, wz_app::ErrorCode::InvalidInput);
+
+    assert_eq!(stats(&ep)["calls_in_flight"], json!(0));
+    drop(client);
+    shutdown(&ep, daemon);
+}
+
+/// 이름 붙은 서비스는 알리기 전에 `starting` 으로 보이고, 알린 뒤에는 그 값이다.
+#[test]
+fn services_show_starting_until_they_announce() {
+    let ep = endpoint();
+    let (go, wait) = tokio::sync::oneshot::channel::<()>();
+    let service = wz_daemon::Service::new("web", move |handle| async move {
+        let _ = wait.await;
+        handle.announce(
+            "web",
+            json!({ "state": "ready", "url": "http://127.0.0.1:1/x" }),
+        );
+    });
+    let daemon = start_with(config(&ep), vec![service]);
+    assert_eq!(
+        stats(&ep)["services"]["web"],
+        json!({ "state": "starting" })
+    );
+    go.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let web = stats(&ep)["services"]["web"].clone();
+        if web["state"] == "ready" {
+            assert_eq!(web["url"], "http://127.0.0.1:1/x");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{web}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    shutdown(&ep, daemon);
+}
+
+/// 서비스가 `touch` 하는 동안에는 유휴 종료가 오지 않는다(MCP `tools/list` 같은 요청).
+#[test]
+fn service_activity_delays_idle_exit() {
+    let ep = endpoint();
+    let mut cfg = config(&ep);
+    cfg.idle_exit = Some(Duration::from_millis(600));
+    let busy_for = Duration::from_millis(1800);
+    let service = wz_daemon::Service::new("busy", move |handle| async move {
+        let begun = Instant::now();
+        while begun.elapsed() < busy_for {
+            handle.touch();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+    let started = Instant::now();
+    let daemon = std::thread::spawn(move || wz_daemon::run_with(cfg, vec![service]));
+    daemon.join().unwrap().unwrap();
+    let lived = started.elapsed();
+    // touch 가 없었다면 0.6초 남짓에 끝났다.
+    assert!(lived >= busy_for, "{lived:?}");
+    assert!(lived < Duration::from_secs(10), "{lived:?}");
+}

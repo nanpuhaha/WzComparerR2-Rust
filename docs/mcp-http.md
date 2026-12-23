@@ -23,7 +23,8 @@ data_roots = ["C:/Nexon/Maple/Data"]
 # data_root = "C:/Nexon/Maple/Data"
 # tailscale serve 가 넘기는 Host 이름(아래 2 의 기계 이름). 루프백 이름은 늘 받는다.
 allowed_hosts = ["my-pc.tail1234.ts.net"]
-# 토큰 파일. 없으면 daemon.toml 옆의 mcp-token 이고, 파일이 없으면 데몬이 새로 만든다
+# 토큰 파일. 없으면 실제로 읽은 daemon.toml(WZ_DAEMON_CONFIG 로 고른 파일 포함) 옆의
+# mcp-token 이고, 파일이 없으면 데몬이 새로 만든다
 # (Unix 는 0600). 토큰을 바꾸려면 파일을 지우고 데몬을 다시 띄운다.
 # token_file = "..."
 ```
@@ -43,8 +44,10 @@ $ wz daemon status
 
 GUI 상태 표시줄에는 "데몬 연결됨 (pid …) · MCP HTTP" 단추가 보인다. 누르면(키보드는 Tab 으로
 가서 Enter) "데몬 상태" 창이 열리고, 주소·토큰 파일·`tailscale serve` 명령을 글로 고르거나
-"주소 복사"·"tailscale serve 명령 복사" 단추로 복사한다. 포트가 이미 쓰이면 "MCP HTTP 를 열지
-못했다", 데몬에 상태를 묻지 못하면 "MCP HTTP 상태를 확인할 수 없음" 이 보인다(꺼짐과 다르다).
+"주소 복사"·"tailscale serve 명령 복사" 단추로 복사한다. 데몬이 막 떠서 아직 여는 중이면 "시작 중",
+포트가 이미 쓰이면 "MCP HTTP 를 열지 못했다", 데몬에 상태를 묻지 못하면 "MCP HTTP 상태를 확인할 수
+없음" 이 보인다(설정으로 끈 "꺼짐" 과 다르다). `wz daemon status` 도 같은 넷(꺼짐·시작 중·주소·열지
+못함)을 구분한다.
 
 ## 2. tailnet 에만 내보내기
 

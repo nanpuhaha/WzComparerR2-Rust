@@ -75,6 +75,9 @@ impl DaemonStatus {
                     }
                     text
                 }
+                McpHttpView::Known(wz_client::McpHttp::Starting) => {
+                    "MCP HTTP 시작 중 (데몬이 여는 중)".to_owned()
+                }
                 McpHttpView::Known(wz_client::McpHttp::Failed(err)) => {
                     format!("MCP HTTP 를 열지 못했다: {err}")
                 }

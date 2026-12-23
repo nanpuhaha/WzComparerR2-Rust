@@ -229,4 +229,116 @@ mod tests {
         assert!(bind("192.168.0.10:0".parse().unwrap()).await.is_err());
         assert!(bind("127.0.0.1:0".parse().unwrap()).await.is_ok());
     }
+
+    #[derive(Debug, Default)]
+    struct CountingRelay {
+        activity: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::Relay for CountingRelay {
+        fn call(
+            &self,
+            _op: &str,
+            _input: &serde_json::Value,
+            _artifact_dir: &std::path::Path,
+            _cancel: &Arc<std::sync::atomic::AtomicBool>,
+        ) -> Option<Result<serde_json::Value, wz_app::AppError>> {
+            None
+        }
+
+        fn activity(&self) {
+            self.activity
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// 요청 하나를 보내고 `want` 가 보이거나 연결이 닫힐 때까지 읽는다(헤더와 본문 그대로).
+    fn post(
+        addr: SocketAddr,
+        token: &str,
+        session: Option<&str>,
+        body: &str,
+        want: &str,
+    ) -> String {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let session = session.map_or_else(String::new, |s| format!("Mcp-Session-Id: {s}\r\n"));
+        write!(
+            stream,
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nConnection: close\r\n{session}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut text = String::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => text.push_str(&String::from_utf8_lossy(&buf[..n])),
+            }
+            if text.contains(want) {
+                break;
+            }
+        }
+        text
+    }
+
+    /// `tools/list` 같은 도구 밖 요청도 성공하면 중계에 활동으로 알린다(데몬 유휴 시간).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn successful_requests_count_as_activity() {
+        let relay = Arc::new(CountingRelay::default());
+        let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let token = "t".repeat(32);
+        let root = std::env::temp_dir();
+        let config = Config {
+            data_root: None,
+            artifact_dir: root.clone(),
+            relay: Some(relay.clone()),
+            data_roots: Some(vec![root]),
+        };
+        let http = HttpConfig {
+            token: token.clone(),
+            extra_hosts: Vec::new(),
+        };
+        tokio::spawn(serve(listener, config, http, std::future::pending()));
+        let before = relay.activity.load(std::sync::atomic::Ordering::SeqCst);
+        tokio::task::spawn_blocking(move || {
+            let init = post(
+                addr,
+                &token,
+                None,
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+                "\"id\":1",
+            );
+            let session = init
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("mcp-session-id").then(|| v.trim().to_owned())
+                })
+                .expect("세션 id");
+            post(
+                addr,
+                &token,
+                Some(&session),
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                "HTTP/1.1 202",
+            );
+            let list = post(
+                addr,
+                &token,
+                Some(&session),
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+                "wz_node_list",
+            );
+            assert!(list.contains("wz_node_list"), "{list}");
+        })
+        .await
+        .unwrap();
+        assert!(relay.activity.load(std::sync::atomic::Ordering::SeqCst) > before);
+    }
 }

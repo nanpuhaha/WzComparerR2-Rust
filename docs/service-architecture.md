@@ -61,7 +61,7 @@ pub trait Operation: Send + Sync + 'static {
 ## 4. MCP (`wz-mcp`, `wz mcp`)
 
 - 전송: stdio(`wz mcp`)와, 데몬 안의 Streamable HTTP(#185, `daemon.toml` 의 `[mcp_http]`, 기본 꺼짐).
-  - HTTP 는 `wz-mcp` 의 `http` 기능(`rmcp` `transport-streamable-http-server` + `hyper`)이다. 데몬이 `wz_daemon::run_with` 로 받은 서비스로 같은 tokio 런타임에서 돌고, 도구 호출은 `wz_daemon::Handle::call` 로 데몬 엔진에 바로 간다(IPC 를 거치지 않는다, 같은 reload 문·비용 등급 한도·종료 취소). `wz-daemon` 은 MCP 를 모른다: 서비스를 조립하는 것은 `wz-cli` 다.
+  - HTTP 는 `wz-mcp` 의 `http` 기능(`rmcp` `transport-streamable-http-server` + `hyper`)이다. 데몬이 `wz_daemon::run_with` 로 받은 이름 붙은 서비스(`wz_daemon::Service`, 알리기 전에는 `stats.services.<이름> = {"state":"starting"}`)로 같은 tokio 런타임에서 돌고, 도구 호출은 `wz_daemon::Handle::call` 로 데몬 엔진에 바로 간다(IPC 를 거치지 않는다). IPC `call` 과 `Handle::call` 은 데몬 안의 같은 실행 흐름(`Call`: 연산 찾기·진행 중 호출 집계·reload 문·비용 등급 자리·로그)을 쓰고, 진행률·하트비트·응답 형식만 어댑터마다 다르다. 도구 밖 요청(`tools/list`·리소스)도 `Relay::activity` → `Handle::touch` 로 유휴 시간을 다시 잰다. `wz-daemon` 은 MCP 를 모른다: 서비스를 조립하는 것은 `wz-cli` 다.
   - 루프백(`127.0.0.1`, `::1`)에만 묶는다(설정·`wz_mcp::http::bind` 가 함께 거부). tailnet 에 열 때는 `tailscale serve` 가 이 주소로 넘긴다.
   - 모든 요청에 `Authorization: Bearer <토큰>`. 토큰은 `token_file`(기본 설정 폴더의 `mcp-token`, 없으면 데몬이 0600 으로 만든다). 없거나 틀리면 401.
   - `Host` 는 루프백과 `allowed_hosts`(예: tailnet 이름)만 받는다(rmcp DNS 리바인딩 검사).
