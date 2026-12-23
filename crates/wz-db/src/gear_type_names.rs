@@ -331,8 +331,10 @@ mod tests {
         assert_eq!(gear_type_string("not_a_gear_type"), None);
     }
 
-    /// `GearType` 이름 162개는 서로 다르고, 라벨이 없는 것은 원본 `ItemStringHelper` 에 빠진 6개뿐이다
-    /// (이 장비의 툴팁 그림 이름은 `[기타]`·`[무기]` 로 떨어진다).
+    /// `GearType` 이름 162개는 서로 다르고, 라벨이 없는 것은 6개뿐이다(이 장비의 툴팁 그림 이름은
+    /// `[기타]`·`[무기]` 로 떨어진다). 라벨은 C# 실행 결과(`tests/fixtures/gear_type_names_expected.json`)를
+    /// 따른다. 그 뒤의 원본은 `equipBag`·`primeAuthenticSymbol` 에 라벨을 더했으므로, 픽스처를 다시
+    /// 만들면(#119) 이 목록도 줄어든다.
     #[test]
     fn gear_type_names_have_labels_except_six() {
         let names: Vec<&str> = (-10..1_000_000).filter_map(super::gear_type_name).collect();
