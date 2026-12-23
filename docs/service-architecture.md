@@ -67,7 +67,7 @@ pub trait Operation: Send + Sync + 'static {
   - `Host` 는 루프백과 `allowed_hosts`(예: tailnet 이름)만 받는다(rmcp DNS 리바인딩 검사).
   - 파일 경로 입력(`wz_app::filesystem_fields`)은 실제 위치로 풀어 `data_roots` 안이어야 한다. 밖이면 도구 오류(`isError`). `root` 를 생략하면 `data_root`(기본 `data_roots` 첫째).
   - `rand` 는 rmcp 경유로만 들어온다(ADR-0005 예외, deny 케이스 `wz-mcp->rand`).
-  - `wz daemon status` 가 주소·토큰 파일 위치를 보인다(`stats.services.mcp_http`).
+  - `wz daemon status` 와 GUI 상태 표시줄이 주소·토큰 파일·`tailscale serve` 명령을 보인다(`stats.services.mcp_http`, `wz_client::McpHttp`). 설정과 tailnet 공개 방법은 `docs/mcp-http.md`.
 - 라이브러리: `rmcp` 3.x, `server`·`macros`·`transport-io`, default-features 끔. 도구는 레지스트리에서 동적으로 등록한다.
 - 데몬이 있으면 IPC로 중계하고 없으면 프로세스 안 `Engine`을 쓴다. 로그는 stderr만(stdout은 프로토콜 전용).
   - 구현: `wz-mcp`는 IPC를 모르고 `Config::relay`(`Relay` 트레이트)만 안다. `wz mcp`가 `--daemon`/`WZ_DAEMON` 모드로 `McpRelay`(`wz-cli`의 데몬 클라이언트)를 넘긴다. 도구 호출마다 데몬에 연결하고(연결 하나는 요청 하나씩), MCP 요청 취소는 `Client::call_cancellable`로 데몬의 `cancel`이 된다. `auto`에서 데몬이 없거나 읽기 전용 연산 호출이 실패하면 프로세스 안에서 돌리고, `require`면 도구 오류 결과(`isError`)로 알린다. `wz://engine/stats`도 같은 길이라 중계 중에는 데몬 엔진 통계다.

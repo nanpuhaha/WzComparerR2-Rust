@@ -25,6 +25,8 @@ pub enum DaemonStatus {
     Connected {
         /// 데몬 pid.
         pid: u32,
+        /// 데몬 안의 MCP HTTP(#186). 붙을 때 한 번 읽는다.
+        mcp_http: wz_client::McpHttp,
     },
     /// 데몬을 쓰지 못해 프로세스 안에서 돈다. 까닭.
     Local(String),
@@ -36,18 +38,45 @@ impl DaemonStatus {
         match self {
             Self::Off => "데몬 꺼짐".to_owned(),
             Self::Starting => "데몬 연결 중…".to_owned(),
-            Self::Connected { pid } => format!("데몬 연결됨 (pid {pid})"),
+            Self::Connected {
+                pid,
+                mcp_http: wz_client::McpHttp::Listening { .. },
+            } => format!("데몬 연결됨 (pid {pid}) · MCP HTTP"),
+            Self::Connected { pid, .. } => format!("데몬 연결됨 (pid {pid})"),
             Self::Local(_) => "데몬 없이 실행 중".to_owned(),
         }
     }
 
-    /// 마우스를 올렸을 때 보일 까닭.
-    pub fn detail(&self) -> Option<&str> {
+    /// 마우스를 올렸을 때 보일 까닭·MCP HTTP 주소.
+    pub fn detail(&self) -> Option<String> {
         match self {
-            Self::Local(why) => Some(why),
+            Self::Local(why) => Some(why.clone()),
+            Self::Connected { mcp_http, .. } => Some(match mcp_http {
+                wz_client::McpHttp::Listening { url, token_file } => {
+                    let mut text = format!(
+                        "MCP HTTP: {url}\n토큰 파일: {}",
+                        token_file.as_deref().unwrap_or("?")
+                    );
+                    if let Some(target) = mcp_http.serve_target() {
+                        text.push_str(&format!("\ntailnet 에 열기: tailscale serve --bg {target}"));
+                    }
+                    text
+                }
+                wz_client::McpHttp::Failed(err) => format!("MCP HTTP 를 열지 못했다: {err}"),
+                wz_client::McpHttp::Off => {
+                    "MCP HTTP 꺼짐 (daemon.toml 의 [mcp_http] 로 켠다)".to_owned()
+                }
+            }),
             _ => None,
         }
     }
+}
+
+/// 데몬의 MCP HTTP 상태. 묻지 못하면 꺼짐으로 본다.
+fn mcp_http_now() -> wz_client::McpHttp {
+    wz_client::daemon_stats().map_or(wz_client::McpHttp::Off, |stats| {
+        wz_client::McpHttp::from_stats(&stats)
+    })
 }
 
 /// 트리에 보일 자식 노드 하나(`node.list` 결과).
@@ -171,7 +200,10 @@ impl AppOps {
         let ops = self.clone();
         std::thread::spawn(move || {
             let status = match wz_client::ensure_running(&wz) {
-                Ok(info) => DaemonStatus::Connected { pid: info.pid },
+                Ok(info) => DaemonStatus::Connected {
+                    pid: info.pid,
+                    mcp_http: mcp_http_now(),
+                },
                 Err(why) => {
                     DaemonStatus::Local(format!("데몬을 쓰지 못해 프로세스 안에서 실행한다: {why}"))
                 }
@@ -198,7 +230,10 @@ impl AppOps {
                 if matches!(before, DaemonStatus::Local(_)) {
                     // 끊겼던 데몬이 다시 답했다(사용자가 다시 띄웠다).
                     if let Ok((_, info)) = wz_client::connect() {
-                        self.set_daemon_status(DaemonStatus::Connected { pid: info.pid });
+                        self.set_daemon_status(DaemonStatus::Connected {
+                            pid: info.pid,
+                            mcp_http: mcp_http_now(),
+                        });
                     }
                 }
                 Some(result)
@@ -664,12 +699,28 @@ mod tests {
     #[test]
     fn daemon_status_labels() {
         assert_eq!(DaemonStatus::Off.label(), "데몬 꺼짐");
-        assert_eq!(
-            DaemonStatus::Connected { pid: 7 }.label(),
-            "데몬 연결됨 (pid 7)"
+        let off = DaemonStatus::Connected {
+            pid: 7,
+            mcp_http: wz_client::McpHttp::Off,
+        };
+        assert_eq!(off.label(), "데몬 연결됨 (pid 7)");
+        assert!(off.detail().unwrap().contains("[mcp_http]"));
+        let on = DaemonStatus::Connected {
+            pid: 7,
+            mcp_http: wz_client::McpHttp::Listening {
+                url: "http://127.0.0.1:52187/mcp".into(),
+                token_file: Some("/cfg/mcp-token".into()),
+            },
+        };
+        assert_eq!(on.label(), "데몬 연결됨 (pid 7) · MCP HTTP");
+        let detail = on.detail().unwrap();
+        assert!(detail.contains("http://127.0.0.1:52187/mcp"), "{detail}");
+        assert!(
+            detail.contains("tailscale serve --bg http://127.0.0.1:52187"),
+            "{detail}"
         );
         let local = DaemonStatus::Local("까닭".into());
-        assert_eq!(local.detail(), Some("까닭"));
+        assert_eq!(local.detail().as_deref(), Some("까닭"));
         assert_eq!(DaemonStatus::Starting.detail(), None);
     }
 

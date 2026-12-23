@@ -432,14 +432,21 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             "  연결: {}, 진행 중 호출: {}",
             stats["connections"], stats["calls_in_flight"]
         );
-        let http = &stats["services"]["mcp_http"];
-        match (http["url"].as_str(), http["error"].as_str()) {
-            (Some(url), _) => println!(
-                "  MCP HTTP: {url} (토큰 파일 {})",
-                http["token_file"].as_str().unwrap_or("?")
-            ),
-            (None, Some(err)) => println!("  MCP HTTP: 열지 못함 ({err})"),
-            (None, None) => println!("  MCP HTTP: 꺼짐 (daemon.toml [mcp_http])"),
+        let http = wz_client::McpHttp::from_stats(&stats);
+        match &http {
+            wz_client::McpHttp::Listening { url, token_file } => {
+                println!(
+                    "  MCP HTTP: {url} (토큰 파일 {})",
+                    token_file.as_deref().unwrap_or("?")
+                );
+                if let Some(target) = http.serve_target() {
+                    println!(
+                        "    tailnet 에 열기: tailscale serve --bg {target} (docs/mcp-http.md)"
+                    );
+                }
+            }
+            wz_client::McpHttp::Failed(err) => println!("  MCP HTTP: 열지 못함 ({err})"),
+            wz_client::McpHttp::Off => println!("  MCP HTTP: 꺼짐 (daemon.toml [mcp_http])"),
         }
     }
     Ok(())

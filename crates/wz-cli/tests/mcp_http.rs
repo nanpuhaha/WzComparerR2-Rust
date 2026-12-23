@@ -338,10 +338,15 @@ fn http_session_matches_golden_and_rejects_strangers() {
         .to_owned();
     assert_eq!(token.len(), 64, "새로 만든 토큰");
 
-    // 사람이 읽는 상태에도 주소가 보인다(#186 이 tailscale 안내를 붙인다).
+    // 사람이 읽는 상태에도 주소와 tailscale serve 명령이 보인다(#186).
     let human = daemon.wz(&["daemon", "status"]);
     let human = String::from_utf8_lossy(&human.stdout);
     assert!(human.contains(&format!("MCP HTTP: {url}")), "{human}");
+    let target = url.strip_suffix("/mcp").unwrap();
+    assert!(
+        human.contains(&format!("tailscale serve --bg {target}")),
+        "{human}"
+    );
 
     let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {},
