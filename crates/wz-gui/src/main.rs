@@ -13,6 +13,7 @@ mod async_io;
 mod background;
 mod camera_input;
 mod compose;
+mod daemon_view;
 mod illuminant;
 mod life;
 mod minimap;

@@ -184,6 +184,58 @@ pub fn ensure_running(wz: &Path) -> Result<HelloResult, Unavailable> {
     connect().map(|(_, info)| info)
 }
 
+/// 데몬 `stats` 를 묻는다.
+///
+/// # Errors
+/// [`connect`] 와 같다. `stats` 요청이 실패하면 [`Unavailable::Unusable`].
+pub fn daemon_stats() -> Result<Value, Unavailable> {
+    let (mut client, _) = connect()?;
+    client
+        .request(wz_ipc::method::STATS, Value::Null, Duration::from_secs(5))
+        .map_err(Unavailable::Unusable)
+}
+
+/// 데몬 안의 MCP Streamable HTTP 상태(`stats.services.mcp_http`, #185·#186).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpHttp {
+    /// `daemon.toml` 의 `[mcp_http]` 가 꺼져 있다.
+    Off,
+    /// 듣고 있다.
+    Listening {
+        /// `http://127.0.0.1:<포트>/mcp`.
+        url: String,
+        /// 토큰 파일.
+        token_file: Option<String>,
+    },
+    /// 켰지만 열지 못했다(포트가 쓰이는 중 등).
+    Failed(String),
+}
+
+impl McpHttp {
+    /// 데몬 `stats` 에서 읽는다.
+    #[must_use]
+    pub fn from_stats(stats: &Value) -> Self {
+        let http = &stats["services"]["mcp_http"];
+        match (http["url"].as_str(), http["error"].as_str()) {
+            (Some(url), _) => Self::Listening {
+                url: url.to_owned(),
+                token_file: http["token_file"].as_str().map(str::to_owned),
+            },
+            (None, Some(err)) => Self::Failed(err.to_owned()),
+            (None, None) => Self::Off,
+        }
+    }
+
+    /// `tailscale serve` 가 넘길 로컬 대상(`http://127.0.0.1:<포트>`). 듣고 있을 때만.
+    #[must_use]
+    pub fn serve_target(&self) -> Option<&str> {
+        match self {
+            Self::Listening { url, .. } => url.strip_suffix("/mcp"),
+            _ => None,
+        }
+    }
+}
+
 /// GUI 가 데몬을 띄울 때 쓰는 `wz` 프로그램. 이 프로그램과 같은 폴더의 `wz`(Windows `wz.exe`)가
 /// 있으면 그것을, 없으면 `PATH` 에서 찾게 `wz` 를 돌려준다.
 #[must_use]
@@ -444,5 +496,25 @@ mod tests {
                 Err(Unavailable::Unusable(ClientError::Closed))
             });
         assert!(matches!(unusable, Relayed::Local(Some(_))));
+    }
+
+    #[test]
+    fn mcp_http_state_from_stats() {
+        use serde_json::json;
+        assert_eq!(McpHttp::from_stats(&json!({})), McpHttp::Off);
+        let on = McpHttp::from_stats(&json!({ "services": { "mcp_http": {
+            "url": "http://127.0.0.1:52187/mcp", "token_file": "/t" } } }));
+        assert_eq!(
+            on,
+            McpHttp::Listening {
+                url: "http://127.0.0.1:52187/mcp".into(),
+                token_file: Some("/t".into())
+            }
+        );
+        assert_eq!(on.serve_target(), Some("http://127.0.0.1:52187"));
+        let failed =
+            McpHttp::from_stats(&json!({ "services": { "mcp_http": { "error": "busy" } } }));
+        assert_eq!(failed, McpHttp::Failed("busy".into()));
+        assert_eq!(failed.serve_target(), None);
     }
 }

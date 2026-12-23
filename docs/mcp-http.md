@@ -1,0 +1,114 @@
+# MCP HTTP 와 tailnet
+
+데몬(`wz daemon`)은 stdio MCP(`wz mcp`)와 같은 도구를 Streamable HTTP 로도 연다(#185). 다른
+기기의 에이전트가 쓰려면 이 HTTP 를 `tailscale serve` 로 자기 tailnet 에만 내보낸다(#186).
+GUI 를 닫아도 데몬이 살아 있는 한 HTTP 도 계속 답한다.
+
+```text
+다른 기기의 에이전트 ──HTTPS(tailnet)──▶ tailscale serve ──▶ http://127.0.0.1:52187/mcp (wz 데몬)
+```
+
+## 1. 데몬에서 켜기
+
+`daemon.toml`(`wz daemon config` 가 위치를 알려 준다)에 적는다. 기본은 꺼짐이다.
+
+```toml
+[mcp_http]
+enabled = true
+# 루프백만 받는다(127.0.0.1, ::1). 0.0.0.0 같은 주소는 데몬이 시작하지 않는다.
+listen = "127.0.0.1:52187"
+# 도구가 읽을 수 있는 폴더. 이 밖의 경로(root·path·old·new)는 도구 오류다. 꼭 적는다.
+data_roots = ["C:/Nexon/Maple/Data"]
+# root 를 생략한 도구 호출이 쓸 폴더. 없으면 data_roots 의 첫째.
+# data_root = "C:/Nexon/Maple/Data"
+# tailscale serve 가 넘기는 Host 이름(아래 2 의 기계 이름). 루프백 이름은 늘 받는다.
+allowed_hosts = ["my-pc.tail1234.ts.net"]
+# 토큰 파일. 없으면 daemon.toml 옆의 mcp-token 이고, 파일이 없으면 데몬이 새로 만든다
+# (Unix 는 0600). 토큰을 바꾸려면 파일을 지우고 데몬을 다시 띄운다.
+# token_file = "..."
+```
+
+설정은 데몬이 시작할 때만 읽는다. 바꾼 뒤에는 데몬 자체를 다시 띄운다: `wz daemon stop` 다음
+`wz daemon start`(또는 데몬을 멈춘 뒤 GUI 를 켠다). GUI 만 닫았다 다시 열면 떠 있는 데몬에 다시
+붙을 뿐이라 새 설정이 적용되지 않는다. 그리고 확인한다.
+
+```text
+$ wz daemon status
+데몬 실행 중: pid 4242, 버전 0.2.0
+  …
+  MCP HTTP: http://127.0.0.1:52187/mcp (토큰 파일 C:\Users\me\AppData\Roaming\wzcr\mcp-token)
+    tailnet 에 열기 (docs/mcp-http.md):
+    tailscale serve --bg http://127.0.0.1:52187
+```
+
+GUI 상태 표시줄에는 "데몬 연결됨 (pid …) · MCP HTTP" 단추가 보인다. 누르면(키보드는 Tab 으로
+가서 Enter) "데몬 상태" 창이 열리고, 주소·토큰 파일·`tailscale serve` 명령을 글로 고르거나
+"주소 복사"·"tailscale serve 명령 복사" 단추로 복사한다. 포트가 이미 쓰이면 "MCP HTTP 를 열지
+못했다", 데몬에 상태를 묻지 못하면 "MCP HTTP 상태를 확인할 수 없음" 이 보인다(꺼짐과 다르다).
+
+## 2. tailnet 에만 내보내기
+
+데몬이 도는 기기에서 한 번 실행한다. `--bg` 는 재부팅 뒤에도 유지된다.
+
+```sh
+tailscale serve --bg http://127.0.0.1:52187
+tailscale serve status    # https://my-pc.tail1234.ts.net/ → http://127.0.0.1:52187
+```
+
+* 주소는 `https://<기계 이름>.<tailnet 이름>.ts.net/mcp` 가 된다. 인증서는 tailscale 이 붙인다
+  (관리 콘솔에서 HTTPS 인증서를 켜 둬야 한다).
+* `tailscale serve` 는 들어온 `Host` 를 그대로 넘긴다. 그래서 `allowed_hosts` 에 그 이름을
+  적어야 한다. 적지 않으면 데몬이 4xx 로 거부한다(DNS 리바인딩 방어).
+* `listen` 을 IPv6 루프백(`[::1]:52187`)으로 두면 `tailscale serve --bg http://[::1]:52187`
+  이 된다. 대상 주소의 IPv6 대괄호를 지키는 수정(tailscale/tailscale#21058)이 들어간 Tailscale 이
+  필요하다(v1.102.5 소스에는 없고 v1.104.1 소스에는 있다). 기본 `127.0.0.1` 은 상관없다.
+* 인터넷에 여는 `tailscale funnel` 은 쓰지 않는다. 토큰이 있어도 게임 데이터를 바깥에 열 까닭이 없다.
+* 끄기: `tailscale serve reset`. 이 기기의 다른 serve 설정도 함께 지우니, 다른 것이 있으면
+  `tailscale serve status` 를 보고 그 항목만 끈다.
+
+## 3. 에이전트 설정
+
+토큰은 1 의 토큰 파일 내용이다. 토큰을 저장소·채팅에 붙이지 않는다. 환경 변수로 넘긴다.
+
+Claude Code:
+
+```sh
+claude mcp add --transport http wz https://my-pc.tail1234.ts.net/mcp \
+  --header "Authorization: Bearer $WZ_MCP_TOKEN"
+```
+
+`.mcp.json` 처럼 JSON 으로 적는 클라이언트:
+
+```json
+{
+  "mcpServers": {
+    "wz": {
+      "type": "http",
+      "url": "https://my-pc.tail1234.ts.net/mcp",
+      "headers": { "Authorization": "Bearer ${WZ_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+같은 기기에서는 tailscale 없이 `http://127.0.0.1:52187/mcp` 로 붙어도 된다. 데몬을 쓰지 않는
+stdio 도 그대로다(`wz mcp --data-root <폴더>`).
+
+## 4. 무엇을 막는가
+
+| 요청 | 결과 |
+| --- | --- |
+| `Authorization` 없음·틀림 | 401 |
+| `/mcp` 밖 경로 | 404 |
+| 모르는 `Host` | 4xx (rmcp 검사) |
+| `data_roots` 밖 파일 경로(`..`·심볼릭 링크 포함) | 도구 오류(`isError`) |
+| `listen` 이 루프백이 아님 | 데몬이 시작하지 않는다 |
+
+도구는 모두 읽기 전용이고 산출물(PNG·HTML)은 응답에 붙거나 `wz://artifact/…` 리소스로 읽는다
+(MCP 정책). 디스크에 쓰는 도구는 없다.
+
+## 5. 확인할 것(사용자 기기)
+
+클라우드 CI 는 루프백 HTTP 까지만 시험한다(`crates/wz-cli/tests/mcp_http.rs`). 다른 기기에서
+tailnet 으로 붙어 `tools/list` 와 `wz_node_list` 가 되는지는 데몬을 띄운 기기와 다른 기기에서
+확인한다.
