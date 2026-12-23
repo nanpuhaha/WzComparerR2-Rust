@@ -101,6 +101,40 @@ pub enum ArtifactLocation {
     },
 }
 
+/// JSON 으로 받은 산출물(연산 출력의 [`Artifact`])의 바이트를 읽는다. 응답 안의 Base64 를 풀거나
+/// 산출물 파일을 읽고, 길이와 SHA-256 이 맞는지 확인한다. 데몬에 맡긴 연산의 결과를 GUI 가 읽을 때
+/// 쓴다(#183).
+///
+/// # Errors
+/// 형식이 맞지 않거나, 파일을 읽지 못하거나, 길이·해시가 다르면 [`crate::ErrorCode::Internal`].
+pub fn read_artifact(value: &serde_json::Value) -> Result<Vec<u8>, AppError> {
+    let field = |name: &str| value.get(name);
+    let location =
+        field("location").ok_or_else(|| AppError::internal("산출물에 location 이 없다"))?;
+    let bytes = match location.get("kind").and_then(serde_json::Value::as_str) {
+        Some("inline") => location
+            .get("base64")
+            .and_then(serde_json::Value::as_str)
+            .and_then(crate::base64::decode)
+            .ok_or_else(|| AppError::internal("산출물 Base64 를 풀 수 없다"))?,
+        Some("file") => {
+            let path = location
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| AppError::internal("산출물 파일 경로가 없다"))?;
+            std::fs::read(path)
+                .map_err(|err| AppError::internal(format!("산출물 {path}: {err}")))?
+        }
+        other => return Err(AppError::internal(format!("모르는 산출물 위치: {other:?}"))),
+    };
+    let len = field("bytes_len").and_then(serde_json::Value::as_u64);
+    let sha = field("sha256").and_then(serde_json::Value::as_str);
+    if len != Some(bytes.len() as u64) || sha != Some(hex(&Sha256::digest(&bytes)).as_str()) {
+        return Err(AppError::internal("산출물 길이나 SHA-256 이 맞지 않는다"));
+    }
+    Ok(bytes)
+}
+
 fn write_once(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     // 이름은 내용 해시다. 이미 있는 파일이 같은 바이트일 때만 그대로 쓰고, 다르면(손상·덮어씀)
     // 새로 써서 바꾼다.
@@ -172,6 +206,25 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_artifact_reads_inline_and_file_and_checks_the_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ArtifactPolicy {
+            dir: dir.path().to_path_buf(),
+            inline_limit: 4,
+        };
+        for bytes in [&b"abc"[..], b"0123456789"] {
+            let artifact = policy
+                .store(bytes, "application/octet-stream", "bin")
+                .unwrap();
+            let json = serde_json::to_value(&artifact).unwrap();
+            assert_eq!(read_artifact(&json).unwrap(), bytes);
+        }
+        let mut bad = serde_json::to_value(policy.store(b"abc", "x/y", "bin").unwrap()).unwrap();
+        bad["sha256"] = "00".into();
+        assert!(read_artifact(&bad).is_err());
+    }
 
     #[test]
     fn small_bytes_are_inline() {

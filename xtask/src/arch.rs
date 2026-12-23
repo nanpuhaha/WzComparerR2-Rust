@@ -469,9 +469,10 @@ const RULES: &[Rule] = &[
             "crossbeam-channel",
             // 검색 패널의 정규식(원본 `checkBoxItemRegex`, #109).
             "regex",
-            // CLI·MCP 와 같은 연산을 프로세스 안에서 쓴다(#62). 데몬 쪽(wz-ipc·wz-daemon·wz-mcp)은
-            // 쓰지 않는다: GUI 는 데몬 없이 동작한다.
+            // 데몬에 붙고(#183, wz-client), 데몬을 쓸 수 없으면 같은 연산을 프로세스 안에서 쓴다(#62).
+            // 소켓(wz-ipc)·데몬·MCP 크레이트는 직접 쓰지 않는다.
             "wz-app",
+            "wz-client",
             "tempfile",
             "corpus-builder",
             // 시험 전용(dev-dependency): 메인 트리의 Unity 줄을 합성 Classic World 폴더로 본다(#172).

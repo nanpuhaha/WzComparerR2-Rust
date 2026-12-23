@@ -23,9 +23,64 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
     out
 }
 
+/// [`encode`] 의 반대. 패딩이 맞지 않거나 알파벳 밖 글자가 있으면 `None`.
+pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let value = |c: u8| -> Option<u32> {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        Some(u32::from(v))
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    let chunks = bytes.chunks(4);
+    let last = chunks.len().saturating_sub(1);
+    for (index, chunk) in chunks.enumerate() {
+        let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
+        if pad > 2 || (pad > 0 && index != last) {
+            return None;
+        }
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            let v = if i >= 4 - pad { 0 } else { value(c)? };
+            n = (n << 6) | v;
+        }
+        let triple = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(triple.get(..3 - pad)?);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::encode;
+    use super::{decode, encode};
+
+    #[test]
+    fn decode_round_trips_and_rejects_bad_input() {
+        for text in [
+            &b""[..],
+            b"f",
+            b"fo",
+            b"foo",
+            b"foob",
+            b"fooba",
+            b"foobar",
+            &[0, 255, 128],
+        ] {
+            assert_eq!(decode(&encode(text)).as_deref(), Some(text));
+        }
+        assert_eq!(decode("Zg="), None, "길이가 4의 배수가 아니다");
+        assert_eq!(decode("Zg==Zg=="), None, "패딩은 끝에만");
+        assert_eq!(decode("Z!=="), None, "알파벳 밖");
+    }
 
     #[test]
     fn rfc4648_vectors() {

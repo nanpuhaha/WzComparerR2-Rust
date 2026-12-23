@@ -108,7 +108,7 @@ pub trait Operation: Send + Sync + 'static {
 ## 6. GUI (`wz-gui`)
 
 - 사용자가 직접 실행하는 독립 바이너리로 유지한다(ADR-0003). `wz gui`는 같은 폴더의 `wz-gui`를 찾아 띄우기만 한다.
-- 데몬에 의존하지 않는다. 기존 워커 스레드 구조를 유지하고 워커가 부르는 로직을 `wz-app` 연산으로 바꾼다.
+- GUI는 데몬에 붙는 창이다(#181·#183). 켜질 때 `wz_client::ensure_running`으로 데몬에 붙고, 없으면 같은 폴더(없으면 `PATH`)의 `wz daemon start`로 띄운다. 기존 워커 스레드 구조는 그대로 두고, 워커가 부르는 연산(트리 자식 목록 `node.list`, PNG `canvas.export_png`)을 `wz_client::relay_op`로 데몬에 맡겨 에이전트와 같은 열린 아카이브·캐시를 쓴다. PNG는 데몬이 산출물(응답 안 Base64나 산출물 폴더의 파일)로 돌려주고 GUI가 `wz_app::read_artifact`로 읽는다. IPC로 바이너리를 보내지 않는다. 데몬을 띄울 수 없거나 다른 빌드이거나 `WZ_DAEMON=off`이면 같은 연산을 프로세스 안에서 돌리고, 상태 표시줄에 데몬 연결 상태와 까닭을 보인다. GUI를 닫아도 데몬은 끄지 않는다(시험 `wz-cli/tests/gui_daemon.rs`). 스모크 모드는 데몬에 붙지 않는다. 파싱해 둔 이미지에 쓰는 저장(`export_png_in`·`anim_frames_in`)과 Unity 패널·CharaSim·오버레이는 아직 프로세스 안에서 돈다.
 - `wz gui`는 `WZ_GUI`가 있으면 그 경로, 없으면 `wz`와 같은 폴더의 `wz-gui`(Windows `wz-gui.exe`)를 띄운다. `--wait`이면 GUI 종료 코드로 끝나고, `--` 뒤 인자는 GUI에 그대로 넘긴다.
 - 연산은 `crates/wz-gui/src/app_ops.rs`(`AppOps`)를 거친다. 1단계(#62)로 트리 패널의 이미지 자식 목록은 `node.list`, "Canvas PNG 저장"은 `canvas.export_png`와 같은 `wz_app::ops::export_png`를 쓴다. 인스펙터의 "Canvas PNG 저장"·"GIF 저장"·"APNG 저장"은 파싱해 둔 이미지에 같은 링크 해석을 쓰는 `export_png_in`·`anim_frames_in`을 워커에서 부른다(#52). 검색 패널·인스펙터는 맞는 연산이 생기면 옮긴다(#64). 맵 로딩은 대응 연산이 없어 그대로 둔다.
 - 화면 표시는 지금처럼 `wz-gui`가 wgpu를 직접 쓴다.
@@ -124,7 +124,7 @@ pub trait Operation: Send + Sync + 'static {
 | `wz-daemon` | `wz-app`, `wz-ipc`, `tokio`, `tracing`, `toml` | `rmcp`, `clap` |
 | `wz-client` | `wz-app`, `wz-ipc` | `tokio`, `rmcp`, `clap`, `wz-mcp`, `wz-daemon`, 도메인 |
 | `wz-cli` | 위 전부 | — |
-| `wz-gui` | `wz-app` 및 기존 의존성 | `wz-ipc`, `wz-mcp`, `wz-daemon` |
+| `wz-gui` | `wz-client`, `wz-app` 및 기존 의존성 | `wz-ipc`(직접), `wz-mcp`, `wz-daemon`, `tokio` |
 
 `cargo deny`(전이 의존성 그래프)와 `cargo xtask verify-arch`(직접 의존성·소스 `use` 경로)가 함께 강제한다. 지금 `deny.toml`이 강제하는 것은 기존 경계(wgpu·렌더러·Lua)뿐이다. `verify-arch`는 #56에서 들어오고, 새 크레이트의 `deny.toml` 규칙은 각 크레이트를 추가하는 PR(#57·#59·#60)에서 같이 넣는다. 규칙 없이 크레이트를 추가하면 `verify-arch`가 실패한다.
 rmcp `server` 기능의 `uuid` v4는 `getrandom` wrappers에 추가한다(세션 ID 전용, 결정성 무관).

@@ -32,9 +32,12 @@ deny = [
     { name = "wz-avatar", wrappers = ["wz-gui", "wz-app"] },
     { name = "mlua", wrappers = ["wz-lua"] },
     { name = "wz-lua", wrappers = ["wz-gui"] },
-    # #62: GUI 는 `wz-app` 을 프로세스 안에서 쓰고 데몬·MCP 쪽 크레이트는 쓰지 않는다.
-    { name = "wz-app", wrappers = ["wz-gui"] },
-    { name = "wz-ipc" },
+    # #62·#183: GUI 는 `wz-client`(동기 데몬 클라이언트)로 데몬에 붙고, 데몬을 쓸 수 없으면 `wz-app`
+    # 을 프로세스 안에서 쓴다. 소켓(wz-ipc·interprocess)은 wz-client 를 통해서만, 데몬·MCP 는 쓰지 않는다.
+    { name = "wz-app", wrappers = ["wz-gui", "wz-client"] },
+    { name = "wz-client", wrappers = ["wz-gui"] },
+    { name = "wz-ipc", wrappers = ["wz-ipc", "wz-client"] },
+    { name = "interprocess", wrappers = ["wz-ipc"] },
     { name = "wz-daemon" },
     { name = "wz-mcp" },
     { name = "rmcp" },
