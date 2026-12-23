@@ -45,6 +45,24 @@ jobs:
             .
             crates/wz-gui
 
+      # 선언한 최소 Rust 버전(`rust-version`)으로 실제 빌드되는지 본다(#207). `cargo update` 의
+      # `incompatible-rust-versions = "fallback"` 은 맞는 버전을 먼저 고를 뿐 보장하지 않으므로,
+      # 잠금 파일 그대로(`--locked`) 워크스페이스는 1.90, wz-gui 는 1.95 로 검사한다. 필수 검사인
+      # `test (ubuntu-latest)` 안에서 돌려 이 검사가 깨지면 병합할 수 없게 한다. stable 빌드보다 먼저
+      # 돌려 PR 에 커밋된 잠금 파일 그대로를 본다(뒤 단계가 잠금 파일을 고쳐도 영향이 없다).
+      - name: msrv toolchains
+        if: matrix.os == 'ubuntu-latest'
+        run: rustup toolchain install 1.90 1.95 --profile minimal
+
+      - name: msrv workspace (rust-version 1.90)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo +1.90 check --workspace --all-targets --locked
+
+      - name: msrv wz-gui (rust-version 1.95)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: crates/wz-gui
+        run: cargo +1.95 check --no-default-features --all-targets --locked
+
       # 완료의 정의는 `cargo xtask gate` 통과다(AGENTS.md). 경계 검사, fmt, clippy -D warnings,
       # test, doc, wz-gui 검사를 한 명령으로 재현한다. GUI 단계는 OS별로 다르다:
       # Linux 러너에는 GPU 어댑터가 없어 wz-gui 를 --no-default-features 로 린트만 하고,
@@ -63,20 +81,3 @@ jobs:
           --lib --test spine_ops --test spine_cli
         env:
           WZ_DAEMON: "off"
-
-      # 선언한 최소 Rust 버전(`rust-version`)으로 실제 빌드되는지 본다(#207). `cargo update` 의
-      # `incompatible-rust-versions = "fallback"` 은 맞는 버전을 먼저 고를 뿐 보장하지 않으므로,
-      # 잠금 파일 그대로(`--locked`) 워크스페이스는 1.90, wz-gui 는 1.95 로 검사한다. 필수 검사인
-      # `test (ubuntu-latest)` 안에서 돌려 이 검사가 깨지면 병합할 수 없게 한다.
-      - name: msrv toolchains
-        if: matrix.os == 'ubuntu-latest'
-        run: rustup toolchain install 1.90 1.95 --profile minimal
-
-      - name: msrv workspace (rust-version 1.90)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo +1.90 check --workspace --all-targets --locked
-
-      - name: msrv wz-gui (rust-version 1.95)
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: crates/wz-gui
-        run: cargo +1.95 check --no-default-features --all-targets --locked
