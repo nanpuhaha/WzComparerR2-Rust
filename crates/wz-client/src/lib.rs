@@ -248,13 +248,35 @@ impl McpHttp {
     }
 }
 
-/// GUI 가 데몬을 띄울 때 쓰는 `wz` 프로그램. 이 프로그램과 같은 폴더의 `wz`(Windows `wz.exe`)가
-/// 있으면 그것을, 없으면 `PATH` 에서 찾게 `wz` 를 돌려준다.
+/// `wz gui` 가 GUI 에 자기 실행 파일 경로를 알리는 환경 변수(#192). GUI 를 직접 실행하면 없다.
+pub const CLI_PATH_ENV: &str = "WZ_CLI_PATH";
+
+/// GUI 가 데몬을 띄울 때 쓰는 `wz` 프로그램. `WZ_CLI_PATH`(`wz gui` 가 넘긴 자기 경로)가 있는
+/// 파일이면 그것, 아니면 이 프로그램과 같은 폴더의 `wz`(Windows `wz.exe`), 그것도 없으면 `PATH`
+/// 에서 찾게 `wz` 를 돌려준다.
 #[must_use]
 pub fn wz_program() -> PathBuf {
+    wz_program_from(
+        std::env::var_os(CLI_PATH_ENV),
+        std::env::current_exe().ok().as_deref(),
+    )
+}
+
+/// [`wz_program`] 의 규칙(시험용으로 입력을 받는다).
+#[must_use]
+pub fn wz_program_from(
+    cli_path: Option<std::ffi::OsString>,
+    current_exe: Option<&Path>,
+) -> PathBuf {
+    if let Some(path) = cli_path
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        return path;
+    }
     let name = if cfg!(windows) { "wz.exe" } else { "wz" };
-    std::env::current_exe()
-        .ok()
+    current_exe
         .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
         .filter(|path| path.is_file())
         .unwrap_or_else(|| PathBuf::from(name))
@@ -294,6 +316,27 @@ pub fn relay_op(
     artifact_dir: &Path,
     cancel: &AtomicBool,
 ) -> Relayed {
+    relay_op_traced(mode, op, input, artifact_dir, cancel).relayed
+}
+
+/// [`relay_op_traced`] 의 결과.
+#[derive(Debug)]
+pub struct Traced {
+    /// 중계 결과.
+    pub relayed: Relayed,
+    /// 이 요청에 쓴 연결이 `hello` 로 받은 데몬 pid(연결하지 않았으면 `None`). 데몬이 바뀌었는지
+    /// 따로 묻지 않고 알 수 있다.
+    pub daemon_pid: Option<u32>,
+}
+
+/// [`relay_op`] 과 같고, 요청을 받은 데몬의 pid 도 돌려준다.
+pub fn relay_op_traced(
+    mode: Mode,
+    op: &str,
+    input: &Value,
+    artifact_dir: &Path,
+    cancel: &AtomicBool,
+) -> Traced {
     // 읽기만 하는 연산은 다시 돌려도 안전하다. 파일을 쓰는 연산은 결과가 불확실하다.
     let read_only = Registry::builtin()
         .get(op)
@@ -303,9 +346,17 @@ pub fn relay_op(
         input: with_absolute_paths(op, input.clone()),
         artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
     };
-    relay_with(mode, &params, read_only, cancel, || {
-        connect().map(|(client, _)| client)
-    })
+    let pid = std::cell::Cell::new(None);
+    let relayed = relay_with(mode, &params, read_only, cancel, || {
+        connect().map(|(client, info)| {
+            pid.set(Some(info.pid));
+            client
+        })
+    });
+    Traced {
+        relayed,
+        daemon_pid: pid.get(),
+    }
 }
 
 /// 연결 하나로 `call` 하나를 보내는 쪽. 시험에서는 가짜로 바꾼다.
@@ -532,5 +583,33 @@ mod tests {
             McpHttp::from_stats(&json!({ "services": { "mcp_http": { "state": "starting" } } }));
         assert_eq!(starting, McpHttp::Starting);
         assert_eq!(starting.serve_target(), None);
+    }
+
+    #[test]
+    fn wz_program_prefers_the_launcher_path() {
+        let dir = std::env::temp_dir().join(format!("wz-client-prog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) { "wz.exe" } else { "wz" };
+        let launcher = dir.join("launcher-wz");
+        std::fs::write(&launcher, b"").unwrap();
+        let gui_dir = dir.join("gui");
+        std::fs::create_dir_all(&gui_dir).unwrap();
+        let gui = gui_dir.join("wz-gui");
+        // 런처가 알려 준 경로가 먼저다.
+        assert_eq!(
+            wz_program_from(Some(launcher.clone().into_os_string()), Some(&gui)),
+            launcher
+        );
+        // 없는 파일·빈 값이면 GUI 옆, 그것도 없으면 이름만(PATH).
+        assert_eq!(
+            wz_program_from(Some(dir.join("nope").into_os_string()), Some(&gui)),
+            PathBuf::from(name)
+        );
+        std::fs::write(gui_dir.join(name), b"").unwrap();
+        assert_eq!(
+            wz_program_from(Some(std::ffi::OsString::new()), Some(&gui)),
+            gui_dir.join(name)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

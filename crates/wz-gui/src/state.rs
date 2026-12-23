@@ -247,6 +247,8 @@ pub struct AppState {
     pub history: wz_db::tree_nav::HistoryList<String>,
     /// 워커가 자식 목록을 읽고 있는 트리 경로.
     pub pending_children: HashSet<String>,
+    /// 자식 목록을 읽지 못한 트리 경로. 접었다 펴면 지워져 다시 읽는다(#192).
+    pub failed_children: HashSet<String>,
     /// `wz-app` 연산(CLI·MCP 와 같은 코드).
     pub ops: crate::app_ops::AppOps,
     pub expanded: HashSet<String>,
@@ -485,6 +487,7 @@ impl Default for AppState {
             dir_blocks: HashMap::new(),
             history: wz_db::tree_nav::HistoryList::new(),
             pending_children: HashSet::new(),
+            failed_children: HashSet::new(),
             ops: crate::app_ops::AppOps::default(),
             expanded: HashSet::new(),
             selected: None,
@@ -679,6 +682,7 @@ impl AppState {
     pub fn reset_tree_view(&mut self) {
         self.image_children.clear();
         self.pending_children.clear();
+        self.failed_children.clear();
         self.expanded.clear();
         self.selected = None;
         self.dir_blocks.clear();

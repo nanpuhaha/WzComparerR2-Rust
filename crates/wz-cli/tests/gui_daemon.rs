@@ -9,6 +9,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
+
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::AtomicBool;
@@ -134,43 +136,9 @@ fn daemon_started_by_the_gui_outlives_it() {
 
 /// `wz --daemon require mcp` 로 `wz_node_list` 하나를 부른 응답.
 fn mcp_list(socket: &str, dir: &Path) -> serde_json::Value {
-    use std::io::{BufRead, BufReader, Write};
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wz"))
-        .args(["--daemon", "require", "mcp", "--artifact-dir", "artifacts"])
-        .current_dir(dir)
-        .env("WZ_DAEMON_SOCKET", socket)
-        .env_remove("WZ_DAEMON")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let requests = [
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": { "name": "wz-test", "version": "0" } } }),
-        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": { "name": "wz_node_list", "arguments": { "root": "Data", "path": "Item" } } }),
-    ];
-    let mut answer = None;
-    for request in &requests {
-        writeln!(stdin, "{request}").unwrap();
-        stdin.flush().unwrap();
-        let Some(id) = request.get("id") else {
-            continue;
-        };
-        loop {
-            let message: serde_json::Value =
-                serde_json::from_str(&lines.next().expect("응답 없이 끝났다").unwrap()).unwrap();
-            if message.get("id") == Some(id) {
-                answer = Some(message);
-                break;
-            }
-        }
-    }
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
-    answer.unwrap()
+    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "wz_node_list", "arguments": { "root": "Data", "path": "Item" } } });
+    common::mcp_stdio_session(socket, "require", dir, &[call])
+        .pop()
+        .unwrap()
 }
