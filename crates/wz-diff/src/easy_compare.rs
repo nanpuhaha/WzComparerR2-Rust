@@ -1301,21 +1301,28 @@ fn join_file_info(files: &[&EasyFile], extractor: fn(&FileMeta) -> String) -> St
         .join("<br/>")
 }
 
-/// 한 쪽(`{page}_files`)에서 이미 쓴 그림·소리 파일 경로. 같은 경로가 다시 나오면 `~1`, `~2` … 를
-/// 붙여 파일이 서로 덮어써지지 않게 한다. 처음 나온 경로는 그대로라 보통은 원본과 같은 이름이다.
+/// 한 쪽(`{page}_files`)에서 이미 쓴 그림·소리 파일 경로. 같은 경로가 다시 나오면 `~1`, `~2` … 중
+/// 아직 안 쓴 것을 붙여 파일이 서로 덮어써지지 않게 한다. 붙여 만든 이름도 기억하므로 원래 이름이
+/// `icon~1` 인 마디와도 겹치지 않는다. 처음 나온 경로는 그대로라 보통은 원본과 같은 이름이다.
 #[derive(Default)]
 struct AssetNames {
-    seen: std::collections::HashMap<String, usize>,
+    taken: std::collections::HashSet<String>,
+    /// 경로마다 다음에 붙여 볼 번호.
+    next: std::collections::HashMap<String, usize>,
 }
 
 impl AssetNames {
     fn unique<'a>(&mut self, path: &'a str) -> std::borrow::Cow<'a, str> {
-        let count = self.seen.entry(path.to_string()).or_insert(0);
-        *count += 1;
-        if *count == 1 {
-            path.into()
-        } else {
-            format!("{path}~{}", *count - 1).into()
+        if self.taken.insert(path.to_string()) {
+            return path.into();
+        }
+        let next = self.next.entry(path.to_string()).or_insert(1);
+        loop {
+            let candidate = format!("{path}~{next}");
+            *next += 1;
+            if self.taken.insert(candidate.clone()) {
+                return candidate.into();
+            }
         }
     }
 }
@@ -2696,6 +2703,18 @@ mod tests {
             "{}",
             report.index_rows
         );
+    }
+
+    /// 붙여 만든 이름이 원래 `icon~1` 인 마디와 겹치지 않는다(어느 차례로 나와도).
+    #[test]
+    fn asset_names_never_hand_out_a_taken_name() {
+        for order in [["icon", "icon", "icon~1"], ["icon", "icon~1", "icon"]] {
+            let mut names = AssetNames::default();
+            let got: Vec<String> = order.iter().map(|p| names.unique(p).into_owned()).collect();
+            let unique: std::collections::HashSet<&String> = got.iter().collect();
+            assert_eq!(unique.len(), 3, "{order:?} -> {got:?}");
+            assert_eq!(got[0], "icon");
+        }
     }
 
     fn temp_out(tag: &str) -> std::path::PathBuf {
