@@ -211,6 +211,131 @@ pub fn anim_frames(
     }
 }
 
+/// `canvas.export_anim` 입력.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportAnimInput {
+    /// 데이터 루트 폴더 또는 WZ 파일.
+    pub root: String,
+    /// 번호 프레임(`0`, `1`, …)을 가진 노드나 이미지의 가상 경로(`Mob/0100100.img/stand`).
+    /// 번호 프레임이 없으면 그 노드의 첫 캔버스 한 장이다(`wz export-anim` 과 같다).
+    pub path: String,
+    /// `apng`(기본) 또는 `gif`.
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+/// `canvas.export_anim` 출력.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct ExportAnimOutput {
+    /// 정규화된 경로.
+    pub path: String,
+    /// 프레임 수.
+    pub frames: usize,
+    /// 캔버스 크기(origin 을 맞춰 모든 프레임을 덮는다).
+    pub width: u32,
+    pub height: u32,
+    /// 프레임별 delay(ms).
+    pub delays_ms: Vec<u32>,
+    /// 애니메이션(APNG 또는 GIF). 작으면 응답 안에, 크면 산출물 디렉터리의 파일로.
+    pub animation: Artifact,
+}
+
+/// `canvas.export_anim`: 번호 프레임을 origin 에 맞춰 한 애니메이션(APNG·GIF)으로. GUI 인스펙터의
+/// "GIF 저장"·"APNG 저장"과 같은 변환이다(#195).
+#[derive(Debug)]
+pub struct CanvasExportAnim;
+
+impl Operation for CanvasExportAnim {
+    const NAME: &'static str = "canvas.export_anim";
+    type Input = ExportAnimInput;
+    type Output = ExportAnimOutput;
+
+    fn meta() -> OpMeta {
+        OpMeta {
+            summary: "가상 경로의 번호 프레임을 origin 에 맞춘 애니메이션(APNG·GIF)으로",
+            effect: Effect::ReadOnly,
+            cost: Cost::Seconds,
+            surfaces: Surfaces::ALL,
+            needs: Needs::default(),
+        }
+    }
+
+    fn run(
+        engine: &Engine,
+        input: ExportAnimInput,
+        cx: &OpContext,
+    ) -> Result<ExportAnimOutput, AppError> {
+        let gif = anim_format_is_gif(input.format.as_deref())?;
+        let frames = anim_frames(engine, input.root.as_ref(), &input.path, cx)?;
+        let anim = encode_anim(&frames, gif, &input.path)?;
+        cx.check_cancelled()?;
+        let animation = if gif {
+            cx.artifacts().store(&anim.bytes, "image/gif", "gif")?
+        } else {
+            cx.artifacts().store(&anim.bytes, "image/apng", "png")?
+        };
+        Ok(ExportAnimOutput {
+            path: workspace::split_path(&input.path)?.join("/"),
+            frames: frames.len(),
+            width: anim.width,
+            height: anim.height,
+            delays_ms: frames.iter().map(|f| f.delay_ms).collect(),
+            animation,
+        })
+    }
+}
+
+/// `apng`(기본)·`gif` 를 GIF 인지로.
+fn anim_format_is_gif(format: Option<&str>) -> Result<bool, AppError> {
+    match format {
+        None | Some("apng") => Ok(false),
+        Some("gif") => Ok(true),
+        Some(other) => Err(AppError::invalid_input(format!(
+            "알 수 없는 형식이다: {other} (apng|gif)"
+        ))),
+    }
+}
+
+/// [`encode_anim`] 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnimImage {
+    /// 캔버스 너비(픽셀).
+    pub width: u32,
+    /// 캔버스 높이(픽셀).
+    pub height: u32,
+    /// APNG 또는 GIF 파일 바이트.
+    pub bytes: Vec<u8>,
+}
+
+/// 프레임을 origin 에 맞춰 한 캔버스에 놓고 APNG(`gif` 가 거짓) 또는 GIF 로(무한 반복).
+/// `canvas.export_anim` 과 GUI 의 파싱된 노드 저장이 함께 쓴다. `what` 은 오류 문장에 넣을 경로다.
+///
+/// # Errors
+///
+/// 프레임이 없거나 합친 캔버스가 한도를 넘으면 `invalid_input`, 인코더가 실패하면 `internal`.
+pub fn encode_anim(frames: &[ExportFrame], gif: bool, what: &str) -> Result<AnimImage, AppError> {
+    if frames.is_empty() {
+        return Err(AppError::invalid_input(format!(
+            "애니메이션 프레임을 찾지 못했다: {what}"
+        )));
+    }
+    super::balloon::check_canvas(frames).map_err(|_| {
+        AppError::invalid_input(format!(
+            "합친 캔버스가 {}px·{}픽셀 한도를 넘는다: {what}",
+            super::balloon::MAX_SIDE,
+            super::balloon::MAX_PIXELS
+        ))
+    })?;
+    let (width, height, bytes) =
+        super::balloon::encode_frames(frames, gif).map_err(AppError::internal)?;
+    Ok(AnimImage {
+        width,
+        height,
+        bytes,
+    })
+}
+
 /// [`anim_frames`] 를 이미 파싱한 노드에 쓴다(GUI 처럼 아카이브와 이미지를 들고 있을 때).
 /// `target` 은 `image_root` 또는 그 안의 노드다. `start` 는 링크의 데이터 루트를 찾기 시작할
 /// 경로(보통 연 WZ 파일)다.
