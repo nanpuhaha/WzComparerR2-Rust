@@ -25,6 +25,8 @@ pub struct PocApp {
     /// 메인 트리에서 Unity 마디를 골라 Unity 묶음을 펼쳐야 하는지(한 번).
     unity_show: bool,
     about_open: bool,
+    /// 데몬 상태 상세 창(#186).
+    daemon_window_open: bool,
     /// 데몬에 붙기를 시작했는지(한 번). 스모크 모드에서는 붙지 않는다.
     daemon_started: bool,
     options: options::OptionsState,
@@ -291,9 +293,8 @@ impl eframe::App for PocApp {
                     ui.label("WzComparerR2-Rust");
                     ui.separator();
                     let daemon = self.state.ops.daemon_status();
-                    let label = ui.label(daemon.label());
-                    if let Some(why) = daemon.detail() {
-                        label.on_hover_text(why);
+                    if crate::daemon_view::status_button(ui, &daemon) {
+                        self.daemon_window_open = !self.daemon_window_open;
                     }
                 });
             });
@@ -398,6 +399,9 @@ impl eframe::App for PocApp {
             self.state.tree_sort = self.options.applied.tree_sort();
             self.state.open_api_key = self.options.applied.open_api_key.clone();
         }
+
+        let daemon = self.state.ops.daemon_status();
+        crate::daemon_view::window(ui.ctx(), &daemon, &mut self.daemon_window_open);
 
         if self.about_open {
             let mut open = self.about_open;

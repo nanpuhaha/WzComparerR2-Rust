@@ -25,11 +25,22 @@ pub enum DaemonStatus {
     Connected {
         /// 데몬 pid.
         pid: u32,
-        /// 데몬 안의 MCP HTTP(#186). 붙을 때 한 번 읽는다.
-        mcp_http: wz_client::McpHttp,
+        /// 데몬 안의 MCP HTTP(#186). 붙은 뒤 따로 묻는다(연산 결과를 막지 않는다).
+        mcp_http: McpHttpView,
     },
     /// 데몬을 쓰지 못해 프로세스 안에서 돈다. 까닭.
     Local(String),
+}
+
+/// 상태 표시줄이 아는 MCP HTTP 상태.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpHttpView {
+    /// 데몬에 묻는 중.
+    Checking,
+    /// 데몬이 알려 준 상태.
+    Known(wz_client::McpHttp),
+    /// 묻지 못했다(데몬 `stats` 실패). 꺼짐과 다르다.
+    Unknown(String),
 }
 
 impl DaemonStatus {
@@ -40,43 +51,61 @@ impl DaemonStatus {
             Self::Starting => "데몬 연결 중…".to_owned(),
             Self::Connected {
                 pid,
-                mcp_http: wz_client::McpHttp::Listening { .. },
+                mcp_http: McpHttpView::Known(wz_client::McpHttp::Listening { .. }),
             } => format!("데몬 연결됨 (pid {pid}) · MCP HTTP"),
             Self::Connected { pid, .. } => format!("데몬 연결됨 (pid {pid})"),
             Self::Local(_) => "데몬 없이 실행 중".to_owned(),
         }
     }
 
-    /// 마우스를 올렸을 때 보일 까닭·MCP HTTP 주소.
+    /// 상세 보기·마우스를 올렸을 때 보일 까닭·MCP HTTP 주소.
     pub fn detail(&self) -> Option<String> {
         match self {
             Self::Local(why) => Some(why.clone()),
             Self::Connected { mcp_http, .. } => Some(match mcp_http {
-                wz_client::McpHttp::Listening { url, token_file } => {
+                McpHttpView::Checking => "MCP HTTP 상태를 데몬에 묻는 중".to_owned(),
+                McpHttpView::Unknown(why) => format!("MCP HTTP 상태를 확인할 수 없음: {why}"),
+                McpHttpView::Known(http @ wz_client::McpHttp::Listening { url, token_file }) => {
                     let mut text = format!(
                         "MCP HTTP: {url}\n토큰 파일: {}",
                         token_file.as_deref().unwrap_or("?")
                     );
-                    if let Some(target) = mcp_http.serve_target() {
+                    if let Some(target) = http.serve_target() {
                         text.push_str(&format!("\ntailnet 에 열기: tailscale serve --bg {target}"));
                     }
                     text
                 }
-                wz_client::McpHttp::Failed(err) => format!("MCP HTTP 를 열지 못했다: {err}"),
-                wz_client::McpHttp::Off => {
+                McpHttpView::Known(wz_client::McpHttp::Failed(err)) => {
+                    format!("MCP HTTP 를 열지 못했다: {err}")
+                }
+                McpHttpView::Known(wz_client::McpHttp::Off) => {
                     "MCP HTTP 꺼짐 (daemon.toml 의 [mcp_http] 로 켠다)".to_owned()
                 }
             }),
             _ => None,
         }
     }
+
+    /// 복사할 MCP HTTP 주소와 `tailscale serve` 명령. 듣고 있을 때만.
+    pub fn mcp_http_copy(&self) -> Option<(String, String)> {
+        match self {
+            Self::Connected {
+                mcp_http: McpHttpView::Known(http @ wz_client::McpHttp::Listening { url, .. }),
+                ..
+            } => http
+                .serve_target()
+                .map(|target| (url.clone(), format!("tailscale serve --bg {target}"))),
+            _ => None,
+        }
+    }
 }
 
-/// 데몬의 MCP HTTP 상태. 묻지 못하면 꺼짐으로 본다.
-fn mcp_http_now() -> wz_client::McpHttp {
-    wz_client::daemon_stats().map_or(wz_client::McpHttp::Off, |stats| {
-        wz_client::McpHttp::from_stats(&stats)
-    })
+/// 데몬 `stats` 에서 MCP HTTP 상태를 읽는다.
+fn fetch_mcp_http() -> McpHttpView {
+    match wz_client::daemon_stats() {
+        Ok(stats) => McpHttpView::Known(wz_client::McpHttp::from_stats(&stats)),
+        Err(err) => McpHttpView::Unknown(err.to_string()),
+    }
 }
 
 /// 트리에 보일 자식 노드 하나(`node.list` 결과).
@@ -198,17 +227,35 @@ impl AppOps {
         }
         self.set_daemon_status(DaemonStatus::Starting);
         let ops = self.clone();
+        std::thread::spawn(move || match wz_client::ensure_running(&wz) {
+            Ok(info) => ops.connected(info.pid, fetch_mcp_http),
+            Err(why) => ops.set_daemon_status(DaemonStatus::Local(format!(
+                "데몬을 쓰지 못해 프로세스 안에서 실행한다: {why}"
+            ))),
+        });
+    }
+
+    /// 데몬 `pid` 에 붙었다고 적고, MCP HTTP 상태는 다른 스레드에서 `fetch` 로 물어 채운다.
+    /// 그동안 상태는 [`McpHttpView::Checking`] 이고 연산은 기다리지 않는다. 그사이 상태가
+    /// 바뀌었으면(끊김·다른 데몬) 답을 버린다.
+    fn connected(&self, pid: u32, fetch: impl FnOnce() -> McpHttpView + Send + 'static) {
+        self.set_daemon_status(DaemonStatus::Connected {
+            pid,
+            mcp_http: McpHttpView::Checking,
+        });
+        let ops = self.clone();
         std::thread::spawn(move || {
-            let status = match wz_client::ensure_running(&wz) {
-                Ok(info) => DaemonStatus::Connected {
-                    pid: info.pid,
-                    mcp_http: mcp_http_now(),
-                },
-                Err(why) => {
-                    DaemonStatus::Local(format!("데몬을 쓰지 못해 프로세스 안에서 실행한다: {why}"))
+            let mcp_http = fetch();
+            if let Ok(mut current) = ops.daemon.lock() {
+                if matches!(*current, DaemonStatus::Connected { pid: now, .. } if now == pid) {
+                    *current = DaemonStatus::Connected { pid, mcp_http };
+                } else {
+                    return;
                 }
-            };
-            ops.set_daemon_status(status);
+            }
+            if let Some(ctx) = ops.waker.get() {
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -229,12 +276,13 @@ impl AppOps {
             wz_client::Relayed::Done(result) => {
                 if matches!(before, DaemonStatus::Local(_)) {
                     // 끊겼던 데몬이 다시 답했다(사용자가 다시 띄웠다).
-                    if let Ok((_, info)) = wz_client::connect() {
-                        self.set_daemon_status(DaemonStatus::Connected {
-                            pid: info.pid,
-                            mcp_http: mcp_http_now(),
-                        });
-                    }
+                    // 결과는 바로 돌려주고, 다시 붙은 데몬의 pid·MCP HTTP 는 따로 묻는다.
+                    let ops = self.clone();
+                    std::thread::spawn(move || {
+                        if let Ok((_, info)) = wz_client::connect() {
+                            ops.connected(info.pid, fetch_mcp_http);
+                        }
+                    });
                 }
                 Some(result)
             }
@@ -697,20 +745,69 @@ mod tests {
     }
 
     #[test]
+    fn mcp_http_status_is_filled_in_the_background() {
+        let ops = AppOps::default();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let begun = std::time::Instant::now();
+        ops.connected(42, move || {
+            let _ = wait.recv();
+            McpHttpView::Unknown("stats 실패".into())
+        });
+        // stats 답을 기다리지 않고 돌아온다. 그동안은 "묻는 중".
+        assert!(begun.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(
+            ops.daemon_status(),
+            DaemonStatus::Connected {
+                pid: 42,
+                mcp_http: McpHttpView::Checking
+            }
+        );
+        go.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while ops.daemon_status()
+            == (DaemonStatus::Connected {
+                pid: 42,
+                mcp_http: McpHttpView::Checking,
+            })
+        {
+            assert!(std::time::Instant::now() < deadline, "답이 채워지지 않았다");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            ops.daemon_status(),
+            DaemonStatus::Connected {
+                pid: 42,
+                mcp_http: McpHttpView::Unknown("stats 실패".into())
+            }
+        );
+
+        // 답이 오기 전에 상태가 바뀌었으면(끊김) 답을 버린다.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        ops.connected(43, move || {
+            let _ = wait.recv();
+            McpHttpView::Known(wz_client::McpHttp::Off)
+        });
+        ops.set_daemon_status(DaemonStatus::Local("끊김".into()));
+        go.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(ops.daemon_status(), DaemonStatus::Local("끊김".into()));
+    }
+
+    #[test]
     fn daemon_status_labels() {
         assert_eq!(DaemonStatus::Off.label(), "데몬 꺼짐");
         let off = DaemonStatus::Connected {
             pid: 7,
-            mcp_http: wz_client::McpHttp::Off,
+            mcp_http: McpHttpView::Known(wz_client::McpHttp::Off),
         };
         assert_eq!(off.label(), "데몬 연결됨 (pid 7)");
         assert!(off.detail().unwrap().contains("[mcp_http]"));
         let on = DaemonStatus::Connected {
             pid: 7,
-            mcp_http: wz_client::McpHttp::Listening {
+            mcp_http: McpHttpView::Known(wz_client::McpHttp::Listening {
                 url: "http://127.0.0.1:52187/mcp".into(),
                 token_file: Some("/cfg/mcp-token".into()),
-            },
+            }),
         };
         assert_eq!(on.label(), "데몬 연결됨 (pid 7) · MCP HTTP");
         let detail = on.detail().unwrap();
@@ -719,6 +816,26 @@ mod tests {
             detail.contains("tailscale serve --bg http://127.0.0.1:52187"),
             "{detail}"
         );
+        assert_eq!(
+            on.mcp_http_copy(),
+            Some((
+                "http://127.0.0.1:52187/mcp".to_owned(),
+                "tailscale serve --bg http://127.0.0.1:52187".to_owned()
+            ))
+        );
+        assert_eq!(off.mcp_http_copy(), None);
+        // 묻지 못한 것은 꺼짐과 다르게 보인다.
+        let unknown = DaemonStatus::Connected {
+            pid: 7,
+            mcp_http: McpHttpView::Unknown("시간 초과".into()),
+        };
+        let unknown_detail = unknown.detail().unwrap();
+        assert!(
+            unknown_detail.contains("확인할 수 없음"),
+            "{unknown_detail}"
+        );
+        assert!(!unknown_detail.contains("[mcp_http]"), "{unknown_detail}");
+        assert_ne!(unknown_detail, off.detail().unwrap());
         let local = DaemonStatus::Local("까닭".into());
         assert_eq!(local.detail().as_deref(), Some("까닭"));
         assert_eq!(DaemonStatus::Starting.detail(), None);

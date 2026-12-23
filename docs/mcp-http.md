@@ -28,19 +28,23 @@ allowed_hosts = ["my-pc.tail1234.ts.net"]
 # token_file = "..."
 ```
 
-설정을 바꾼 뒤 데몬을 다시 띄운다(`wz daemon stop` → `wz daemon start`, 또는 GUI 를 다시 켠다).
-그리고 확인한다.
+설정은 데몬이 시작할 때만 읽는다. 바꾼 뒤에는 데몬 자체를 다시 띄운다: `wz daemon stop` 다음
+`wz daemon start`(또는 데몬을 멈춘 뒤 GUI 를 켠다). GUI 만 닫았다 다시 열면 떠 있는 데몬에 다시
+붙을 뿐이라 새 설정이 적용되지 않는다. 그리고 확인한다.
 
 ```text
 $ wz daemon status
 데몬 실행 중: pid 4242, 버전 0.2.0
   …
   MCP HTTP: http://127.0.0.1:52187/mcp (토큰 파일 C:\Users\me\AppData\Roaming\wzcr\mcp-token)
-    tailnet 에 열기: tailscale serve --bg http://127.0.0.1:52187 (docs/mcp-http.md)
+    tailnet 에 열기 (docs/mcp-http.md):
+    tailscale serve --bg http://127.0.0.1:52187
 ```
 
-GUI 상태 표시줄에는 "데몬 연결됨 (pid …) · MCP HTTP" 가 보이고, 마우스를 올리면 주소·토큰 파일·
-`tailscale serve` 명령이 보인다. 포트가 이미 쓰이면 "MCP HTTP: 열지 못함 (…)" 이 보인다.
+GUI 상태 표시줄에는 "데몬 연결됨 (pid …) · MCP HTTP" 단추가 보인다. 누르면(키보드는 Tab 으로
+가서 Enter) "데몬 상태" 창이 열리고, 주소·토큰 파일·`tailscale serve` 명령을 글로 고르거나
+"주소 복사"·"tailscale serve 명령 복사" 단추로 복사한다. 포트가 이미 쓰이면 "MCP HTTP 를 열지
+못했다", 데몬에 상태를 묻지 못하면 "MCP HTTP 상태를 확인할 수 없음" 이 보인다(꺼짐과 다르다).
 
 ## 2. tailnet 에만 내보내기
 
@@ -55,6 +59,9 @@ tailscale serve status    # https://my-pc.tail1234.ts.net/ → http://127.0.0.1:
   (관리 콘솔에서 HTTPS 인증서를 켜 둬야 한다).
 * `tailscale serve` 는 들어온 `Host` 를 그대로 넘긴다. 그래서 `allowed_hosts` 에 그 이름을
   적어야 한다. 적지 않으면 데몬이 4xx 로 거부한다(DNS 리바인딩 방어).
+* `listen` 을 IPv6 루프백(`[::1]:52187`)으로 두면 `tailscale serve --bg http://[::1]:52187`
+  이 된다. 대상 주소의 IPv6 대괄호를 지키는 수정(tailscale/tailscale#21058)이 들어간 Tailscale 이
+  필요하다(v1.102.5 소스에는 없고 v1.104.1 소스에는 있다). 기본 `127.0.0.1` 은 상관없다.
 * 인터넷에 여는 `tailscale funnel` 은 쓰지 않는다. 토큰이 있어도 게임 데이터를 바깥에 열 까닭이 없다.
 * 끄기: `tailscale serve reset`. 이 기기의 다른 serve 설정도 함께 지우니, 다른 것이 있으면
   `tailscale serve status` 를 보고 그 항목만 끈다.

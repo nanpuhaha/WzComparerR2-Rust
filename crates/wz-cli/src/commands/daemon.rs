@@ -440,9 +440,8 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
                     token_file.as_deref().unwrap_or("?")
                 );
                 if let Some(target) = http.serve_target() {
-                    println!(
-                        "    tailnet 에 열기: tailscale serve --bg {target} (docs/mcp-http.md)"
-                    );
+                    println!("    tailnet 에 열기 (docs/mcp-http.md):");
+                    println!("    tailscale serve --bg {target}");
                 }
             }
             wz_client::McpHttp::Failed(err) => println!("  MCP HTTP: 열지 못함 ({err})"),

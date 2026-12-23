@@ -343,10 +343,9 @@ fn http_session_matches_golden_and_rejects_strangers() {
     let human = String::from_utf8_lossy(&human.stdout);
     assert!(human.contains(&format!("MCP HTTP: {url}")), "{human}");
     let target = url.strip_suffix("/mcp").unwrap();
-    assert!(
-        human.contains(&format!("tailscale serve --bg {target}")),
-        "{human}"
-    );
+    // 명령 줄은 그대로 복사해 셸에 붙일 수 있게 대상 주소로 끝난다.
+    let command = format!("tailscale serve --bg {target}");
+    assert!(human.lines().any(|line| line.trim() == command), "{human}");
 
     let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {},
