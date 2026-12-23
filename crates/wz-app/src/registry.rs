@@ -7,6 +7,23 @@ use serde_json::Value;
 
 use crate::{AppError, Engine, ErrorCode, OpContext, OpMeta, Operation};
 
+/// 연산 입력 중 실제 파일·폴더 경로인 최상위 필드. 나머지(`node.get` 의 `path` 같은 가상
+/// 경로, 오프셋)는 파일 시스템 경로가 아니다.
+///
+/// 데몬 중계는 이 필드를 호출한 프로세스 기준 절대 경로로 바꿔 보내고(작업 디렉터리가 다르다),
+/// 원격 MCP 는 이 필드가 허용한 데이터 폴더 아래인지 본다. 새 연산이 파일 경로 필드를 더하면 여기도
+/// 고친다(시험 `every_filesystem_input_is_listed`).
+#[must_use]
+pub fn filesystem_fields(op: &str) -> &'static [&'static str] {
+    match op {
+        "archive.detect" | "archive.tree" => &["path"],
+        "archive.diff" | "archive.easy_compare" | "unity.compare" | "unity.easy_compare" => {
+            &["old", "new"]
+        }
+        _ => &["root"],
+    }
+}
+
 /// 타입이 지워진 연산 하나.
 #[derive(Debug, Clone, Copy)]
 pub struct OpEntry {
@@ -372,6 +389,34 @@ mod tests {
         assert_eq!(echo.name, "test.echo");
         assert_eq!(echo.input_schema["properties"]["text"]["type"], "string");
         assert_eq!(echo.output_schema["required"], json!(["text"]));
+    }
+
+    /// 새 연산이 파일 경로 필드를 더하면 `filesystem_fields` 도 고쳐야 한다. 설명에 파일·폴더가
+    /// 들어 있고 가상 경로·오프셋이 아닌 문자열 필드를 파일 경로로 본다.
+    #[test]
+    fn every_filesystem_input_is_listed() {
+        for op in Registry::builtin().describe().unwrap() {
+            let Some(props) = op.input_schema.get("properties").and_then(Value::as_object) else {
+                continue;
+            };
+            for (name, schema) in props {
+                let text = schema
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let is_string = schema.get("type") == Some(&Value::from("string"));
+                let looks_like_fs = (text.contains("파일") || text.contains("폴더"))
+                    && !text.contains("가상 경로")
+                    && !text.contains("오프셋");
+                if is_string && looks_like_fs {
+                    assert!(
+                        super::filesystem_fields(op.name).contains(&name.as_str()),
+                        "{}.{name} 이 filesystem_fields 에 없다",
+                        op.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]

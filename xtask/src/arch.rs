@@ -70,6 +70,8 @@ const NOT_IN_APP: &[&str] = &[
     "clap",
     "rmcp",
     "interprocess",
+    "wz_ipc",
+    "wz_client",
 ];
 
 const RULES: &[Rule] = &[
@@ -321,12 +323,39 @@ const RULES: &[Rule] = &[
         ],
     },
     Rule {
+        // 동기 데몬 클라이언트(#182): wz-ipc 로 연결하고 wz-app 레지스트리로 hello·경로 필드를
+        // 안다. CLI·GUI 가 함께 쓰므로 비동기 런타임·MCP·도메인을 모른다.
+        krate: "wz-client",
+        allowed_deps: &["wz-app", "wz-ipc", "serde_json"],
+        forbidden_source: &[
+            "wz_core",
+            "wz_db",
+            "wz_image",
+            "wz_diff",
+            "wz_render",
+            "wz_avatar",
+            "wz_lua",
+            "mlua",
+            "wgpu",
+            "wz_cli",
+            "wz_mcp",
+            "wz_daemon",
+            "rmcp",
+            "tokio",
+            "clap",
+            "interprocess",
+            "eframe",
+            "egui",
+        ],
+    },
+    Rule {
         // 헤드리스 CLI: 렌더러·Lua 는 각 크레이트의 API 로만 쓰고 wgpu·mlua 를 직접 만지지 않는다.
         krate: "wz-cli",
         allowed_deps: &[
             "wz-app",
             "wz-mcp",
             "wz-ipc",
+            "wz-client",
             "wz-daemon",
             "tempfile",
             "corpus-builder",

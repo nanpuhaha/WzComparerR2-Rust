@@ -4,18 +4,15 @@
 //! 데몬이 있는데 맞지 않으면(버전·연산 목록이 다르거나 응답이 없으면) stderr 에 경고하고 프로세스
 //! 안에서 돈다. `require` 는 그런 경우 실행하지 않고 종료 코드 4 로 끝낸다. `off` 는 연결하지 않는다.
 
-use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use super::daemon_config::Overrides;
 use serde_json::Value;
-use wz_app::{AppError, Effect, Registry};
-use wz_ipc::{
-    error_code, method, CallOptions, CallParams, Client, ClientError, Endpoint, HelloParams,
-    HelloResult,
-};
+use wz_app::AppError;
+use wz_client::{connect, open, Mode, Unavailable};
+use wz_ipc::{method, Endpoint};
 
 /// 데몬이 필요하지만 쓸 수 없을 때의 종료 코드.
 pub const EXIT_DAEMON_REQUIRED: i32 = 4;
@@ -37,113 +34,20 @@ impl DaemonMode {
         if let Some(mode) = flag {
             return Ok(mode);
         }
-        match std::env::var("WZ_DAEMON").ok().as_deref().map(str::trim) {
-            None | Some("") | Some("auto") => Ok(Self::Auto),
-            Some("require") => Ok(Self::Require),
-            Some("off") => Ok(Self::Off),
-            Some(other) => Err(format!(
-                "WZ_DAEMON 값 `{other}` 을 모른다(auto, require, off 중 하나)"
-            )),
-        }
+        Ok(match Mode::from_env()? {
+            Mode::Auto => Self::Auto,
+            Mode::Require => Self::Require,
+            Mode::Off => Self::Off,
+        })
     }
-}
 
-/// 데몬으로 실행하지 못한 이유.
-#[derive(Debug)]
-pub enum Unavailable {
-    /// 데몬이 떠 있지 않다.
-    NotRunning,
-    /// 떠 있지만 쓸 수 없다(버전 불일치, 응답 없음, 폴더 권한 …).
-    Unusable(ClientError),
-}
-
-impl std::fmt::Display for Unavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn client_mode(self) -> Mode {
         match self {
-            Self::NotRunning => write!(f, "데몬이 실행 중이 아니다 (`wz daemon start`)"),
-            Self::Unusable(err) => write!(f, "{err}"),
+            Self::Auto => Mode::Auto,
+            Self::Require => Mode::Require,
+            Self::Off => Mode::Off,
         }
     }
-}
-
-fn hello_params() -> Result<HelloParams, AppError> {
-    Ok(HelloParams {
-        protocol: wz_ipc::PROTOCOL_VERSION,
-        registry_hash: Registry::builtin().fingerprint()?,
-        client_version: env!("CARGO_PKG_VERSION").into(),
-    })
-}
-
-/// 데몬에 연결하고 `hello` 까지 마친다.
-pub fn connect() -> Result<(Client, HelloResult), Unavailable> {
-    match open()? {
-        (client, Ok(info)) => Ok((client, info)),
-        (_, Err(Mismatch { daemon_version, .. })) => {
-            Err(Unavailable::Unusable(ClientError::VersionMismatch {
-                ours: env!("CARGO_PKG_VERSION").into(),
-                theirs: daemon_version,
-            }))
-        }
-    }
-}
-
-/// 연산 목록이 다른(다른 빌드의) 데몬. 이 연결로는 `stats`·`shutdown` 만 쓸 수 있다.
-#[derive(Debug)]
-pub struct Mismatch {
-    /// 데몬 프로그램 버전.
-    pub daemon_version: String,
-    /// 데몬 pid(알면).
-    pub pid: Option<u64>,
-}
-
-/// 연결하고 `hello` 를 보낸다. 연산 목록만 다르면 연결을 돌려주고 `Err(Mismatch)` 로 알린다
-/// (업그레이드한 `wz` 가 옛 데몬을 멈출 수 있게).
-fn open() -> Result<(Client, Result<HelloResult, Mismatch>), Unavailable> {
-    let endpoint =
-        Endpoint::for_current_user().map_err(|e| Unavailable::Unusable(ClientError::Connect(e)))?;
-    let mut client = match Client::connect(&endpoint, Duration::from_secs(1)) {
-        Ok(client) => client,
-        Err(ClientError::Connect(err)) if is_absent(&err) => return Err(Unavailable::NotRunning),
-        Err(err) => return Err(Unavailable::Unusable(err)),
-    };
-    let params =
-        hello_params().map_err(|e| Unavailable::Unusable(ClientError::Protocol(e.message)))?;
-    match client.hello(&params, Duration::from_secs(2)) {
-        Ok(info) => Ok((client, Ok(info))),
-        Err(ClientError::Rpc(err)) if err.code == error_code::VERSION_MISMATCH => {
-            let data = err.data.unwrap_or(Value::Null);
-            let protocol = data.get("protocol").and_then(Value::as_u64);
-            if protocol != Some(u64::from(wz_ipc::PROTOCOL_VERSION)) {
-                return Err(Unavailable::Unusable(ClientError::VersionMismatch {
-                    ours: format!("protocol {}", wz_ipc::PROTOCOL_VERSION),
-                    theirs: format!(
-                        "protocol {}",
-                        protocol.map_or("?".into(), |p| p.to_string())
-                    ),
-                }));
-            }
-            let mismatch = Mismatch {
-                daemon_version: data
-                    .get("daemon_version")
-                    .and_then(Value::as_str)
-                    .unwrap_or("?")
-                    .to_owned(),
-                pid: data.get("pid").and_then(Value::as_u64),
-            };
-            Ok((client, Err(mismatch)))
-        }
-        Err(err) => Err(Unavailable::Unusable(err)),
-    }
-}
-
-/// 소켓이 없거나 아무도 듣지 않는다(데몬이 없다는 평범한 경우).
-fn is_absent(err: &io::Error) -> bool {
-    matches!(
-        err.kind(),
-        io::ErrorKind::NotFound
-            | io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::AddrNotAvailable
-    )
 }
 
 /// `wz call` 실행 결과.
@@ -179,8 +83,7 @@ pub enum Relayed {
     Local,
 }
 
-/// 데몬에 연산을 맡긴다. `cancel` 이 켜지면 데몬에 취소를 보낸다. 데몬을 쓰지 않을 때(꺼짐,
-/// 떠 있지 않음, 읽기 전용 연산의 호출 실패)는 [`Relayed::Local`].
+/// 데몬에 연산을 맡긴다(`wz_client::relay_op`). 데몬을 쓰지 못한 까닭은 stderr 에 경고한다.
 pub fn relay_op(
     mode: DaemonMode,
     op: &str,
@@ -188,58 +91,14 @@ pub fn relay_op(
     artifact_dir: &Path,
     cancel: &AtomicBool,
 ) -> Relayed {
-    if mode == DaemonMode::Off {
-        return Relayed::Local;
-    }
-    let (mut client, _) = match connect() {
-        Ok(connected) => connected,
-        Err(why) => {
-            return match (mode, &why) {
-                (DaemonMode::Require, _) => Relayed::Required(why.to_string()),
-                (_, Unavailable::NotRunning) => Relayed::Local,
-                (_, Unavailable::Unusable(_)) => {
-                    warn(&format!("데몬을 쓰지 않고 실행한다: {why}"));
-                    Relayed::Local
-                }
-            };
-        }
-    };
-    let params = CallParams {
-        op: op.into(),
-        input: with_absolute_paths(op, input.clone()),
-        artifact_dir: Some(absolute(artifact_dir).to_string_lossy().into_owned()),
-    };
-    match client.call_cancellable(&params, CallOptions::default(), cancel, |_| {}) {
-        Ok(value) => Relayed::Done(Ok(value)),
-        Err(ClientError::Rpc(err)) if err.code == error_code::RESULT_IN_FILE => {
-            Relayed::Done(read_result_file(err.data.as_ref()))
-        }
-        Err(ClientError::Rpc(err)) if err.code == error_code::OPERATION_FAILED => {
-            let app = err
-                .data
-                .and_then(|d| serde_json::from_value::<AppError>(d).ok())
-                .unwrap_or_else(|| AppError::internal(err.message));
-            Relayed::Done(Err(app))
-        }
-        Err(err) if mode == DaemonMode::Require => Relayed::Required(err.to_string()),
-        Err(_) if cancel.load(Ordering::Relaxed) => {
-            Relayed::Done(Err(AppError::new(wz_app::ErrorCode::Cancelled, "취소됐다")))
-        }
-        Err(err) => {
-            // 읽기만 하는 연산은 다시 돌려도 안전하다. 파일을 쓰는 연산은 결과가 불확실하다.
-            let read_only = Registry::builtin()
-                .get(op)
-                .is_some_and(|entry| entry.meta().effect == Effect::ReadOnly);
-            if read_only {
-                warn(&format!(
-                    "데몬 호출이 실패해 프로세스 안에서 다시 실행한다: {err}"
-                ));
-                Relayed::Local
-            } else {
-                Relayed::Done(Err(AppError::internal(format!(
-                    "데몬 호출이 실패했다(결과가 불확실해 다시 실행하지 않는다): {err}"
-                ))))
+    match wz_client::relay_op(mode.client_mode(), op, input, artifact_dir, cancel) {
+        wz_client::Relayed::Done(result) => Relayed::Done(result),
+        wz_client::Relayed::Required(why) => Relayed::Required(why),
+        wz_client::Relayed::Local(why) => {
+            if let Some(why) = why {
+                warn(&why);
             }
+            Relayed::Local
         }
     }
 }
@@ -269,51 +128,6 @@ impl wz_mcp::Relay for McpRelay {
             Relayed::Local => None,
         }
     }
-}
-
-/// 데몬은 작업 디렉터리가 다르다. 연산 입력 중 실제 파일·폴더 경로인 필드를 이 프로세스 기준
-/// 절대 경로로 바꿔 보낸다. 가상 경로(`node.get` 의 `path` 등)는 건드리지 않는다.
-fn with_absolute_paths(op: &str, mut input: Value) -> Value {
-    if let Value::Object(map) = &mut input {
-        for field in filesystem_fields(op) {
-            if let Some(Value::String(text)) = map.get_mut(*field) {
-                let path = Path::new(text.as_str());
-                if !text.is_empty() && path.is_relative() {
-                    *text = absolute(path).to_string_lossy().into_owned();
-                }
-            }
-        }
-    }
-    input
-}
-
-/// 연산 입력 중 파일 시스템 경로인 최상위 필드.
-fn filesystem_fields(op: &str) -> &'static [&'static str] {
-    match op {
-        "archive.detect" | "archive.tree" => &["path"],
-        "archive.diff" | "archive.easy_compare" | "unity.compare" | "unity.easy_compare" => {
-            &["old", "new"]
-        }
-        _ => &["root"],
-    }
-}
-
-/// 데몬이 상한을 넘는 결과를 파일로 넘겼다. 읽고 지운다.
-fn read_result_file(data: Option<&Value>) -> Result<Value, AppError> {
-    let path = data
-        .and_then(|d| d.get("path"))
-        .and_then(Value::as_str)
-        .map(PathBuf::from)
-        .ok_or_else(|| AppError::internal("데몬이 결과 파일 경로를 주지 않았다"))?;
-    let bytes = std::fs::read(&path)
-        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
-    let _ = std::fs::remove_file(&path);
-    serde_json::from_slice(&bytes)
-        .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))
-}
-
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn warn(message: &str) {
@@ -538,58 +352,4 @@ pub fn cmd_daemon_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_filesystem_fields_become_absolute() {
-        let out = with_absolute_paths(
-            "node.get",
-            serde_json::json!({ "root": "Data", "path": "Item/01000000.img" }),
-        );
-        assert!(Path::new(out["root"].as_str().unwrap()).is_absolute());
-        assert_eq!(out["path"], "Item/01000000.img", "가상 경로는 그대로");
-        // 이미 절대 경로인 값은 그대로 둔다(Windows 는 드라이브가 있어야 절대 경로다).
-        let fixed = std::env::temp_dir().join("b.wz").display().to_string();
-        let out = with_absolute_paths(
-            "archive.diff",
-            serde_json::json!({ "old": "a.wz", "new": fixed, "old_offset": 5 }),
-        );
-        assert!(Path::new(out["old"].as_str().unwrap()).is_absolute());
-        assert_eq!(out["new"], fixed.as_str());
-        assert_eq!(out["old_offset"], 5);
-        let out = with_absolute_paths("archive.detect", serde_json::json!({ "path": "c.wz" }));
-        assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
-    }
-
-    /// 새 연산이 파일 경로 필드를 더하면 `filesystem_fields` 도 고쳐야 한다. 설명에 파일·폴더가
-    /// 들어 있고 가상 경로·오프셋이 아닌 문자열 필드를 파일 경로로 본다.
-    #[test]
-    fn every_filesystem_input_is_listed() {
-        for op in Registry::builtin().describe().unwrap() {
-            let Some(props) = op.input_schema.get("properties").and_then(Value::as_object) else {
-                continue;
-            };
-            for (name, schema) in props {
-                let text = schema
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let is_string = schema.get("type") == Some(&Value::from("string"));
-                let looks_like_fs = (text.contains("파일") || text.contains("폴더"))
-                    && !text.contains("가상 경로")
-                    && !text.contains("오프셋");
-                if is_string && looks_like_fs {
-                    assert!(
-                        filesystem_fields(op.name).contains(&name.as_str()),
-                        "{}.{name} 이 filesystem_fields 에 없다",
-                        op.name
-                    );
-                }
-            }
-        }
-    }
 }

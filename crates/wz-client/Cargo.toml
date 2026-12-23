@@ -1,0 +1,17 @@
+[package]
+name = "wz-client"
+description = "CLI·GUI 가 함께 쓰는 동기 데몬 클라이언트: 연결·hello·연산 중계 (ADR-0007, #182)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+wz-app.workspace = true
+wz-ipc.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

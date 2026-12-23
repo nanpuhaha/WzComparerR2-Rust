@@ -28,6 +28,7 @@ wz-render.workspace = true
 wz-app.workspace = true
 wz-mcp.workspace = true
 wz-ipc.workspace = true
+wz-client.workspace = true
 wz-daemon.workspace = true
 clap.workspace = true
 serde.workspace = true
