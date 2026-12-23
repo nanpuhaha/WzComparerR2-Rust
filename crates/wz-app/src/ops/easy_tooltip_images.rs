@@ -13,7 +13,7 @@ use wz_core::image::ImageValue;
 use wz_db::StringLinker;
 
 use super::easy::AssetLimits;
-use super::render::item_tooltip_image;
+use super::render::item_tooltip_bitmap;
 use super::string::string_table;
 use super::tooltip_image::{tooltip_bitmap, TooltipBitmap, TooltipKind};
 use super::EasyTooltipIds;
@@ -52,6 +52,10 @@ pub struct EasyTooltipImages {
     /// 그리지 못한 ID(앞의 50개).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<EasyTooltipFailure>,
+    /// 그림을 쓴 폴더(`스킬 툴팁` …). 같은 출력 폴더에 이미 툴팁 폴더가 있으면 이번 비교는
+    /// `스킬 툴팁_1` 처럼 번호를 붙인 새 폴더에 쓴다(보고서 페이지가 `Character_1.html` 이 되듯).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
 }
 
 /// 그릴 종류.
@@ -103,15 +107,6 @@ impl Kind {
             Kind::Npc => "NPC",
             Kind::Quest => "퀘스트",
             Kind::Achievement => "업적",
-        }
-    }
-
-    /// 원본 `typePicH`: `변경` 글자를 적는 높이.
-    fn label_y(self) -> u32 {
-        match self {
-            Kind::Map => 1,
-            Kind::Mob | Kind::Npc => 3,
-            _ => 13,
         }
     }
 
@@ -206,6 +201,7 @@ pub fn save_tooltip_images(
     }
     let mut counts = EasyTooltipImages::default();
     let (mut files, mut bytes) = used;
+    let suffix = fresh_suffix(out);
     for kind in Kind::ALL {
         let list = kind.ids(&ids);
         if list.is_empty() {
@@ -215,7 +211,8 @@ pub fn save_tooltip_images(
             counts.unsupported += list.len();
             continue;
         }
-        let dir = out.join(format!("{} 툴팁", kind.label()));
+        let folder = format!("{} 툴팁{suffix}", kind.label());
+        let dir = out.join(&folder);
         for &id in list {
             cx.check_cancelled()?;
             // 파일 수 상한에 이미 닿았으면 그리지도 않는다(바이트 상한은 그린 뒤에 안다).
@@ -253,7 +250,7 @@ pub fn save_tooltip_images(
                     continue;
                 }
             };
-            let picture = with_label(sides[0].ws.root(), picture, change, kind.label_y());
+            let picture = with_label(sides[0].ws.root(), picture, change);
             let png = wz_image::encode_png_rgba8(picture.width, picture.height, &picture.rgba);
             if let Some(limits) = limits {
                 if files + 1 > limits.max_files || bytes + png.len() as u64 > limits.max_bytes {
@@ -278,9 +275,29 @@ pub fn save_tooltip_images(
             bytes += png.len() as u64;
             counts.written += 1;
             counts.bytes += png.len() as u64;
+            if !counts.folders.contains(&folder) {
+                counts.folders.push(folder.clone());
+            }
         }
     }
     Ok(counts)
+}
+
+/// 이번 비교의 툴팁 폴더 꼬리. 어느 종류의 `<종류> 툴팁` 도 없으면 빈 문자열, 있으면 모든 종류에
+/// 비어 있는 가장 작은 `_<n>`. 지난 비교의 그림이 새 보고서 옆에 섞이지 않는다.
+fn fresh_suffix(out: &Path) -> String {
+    let taken = |suffix: &str| {
+        Kind::ALL
+            .iter()
+            .any(|kind| out.join(format!("{} 툴팁{suffix}", kind.label())).exists())
+    };
+    if !taken("") {
+        return String::new();
+    }
+    (1..)
+        .map(|n| format!("_{n}"))
+        .find(|suffix| !taken(suffix))
+        .unwrap_or_default()
 }
 
 /// 파일 이름에 쓸 수 없는 글자를 `_` 로 바꾼다(직업·장비 분류 이름에 `/` 등이 들 수 있다).
@@ -328,13 +345,17 @@ fn render_side(
     let font_missing = || AppError::not_found("게임 폰트를 찾지 못했다");
     let picture = match kind {
         Kind::Item => {
-            let rendered = item_tooltip_image(engine, side.ws.root(), &path, "String", cx)?;
-            let (width, height, rgba) = wz_image::decode_png_rgba8(&rendered.image.bytes)
-                .map_err(|err| AppError::internal(format!("{path}: {err}")))?;
+            let item = item_tooltip_bitmap(
+                engine,
+                &side.ws,
+                &path,
+                || Ok(std::sync::Arc::clone(&side.linker)),
+                cx,
+            )?;
             Picture {
-                width,
-                height,
-                rgba,
+                width: item.width,
+                height: item.height,
+                rgba: item.rgba,
             }
         }
         _ => {
@@ -371,17 +392,14 @@ fn locate(
     cx: &OpContext,
 ) -> Result<Option<String>, AppError> {
     let candidates: Vec<String> = match kind {
-        Kind::Skill => {
-            let image = if id / 10_000_000 == 8 {
-                format!("{:03}.img", id / 100)
-            } else {
-                format!("{:03}.img", id / 10_000)
-            };
-            ["Skill", "Skill001", "Skill002", "Skill003"]
-                .iter()
-                .map(|dir| format!("{dir}/{image}/skill/{id:07}"))
-                .collect()
-        }
+        Kind::Skill => skill_books(id)
+            .iter()
+            .flat_map(|image| {
+                ["Skill", "Skill001", "Skill002", "Skill003"]
+                    .iter()
+                    .map(move |dir| format!("{dir}/{image}/skill/{id:07}"))
+            })
+            .collect(),
         Kind::Item => {
             let ty = wz_db::item_type(id);
             if ty == wz_db::ItemType::Unknown {
@@ -410,6 +428,17 @@ fn locate(
         }
     }
     Ok(None)
+}
+
+/// 스킬이 든 책 이미지. 원본은 8로 시작하는 8자리 스킬을 `<ID/100>.img` 에서 찾지만, 예전 데이터는
+/// 다른 스킬처럼 `<ID/10000>.img` 에 두므로(`wz_db::object_paths_for_string` 과 같다) 그 책도 본다.
+fn skill_books(id: i32) -> Vec<String> {
+    let mut books = Vec::new();
+    if id / 10_000_000 == 8 {
+        books.push(format!("{:03}.img", id / 100));
+    }
+    books.push(format!("{:03}.img", id / 10_000));
+    books
 }
 
 /// 원본 `SaveGearTooltip`: `Character` 아래 분류(이름에 `canvas` 가 든 것은 빼고)마다
@@ -514,35 +543,48 @@ fn side_by_side(old: &Picture, new: &Picture) -> Picture {
     }
 }
 
-/// 왼쪽 위(x 2, y `top`)에 흰 글자를 적는다(원본 `DrawPlainText(…, 2, 100, ref picH, 10)`).
-fn with_label(root: &Path, mut picture: Picture, text: &str, top: u32) -> Picture {
+/// 위에 띠를 하나 더해 `변경`·`삭제`·`추가` 를 흰 글자로 적는다. 원본은 툴팁 왼쪽 위
+/// (`typePicH`)에 바로 적지만, 이 렌더러는 그 자리에 아이콘·제목을 그리므로 겹치지 않게 띠를 둔다.
+fn with_label(root: &Path, picture: Picture, text: &str) -> Picture {
+    const PAD: u32 = 2;
+    const BACKGROUND: [u8; 4] = [24, 26, 36, 245];
     let Some(label) = wz_avatar::render_game_label(root, text, 11.0) else {
         return picture;
     };
+    let band = label.height + PAD * 2;
+    let width = picture.width.max(label.width + PAD * 2);
+    let height = picture.height + band;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for _ in 0..band * width {
+        rgba.extend_from_slice(&BACKGROUND);
+    }
+    let row = picture.width as usize * 4;
+    for y in 0..picture.height as usize {
+        rgba.extend_from_slice(&picture.rgba[y * row..(y + 1) * row]);
+        rgba.resize(rgba.len() + (width - picture.width) as usize * 4, 0);
+    }
     for y in 0..label.height {
         for x in 0..label.width {
-            let (px, py) = (2 + x, top + y);
-            if px >= picture.width || py >= picture.height {
-                continue;
-            }
             let src = ((y * label.width + x) * 4) as usize;
             let alpha = u32::from(label.rgba[src + 3]);
             if alpha == 0 {
                 continue;
             }
-            let dst = ((py * picture.width + px) * 4) as usize;
+            let dst = (((PAD + y) * width + PAD + x) * 4) as usize;
             for c in 0..3 {
                 let blended = (u32::from(label.rgba[src + c]) * alpha
-                    + u32::from(picture.rgba[dst + c]) * (255 - alpha))
+                    + u32::from(rgba[dst + c]) * (255 - alpha))
                     / 255;
-                picture.rgba[dst + c] = u8::try_from(blended).unwrap_or(u8::MAX);
+                rgba[dst + c] = u8::try_from(blended).unwrap_or(u8::MAX);
             }
-            let a = u32::from(picture.rgba[dst + 3]);
-            picture.rgba[dst + 3] =
-                u8::try_from(alpha + a * (255 - alpha) / 255).unwrap_or(u8::MAX);
+            rgba[dst + 3] = u8::MAX;
         }
     }
-    picture
+    Picture {
+        width,
+        height,
+        rgba,
+    }
 }
 
 #[cfg(test)]
@@ -555,6 +597,22 @@ mod tests {
             height,
             rgba: vec![v; (width * height * 4) as usize],
         }
+    }
+
+    #[test]
+    fn a_second_comparison_gets_its_own_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fresh_suffix(dir.path()), "");
+        std::fs::create_dir(dir.path().join("맵 툴팁")).unwrap();
+        assert_eq!(fresh_suffix(dir.path()), "_1");
+        std::fs::create_dir(dir.path().join("스킬 툴팁_1")).unwrap();
+        assert_eq!(fresh_suffix(dir.path()), "_2");
+    }
+
+    #[test]
+    fn eight_digit_skills_look_in_both_books() {
+        assert_eq!(skill_books(80_001_000), ["800010.img", "8000.img"]);
+        assert_eq!(skill_books(1_001_003), ["100.img"]);
     }
 
     #[test]

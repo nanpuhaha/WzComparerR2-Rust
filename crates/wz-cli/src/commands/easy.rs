@@ -52,6 +52,9 @@ pub fn cmd_easy_compare(
                 "툴팁 그림: {}개, 두 쪽 모두 없음 {}, 렌더러 없음(NPC·업적) {}, 실패 {}",
                 counts.written, counts.missing, counts.unsupported, counts.failed
             );
+            if !counts.folders.is_empty() {
+                println!("  폴더: {}", counts.folders.join(", "));
+            }
             for failure in &counts.failures {
                 println!(
                     "  실패 {} {}: {}",

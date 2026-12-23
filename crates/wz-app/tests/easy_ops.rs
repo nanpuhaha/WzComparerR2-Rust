@@ -465,7 +465,8 @@ fn easy_compare_draws_tooltips_from_the_data_roots() {
     assert_eq!(
         out["tooltip_images"],
         json!({ "written": 4, "bytes": out["tooltip_images"]["bytes"], "missing": 2,
-                "unsupported": 1, "skipped": 0, "failed": 0 })
+                "unsupported": 1, "skipped": 0, "failed": 0,
+                "folders": ["스킬 툴팁", "장비 툴팁", "맵 툴팁", "몬스터 툴팁"] })
     );
     let pictures: Vec<(&str, (u32, u32))> = out["files"]
         .as_array()

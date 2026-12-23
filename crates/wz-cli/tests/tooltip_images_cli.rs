@@ -112,6 +112,30 @@ fn easy_compare_writes_tooltip_pictures_next_to_the_report() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("툴팁 그림: 1개"), "{stdout}");
 
+    // 같은 `--out` 에 다시 비교하면 지난 그림을 그대로 두고 번호 붙은 새 폴더에 쓴다.
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_wz"))
+            .env("WZ_DAEMON", "off")
+            .arg("easy-compare")
+            .arg(old.join("String/String_000.wz"))
+            .arg(new.join("String/String_000.wz"))
+            .args(["--tooltips", "mob", "--out"])
+            .arg(&out)
+            .arg("--old-root")
+            .arg(&old)
+            .arg("--new-root")
+            .arg(&new)
+            .output()
+            .unwrap()
+    };
+    let again = run();
+    assert!(again.status.success());
+    assert!(out
+        .join("몬스터 툴팁_1")
+        .join("몬스터_8800000_추가.png")
+        .is_file());
+    assert!(String::from_utf8_lossy(&again.stdout).contains("폴더: 몬스터 툴팁_1"));
+
     // `--new-root` 없이 `--old-root` 만 주면 clap 이 막는다.
     let output = Command::new(env!("CARGO_BIN_EXE_wz"))
         .env("WZ_DAEMON", "off")

@@ -5342,6 +5342,13 @@
                     },
                     "type": "array"
                   },
+                  "folders": {
+                    "description": "그림을 쓴 폴더(`스킬 툴팁` …). 같은 출력 폴더에 이미 툴팁 폴더가 있으면 이번 비교는\n`스킬 툴팁_1` 처럼 번호를 붙인 새 폴더에 쓴다(보고서 페이지가 `Character_1.html` 이 되듯).",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "missing": {
                     "description": "새·옛 어느 쪽에도 없는 ID 수(원본도 건너뛴다).",
                     "format": "uint",
