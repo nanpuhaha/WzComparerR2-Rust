@@ -135,6 +135,10 @@ fn easy_compare_writes_tooltip_pictures_next_to_the_report() {
         .join("몬스터_8800000_추가.png")
         .is_file());
     assert!(String::from_utf8_lossy(&again.stdout).contains("폴더: 몬스터 툴팁_1"));
+    // 새 인덱스는 이번 비교의 툴팁 폴더를 가리킨다.
+    let index = std::fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(index.contains("<a href=\"몬스터%20툴팁_1/\">"), "{index}");
+    assert!(!index.contains("<a href=\"몬스터%20툴팁/\">"), "{index}");
 
     // `--new-root` 없이 `--old-root` 만 주면 clap 이 막는다.
     let output = Command::new(env!("CARGO_BIN_EXE_wz"))

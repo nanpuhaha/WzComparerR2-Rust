@@ -23,6 +23,18 @@ use crate::{AppError, Engine, ErrorCode, OpContext};
 /// 실패 목록에 담는 최대 수. 넘으면 `failed` 수만 센다.
 const MAX_FAILURES: usize = 50;
 
+/// 합성하는 그림 하나(RGBA8)의 바이트 상한. PNG 를 풀 때의 상한과 같다. 아이템 툴팁은 설명에
+/// 따라 높이가 늘어난다.
+const MAX_PICTURE_BYTES: u64 = wz_image::decoder::MAX_DECOMPRESSED_BYTES as u64;
+
+/// `width`×`height` RGBA8 이 상한 안인지.
+fn fits(width: u64, height: u64) -> bool {
+    width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .is_some_and(|bytes| bytes <= MAX_PICTURE_BYTES)
+}
+
 /// 툴팁 그림 하나를 그리지 못한 이유.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct EasyTooltipFailure {
@@ -241,6 +253,27 @@ pub fn save_tooltip_images(
                     continue;
                 }
             };
+            // 합성하기 전에 크기를 본다. 넘으면 그 ID 만 실패로 센다.
+            let size = |p: &Picture| (u64::from(p.width), u64::from(p.height));
+            let joined = match (&new, &old) {
+                (Some(new), Some(old)) => {
+                    let ((nw, nh), (ow, oh)) = (size(new), size(old));
+                    (nw + ow, nh.max(oh))
+                }
+                (Some(one), None) | (None, Some(one)) => size(one),
+                (None, None) => (0, 0),
+            };
+            if !fits(joined.0, joined.1 + u64::from(LABEL_BAND_MAX)) {
+                counts.failed += 1;
+                if counts.failures.len() < MAX_FAILURES {
+                    counts.failures.push(EasyTooltipFailure {
+                        kind: kind.key(),
+                        id,
+                        message: format!("툴팁 그림이 너무 크다: {}x{}", joined.0, joined.1),
+                    });
+                }
+                continue;
+            }
             let (change, picture) = match (new, old) {
                 (Some(new), Some(old)) => ("변경", side_by_side(&old, &new)),
                 (None, Some(old)) => ("삭제", old),
@@ -280,7 +313,38 @@ pub fn save_tooltip_images(
             }
         }
     }
+    link_folders(out, &counts.folders)?;
     Ok(counts)
+}
+
+/// 이번 비교의 `index.html` 끝에 쓴 툴팁 폴더 링크를 단다. 같은 출력 폴더에 다시 비교하면 새
+/// 인덱스가 새 페이지(`String_1.html`)를 가리키듯 툴팁도 이번 폴더(`몬스터 툴팁_1`)를 가리킨다.
+fn link_folders(out: &Path, folders: &[String]) -> Result<(), AppError> {
+    let index = out.join("index.html");
+    if folders.is_empty() || !index.is_file() {
+        return Ok(());
+    }
+    let io = |err: std::io::Error| AppError::internal(format!("{}: {err}", index.display()));
+    let html = std::fs::read_to_string(&index).map_err(io)?;
+    let links: Vec<String> = folders
+        .iter()
+        .map(|folder| {
+            format!(
+                "<a href=\"{}/\">{}</a>",
+                folder.replace(' ', "%20"),
+                wz_diff::easy_compare::html_encode(folder)
+            )
+        })
+        .collect();
+    let section = format!(
+        "<p class=\"tooltips\">툴팁 그림: {}</p>\n",
+        links.join(" · ")
+    );
+    let html = match html.rfind("</body>") {
+        Some(at) => format!("{}{section}{}", &html[..at], &html[at..]),
+        None => format!("{html}{section}"),
+    };
+    std::fs::write(&index, html).map_err(io)
 }
 
 /// 이번 비교의 툴팁 폴더 꼬리. 어느 종류의 `<종류> 툴팁` 도 없으면 빈 문자열, 있으면 모든 종류에
@@ -545,6 +609,9 @@ fn side_by_side(old: &Picture, new: &Picture) -> Picture {
 
 /// 위에 띠를 하나 더해 `변경`·`삭제`·`추가` 를 흰 글자로 적는다. 원본은 툴팁 왼쪽 위
 /// (`typePicH`)에 바로 적지만, 이 렌더러는 그 자리에 아이콘·제목을 그리므로 겹치지 않게 띠를 둔다.
+/// 글자 띠 높이의 넉넉한 위 한계(11px 글자 + 여백). 크기 검사에 쓴다.
+const LABEL_BAND_MAX: u32 = 64;
+
 fn with_label(root: &Path, picture: Picture, text: &str) -> Picture {
     const PAD: u32 = 2;
     const BACKGROUND: [u8; 4] = [24, 26, 36, 245];
@@ -597,6 +664,14 @@ mod tests {
             height,
             rgba: vec![v; (width * height * 4) as usize],
         }
+    }
+
+    #[test]
+    fn pictures_over_the_decoder_limit_do_not_fit() {
+        assert!(fits(2000, 1000));
+        assert!(fits(16384, 8192));
+        assert!(!fits(16384, 8193));
+        assert!(!fits(u64::MAX, u64::MAX));
     }
 
     #[test]
