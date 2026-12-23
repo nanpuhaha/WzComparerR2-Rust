@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crossbeam_channel::{Receiver, Sender};
 use serde_json::{json, Value};
+use wz_app::ops::UnityListItem;
 use wz_app::{AppError, ArtifactPolicy, Engine, OpContext};
 
 /// 데몬 연결 상태. 상태 표시줄에 보인다.
@@ -109,6 +110,17 @@ fn fetch_mcp_http() -> McpHttpView {
         Ok(stats) => McpHttpView::Known(wz_client::McpHttp::from_stats(&stats)),
         Err(err) => McpHttpView::Unknown(err.to_string()),
     }
+}
+
+/// Unity 패널 미리보기 한 장(`unity.image` 를 풀어 둔 것).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnityPicture {
+    pub width: u32,
+    pub height: u32,
+    /// RGBA8(straight alpha).
+    pub rgba: Vec<u8>,
+    /// 이 마디의 지역판(열쇠 밖 그림은 페이지 이름).
+    pub regions: Vec<String>,
 }
 
 /// 트리에 보일 자식 노드 하나(`node.list` 결과).
@@ -362,6 +374,129 @@ impl AppOps {
         Ok(wz_app::ops::unity_catalog_paths(&source))
     }
 
+    /// Classic World 폴더를 연다(`unity.info`). 번들 폴더와 패널 위쪽 한 줄(클라이언트 이름·번들 수·
+    /// 이미지 수)을 돌려준다. 데몬에 붙어 있으면 데몬이 색인을 만들고 들고 있는다(#195).
+    pub fn unity_open(&self, root: &Path) -> Result<(PathBuf, String), AppError> {
+        let out = match root
+            .to_str()
+            .and_then(|r| self.relay("unity.info", &json!({ "root": r })))
+        {
+            Some(out) => out?,
+            None => serde_json::to_value(wz_app::ops::unity_info(&self.engine, root)?)
+                .map_err(|err| AppError::internal(err.to_string()))?,
+        };
+        let bundle_dir = out["bundle_dir"]
+            .as_str()
+            .map(PathBuf::from)
+            .ok_or_else(|| AppError::internal("unity.info 에 bundle_dir 이 없다"))?;
+        let info = format!(
+            "{} · 번들 {} · 이미지 {}",
+            out["client"]["display_name"]
+                .as_str()
+                .unwrap_or("이름 없는 클라이언트"),
+            out["bundles"].as_u64().unwrap_or(0),
+            out["images"].as_u64().unwrap_or(0)
+        );
+        Ok((bundle_dir, info))
+    }
+
+    /// Classic World 폴더의 논리 경로 `path` 한 단계 목록(`unity.list`).
+    pub fn unity_list(&self, root: &Path, path: &str) -> Result<Vec<UnityListItem>, AppError> {
+        let relayed = root
+            .to_str()
+            .and_then(|r| self.relay("unity.list", &json!({ "root": r, "path": path })));
+        match relayed {
+            Some(out) => serde_json::from_value(out?["items"].take())
+                .map_err(|err| AppError::internal(format!("unity.list 응답을 읽지 못했다: {err}"))),
+            None => Ok(wz_app::ops::unity_list(&self.engine, root, path)?.items),
+        }
+    }
+
+    /// 그림 마디의 미리보기(`unity.image`). 그림이 없으면 `None`. `region` 이 그 마디의 지역판이
+    /// 아니면 원본 우선순위로 다시 읽는다(다른 항목에서 고른 지역판을 이어 쓰다 없을 때).
+    pub fn unity_picture(
+        &self,
+        root: &Path,
+        path: &str,
+        region: Option<&str>,
+    ) -> Result<Option<UnityPicture>, AppError> {
+        if let Some(root_text) = root.to_str() {
+            let ask = |region: Option<&str>| {
+                let mut input = json!({ "root": root_text, "path": path });
+                if let Some(region) = region {
+                    input["region"] = Value::from(region);
+                }
+                self.artifact_output_via_daemon("unity.image", &input, "png")
+            };
+            let mut done = ask(region);
+            // 없는 지역판은 데몬이 `not_found`(그 지역판에 그림 없음)나 `invalid_input` 으로 답한다.
+            if region.is_some() && matches!(done, Some(Err(_))) {
+                done = ask(None);
+            }
+            match done {
+                Some(Ok((out, png))) => {
+                    let (width, height, rgba) =
+                        wz_image::decode_png_rgba8(&png).map_err(AppError::internal)?;
+                    let regions =
+                        serde_json::from_value(out["regions"].clone()).unwrap_or_default();
+                    return Ok(Some(UnityPicture {
+                        width,
+                        height,
+                        rgba,
+                        regions,
+                    }));
+                }
+                // 데몬의 `unity.image` 는 그림이 없는 마디를 `not_found` 로 알린다.
+                Some(Err(err)) if err.code == wz_app::ErrorCode::NotFound => return Ok(None),
+                Some(Err(err)) => return Err(err),
+                None => {}
+            }
+        }
+        let source = self.engine.unity_source(root)?;
+        let regions = wz_app::ops::unity_regions(&source, path);
+        let region = region.filter(|r| regions.iter().any(|known| known == r));
+        Ok(
+            wz_app::ops::unity_rgba(&source, path, region)?.map(|image| UnityPicture {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba.clone(),
+                regions,
+            }),
+        )
+    }
+
+    /// 그림 마디를 PNG 파일 바이트로(`unity.image`).
+    pub fn unity_png(
+        &self,
+        root: &Path,
+        path: &str,
+        region: Option<&str>,
+    ) -> Result<Vec<u8>, AppError> {
+        if let Some(root_text) = root.to_str() {
+            let mut input = json!({ "root": root_text, "path": path });
+            if let Some(region) = region {
+                input["region"] = Value::from(region);
+            }
+            if let Some(done) = self.artifact_via_daemon("unity.image", &input, "png") {
+                return done;
+            }
+        }
+        let source = self.engine.unity_source(root)?;
+        Ok(wz_app::ops::unity_png(&source, path, region)?.bytes)
+    }
+
+    /// 소리 조각을 Ogg Vorbis 파일 바이트로(`unity.sound`).
+    pub fn unity_ogg(&self, root: &Path, path: &str) -> Result<Vec<u8>, AppError> {
+        if let Some(root_text) = root.to_str() {
+            let input = json!({ "root": root_text, "path": path });
+            if let Some(done) = self.artifact_via_daemon("unity.sound", &input, "ogg") {
+                return done;
+            }
+        }
+        let source = self.engine.unity_source(root)?;
+        Ok(wz_app::ops::unity_ogg(&source, path)?.bytes)
+    }
+
     /// `root`(WZ 파일이나 데이터 루트)의 가상 경로 `path` 아래 자식을 `(이름, 트리 종류)` 로.
     /// `node.list` 와 같은 코드다. 종류는 트리 패널의 표기(`canvas`, `prop`, `val`, …)다.
     pub fn children(&self, root: &Path, path: &str) -> Result<Vec<TreeChild>, AppError> {
@@ -471,18 +606,30 @@ impl AppOps {
         )
     }
 
-    /// 파일을 만드는 연산을 데몬에 맡기고 출력의 `field` 산출물 바이트를 받는다. 데몬은 산출물(응답
-    /// 안 Base64 나 파일)로 돌려준다(IPC 로 바이너리를 보내지 않는다). 내보내기마다 전용 임시 폴더를
-    /// 쓰고 읽은 뒤 그 폴더만 지운다.
-    ///
-    /// `None` 이면 프로세스 안에서 만든다: 데몬을 쓰지 않을 때, 그리고 산출물 파일을 쓰거나
-    /// 읽지 못했을 때(변환 자체의 오류 — 없는 경로·캔버스 아님 등 — 는 그대로 돌려준다).
+    /// 파일을 만드는 연산을 데몬에 맡기고 출력의 `field` 산출물 바이트를 받는다
+    /// ([`Self::artifact_output_via_daemon`]).
     fn artifact_via_daemon(
         &self,
         op: &str,
         input: &Value,
         field: &str,
     ) -> Option<Result<Vec<u8>, AppError>> {
+        self.artifact_output_via_daemon(op, input, field)
+            .map(|done| done.map(|(_, bytes)| bytes))
+    }
+
+    /// 파일을 만드는 연산을 데몬에 맡기고 출력 JSON 과 그 `field` 산출물 바이트를 받는다. 데몬은
+    /// 산출물(응답 안 Base64 나 파일)로 돌려준다(IPC 로 바이너리를 보내지 않는다). 내보내기마다
+    /// 전용 임시 폴더를 쓰고 읽은 뒤 그 폴더만 지운다.
+    ///
+    /// `None` 이면 프로세스 안에서 만든다: 데몬을 쓰지 않을 때, 그리고 산출물 파일을 쓰거나
+    /// 읽지 못했을 때(변환 자체의 오류 — 없는 경로·캔버스 아님 등 — 는 그대로 돌려준다).
+    fn artifact_output_via_daemon(
+        &self,
+        op: &str,
+        input: &Value,
+        field: &str,
+    ) -> Option<Result<(Value, Vec<u8>), AppError>> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = Self::artifact_dir().join(format!(
             "export-{}-{}",
@@ -490,15 +637,17 @@ impl AppOps {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let relayed = self.relay_in(op, input, &dir);
-        let bytes = match relayed {
+        let done = match relayed {
             None => None,
-            Some(Ok(out)) => wz_app::read_artifact(&out[field]).ok().map(Ok),
+            Some(Ok(out)) => wz_app::read_artifact(&out[field])
+                .ok()
+                .map(|bytes| Ok((out, bytes))),
             // 데몬이 산출물을 쓰지 못한 것은 내부 오류다. 변환 오류는 다른 코드다.
             Some(Err(err)) if err.code == wz_app::ErrorCode::Internal => None,
             Some(Err(err)) => Some(Err(err)),
         };
         let _ = std::fs::remove_dir_all(&dir);
-        bytes
+        done
     }
 
     /// 인스펙터 저장이 데몬에 맡길 수 있으면 맡긴다. `at` 은 고른 노드가 든 파일과 그 안 가상
@@ -1385,5 +1534,89 @@ mod tests {
         // 저장마다 다시 붙어 보고(데몬이 돌아오면 바로 쓴다) 프로세스 안에서 만들었다.
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
         assert_eq!(ops.daemon_status(), DaemonStatus::Local("끊김".into()));
+    }
+
+    /// Unity 패널(#195): 붙어 있으면 열기·목록·미리보기·PNG·Ogg 가 `unity.*` 연산으로 데몬을 거치고
+    /// 결과는 프로세스 안과 같다. 데몬이 끊기면 같은 결과를 프로세스 안에서 만든다.
+    #[test]
+    fn unity_panel_ops_go_through_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let root = dir.path();
+        let local = AppOps::default();
+        let run_all = |ops: &AppOps| {
+            let (bundle, info) = ops.unity_open(root).unwrap();
+            let list = ops
+                .unity_list(&bundle, "Character/00002000.img/stand")
+                .unwrap();
+            let picture = ops
+                .unity_picture(&bundle, "Character/00002000.img/stand/0", None)
+                .unwrap();
+            let none = ops
+                .unity_picture(&bundle, "Character/00002000.img/info", None)
+                .unwrap();
+            let png = ops
+                .unity_png(&bundle, "Character/00002000.img/stand/0", None)
+                .unwrap();
+            let ogg = ops
+                .unity_ogg(&bundle, "Sound/Bgm00.img/Field/Wind")
+                .unwrap();
+            (bundle, info, list, picture, none, png, ogg)
+        };
+        let expected = run_all(&local);
+        assert!(expected.3.is_some() && expected.4.is_none());
+        assert_eq!(&expected.6[..4], b"OggS");
+
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let record = Arc::clone(&seen);
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(move |_, op, _, _| {
+                record.lock().unwrap().push(op.to_owned());
+                None
+            }),
+        );
+        assert_eq!(run_all(&ops), expected);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "unity.info",
+                "unity.list",
+                "unity.image",
+                "unity.image",
+                "unity.image",
+                "unity.sound"
+            ]
+        );
+
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(|_, _, _, _| {
+                Some(wz_client::Traced {
+                    relayed: wz_client::Relayed::Local(Some("끊김".into())),
+                    daemon_pid: None,
+                })
+            }),
+        );
+        assert_eq!(run_all(&ops), expected);
+    }
+
+    /// 다른 항목에서 고른 지역판이 이 마디에 없으면 원본 우선순위로 다시 읽는다(데몬·프로세스 안 같다).
+    #[test]
+    fn a_region_the_item_lacks_falls_back_to_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        wz_unity::sample::write_classic_dir(dir.path()).unwrap();
+        let path = "Character/00002000.img/stand/0";
+        let local = AppOps::default();
+        let expected = local.unity_picture(dir.path(), path, None).unwrap();
+        assert_eq!(
+            local.unity_picture(dir.path(), path, Some("ZZ")).unwrap(),
+            expected
+        );
+        let (ops, _) = fake_daemon(7, Arc::new(|_, _, _, _| None));
+        assert_eq!(
+            ops.unity_picture(dir.path(), path, Some("ZZ")).unwrap(),
+            expected
+        );
     }
 }

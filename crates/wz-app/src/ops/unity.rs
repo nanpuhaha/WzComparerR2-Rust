@@ -151,8 +151,8 @@ pub struct UnityListInput {
     pub path: String,
 }
 
-/// 목록 한 줄.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, PartialEq)]
+/// 목록 한 줄. GUI 가 데몬의 `unity.list` 응답을 다시 읽으므로 역직렬화도 된다.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityListItem {
     pub name: String,
     /// `dir`(폴더), `image`(이미지), `sound`(소리 조각), 또는 WZJS 마디 종류(`sub`·`canvas`·`int`·`string`·`uol` …).

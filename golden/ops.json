@@ -5625,7 +5625,7 @@
     "output_schema": {
       "$defs": {
         "UnityListItem": {
-          "description": "목록 한 줄.",
+          "description": "목록 한 줄. GUI 가 데몬의 `unity.list` 응답을 다시 읽으므로 역직렬화도 된다.",
           "properties": {
             "children": {
               "description": "WZJS 마디면 자식 수.",

@@ -12,8 +12,8 @@ pub use anim_tools::{
 };
 pub use blend::{blend_over, fill_over, stretch_over};
 pub use decoder::{
-    decode_page_to_rgba8, decode_png_ref_to_rgba, decode_raw_page_to_rgba8, decode_to_rgba8,
-    decompress_zlib, decompress_zlib_compat, encode_png_rgba8, scale_pixels_rgba8,
+    decode_page_to_rgba8, decode_png_ref_to_rgba, decode_png_rgba8, decode_raw_page_to_rgba8,
+    decode_to_rgba8, decompress_zlib, decompress_zlib_compat, encode_png_rgba8, scale_pixels_rgba8,
 };
 pub use export::{
     collect_anim_frames, collect_anim_frames_with, compose_anim_frames, encode_apng_rgba8,

@@ -45,8 +45,8 @@ impl eframe::App for PocApp {
                 self.state.ops.start_daemon();
             }
         }
-        // Unity 패널과 메인 트리가 같은 엔진(같은 Classic World 원본)을 쓴다.
-        self.unity.share_engine(self.state.ops.engine());
+        // Unity 패널과 메인 트리가 같은 연산 창구(데몬 연결·엔진)를 쓴다.
+        self.unity.share_ops(&self.state.ops);
         // 원본처럼 시작할 때 Setting.config 의 정렬 옵션을 읽는다.
         if self.options.ensure_loaded() {
             self.state.tree_sort = self.options.applied.tree_sort();
@@ -202,8 +202,14 @@ impl eframe::App for PocApp {
             self.state.open_unity_tree(root);
         }
         // 메인 트리에서 고른 Unity 마디는 Unity 패널이 미리보기·지역판·저장을 맡는다.
+        // 찾는 일은 뒤 스레드에서 하고(데몬에 붙어 있으면 데몬이 읽는다) 다음 프레임들에서 받는다.
         if let Some(path) = self.state.unity_reveal.take() {
-            if self.unity.reveal(ui.ctx(), &path) {
+            if !self.unity.reveal(&path) {
+                self.state.status = format!("Unity 패널에서 찾지 못했다: {path}");
+            }
+        }
+        if let Some((path, found)) = self.unity.take_revealed() {
+            if found {
                 self.unity_show = true;
             } else {
                 self.state.status = format!("Unity 패널에서 찾지 못했다: {path}");
