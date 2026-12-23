@@ -36,6 +36,9 @@ pub fn cmd_easy_compare(
         );
     }
     println!("index.html, style.css, {}.html", summary.kind);
+    if let Some(ids) = &summary.tooltip_ids {
+        print_tooltip_ids(ids);
+    }
     if images.output_png {
         let assets = summary.assets;
         println!(
@@ -44,6 +47,37 @@ pub fn cmd_easy_compare(
         );
     }
     Ok(())
+}
+
+/// 모은 툴팁 ID 를 종류마다 한 줄로.
+pub(crate) fn print_tooltip_ids(ids: &wz_app::ops::EasyTooltipIds) {
+    let summary = ids.summary();
+    println!(
+        "툴팁 ID: {}",
+        if summary.is_empty() {
+            "없음"
+        } else {
+            &summary
+        }
+    );
+    for (name, list) in [
+        ("스킬", &ids.skill),
+        ("아이템", &ids.item),
+        ("장비", &ids.gear),
+        ("맵", &ids.map),
+        ("몬스터", &ids.mob),
+        ("NPC", &ids.npc),
+        ("퀘스트", &ids.quest),
+        ("업적", &ids.achievement),
+    ] {
+        if !list.is_empty() {
+            let line: Vec<String> = list.iter().map(ToString::to_string).collect();
+            println!("  {name}: {}", line.join(", "));
+        }
+    }
+    if !ids.changed_actions.is_empty() {
+        println!("  바뀐 동작: {}", ids.changed_actions.join(", "));
+    }
 }
 
 #[cfg(test)]

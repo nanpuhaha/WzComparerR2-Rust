@@ -241,6 +241,11 @@ enum Command {
         /// PNG 파일 이름을 노드 경로의 MD5 로 쓴다
         #[arg(long)]
         hash_png_file_name: bool,
+
+        /// 바뀐 행에서 툴팁 ID 를 모을 종류, 쉼표로 (all·skill·item·gear·map·mob·npc·quest·achievement).
+        /// 원본 "툴팁 출력"의 ID 모으기. 툴팁 그림은 아직 그리지 않는다
+        #[arg(long, value_delimiter = ',')]
+        tooltips: Vec<wz_app::ops::TooltipKindName>,
     },
 
     /// 이미지 내부 리소스 / 캔버스 덤프
@@ -724,6 +729,12 @@ enum Command {
         /// 빠진 이미지도 펼쳐 낸다 (원본 `-OutputRemovedImg`)
         #[arg(long)]
         output_removed_img: bool,
+        /// 바뀐 행에서 툴팁 ID 를 모을 종류, 쉼표로 (all·skill·item·gear·map·mob·npc·quest·achievement)
+        #[arg(long, value_delimiter = ',')]
+        tooltips: Vec<wz_app::ops::TooltipKindName>,
+        /// 툴팁 문자열을 볼 `String` 아래 언어 폴더 (원본 `UnityTooltipLanguage`, 기본은 첫 언어 폴더)
+        #[arg(long)]
+        tooltip_language: Option<String>,
     },
 
     /// Spine 애니메이션 노드 정보: 아틀라스·스켈레톤 짝, 버전, 페이지 (`spine.info` 연산과 같다)
@@ -2116,6 +2127,7 @@ fn run_cli() {
             output_added_img,
             output_removed_img,
             hash_png_file_name,
+            tooltips,
         } => cmd_easy_compare(
             &old_wz,
             &new_wz,
@@ -2125,6 +2137,7 @@ fn run_cli() {
                 output_added_img,
                 output_removed_img,
                 hash_png_file_name,
+                tooltips: wz_app::ops::tooltip_kinds(&tooltips),
             },
         ),
         Command::Dump { wz, offset, json } => cmd_dump(&wz, offset, json),
@@ -2328,6 +2341,8 @@ fn run_cli() {
             pixels,
             output_added_img,
             output_removed_img,
+            tooltips,
+            tooltip_language,
         } => commands::cmd_unity_easy_compare(
             &old,
             &new,
@@ -2336,6 +2351,8 @@ fn run_cli() {
                 pixels,
                 output_added_img,
                 output_removed_img,
+                tooltips: wz_app::ops::tooltip_kinds(&tooltips),
+                tooltip_language,
             },
         ),
         Command::SpineInfo {

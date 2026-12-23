@@ -56,10 +56,10 @@ const EFRAME: &str =
 const CASES: &[Case] = &[
     case("baseline", Graph::Root, None, "", Expect::Pass),
     case(
-        "legit wz-diff+regex",
+        "legit wz-diff+indexmap",
         Graph::Root,
         Some("wz-diff"),
-        "regex.workspace = true",
+        "indexmap.workspace = true",
         Expect::Pass,
     ),
     case(

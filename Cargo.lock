@@ -2946,6 +2946,7 @@ version = "0.2.0"
 dependencies = [
  "flate2",
  "md-5",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

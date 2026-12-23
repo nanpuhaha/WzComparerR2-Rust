@@ -280,6 +280,7 @@ fn easy_compare_limits_asset_files() {
             output_added_img: true,
             output_removed_img: true,
             hash_png_file_name: false,
+            ..Default::default()
         },
         Some(wz_app::ops::AssetLimits {
             max_files: 3,
@@ -307,4 +308,46 @@ fn easy_compare_limits_asset_files() {
     .unwrap();
     assert_eq!(summary.assets, wz_app::ops::EasyAssetCounts::default());
     assert!(!plain.join("Etc_files").exists());
+}
+
+/// `tooltips` 를 주면 바뀐 행에서 원본 정규식으로 툴팁 ID 를 모아 `tooltip_ids` 로 돌려준다(#174).
+#[test]
+fn easy_compare_collects_tooltip_ids() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old").join("String_000.wz");
+    let new = dir.path().join("new").join("String_000.wz");
+    for (path, bytes) in [
+        (&old, corpus_builder::strings_pkg1()),
+        (&new, corpus_builder::world_strings_pkg1()),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let run = |extra: Value| {
+        let mut input =
+            json!({ "old": old, "new": new, "output_added_img": true, "output_removed_img": true });
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        call(dir.path(), input).unwrap()
+    };
+    let out = run(json!({ "tooltips": ["all"] }));
+    // 나눈 파일(`String_000`)도 원본 Base 비교처럼 `String\…` 로 본다. 빠진 `Eqp.img`·바뀐
+    // `Mob.img`·더해진 `Map.img`·`Npc.img`·`Skill.img` 의 행에서 모은다.
+    let ids = &out["tooltip_ids"];
+    assert_eq!(ids["gear"], json!([1302000]), "{out}");
+    assert_eq!(ids["mob"], json!([100100, 100101, 8800000]), "{out}");
+    assert_eq!(ids["map"], json!([100000000]), "{out}");
+    assert_eq!(ids["npc"], json!([1002000]), "{out}");
+    assert_eq!(ids["skill"], json!([1001003]), "{out}");
+    // 고른 종류만.
+    let out = run(json!({ "tooltips": ["npc", "skill"] }));
+    let ids = &out["tooltip_ids"];
+    assert_eq!(
+        (ids["npc"].clone(), ids["skill"].clone(), ids["mob"].clone()),
+        (json!([1002000]), json!([1001003]), json!([]))
+    );
+    // 주지 않으면 없다.
+    assert!(run(json!({})).get("tooltip_ids").is_none());
 }

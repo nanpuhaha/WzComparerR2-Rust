@@ -42,6 +42,7 @@ use wz_core::dirtree::{node_type, DirBlock};
 use wz_core::image::{ImageValue, PngRef, SoundRef};
 use wz_db::NodeValue;
 
+use crate::tooltip_ids::{TooltipCollector, TooltipIds, TooltipNode, TooltipOptions};
 use crate::PngComparison;
 
 /// `StreamWriter.WriteLine` 과 같은 플랫폼 줄바꿈.
@@ -337,6 +338,8 @@ pub struct EasyOptions {
     pub colors: Vec<String>,
     /// `Environment.OSVersion.Platform == Win32NT` 에 해당.
     pub windows: bool,
+    /// 툴팁 ID 모으기(원본 `OutputTooltips`, #174). 모은 ID 는 [`EasyReport::tooltip_ids`].
+    pub tooltips: Option<TooltipOptions>,
 }
 
 impl Default for EasyOptions {
@@ -351,6 +354,7 @@ impl Default for EasyOptions {
             selected_nodes_off: Vec::new(),
             colors: Vec::new(),
             windows: cfg!(windows),
+            tooltips: None,
         }
     }
 }
@@ -427,6 +431,8 @@ pub struct EasyReport {
     /// 인덱스에 추가하는 행 (`OutputFile` 의 `index.WriteLine`).
     pub index_rows: String,
     pub pages: Vec<PageReport>,
+    /// 모은 툴팁 ID([`EasyOptions::tooltips`] 를 켰을 때).
+    pub tooltip_ids: TooltipIds,
 }
 
 impl EasyReport {
@@ -833,11 +839,23 @@ pub fn easy_compare_structures(
         let diffs = compare_nodes(vnode_new, vnode_old, opts.png_comparison);
         let files_new = files_of_kind(new, kind);
         let files_old = files_of_kind(old, kind);
+        let mut tooltips = opts.tooltips.as_ref().map(TooltipCollector::new);
         let (page, row) = output_file(
-            &files_new, &files_old, kind, &diffs, output_dir, opts, clock, assets,
+            &files_new,
+            &files_old,
+            kind,
+            &diffs,
+            output_dir,
+            opts,
+            clock,
+            assets,
+            tooltips.as_mut(),
         )?;
         index.index_rows.push_str(&row);
         index.pages.push(page);
+        if let Some(collected) = tooltips {
+            index.tooltip_ids.extend(collected.into_ids());
+        }
     }
     Ok(())
 }
@@ -863,6 +881,7 @@ pub fn easy_compare_files(
         write_text(&css_path, &style_sheet(opts))?;
     }
     let diffs = compare_nodes(&new_file.node, &old_file.node, opts.png_comparison);
+    let mut tooltips = opts.tooltips.as_ref().map(TooltipCollector::new);
     let (page, row) = output_file(
         &[new_file],
         &[old_file],
@@ -872,9 +891,13 @@ pub fn easy_compare_files(
         opts,
         clock,
         assets,
+        tooltips.as_mut(),
     )?;
     index.index_rows.push_str(&row);
     index.pages.push(page);
+    if let Some(collected) = tooltips {
+        index.tooltip_ids.extend(collected.into_ids());
+    }
     Ok(())
 }
 
@@ -888,6 +911,7 @@ fn output_file(
     opts: &EasyOptions,
     clock: &dyn Clock,
     assets: Option<&dyn AssetSink>,
+    mut tooltips: Option<&mut TooltipCollector>,
 ) -> Result<(PageReport, String), EasyError> {
     // 파일명 충돌 시 `{type}_{i}.html`.
     let mut html_path = output_dir.join(format!("{kind}.html"));
@@ -1088,6 +1112,7 @@ fn output_file(
                         opts,
                         assets,
                         None,
+                        tooltips.as_deref_mut(),
                     );
                 }
                 count[0] += 1;
@@ -1107,6 +1132,7 @@ fn output_file(
                         opts,
                         assets,
                         Some(EasyDiffType::Append),
+                        tooltips.as_deref_mut(),
                     );
                 }
                 count[1] += 1;
@@ -1126,6 +1152,7 @@ fn output_file(
                         opts,
                         assets,
                         Some(EasyDiffType::Remove),
+                        tooltips.as_deref_mut(),
                     );
                 }
                 count[2] += 1;
@@ -1190,6 +1217,7 @@ fn render_img_table(
     opts: &EasyOptions,
     assets: Option<&dyn AssetSink>,
     flattened: Option<EasyDiffType>,
+    mut tooltips: Option<&mut TooltipCollector>,
 ) {
     // `None` = CompareImg (양쪽), `Some` = OutputImg (한쪽 펼침).
     let diffs = match (img_new, img_old, flattened) {
@@ -1217,6 +1245,29 @@ fn render_img_table(
             None => inner_path_to_file.to_string(),
         };
         let full_path_to_file = file_path.as_str();
+        if let Some(collector) = tooltips.as_deref_mut() {
+            // 원본은 행마다 새·옛 노드(`NodeNew`·`NodeOld`, 펼친 이미지는 한쪽)를 본다.
+            let side_path = |present: bool, inner: &str| {
+                present.then(|| match img_name.rsplit_once('\\') {
+                    Some((parent, _)) => join_path(parent, inner),
+                    None => inner.to_string(),
+                })
+            };
+            let new_path = side_path(diff.new_present, &diff.new_path_to_file);
+            let old_path = side_path(diff.old_present, &diff.old_path_to_file);
+            collector.collect(
+                img_name,
+                new_path.as_deref().map(|path_to_file| TooltipNode {
+                    path_to_file,
+                    value: diff.new_value.as_ref(),
+                }),
+                old_path.as_deref().map(|path_to_file| TooltipNode {
+                    path_to_file,
+                    value: diff.old_value.as_ref(),
+                }),
+                diff.diff_type == EasyDiffType::Changed,
+            );
+        }
         let _ = write!(rows, "<tr class=\"r{idx}\">");
         let _ = write!(
             rows,
@@ -2184,6 +2235,91 @@ mod tests {
         let mut folder = EasyNode::new(dir);
         folder.children.push(image);
         folder
+    }
+
+    /// `Mob` 파일: `0100100.img` 의 `info/level` 이 `level`, `added` 면 `0100101.img` 도 있다.
+    fn mob_file(level: i32, added: bool) -> EasyFile {
+        let image = |name: &str, level: i32| {
+            let mut value = EasyNode::new("level");
+            value.value = Some(EasyValue::Value(NodeValue::Int(level)));
+            let mut info = EasyNode::new("info");
+            info.children.push(value);
+            let mut root = EasyNode::new(name);
+            root.children.push(info);
+            let mut image = EasyNode::new(name);
+            image.value = Some(EasyValue::Image {
+                size: i64::from(level),
+                checksum: level,
+            });
+            image.image_root = Some(Box::new(root));
+            image
+        };
+        let mut root = EasyNode::new("Mob");
+        root.children.push(image("0100100.img", level));
+        if added {
+            root.children.push(image("0100101.img", 1));
+        }
+        EasyFile::new("Mob", "Mob.wz", root)
+    }
+
+    /// 툴팁 ID 는 원본처럼 비교한 이미지와 펼친 이미지의 행에서 모은다(#174).
+    #[test]
+    fn tooltip_ids_come_from_compared_and_expanded_images() {
+        let run = |output_added_img: bool| {
+            let dir = std::env::temp_dir().join(format!(
+                "wz_easy_tooltip_{}_{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let mut report = EasyReport::default();
+            let options = EasyOptions {
+                output_added_img,
+                tooltips: Some(TooltipOptions {
+                    kinds: crate::TooltipKinds::ALL,
+                    ..TooltipOptions::default()
+                }),
+                ..opts()
+            };
+            let clock = FixedClock("2026-11-08 12:34:56.789".into());
+            easy_compare_files(
+                &mob_file(2, true),
+                &mob_file(1, false),
+                &dir,
+                &mut report,
+                &options,
+                &clock,
+                None,
+            )
+            .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            report.tooltip_ids
+        };
+        let ids = run(false);
+        assert_eq!(ids.mob.ids(), [100100], "펼치지 않은 이미지는 보지 않는다");
+        assert_eq!(ids.mob_tags[&100100].iter().collect::<Vec<_>>(), ["level"]);
+        let ids = run(true);
+        assert_eq!(ids.mob.ids(), [100100, 100101]);
+        // 펼친 이미지의 `info` 아래 행도 꼬리표가 된다(원본 `OutputImg` 도 행마다 `GetMobID`).
+        assert_eq!(ids.mob_tags[&100101].iter().collect::<Vec<_>>(), ["level"]);
+
+        // 끄면 모으지 않는다.
+        let mut report = EasyReport::default();
+        let dir = std::env::temp_dir().join(format!("wz_easy_tooltip_off_{}", std::process::id()));
+        easy_compare_files(
+            &mob_file(2, true),
+            &mob_file(1, false),
+            &dir,
+            &mut report,
+            &opts(),
+            &FixedClock(String::new()),
+            None,
+        )
+        .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(report.tooltip_ids.is_empty());
     }
 
     #[test]

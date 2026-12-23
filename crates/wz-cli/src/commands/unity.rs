@@ -131,7 +131,7 @@ pub fn cmd_unity_easy_compare(
     out: &Path,
     options: &wz_app::ops::UnityEasyOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let pages = wz_app::ops::unity_easy_compare(
+    let summary = wz_app::ops::unity_easy_compare(
         &wz_app::Engine::default(),
         old,
         new,
@@ -141,7 +141,7 @@ pub fn cmd_unity_easy_compare(
         &super::ops::local_context(),
     )?;
     println!("=== EasyComparer HTML 출력 (Classic World) ===");
-    for page in &pages {
+    for page in &summary.pages {
         println!(
             "{}: 변경 {} / 추가 {} / 제거 {} → {}",
             page.kind,
@@ -150,6 +150,9 @@ pub fn cmd_unity_easy_compare(
             page.removed,
             out.join(&page.file).display()
         );
+    }
+    if let Some(ids) = &summary.tooltip_ids {
+        super::easy::print_tooltip_ids(ids);
     }
     println!("{}", out.join("index.html").display());
     Ok(())

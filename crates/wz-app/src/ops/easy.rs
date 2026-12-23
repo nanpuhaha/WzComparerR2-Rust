@@ -40,6 +40,10 @@ pub struct EasyCompareInput {
     /// PNG 파일 이름을 노드 경로의 MD5 로 쓴다(원본 "PNG 파일명 해시").
     #[serde(default)]
     pub hash_png_file_name: bool,
+    /// 바뀐 행에서 툴팁 ID 를 모을 종류(원본 "툴팁 출력", 예: `["all"]`, `["skill","mob"]`).
+    /// 모은 ID 는 출력의 `tooltip_ids`. 툴팁 그림은 아직 그리지 않는다.
+    #[serde(default)]
+    pub tooltips: Vec<super::TooltipKindName>,
 }
 
 /// 보고서 옵션(원본 `EasyComparer` 의 이미지 산출 옵션).
@@ -53,6 +57,8 @@ pub struct EasyImageOptions {
     pub output_removed_img: bool,
     /// PNG 파일 이름 해시.
     pub hash_png_file_name: bool,
+    /// 툴팁 ID 를 모을 종류(원본 `OutputTooltips`).
+    pub tooltips: wz_diff::TooltipKinds,
 }
 
 /// 산출물로 돌려줄 때(MCP·데몬) 이미지·사운드 파일 상한. 넘으면 나머지는 쓰지 않고 센다.
@@ -122,6 +128,9 @@ pub struct EasyCompareOutput {
     pub pages: Vec<EasyComparePage>,
     /// 이미지·사운드 파일 집계(`output_png` 를 켰을 때만 0 이 아니다).
     pub assets: EasyAssetCounts,
+    /// 모은 툴팁 ID(`tooltips` 를 주었을 때).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip_ids: Option<super::EasyTooltipIds>,
     /// `index.html`·`style.css`·타입 페이지, 그다음 이미지·사운드(`<타입>_files/…`, 이름순).
     /// 이름은 `/` 로 나눈 상대 경로라 같은 구조로 두면 서로 링크된다.
     pub files: Vec<EasyCompareFile>,
@@ -166,6 +175,7 @@ impl Operation for ArchiveEasyCompare {
             output_added_img: input.output_added_img,
             output_removed_img: input.output_removed_img,
             hash_png_file_name: input.hash_png_file_name,
+            tooltips: super::tooltip_kinds(&input.tooltips),
         };
         let summary = easy_compare(
             Path::new(&input.old),
@@ -202,6 +212,7 @@ impl Operation for ArchiveEasyCompare {
             old_version: summary.old_version,
             pages: summary.pages,
             assets: summary.assets,
+            tooltip_ids: summary.tooltip_ids,
             files,
         })
     }
@@ -282,6 +293,8 @@ pub struct EasySummary {
     pub pages: Vec<EasyComparePage>,
     /// 이미지·사운드 파일 집계.
     pub assets: EasyAssetCounts,
+    /// 모은 툴팁 ID(`tooltips` 를 켰을 때).
+    pub tooltip_ids: Option<super::EasyTooltipIds>,
 }
 
 /// 비교한 두 아카이브에서 캔버스·사운드를 풀어 보고서 폴더에 쓰는 [`AssetSink`].
@@ -396,6 +409,59 @@ impl AssetSink for EasyAssetWriter<'_> {
     }
 }
 
+/// 분할 팩 배치에서 WZ 파일의 논리 경로 위쪽. `Data/Map/Map/Map1/Map1_000.wz` 는 `Map1` 폴더 안의
+/// `Map1` 팩이고, 그 위 폴더 `Map`(`Map_000.wz` 가 있음)·`Map` 도 팩 폴더라 `["Map", "Map"]` 이다.
+/// 팩이 없는 폴더(데이터 루트)에서 멈춘다. 파일 이름과 폴더 이름이 다르면(예전 배치 `Map.wz`,
+/// 따로 떼어 둔 파일) 비어 있다.
+fn wz_parent(file: &Path) -> Vec<String> {
+    let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    let own = pack_name(stem).unwrap_or(stem);
+    let Some(mut dir) = file.parent() else {
+        return Vec::new();
+    };
+    if dir.file_name().and_then(|n| n.to_str()) != Some(own) {
+        return Vec::new();
+    }
+    let mut parent = Vec::new();
+    while let Some(up) = dir.parent() {
+        let Some(name) = up.file_name().and_then(|n| n.to_str()) else {
+            break;
+        };
+        if !has_pack(up, name) {
+            break;
+        }
+        parent.push(name.to_owned());
+        dir = up;
+    }
+    parent.reverse();
+    parent
+}
+
+/// `Map1_000` → `Map1`. 번호가 없으면 `None`.
+fn pack_name(stem: &str) -> Option<&str> {
+    let (name, number) = stem.rsplit_once('_')?;
+    (!name.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(name)
+}
+
+/// 폴더에 자기 이름의 팩(`<이름>.wz` 또는 `<이름>_NNN.wz`)이 있는지.
+fn has_pack(dir: &Path, name: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        let path = entry.path();
+        let wz = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("wz"));
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        wz && path.is_file() && (stem == name || pack_name(stem) == Some(name))
+    })
+}
+
 /// `wz easy-compare` 와 `archive.easy_compare` 가 함께 쓰는 비교. `out` 폴더에 `index.html`·
 /// `style.css`·`<타입>.html` 을 쓴다(원본 `EasyCompareWzFiles` 의 비-Base 경로). `images` 의
 /// `output_png` 가 켜지면 바뀐 캔버스·사운드를 `<타입>_files/` 에 PNG·MP3 로 쓰고, `limits` 가 있으면
@@ -442,6 +508,11 @@ pub fn easy_compare(
         output_added_img: images.output_added_img,
         output_removed_img: images.output_removed_img,
         hash_png_file_name: images.hash_png_file_name,
+        tooltips: images.tooltips.any().then(|| wz_diff::TooltipOptions {
+            kinds: images.tooltips,
+            unity_languages: None,
+            wz_parent: wz_parent(new),
+        }),
         ..EasyOptions::default()
     };
     let cancelled = || cx.is_cancelled();
@@ -487,5 +558,38 @@ pub fn easy_compare(
             })
             .collect(),
         assets: sink.map(|s| s.counts()).unwrap_or_default(),
+        tooltip_ids: images
+            .tooltips
+            .any()
+            .then(|| super::EasyTooltipIds::from(report.tooltip_ids)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wz_parent;
+
+    #[test]
+    fn nested_split_packs_get_their_logical_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("Data");
+        for rel in [
+            "Map/Map_000.wz",
+            "Map/Map/Map_000.wz",
+            "Map/Map/Map1/Map1_000.wz",
+            "String/String_000.wz",
+            "Loose/Mob_000.wz",
+        ] {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        assert_eq!(
+            wz_parent(&data.join("Map/Map/Map1/Map1_000.wz")),
+            ["Map", "Map"]
+        );
+        assert_eq!(wz_parent(&data.join("Map/Map/Map_000.wz")), ["Map"]);
+        assert!(wz_parent(&data.join("String/String_000.wz")).is_empty());
+        assert!(wz_parent(&data.join("Loose/Mob_000.wz")).is_empty());
+    }
 }
