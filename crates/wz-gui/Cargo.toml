@@ -34,7 +34,7 @@ wz-network = { path = "../../crates/wz-network" }
 wz-openapi = { path = "../../crates/wz-openapi" }
 eframe = { version = "0.37", features = ["wgpu"] }
 egui = "0.37"
-glam = "0.29"
+glam = "0.34"
 rfd = "0.15"
 wgpu = "30"
 pollster = "1.0"

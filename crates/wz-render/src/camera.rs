@@ -90,7 +90,9 @@ impl Camera2D {
     ///
     /// Y축 아래쪽이 화면 아래가 되도록 설정 (Y-down).
     pub fn proj_matrix(&self) -> Mat4 {
-        Mat4::orthographic_lh(
+        // glam 0.31 에서 `Mat4::orthographic_lh` 가 camera 모듈로 옮겨짐.
+        // 같은 행렬(왼손, 깊이 0..1, Y 뒤집기 없음)은 lh::proj::directx.
+        glam::camera::lh::proj::directx::orthographic(
             0.0,
             self.viewport_size.x,
             self.viewport_size.y,
@@ -172,6 +174,25 @@ impl Camera2D {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// glam 0.29 `Mat4::orthographic_lh` 식을 그대로 옮겨 적은 기대값.
+    /// glam 버전을 올려도 투영 행렬이 같은지 고정한다.
+    #[test]
+    fn proj_matrix_matches_glam_029_orthographic_lh() {
+        let cam = Camera2D::new(800.0, 600.0);
+        let (left, right, bottom, top, near, far) =
+            (0.0f32, 800.0f32, 600.0f32, 0.0f32, -1000.0f32, 1000.0f32);
+        let rw = 1.0 / (right - left);
+        let rh = 1.0 / (top - bottom);
+        let r = 1.0 / (far - near);
+        let expected = Mat4::from_cols(
+            glam::Vec4::new(rw + rw, 0.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, rh + rh, 0.0, 0.0),
+            glam::Vec4::new(0.0, 0.0, r, 0.0),
+            glam::Vec4::new(-(left + right) * rw, -(top + bottom) * rh, -r * near, 1.0),
+        );
+        assert_eq!(cam.proj_matrix(), expected);
+    }
 
     #[test]
     fn test_uniform_gpu_memory_layout() {
