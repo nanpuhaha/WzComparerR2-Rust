@@ -22,7 +22,9 @@ use clap::{Parser, Subcommand};
     long_about = "MapleStory WZ 파일을 읽고 비교하는 도구.\nGUI 없이 모든 기능을 수행한다."
 )]
 struct Cli {
-    /// 데몬 사용: auto(떠 있으면 사용), require(데몬만, 없으면 종료 코드 4), off. 기본은 `WZ_DAEMON` 또는 auto
+    /// 데몬 사용: auto(떠 있으면 사용), require(데몬만, 없으면 종료 코드 4), off. 기본은 `WZ_DAEMON` 또는 auto.
+    /// 데몬을 거칠 수 있는 명령은 call·mcp·gui·export-png 다. 그 밖의 데이터 명령은 늘 프로세스 안에서
+    /// 돌므로 require 면 실행하지 않고 종료 코드 4(데몬으로 돌리려면 `wz call <연산>`)
     #[arg(long, global = true, value_enum)]
     daemon: Option<commands::daemon::DaemonMode>,
 
@@ -1717,6 +1719,25 @@ enum Command {
     },
 }
 
+impl Command {
+    /// `--daemon`/`WZ_DAEMON` 을 따르는 명령인지. 연산을 데몬에 맡길 수 있는 명령(call·mcp·gui·
+    /// export-png)과, 데이터를 읽지 않는 관리 명령(version·ops·daemon·config)이다. 나머지는 프로세스
+    /// 안에서만 돌므로 `require` 면 실행하지 않는다.
+    fn uses_daemon_mode(&self) -> bool {
+        matches!(
+            self,
+            Self::Call { .. }
+                | Self::Mcp { .. }
+                | Self::Gui { .. }
+                | Self::ExportPng { .. }
+                | Self::Version
+                | Self::Ops { .. }
+                | Self::Daemon { .. }
+                | Self::Config { .. }
+        )
+    }
+}
+
 #[derive(Subcommand, Debug)]
 enum DaemonCommand {
     /// 포그라운드로 실행 (서비스 관리자·디버깅용). 로그는 stderr 또는 --log-file
@@ -2011,6 +2032,18 @@ fn main() {
 
 fn run_cli() {
     let cli = Cli::parse();
+    // 데몬을 거치지 않는 데이터 명령이 `require` 를 받으면 조용히 프로세스 안에서 돌지 않고 멈춘다.
+    if !cli.command.uses_daemon_mode() {
+        if let Ok(commands::daemon::DaemonMode::Require) =
+            commands::daemon::DaemonMode::resolve(cli.daemon)
+        {
+            eprintln!(
+                "wz: 데몬이 필요하다(--daemon require): 이 명령은 데몬을 거치지 않고 프로세스 안에서만 돈다. \
+                 데몬으로 돌리려면 `wz call <연산>` 을 쓰고, 아니면 --daemon 을 auto·off 로 둔다"
+            );
+            std::process::exit(commands::daemon::EXIT_DAEMON_REQUIRED);
+        }
+    }
     let result = match cli.command {
         Command::Version => cmd_version(),
         Command::Ops { json } => commands::cmd_ops(json),
@@ -2178,7 +2211,10 @@ fn run_cli() {
             path,
             node,
             out,
-        } => cmd_export_png(&wz, &path, node.as_deref(), &out),
+        } => match commands::daemon::DaemonMode::resolve(cli.daemon) {
+            Ok(mode) => cmd_export_png(&wz, &path, node.as_deref(), &out, mode),
+            Err(message) => Err(message.into()),
+        },
         Command::ExportAnim {
             wz,
             path,

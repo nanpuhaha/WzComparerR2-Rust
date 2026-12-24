@@ -306,6 +306,124 @@ fn mcp_relays_tool_calls_to_the_daemon() {
     let _ = root;
 }
 
+/// 데몬이 없는 소켓 위치에서 `wz` 를 부른다.
+fn wz_without_daemon(dir: &Path, args: &[&str]) -> Output {
+    let socket = if cfg!(windows) {
+        format!("wz-daemon-absent-export-{}", std::process::id())
+    } else {
+        dir.join("none").join("d.sock").display().to_string()
+    };
+    Command::new(env!("CARGO_BIN_EXE_wz"))
+        .args(args)
+        .current_dir(dir)
+        .env("WZ_DAEMON_SOCKET", &socket)
+        .env_remove("WZ_DAEMON")
+        .output()
+        .unwrap()
+}
+
+/// `export-png` 는 `--daemon` 을 따른다(#195 의 Windows 확인): require 인데 데몬이 없으면 종료 코드 4,
+/// auto 면 프로세스 안에서, 데몬이 있으면 데몬에서 돈다. 결과 PNG 는 어느 쪽이든 같다.
+#[test]
+fn export_png_follows_the_daemon_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    data_root(dir.path());
+    let export = |mode: &str, out: &str| {
+        vec![
+            "--daemon".to_owned(),
+            mode.to_owned(),
+            "export-png".to_owned(),
+            "Data".to_owned(),
+            "Item/canvas.img".to_owned(),
+            "--out".to_owned(),
+            out.to_owned(),
+        ]
+    };
+    fn strs(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+
+    let required = wz_without_daemon(dir.path(), &strs(&export("require", "req.png")));
+    assert_eq!(required.status.code(), Some(4), "{required:?}");
+    assert!(required.stdout.is_empty());
+    assert!(!dir.path().join("req.png").exists());
+    let auto = wz_without_daemon(dir.path(), &strs(&export("auto", "auto.png")));
+    assert!(auto.status.success(), "{auto:?}");
+    let local = std::fs::read(dir.path().join("auto.png")).unwrap();
+    assert!(local.starts_with(b"\x89PNG"));
+
+    let daemon = Daemon::start(dir.path());
+    let run = |args: &[String]| {
+        Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("WZ_DAEMON_SOCKET", &daemon.socket)
+            .env_remove("WZ_DAEMON")
+            .output()
+            .unwrap()
+    };
+    let misses = || {
+        let out = daemon.wz(&["--daemon", "require", "call", "engine.stats"]);
+        assert!(out.status.success());
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["archive_misses"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(misses(), 0, "새 데몬은 아직 아카이브를 열지 않았다");
+    let relayed = run(&export("require", "daemon.png"));
+    assert!(relayed.status.success(), "{relayed:?}");
+    assert!(misses() >= 1, "export-png 가 데몬을 거치지 않았다");
+    assert_eq!(std::fs::read(dir.path().join("daemon.png")).unwrap(), local);
+    // 출력 문구도 프로세스 안 실행과 같다(파일 이름만 다름).
+    let stdout = String::from_utf8(relayed.stdout).unwrap();
+    let local_stdout = String::from_utf8(auto.stdout).unwrap();
+    assert_eq!(
+        stdout.replace("daemon.png", "X"),
+        local_stdout.replace("auto.png", "X")
+    );
+}
+
+/// 데몬을 거치지 않는 데이터 명령은 `--daemon require` 면(데몬이 떠 있어도) 돌지 않고 종료 코드 4.
+/// `WZ_DAEMON=require` 도 같고, auto·off 와 관리 명령은 그대로 돈다.
+#[test]
+fn require_refuses_commands_that_never_use_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    data_root(dir.path());
+    let daemon = Daemon::start(dir.path());
+    let run = |args: &[&str], env: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wz"));
+        cmd.args(args)
+            .current_dir(dir.path())
+            .env("WZ_DAEMON_SOCKET", &daemon.socket)
+            .env_remove("WZ_DAEMON");
+        if let Some(value) = env {
+            cmd.env("WZ_DAEMON", value);
+        }
+        cmd.output().unwrap()
+    };
+    let tree = ["tree", "Data/Item/Item_000.wz", "--shallow"];
+    for (flag, env) in [(Some("require"), None), (None, Some("require"))] {
+        let mut args: Vec<&str> = flag.map_or(Vec::new(), |f| vec!["--daemon", f]);
+        args.extend(tree);
+        let out = run(&args, env);
+        assert_eq!(out.status.code(), Some(4), "{args:?} {env:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("wz call"));
+    }
+    for mode in ["auto", "off"] {
+        let mut args = vec!["--daemon", mode];
+        args.extend(tree);
+        assert!(run(&args, None).status.success(), "{mode}");
+    }
+    for args in [
+        &["--daemon", "require", "version"][..],
+        &["--daemon", "require", "ops"],
+        &["--daemon", "require", "daemon", "status"],
+    ] {
+        assert!(run(args, None).status.success(), "{args:?}");
+    }
+}
+
 /// `--daemon require` 인데 데몬이 없으면 도구 호출이 오류 결과로 돌아온다(서버는 계속 돈다).
 #[test]
 fn mcp_require_without_daemon_reports_an_error() {

@@ -54,7 +54,7 @@ pub trait Operation: Send + Sync + 'static {
 
 ## 3. CLI
 
-- 전역 옵션 `--daemon auto|require|off` (환경 변수 `WZ_DAEMON`). `auto`는 "데몬이 있으면 쓴다". 데몬을 자동으로 띄우지 않는다. CI와 오라클 차분은 `off`.
+- 전역 옵션 `--daemon auto|require|off` (환경 변수 `WZ_DAEMON`). `auto`는 "데몬이 있으면 쓴다". 데몬을 자동으로 띄우지 않는다. CI와 오라클 차분은 `off`. 이 모드를 따르는 명령은 `call`·`mcp`·`gui`·`export-png`(`canvas.export_png`, 산출물을 `wz_app::read_artifact`로 읽어 `--out`에 씀)와 데이터를 읽지 않는 관리 명령(`version`·`ops`·`daemon`·`config`)이다. 그 밖의 데이터 명령은 프로세스 안에서만 돌므로 `require`면 실행하지 않고 종료 코드 4다(#195, 시험 `daemon_smoke.rs`).
 - 새 명령: `wz ops [--json]`, `wz call <op> --input <json>`, `wz mcp`, `wz daemon run|start|stop|status|install|uninstall`, `wz gui`.
 - stdout에는 결과만, 진행률과 경고는 stderr. 종료 코드: 0 성공, 1 기타, 2 입력 오류, 3 찾을 수 없음, 4 데몬 필요.
 
