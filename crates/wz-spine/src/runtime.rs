@@ -151,13 +151,13 @@ pub fn load(
         SkelFormat::Json => {
             let reader = SkeletonJson::new(Arc::clone(&atlas));
             // SAFETY: `SkeletonJson::new` 는 기본 아틀라스 부착물 로더를 만든다.
-            unsafe { use_safe_sequence_loader((*reader.c_ptr()).attachmentLoader) };
+            unsafe { use_safe_sequence_loader((*reader.c_ptr()).attachmentLoader)? };
             reader.read_skeleton_data(skel)
         }
         SkelFormat::Binary => {
             let reader = SkeletonBinary::new(Arc::clone(&atlas));
             // SAFETY: `SkeletonBinary::new` 는 기본 아틀라스 부착물 로더를 만든다.
-            unsafe { use_safe_sequence_loader((*reader.c_ptr()).attachmentLoader) };
+            unsafe { use_safe_sequence_loader((*reader.c_ptr()).attachmentLoader)? };
             reader.read_skeleton_data(skel)
         }
     }
@@ -184,21 +184,53 @@ struct Piece {
 
 /// 아틀라스 부착물 로더의 `createAttachment` 를 [`create_attachment`] 로 바꾼다.
 ///
+/// 지금 함수가 `rusty_spine` 의 기본 아틀라스 로더(`_spAtlasAttachmentLoader_createAttachment`)일 때만
+/// 바꾼다. 아니면(라이브러리가 바뀌었으면) 오류다: 바꾸지 못한 채 읽으면 #218 의 버퍼 넘침이 소리 없이
+/// 돌아오기 때문이다.
+///
 /// # Safety
 ///
 /// `loader` 는 `spAtlasAttachmentLoader_create` 가 만든(아직 살아 있는) 로더여야 한다. 그 vtable 은
 /// 로더마다 따로 할당되므로 이 로더에만 영향이 간다.
+///
+/// # Errors
+///
+/// 로더나 vtable 이 없거나, `createAttachment` 가 기본 아틀라스 로더의 것이 아니면 문자열.
 #[expect(unsafe_code, reason = "로더 vtable 의 함수 포인터 한 칸을 바꾼다")]
-unsafe fn use_safe_sequence_loader(loader: *mut rusty_spine::c::spAttachmentLoader) {
+unsafe fn use_safe_sequence_loader(
+    loader: *mut rusty_spine::c::spAttachmentLoader,
+) -> Result<(), String> {
+    use rusty_spine::c;
+    type Create = unsafe extern "C" fn(
+        *mut c::spAttachmentLoader,
+        *mut c::spSkin,
+        c::spAttachmentType,
+        *const c::c_char,
+        *const c::c_char,
+        *mut c::spSequence,
+    ) -> *mut c::spAttachment;
+    let atlas_loader: Create = c::_spAtlasAttachmentLoader_createAttachment;
     // SAFETY: 위 조건.
     unsafe {
-        if loader.is_null() || (*loader).vtable.is_null() {
-            return;
+        let vtable = if loader.is_null() {
+            std::ptr::null_mut()
+        } else {
+            (*loader).vtable.cast::<c::_spAttachmentLoaderVtable>()
+        };
+        match vtable.as_mut() {
+            Some(vtable)
+                if vtable
+                    .createAttachment
+                    .is_some_and(|f| std::ptr::fn_addr_eq(f, atlas_loader)) =>
+            {
+                vtable.createAttachment = Some(create_attachment);
+                Ok(())
+            }
+            _ => Err(
+                "Spine 런타임의 부착물 로더가 예상과 달라 시퀀스 영역 처리를 바꾸지 못했다(#218)"
+                    .to_owned(),
+            ),
         }
-        let vtable = (*loader)
-            .vtable
-            .cast::<rusty_spine::c::_spAttachmentLoaderVtable>();
-        (*vtable).createAttachment = Some(create_attachment);
     }
 }
 
@@ -925,5 +957,63 @@ mod tests {
             let err = load(&atlas, json.as_bytes(), SkelFormat::Json, "4.1.0").map(|_| ());
             assert!(err.is_err(), "mesh {mesh}");
         }
+    }
+
+    /// 시퀀스 타임라인이 프레임마다 영역을 바꾼다(#218 리뷰). 0초 f1, 0.1초 f10, 0.2초 f12.
+    #[test]
+    fn sequence_timeline_changes_the_region() {
+        let sequence = r#"{ "count": 12, "start": 1, "digits": 0 }"#;
+        let keys = r#"[ { "time": 0, "index": 0 }, { "time": 0.05, "index": 9 },
+                        { "time": 0.15, "index": 11 }, { "time": 0.3, "index": 11 } ]"#;
+        let options = RenderOptions {
+            animation: None,
+            skin: None,
+            fps: 10,
+            max_frames: 3,
+            max_side: 64,
+        };
+        let atlas = sequence_atlas();
+        let textures = sequence_textures();
+        for mesh in [true, false] {
+            let json = sequence_json(mesh, "f", sequence).replacen(
+                r#""skins""#,
+                &format!(
+                    r#""animations": {{ "flip": {{ "attachments": {{ "default": {{ "s": {{ "a": {{ "sequence": {keys} }} }} }} }} }} }},
+                    "skins""#
+                ),
+                1,
+            );
+            let skeleton = load(&atlas, json.as_bytes(), SkelFormat::Json, "4.1.0");
+            let Ok(skeleton) = skeleton else {
+                unreachable!("mesh {mesh}: {skeleton:?}");
+            };
+            let out = skeleton.render(&options, &textures);
+            let Ok(out) = out else {
+                unreachable!("mesh {mesh}: {out:?}");
+            };
+            assert_eq!(out.frames.len(), 3, "mesh {mesh}");
+            for (frame, x) in out.frames.iter().zip([0u8, 9, 11]) {
+                let got = frame[((out.width + 1) * 4) as usize];
+                assert!(got.abs_diff(10 * x + 5) <= 2, "mesh {mesh} x {x}: {got}");
+            }
+        }
+    }
+
+    /// 로더의 `createAttachment` 가 기본 아틀라스 로더의 것이 아니면 바꾸지 않고 오류다(#220 리뷰).
+    #[test]
+    #[expect(unsafe_code, reason = "로더 포인터를 넘긴다")]
+    fn refuses_an_unexpected_attachment_loader() {
+        install_callbacks();
+        let Ok(atlas) = Atlas::new(ATLAS.as_bytes(), "") else {
+            unreachable!();
+        };
+        let reader = SkeletonJson::new(Arc::new(atlas));
+        // SAFETY: `SkeletonJson::new` 가 만든 기본 아틀라스 로더다.
+        let loader = unsafe { (*reader.c_ptr()).attachmentLoader };
+        // SAFETY: 같은 로더. 두 번째는 이미 바뀐 함수라 거절한다.
+        assert!(unsafe { use_safe_sequence_loader(loader) }.is_ok());
+        assert!(unsafe { use_safe_sequence_loader(loader) }.is_err());
+        // SAFETY: 널 로더는 읽지 않고 거절한다.
+        assert!(unsafe { use_safe_sequence_loader(std::ptr::null_mut()) }.is_err());
     }
 }
