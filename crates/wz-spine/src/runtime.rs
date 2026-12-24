@@ -12,7 +12,8 @@ use std::sync::{Arc, Once};
 
 use rusty_spine::controller::SkeletonController;
 use rusty_spine::{
-    AnimationStateData, Atlas, BlendMode, SkeletonBinary, SkeletonData, SkeletonJson,
+    AnimationStateData, Atlas, BlendMode, Color, SkeletonBinary, SkeletonClipping, SkeletonData,
+    SkeletonJson,
 };
 
 use crate::raster::{Blend, Canvas, Mesh, Texture};
@@ -167,6 +168,189 @@ struct Piece {
     blend: Blend,
 }
 
+/// 한 프레임의 그릴 조각을 그리기 순서대로 만든다(클리핑 반영).
+///
+/// `rusty_spine` 0.7 의 `SimpleDrawer`(`SkeletonController::renderables`)와 같은 순서·색·클리핑으로
+/// 만들되, 월드 정점 버퍼를 부착물 크기에 맞춘다. 그 드로어는 버퍼를 1000 칸으로 고정하고 정점을
+/// 칸 수만큼(정점 수의 두 배) 읽는다. 그래서 월드 정점이 500 칸(정점 250 개)을 넘는 메시는 패닉하고,
+/// 1000 칸(정점 500 개)을 넘으면 C 런타임이 버퍼 밖에 써 프로세스가 죽는다(접근 위반·힙 손상, 데몬도
+/// 함께 죽음, #218). 정점·UV·삼각형 수가 맞지 않는 부착물은 그리지 않고 건너뛴다.
+#[expect(
+    unsafe_code,
+    reason = "C 런타임의 월드 정점·UV·삼각형·클리핑 배열을 길이를 확인하고 읽는다"
+)]
+fn draw_pieces(skeleton: &mut rusty_spine::Skeleton, clipper: &mut SkeletonClipping) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    for slot_index in 0..skeleton.slots_count() {
+        let Some(slot) = skeleton.draw_order_at_index(slot_index) else {
+            continue;
+        };
+        if !slot.bone().active() {
+            clipper.clip_end(&slot);
+            continue;
+        }
+        let Some(attachment) = slot.attachment() else {
+            clipper.clip_end(&slot);
+            continue;
+        };
+        let (mut positions, mut uvs, mut indices, color, page) =
+            if let Some(mesh) = attachment.as_mesh() {
+                // SAFETY: 아래 C 호출은 모두 이 슬롯의 부착물(`mesh`)과 그 배열에 대한 것이다.
+                // `spMeshAttachment_updateRegion` 은 `uvs` 를 `worldVerticesLength` 칸으로 (다시) 만들고,
+                // `compute_world_vertices` 는 `world` 에 `count` 칸을 쓴다(`world` 는 정확히 그 길이다).
+                // 삼각형 배열은 `trianglesCount` 칸이고, 그 값이 정점 수 안인지 확인한 뒤에만 쓴다.
+                unsafe {
+                    rusty_spine::c::spMeshAttachment_updateRegion(mesh.c_ptr());
+                    let Ok(count) = usize::try_from(mesh.world_vertices_length()) else {
+                        clipper.clip_end(&slot);
+                        continue;
+                    };
+                    let uv_ptr = mesh.uvs();
+                    let tri_ptr = mesh.triangles();
+                    let tri_count = usize::try_from(mesh.triangles_count()).unwrap_or(0);
+                    if count == 0 || count % 2 != 0 || uv_ptr.is_null() || tri_ptr.is_null() {
+                        clipper.clip_end(&slot);
+                        continue;
+                    }
+                    let mut world = vec![0.0_f32; count];
+                    mesh.compute_world_vertices(
+                        &slot,
+                        0,
+                        mesh.world_vertices_length(),
+                        &mut world,
+                        0,
+                        2,
+                    );
+                    let uv = std::slice::from_raw_parts(uv_ptr, count);
+                    let triangles = std::slice::from_raw_parts(tri_ptr, tri_count);
+                    let vertices = count / 2;
+                    if triangles.iter().any(|&t| usize::from(t) >= vertices) {
+                        clipper.clip_end(&slot);
+                        continue;
+                    }
+                    (
+                        pairs(&world),
+                        pairs(uv),
+                        triangles.to_vec(),
+                        mesh.color(),
+                        atlas_page_name(&mut mesh.renderer_object()),
+                    )
+                }
+            } else if let Some(region) = attachment.as_region() {
+                let mut world = [0.0_f32; 8];
+                // SAFETY: 사각형 부착물은 정점 4 개(8 칸)를 쓴다. 이 슬롯의 부착물이다.
+                let page = unsafe {
+                    region.compute_world_vertices(&slot, &mut world, 0, 2);
+                    atlas_page_name(&mut region.renderer_object())
+                };
+                let uv = region.uvs();
+                (
+                    pairs(&world),
+                    pairs(&uv),
+                    vec![0, 1, 2, 2, 3, 0],
+                    region.color(),
+                    page,
+                )
+            } else if let Some(clip) = attachment.as_clipping() {
+                clipper.clip_start(&slot, &clip);
+                continue;
+            } else {
+                clipper.clip_end(&slot);
+                continue;
+            };
+
+        if clipper.is_clipping() {
+            // SAFETY: 위에서 확인한 메시(삼각형 값 < 정점 수, UV 는 정점과 같은 수)를 넘긴다. 결과
+            // 배열은 C 런타임의 클리퍼가 가진 `size` 칸 배열이고, 다음 클리핑 전까지 유효하다.
+            unsafe {
+                clipper.clip_triangles(&mut positions, &mut indices, &mut uvs, 2);
+                let c = &*clipper.c_ptr();
+                let floats = |a: *mut rusty_spine::c::spFloatArray| {
+                    if a.is_null() || (*a).items.is_null() {
+                        &[][..]
+                    } else {
+                        std::slice::from_raw_parts(
+                            (*a).items,
+                            usize::try_from((*a).size).unwrap_or(0),
+                        )
+                    }
+                };
+                positions = pairs(floats(c.clippedVertices));
+                uvs = pairs(floats(c.clippedUVs));
+                let tris = c.clippedTriangles;
+                indices = if tris.is_null() || (*tris).items.is_null() {
+                    Vec::new()
+                } else {
+                    std::slice::from_raw_parts(
+                        (*tris).items,
+                        usize::try_from((*tris).size).unwrap_or(0),
+                    )
+                    .to_vec()
+                };
+            }
+        }
+
+        let color = color * slot.color() * skeleton.color();
+        let blend = match slot.data().blend_mode() {
+            BlendMode::Normal => Blend::Normal,
+            BlendMode::Additive => Blend::Additive,
+            BlendMode::Multiply => Blend::Multiply,
+            BlendMode::Screen => Blend::Screen,
+        };
+        clipper.clip_end(&slot);
+        if indices.is_empty() || indices.iter().any(|&i| usize::from(i) >= positions.len()) {
+            continue;
+        }
+        pieces.push(piece(page, positions, uvs, indices, color, blend));
+    }
+    clipper.clip_end2();
+    pieces
+}
+
+/// `[x, y, x, y, …]` 를 `[[x, y], …]` 로 묶는다(남는 칸은 버린다).
+fn pairs(values: &[f32]) -> Vec<[f32; 2]> {
+    values.as_chunks::<2>().0.to_vec()
+}
+
+/// 부착물의 아틀라스 영역이 속한 페이지 이름.
+///
+/// # Safety
+///
+/// `object` 는 기본 아틀라스 부착물 로더가 만든 메시·사각형 부착물의 renderer object 여야 한다
+/// (`load` 가 쓰는 로더다).
+#[expect(
+    unsafe_code,
+    reason = "부착물의 아틀라스 영역 → 페이지 renderer object 를 읽는다"
+)]
+unsafe fn atlas_page_name(object: &mut rusty_spine::RendererObject<'_>) -> Option<String> {
+    // SAFETY: 위 조건으로 renderer object 는 `spAtlasRegion` 이고, 그 페이지는 아틀라스가 살아
+    // 있는 동안 유효하다.
+    unsafe {
+        let region = object.get_atlas_region()?;
+        let page = region.page();
+        page_name((*page.c_ptr()).rendererObject.cast_const())
+    }
+}
+
+fn piece(
+    page: Option<String>,
+    positions: Vec<[f32; 2]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u16>,
+    color: Color,
+    blend: Blend,
+) -> Piece {
+    Piece {
+        page,
+        // Spine 은 y 가 위로 증가한다.
+        positions: positions.into_iter().map(|v| [v[0], -v[1]]).collect(),
+        uvs,
+        indices,
+        color: [color.r, color.g, color.b, color.a],
+        blend,
+    }
+}
+
 impl Skeleton {
     /// 애니메이션 목록(데이터 순서).
     #[must_use]
@@ -237,27 +421,10 @@ impl Skeleton {
         let mut frames: Vec<Vec<Piece>> = Vec::with_capacity(count);
         for i in 0..count {
             controller.update(if i == 0 { 0.0 } else { step });
-            frames.push(
-                controller
-                    .renderables()
-                    .into_iter()
-                    .filter(|r| !r.indices.is_empty())
-                    .map(|r| Piece {
-                        page: r.attachment_renderer_object.and_then(page_name),
-                        // Spine 은 y 가 위로 증가한다.
-                        positions: r.vertices.iter().map(|v| [v[0], -v[1]]).collect(),
-                        uvs: r.uvs,
-                        indices: r.indices,
-                        color: [r.color.r, r.color.g, r.color.b, r.color.a],
-                        blend: match r.blend_mode {
-                            BlendMode::Normal => Blend::Normal,
-                            BlendMode::Additive => Blend::Additive,
-                            BlendMode::Multiply => Blend::Multiply,
-                            BlendMode::Screen => Blend::Screen,
-                        },
-                    })
-                    .collect(),
-            );
+            let SkeletonController {
+                skeleton, clipper, ..
+            } = &mut controller;
+            frames.push(draw_pieces(skeleton, clipper));
         }
 
         // 모든 프레임을 담는 경계.
@@ -444,5 +611,113 @@ mod tests {
                 &textures
             )
             .is_err());
+    }
+
+    /// `side`x`side` 정점 격자 메시(정점 `side*side` 개, 월드 정점 `2*side*side` 칸)를 원점에서
+    /// `size` 픽셀 정사각형으로 펼친다. `clip` 이면 왼쪽 위 사분면만 남기는 클리핑 슬롯을 앞에 둔다.
+    fn grid_json(side: usize, size: f32, clip: bool) -> String {
+        let step = size / (side - 1) as f32;
+        let mut vertices = Vec::new();
+        let mut uvs = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                vertices.push(format!("{},{}", x as f32 * step, -(y as f32) * step));
+                uvs.push(format!(
+                    "{},{}",
+                    x as f32 / (side - 1) as f32,
+                    y as f32 / (side - 1) as f32
+                ));
+            }
+        }
+        let mut triangles = Vec::new();
+        for y in 0..side - 1 {
+            for x in 0..side - 1 {
+                let i = y * side + x;
+                triangles.push(format!(
+                    "{},{},{},{},{},{}",
+                    i,
+                    i + 1,
+                    i + side,
+                    i + 1,
+                    i + side + 1,
+                    i + side
+                ));
+            }
+        }
+        let half = size / 2.0;
+        let (clip_slot, clip_skin) = if clip {
+            (
+                r#"{ "name": "c", "bone": "root", "attachment": "clip" },"#.to_owned(),
+                format!(
+                    r#""c": {{ "clip": {{ "type": "clipping", "end": "s", "vertexCount": 4, "vertices": [0,0, {half},0, {half},-{half}, 0,-{half}] }} }},"#
+                ),
+            )
+        } else {
+            (String::new(), String::new())
+        };
+        format!(
+            r#"{{
+                "skeleton": {{ "spine": "4.1.0" }},
+                "bones": [ {{ "name": "root" }} ],
+                "slots": [ {clip_slot} {{ "name": "s", "bone": "root", "attachment": "grid" }} ],
+                "skins": [ {{ "name": "default", "attachments": {{ {clip_skin} "s": {{ "grid": {{
+                    "type": "mesh", "path": "box", "width": {size}, "height": {size}, "hull": 4,
+                    "uvs": [{}], "triangles": [{}], "vertices": [{}]
+                }} }} }} }} ]
+            }}"#,
+            uvs.join(","),
+            triangles.join(","),
+            vertices.join(",")
+        )
+    }
+
+    /// 큰 메시도 그린다. `rusty_spine` 의 기본 드로어는 1000 칸 버퍼 때문에 정점 250 개를 넘으면
+    /// 패닉하고, 500 개를 넘으면 버퍼 밖에 써 프로세스가 죽었다(이 시험의 23x23 격자는 SIGSEGV, #218).
+    #[test]
+    fn renders_meshes_larger_than_the_fixed_buffer() {
+        let mut textures = HashMap::new();
+        textures.insert(
+            "page.png".to_owned(),
+            Texture {
+                width: 4,
+                height: 4,
+                rgba: [0, 0, 255, 255].repeat(16),
+            },
+        );
+        let options = RenderOptions {
+            animation: None,
+            skin: None,
+            fps: 10,
+            max_frames: 1,
+            max_side: 1024,
+        };
+        // 17x17 = 289 정점(예전 패닉), 23x23 = 529·40x40 = 1600 정점(예전 메모리 손상).
+        for side in [17, 23, 40] {
+            let json = grid_json(side, 32.0, false);
+            let skeleton = load(ATLAS, json.as_bytes(), SkelFormat::Json, "4.1.0");
+            let Ok(skeleton) = skeleton else {
+                unreachable!("{side}: {skeleton:?}");
+            };
+            let out = skeleton.render(&options, &textures);
+            let Ok(out) = out else {
+                unreachable!("{side}: {out:?}");
+            };
+            assert_eq!((out.width, out.height), (32, 32), "{side}");
+            assert_eq!(out.origin, [0, 0], "{side}");
+            let alpha = |x: u32, y: u32| out.frames[0][((y * out.width + x) * 4 + 3) as usize];
+            assert_eq!(alpha(1, 1), 255, "{side}");
+            assert_eq!(alpha(30, 30), 255, "{side}");
+        }
+
+        // 클리핑도 큰 메시에서 그대로 동작한다: 왼쪽 위 사분면만 남는다.
+        let json = grid_json(40, 32.0, true);
+        let Ok(skeleton) = load(ATLAS, json.as_bytes(), SkelFormat::Json, "4.1.0") else {
+            unreachable!();
+        };
+        let Ok(out) = skeleton.render(&options, &textures) else {
+            unreachable!();
+        };
+        assert_eq!((out.width, out.height), (16, 16));
+        assert!(out.frames[0].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 }

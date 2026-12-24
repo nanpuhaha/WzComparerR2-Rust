@@ -23,7 +23,8 @@ serde_json.workspace = true
 rusty_spine = { version = "0.7", optional = true, default-features = false, features = ["draw_functions"] }
 
 [lints.rust]
-# unsafe 는 `runtime.rs` 의 아틀라스 페이지 표지 읽기 한 곳에만 `#[expect(unsafe_code)]` 로 허용한다.
+# unsafe 는 `runtime.rs` 의 아틀라스 페이지 표지 읽기와 메시 정점·클리핑 배열 읽기(#218)에만
+# `#[expect(unsafe_code)]` 로 허용한다.
 unsafe_code = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }
 missing_debug_implementations = "warn"
