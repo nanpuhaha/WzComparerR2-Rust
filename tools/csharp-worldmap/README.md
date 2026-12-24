@@ -10,6 +10,20 @@ dotnet run -c Release \
   -- fixture ../../crates/wz-gui/tests/fixtures/worldmap_quest_fog.json
 ```
 
+Windows(.NET 8 SDK, 원본 릴리스 폴더의 DLL):
+
+```powershell
+dotnet run -c Release `
+  -p:HarnessTargetFramework=net8.0-windows -p:RuntimeIdentifier=win-x64 `
+  -p:WzLibPath=$rel\WzComparerR2.WzLib.dll -p:CommonPath=$rel\WzComparerR2.Common.dll `
+  -p:PluginBasePath=$rel\WzComparerR2.PluginBase.dll -p:NetworkPath=$rel\WzComparerR2.Network.dll `
+  -p:MonoGamePath=$rel\Lib\MonoGame.Framework.dll `
+  -- gearproptypes
+```
+
+기본값은 macOS 용(`net10.0`, `osx-arm64`, NuGet 의 MonoGame)이다. `StringLinker.Load` 는 원본마다 인자 수가
+달라(seotbeo 5개, 예전 빌드 3개) `LinkerCompat.Load` 가 실제 인자 수에 맞춰 부른다.
+
 Commands:
 - `particlesim <cases.json> <out.json>` — 파티클 시뮬레이션 오라클.
   배포본 `WzComparerR2.MapRender.dll` 의 실제 `Particles.ParticleSystem`/
