@@ -612,8 +612,8 @@ impl Gear {
 
         // 악마 방패 특수 속성
         if gear.gear_type == 1099 {
-            if let Some(value) = gear.props.remove(&GearPropType(19)) {
-                gear.props.insert(GearPropType(21), value);
+            if let Some(value) = gear.props.remove(&INC_MMP) {
+                gear.props.insert(INC_MDF, value);
             }
         }
 
@@ -1007,23 +1007,31 @@ pub fn special_can_potential(gear_type: i32) -> bool {
 
 /// `Gear.IsEpicPropType`.
 pub fn is_epic_prop_type(prop: GearPropType) -> bool {
-    matches!(prop.value(), 23 | 25 | 3 | 5 | 7 | 9)
+    matches!(
+        prop,
+        INC_PAD | INC_MAD | INC_STR | INC_DEX | INC_INT | INC_LUK
+    )
 }
 
 /// `Gear.IsV5SupportPropType`.
 pub fn is_v5_support_prop_type(prop: GearPropType) -> bool {
-    !matches!(prop.value(), 29 | 103 | 31 | 104 | 32 | 105)
+    !matches!(
+        prop,
+        INC_MDD | INC_MDDR | INC_ACC | INC_ACCR | INC_EVA | INC_EVAR
+    )
 }
 
 /// `Gear.GetPropTypeWeight`.
 pub fn get_prop_type_weight(prop: GearPropType) -> i32 {
     if prop.value() < 100 {
-        match prop.value() {
-            3 | 5 | 7 | 9 | 23 | 25 | 33 | 34 => return 1,
-            17 | 19 => return 100,
-            27 | 28 => return 10,
-            22 | 26 => return 2,
-            15 => return 200,
+        match prop {
+            INC_STR | INC_DEX | INC_INT | INC_LUK | INC_PAD | INC_MAD | INC_SPEED | INC_JUMP => {
+                return 1
+            }
+            INC_MHP | INC_MMP => return 100,
+            INC_PDD_MDD | INC_PDD => return 10,
+            INC_PAD_MAD | INC_AD => return 2,
+            INC_MHP_MMP => return 200,
             _ => {}
         }
     }
@@ -1088,24 +1096,35 @@ impl std::fmt::Display for CombinePropertiesError {
 impl std::error::Error for CombinePropertiesError {}
 
 // `CombineProperties` 가 만드는 합성 키 (GearPropType.cs 값).
-const INC_ALL_STAT_MHP25: GearPropType = GearPropType(11);
-const INC_ALL_STAT_MHP50_MMP50: GearPropType = GearPropType(12);
-const INC_ALL_STAT: GearPropType = GearPropType(13);
-const INC_MHP_MMP: GearPropType = GearPropType(15);
-const INC_MHPR_MMPR: GearPropType = GearPropType(16);
-const INC_MHP: GearPropType = GearPropType(17);
-const INC_MHPR: GearPropType = GearPropType(18);
-const INC_MMP: GearPropType = GearPropType(19);
-const INC_MMPR: GearPropType = GearPropType(20);
-const INC_PAD_MAD: GearPropType = GearPropType(22);
-const INC_PAD: GearPropType = GearPropType(23);
-const INC_MAD: GearPropType = GearPropType(25);
-const INC_PDD_MDD: GearPropType = GearPropType(27);
-const INC_PDD: GearPropType = GearPropType(28);
-const INC_MDD: GearPropType = GearPropType(29);
-const INC_ACC_EVA: GearPropType = GearPropType(30);
-const INC_ACC: GearPropType = GearPropType(31);
-const INC_EVA: GearPropType = GearPropType(32);
+const INC_STR: GearPropType = GearPropType::named("incSTR");
+const INC_DEX: GearPropType = GearPropType::named("incDEX");
+const INC_INT: GearPropType = GearPropType::named("incINT");
+const INC_LUK: GearPropType = GearPropType::named("incLUK");
+const INC_AD: GearPropType = GearPropType::named("incAD");
+const INC_SPEED: GearPropType = GearPropType::named("incSpeed");
+const INC_JUMP: GearPropType = GearPropType::named("incJump");
+const INC_MDDR: GearPropType = GearPropType::named("incMDDr");
+const INC_ACCR: GearPropType = GearPropType::named("incACCr");
+const INC_EVAR: GearPropType = GearPropType::named("incEVAr");
+const INC_ALL_STAT_MHP25: GearPropType = GearPropType::named("incAllStat_incMHP25");
+const INC_ALL_STAT_MHP50_MMP50: GearPropType = GearPropType::named("incAllStat_incMHP50_incMMP50");
+const INC_ALL_STAT: GearPropType = GearPropType::named("incAllStat");
+const INC_MHP_MMP: GearPropType = GearPropType::named("incMHP_incMMP");
+const INC_MHPR_MMPR: GearPropType = GearPropType::named("incMHPr_incMMPr");
+const INC_MHP: GearPropType = GearPropType::named("incMHP");
+const INC_MHPR: GearPropType = GearPropType::named("incMHPr");
+const INC_MMP: GearPropType = GearPropType::named("incMMP");
+const INC_MMPR: GearPropType = GearPropType::named("incMMPr");
+const INC_MDF: GearPropType = GearPropType::named("incMDF");
+const INC_PAD_MAD: GearPropType = GearPropType::named("incPAD_incMAD");
+const INC_PAD: GearPropType = GearPropType::named("incPAD");
+const INC_MAD: GearPropType = GearPropType::named("incMAD");
+const INC_PDD_MDD: GearPropType = GearPropType::named("incPDD_incMDD");
+const INC_PDD: GearPropType = GearPropType::named("incPDD");
+const INC_MDD: GearPropType = GearPropType::named("incMDD");
+const INC_ACC_EVA: GearPropType = GearPropType::named("incACC_incEVA");
+const INC_ACC: GearPropType = GearPropType::named("incACC");
+const INC_EVA: GearPropType = GearPropType::named("incEVA");
 
 /// `Gear.CombineProperties(IEnumerable<KeyValuePair<GearPropType, int>>)`.
 ///
@@ -1713,7 +1732,7 @@ mod tests {
         assert_eq!(gear.grade, GearGrade::A);
         // 한시 속성이 실제 props 에 더해진다.
         assert_eq!(gear.props.get(&GearPropType(3)), Some(&10));
-        assert_eq!(gear.props.get(&GearPropType(17)), Some(&100));
+        assert_eq!(gear.props.get(&GearPropType::named("incMHP")), Some(&100));
         assert_eq!(gear.props.get(&GearPropType(1133)), Some(&1));
         // 표준 속성은 반영 전이므로 diff 는 가중치 합이다.
         assert_eq!(gear.diff(), 10 + 1);
@@ -1867,11 +1886,11 @@ mod tests {
         assert!(is_taming_mob(190) && is_taming_mob(199) && !is_taming_mob(200));
         assert!(is_emblem(119) && is_emblem(119020));
         assert!(special_can_potential(135210));
-        assert!(is_epic_prop_type(GearPropType(23)));
-        assert_eq!(get_prop_type_weight(GearPropType(17)), 100);
+        assert!(is_epic_prop_type(GearPropType::named("incPAD")));
+        assert_eq!(get_prop_type_weight(GearPropType::named("incMHP")), 100);
         assert_eq!(get_prop_type_weight(GearPropType(204)), i32::MAX);
-        assert!(!is_v5_support_prop_type(GearPropType(29)));
-        assert!(is_v5_support_prop_type(GearPropType(23)));
+        assert!(!is_v5_support_prop_type(GearPropType::named("incMDD")));
+        assert!(is_v5_support_prop_type(GearPropType::named("incPAD")));
     }
 
     #[test]
@@ -1883,7 +1902,7 @@ mod tests {
         assert_eq!(gear_diff(&props, &standard), 3);
         // incMHP 50 → 가중치 100, round(0.5) 은 짝수 0.
         let mut props = BTreeMap::new();
-        props.insert(GearPropType(17), 50);
+        props.insert(GearPropType::named("incMHP"), 50);
         let standard = BTreeMap::new();
         assert_eq!(gear_diff(&props, &standard), 0);
     }
@@ -1919,19 +1938,25 @@ mod tests {
     #[test]
     fn combine_properties_folds_pairs_in_key_order() {
         let mut props = BTreeMap::new();
-        props.insert(GearPropType(13), 2); // incAllStat
-        props.insert(GearPropType(17), 50); // incMHP = 2*25
-                                            // incMMP 가 없으므로 incAllStat_incMHP25. 이어서 incMHP 는 11 이
-                                            // 이미 있으므로 출력되지 않는다.
-        assert_eq!(combine_properties(&props), vec![(GearPropType(11), 2)]);
+        props.insert(GearPropType::named("incAllStat"), 2); // incAllStat
+        props.insert(GearPropType::named("incMHP"), 50); // incMHP = 2*25
+                                                         // incMMP 가 없으므로 incAllStat_incMHP25. 이어서 incMHP 는 11 이
+                                                         // 이미 있으므로 출력되지 않는다.
+        assert_eq!(
+            combine_properties(&props),
+            vec![(GearPropType::named("incAllStat_incMHP25"), 2)]
+        );
 
         let mut props = BTreeMap::new();
         props.insert(GearPropType(3), 5);
-        props.insert(GearPropType(31), 7);
-        props.insert(GearPropType(32), 7);
+        props.insert(GearPropType::named("incACC"), 7);
+        props.insert(GearPropType::named("incEVA"), 7);
         assert_eq!(
             combine_properties(&props),
-            vec![(GearPropType(3), 5), (GearPropType(30), 7),]
+            vec![
+                (GearPropType(3), 5),
+                (GearPropType::named("incACC_incEVA"), 7),
+            ]
         );
     }
 
@@ -1939,24 +1964,39 @@ mod tests {
     fn combine_properties_object_handles_types_and_errors() {
         // float 끼리는 `object.Equals` 가 참이라 합쳐진다.
         let combined = combine_properties_object(&[
-            (GearPropType(18), PropValue::Float(1.5)),
-            (GearPropType(20), PropValue::Float(1.5)),
+            (GearPropType::named("incMHPr"), PropValue::Float(1.5)),
+            (GearPropType::named("incMMPr"), PropValue::Float(1.5)),
         ])
         .expect("합쳐져야 한다");
-        assert_eq!(combined, vec![(GearPropType(16), PropValue::Float(1.5))]);
+        assert_eq!(
+            combined,
+            vec![(
+                GearPropType::named("incMHPr_incMMPr"),
+                PropValue::Float(1.5)
+            )]
+        );
 
         // incMHP 가 없으면 incAllStat 값을 int 로 언박싱하지 않는다.
-        let combined = combine_properties_object(&[(GearPropType(13), PropValue::Float(2.0))])
-            .expect("언박싱하지 않는다");
-        assert_eq!(combined, vec![(GearPropType(13), PropValue::Float(2.0))]);
+        let combined = combine_properties_object(&[(
+            GearPropType::named("incAllStat"),
+            PropValue::Float(2.0),
+        )])
+        .expect("언박싱하지 않는다");
+        assert_eq!(
+            combined,
+            vec![(GearPropType::named("incAllStat"), PropValue::Float(2.0))]
+        );
 
         // incMHP 가 있으면 `(int)prop.Value` 가 실패한다.
         let error = combine_properties_object(&[
-            (GearPropType(13), PropValue::Float(2.0)),
-            (GearPropType(17), PropValue::Int(50)),
+            (GearPropType::named("incAllStat"), PropValue::Float(2.0)),
+            (GearPropType::named("incMHP"), PropValue::Int(50)),
         ])
         .expect_err("int 가 아니면 실패");
-        assert_eq!(error, CombinePropertiesError::NotInt(GearPropType(13)));
+        assert_eq!(
+            error,
+            CombinePropertiesError::NotInt(GearPropType::named("incAllStat"))
+        );
 
         let error = combine_properties_object(&[
             (GearPropType(3), PropValue::Int(1)),

@@ -523,7 +523,7 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
   **addition 183 이미지/295 노드**, **Morph 289 이미지**를 실제 C# 호출과
   전 필드 대조했다. `GearSealedInfo`는 실데이터 0건이라 합성 4케이스로만
   검증하고, 아이콘은 GDI 대신 UOL 해석 후 `PngRef` 크기/원점으로 비교한다.
-  `GearPropType` 192개 이름/값 표는 `wz-db::gear_prop` 한 곳에 두고
+  `GearPropType` 194개 이름/값 표는 `wz-db::gear_prop` 한 곳에 두고
   `Enum.Parse(ignoreCase)`/숫자 문자열 동작을 재현했다.
 - CLI `wz gear-levels` / `wz additions` / `wz morphs`,
   `wz parity-scan`의 `CharaModels` 요약 추가.

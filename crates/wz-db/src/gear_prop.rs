@@ -1,7 +1,9 @@
 //! `GearPropType` — CharaSim 장비 속성 enum.
 //!
 //! 원본 `WzComparerR2.Common/CharaSim/GearPropType.cs` 의 **이름/값 표**를
-//! 그대로 옮겼다. 값은 이름 조회(`Enum.GetName`)와 정렬(`List.Sort`)에 쓰이므로
+//! 그대로 옮겼다(seotbeo `a718a32`, 2026-10-24 기준 194개. 릴리스 `m26111600` 과 같다).
+//! 원본은 값을 선언 순서로 매기므로 중간에 항목이 들어가면 뒤 번호가 모두 밀린다. 코드에서는
+//! 번호를 숫자로 적지 말고 [`GearPropType::named`] 로 이름에서 얻는다. 값은 이름 조회(`Enum.GetName`)와 정렬(`List.Sort`)에 쓰이므로
 //! 생략할 수 없다. 원본과 마찬가지로 이 enum 은 `[Flags]` 가 아니다.
 //!
 //! # 왜 문자열이 아니라 newtype 인가
@@ -33,6 +35,17 @@ impl GearPropType {
     pub const REQ_JOB: Self = Self(1005);
     pub const REQ_CRAFT: Self = Self(203);
     pub const REQ_WEEK_DAY: Self = Self(1008);
+
+    /// 표의 이름으로 값을 얻는다. `const` 항목에서만 쓴다: 없는 이름이면 아래 색인이 표 끝을 넘어
+    /// 상수 평가가 실패하므로 컴파일 오류가 된다. 실행 중 이름 조회는 [`Self::parse_exact`] 를 쓴다.
+    #[must_use]
+    pub const fn named(name: &str) -> Self {
+        let mut i = 0;
+        while i < ALL.len() && !const_str_eq(ALL[i].0, name) {
+            i += 1;
+        }
+        Self(ALL[i].1)
+    }
 
     /// 원본 숫자 값.
     pub fn value(self) -> i32 {
@@ -80,6 +93,21 @@ impl GearPropType {
     }
 }
 
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// 원본 `GearPropType` 의 전체 이름/값 표 (선언 순서).
 pub const ALL: &[(&str, i32)] = &[
     ("incARC", 1),
@@ -92,45 +120,47 @@ pub const ALL: &[(&str, i32)] = &[
     ("incINTr", 8),
     ("incLUK", 9),
     ("incLUKr", 10),
-    ("incAllStat_incMHP25", 11),
-    ("incAllStat_incMHP50_incMMP50", 12),
-    ("incAllStat", 13),
-    ("statR", 14),
-    ("incMHP_incMMP", 15),
-    ("incMHPr_incMMPr", 16),
-    ("incMHP", 17),
-    ("incMHPr", 18),
-    ("incMMP", 19),
-    ("incMMPr", 20),
-    ("incMDF", 21),
-    ("incPAD_incMAD", 22),
-    ("incPAD", 23),
-    ("incWAT", 24),
-    ("incMAD", 25),
-    ("incAD", 26),
-    ("incPDD_incMDD", 27),
-    ("incPDD", 28),
-    ("incMDD", 29),
-    ("incACC_incEVA", 30),
-    ("incACC", 31),
-    ("incEVA", 32),
-    ("incSpeed", 33),
-    ("incJump", 34),
-    ("incCraft", 35),
-    ("attackSpeed", 36),
-    ("knockback", 37),
-    ("incPVPDamage", 38),
-    ("damR", 39),
-    ("bdR", 40),
-    ("incBDR", 41),
-    ("imdR", 42),
-    ("incIMDR", 43),
-    ("nbdR", 44),
-    ("incCHUC", 45),
-    ("incPQEXPr", 46),
-    ("incEXPr", 47),
-    ("incCRT", 48),
-    ("incCRD", 49),
+    ("incAllStat_incMHP", 11),
+    ("incAllStat_incMHP_incMMP", 12),
+    ("incAllStat_incMHP25", 13),
+    ("incAllStat_incMHP50_incMMP50", 14),
+    ("incAllStat", 15),
+    ("statR", 16),
+    ("incMHP_incMMP", 17),
+    ("incMHPr_incMMPr", 18),
+    ("incMHP", 19),
+    ("incMHPr", 20),
+    ("incMMP", 21),
+    ("incMMPr", 22),
+    ("incMDF", 23),
+    ("incPAD_incMAD", 24),
+    ("incPAD", 25),
+    ("incWAT", 26),
+    ("incMAD", 27),
+    ("incAD", 28),
+    ("incPDD_incMDD", 29),
+    ("incPDD", 30),
+    ("incMDD", 31),
+    ("incACC_incEVA", 32),
+    ("incACC", 33),
+    ("incEVA", 34),
+    ("incSpeed", 35),
+    ("incJump", 36),
+    ("incCraft", 37),
+    ("attackSpeed", 38),
+    ("knockback", 39),
+    ("incPVPDamage", 40),
+    ("damR", 41),
+    ("bdR", 42),
+    ("incBDR", 43),
+    ("imdR", 44),
+    ("incIMDR", 45),
+    ("nbdR", 46),
+    ("incCHUC", 47),
+    ("incPQEXPr", 48),
+    ("incEXPr", 49),
+    ("incCRT", 50),
+    ("incCRD", 51),
     ("incPADr", 100),
     ("incMADr", 101),
     ("incPDDr", 102),
@@ -298,6 +328,37 @@ mod tests {
         assert_eq!(GearPropType::parse_exact("1,2"), None);
         assert_eq!(GearPropType::parse_exact(""), None);
         assert_eq!(GearPropType::parse_exact("incNBDR"), None);
+    }
+
+    #[test]
+    fn named_matches_the_table() {
+        const INC_MHP: GearPropType = GearPropType::named("incMHP");
+        assert_eq!(INC_MHP, GearPropType(19));
+        for (name, value) in ALL {
+            assert_eq!(GearPropType::named(name), GearPropType(*value), "{name}");
+        }
+    }
+
+    /// 원본 seotbeo `a718a32`(릴리스 `m26111600`) 이 `incLUKr` 뒤에 두 속성을 넣어 뒤 값이 2씩 밀렸다(#222).
+    #[test]
+    fn values_follow_the_release_table() {
+        assert_eq!(ALL.len(), 194);
+        for (name, value) in [
+            ("incLUKr", 10),
+            ("incAllStat_incMHP", 11),
+            ("incAllStat_incMHP_incMMP", 12),
+            ("incAllStat_incMHP25", 13),
+            ("incAllStat", 15),
+            ("incPAD", 25),
+            ("incCRD", 51),
+            ("incPADr", 100),
+        ] {
+            assert_eq!(
+                GearPropType::parse_exact(name),
+                Some(GearPropType(value)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

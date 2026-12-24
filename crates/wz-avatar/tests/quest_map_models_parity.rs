@@ -76,11 +76,27 @@ fn map_split_files(root: &Path) -> Vec<PathBuf> {
     split_files(&root.join("Map/Map"))
         .into_iter()
         .filter(|path| {
-            let text = path.to_string_lossy();
-            !text.contains("/_Canvas/")
-                && path.file_name().and_then(|n| n.to_str()) != Some("Map_000.wz")
+            !in_canvas_dir(path) && path.file_name().and_then(|n| n.to_str()) != Some("Map_000.wz")
         })
         .collect()
+}
+
+/// 경로에 `_Canvas` 폴더가 있는지. 구분자(`/`·`\`)와 상관없이 경로 성분으로 본다(#223).
+fn in_canvas_dir(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|dir| dir.components().any(|c| c.as_os_str() == "_Canvas"))
+}
+
+#[test]
+fn canvas_filter_uses_path_components() {
+    let root = Path::new("Data").join("Map").join("Map");
+    assert!(in_canvas_dir(&root.join("_Canvas").join("_Canvas_000.wz")));
+    assert!(in_canvas_dir(
+        &root.join("Map1").join("_Canvas").join("x.wz")
+    ));
+    assert!(!in_canvas_dir(&root.join("Map1").join("Map1_000.wz")));
+    // 파일 이름이 `_Canvas` 로 시작해도 폴더가 아니면 거르지 않는다(예전 문자열 검사와 같음).
+    assert!(!in_canvas_dir(&root.join("_Canvas_000.wz")));
 }
 
 fn relative(root: &Path, path: &Path) -> String {

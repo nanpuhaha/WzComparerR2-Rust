@@ -6,7 +6,7 @@
 //! - `gear_levels_expected.json`: Character+Item 300 이미지 / 1,528 레벨
 //! - `additions_expected.json`: 183 이미지의 모든 `Addition` + `GetPropString`/`GetConString`
 //! - `morphs_expected.json`: `Morph_000.wz` 289 이미지
-//! - `gear_prop_types_expected.json`: `GearPropType` 192개 이름/값
+//! - `gear_prop_types_expected.json`: `GearPropType` 194개 이름/값
 //! - `sealed_expected.json`: 합성 `info/sealed` (실데이터 0건)
 //!
 //! # 아이콘
@@ -151,7 +151,7 @@ fn gear_prop_types_match_csharp() {
         .map(|(name, value)| json!({"name": name, "value": value}))
         .collect();
     assert_eq!(Value::Array(actual), expected);
-    assert_eq!(wz_db::GEAR_PROP_TYPES.len(), 192);
+    assert_eq!(wz_db::GEAR_PROP_TYPES.len(), 194);
 }
 
 #[test]
