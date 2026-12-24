@@ -125,6 +125,10 @@ pub struct Rendered {
 /// # Errors
 ///
 /// 런타임이 읽지 못하면 런타임의 이유를 담은 문자열.
+#[expect(
+    unsafe_code,
+    reason = "읽기 전에 부착물 로더의 시퀀스 처리를 바꾼다(`use_safe_sequence_loader`)"
+)]
 pub fn load(
     atlas_text: &str,
     skel: &[u8],
@@ -144,8 +148,18 @@ pub fn load(
     let atlas = Arc::new(Atlas::new(atlas_text.as_bytes(), "").map_err(|e| e.to_string())?);
     let pages = atlas.pages().map(|p| p.name().to_owned()).collect();
     let data = match format {
-        SkelFormat::Json => SkeletonJson::new(Arc::clone(&atlas)).read_skeleton_data(skel),
-        SkelFormat::Binary => SkeletonBinary::new(Arc::clone(&atlas)).read_skeleton_data(skel),
+        SkelFormat::Json => {
+            let reader = SkeletonJson::new(Arc::clone(&atlas));
+            // SAFETY: `SkeletonJson::new` 는 기본 아틀라스 부착물 로더를 만든다.
+            unsafe { use_safe_sequence_loader((*reader.c_ptr()).attachmentLoader)? };
+            reader.read_skeleton_data(skel)
+        }
+        SkelFormat::Binary => {
+            let reader = SkeletonBinary::new(Arc::clone(&atlas));
+            // SAFETY: `SkeletonBinary::new` 는 기본 아틀라스 부착물 로더를 만든다.
+            unsafe { use_safe_sequence_loader((*reader.c_ptr()).attachmentLoader)? };
+            reader.read_skeleton_data(skel)
+        }
     }
     .map_err(|e| e.to_string())?;
     let data = Arc::new(data);
@@ -166,6 +180,125 @@ struct Piece {
     indices: Vec<u16>,
     color: [f32; 4],
     blend: Blend,
+}
+
+/// 아틀라스 부착물 로더의 `createAttachment` 를 [`create_attachment`] 로 바꾼다.
+///
+/// 지금 함수가 `rusty_spine` 의 기본 아틀라스 로더(`_spAtlasAttachmentLoader_createAttachment`)일 때만
+/// 바꾼다. 아니면(라이브러리가 바뀌었으면) 오류다: 바꾸지 못한 채 읽으면 #218 의 버퍼 넘침이 소리 없이
+/// 돌아오기 때문이다.
+///
+/// # Safety
+///
+/// `loader` 는 `spAtlasAttachmentLoader_create` 가 만든(아직 살아 있는) 로더여야 한다. 그 vtable 은
+/// 로더마다 따로 할당되므로 이 로더에만 영향이 간다.
+///
+/// # Errors
+///
+/// 로더나 vtable 이 없거나, `createAttachment` 가 기본 아틀라스 로더의 것이 아니면 문자열.
+#[expect(unsafe_code, reason = "로더 vtable 의 함수 포인터 한 칸을 바꾼다")]
+unsafe fn use_safe_sequence_loader(
+    loader: *mut rusty_spine::c::spAttachmentLoader,
+) -> Result<(), String> {
+    use rusty_spine::c;
+    type Create = unsafe extern "C" fn(
+        *mut c::spAttachmentLoader,
+        *mut c::spSkin,
+        c::spAttachmentType,
+        *const c::c_char,
+        *const c::c_char,
+        *mut c::spSequence,
+    ) -> *mut c::spAttachment;
+    let atlas_loader: Create = c::_spAtlasAttachmentLoader_createAttachment;
+    // SAFETY: 위 조건.
+    unsafe {
+        let vtable = if loader.is_null() {
+            std::ptr::null_mut()
+        } else {
+            (*loader).vtable.cast::<c::_spAttachmentLoaderVtable>()
+        };
+        match vtable.as_mut() {
+            Some(vtable)
+                if vtable
+                    .createAttachment
+                    .is_some_and(|f| std::ptr::fn_addr_eq(f, atlas_loader)) =>
+            {
+                vtable.createAttachment = Some(create_attachment);
+                Ok(())
+            }
+            _ => Err(
+                "Spine 런타임의 부착물 로더가 예상과 달라 시퀀스 영역 처리를 바꾸지 못했다(#218)"
+                    .to_owned(),
+            ),
+        }
+    }
+}
+
+/// 기본 아틀라스 로더의 `createAttachment` 를 감싸, 시퀀스 영역은 이쪽에서 찾는다.
+///
+/// `rusty_spine` 0.7.2(0.8 도 같음)의 `loadSequence` 는 경로 버퍼를 `strlen(path) + digits + 2` 칸만
+/// 잡는다. `digits` 가 프레임 번호 자릿수보다 작으면(예: `digits` 0, 번호 10 이상) `spSequence_getPath` 가
+/// 버퍼 밖에 써 힙이 깨지고, 읽기만 해도 프로세스가 죽는다(#218 의 `senya`). 영역 수를 잠시 0 으로 두고
+/// 원래 함수를 불러 부착물만 만들게 한 뒤, 같은 이름 규칙(기본 경로 + 0 채움 + 번호)으로 아틀라스에서
+/// 영역을 찾아 채운다. 못 찾으면 원래 함수처럼 오류를 남기고 NULL 을 돌려준다.
+#[expect(unsafe_code, reason = "C 런타임의 부착물 로더 콜백")]
+unsafe extern "C" fn create_attachment(
+    loader: *mut rusty_spine::c::spAttachmentLoader,
+    skin: *mut rusty_spine::c::spSkin,
+    kind: rusty_spine::c::spAttachmentType,
+    name: *const rusty_spine::c::c_char,
+    path: *const rusty_spine::c::c_char,
+    sequence: *mut rusty_spine::c::spSequence,
+) -> *mut rusty_spine::c::spAttachment {
+    use rusty_spine::c;
+    // SAFETY: C 런타임이 기본 아틀라스 로더(`spAtlasAttachmentLoader`)와 그 인자로 부른다.
+    // `sequence.regions` 는 `count` 칸 배열이고, 칸마다 이 함수가 찾은 영역을 넣는다.
+    unsafe {
+        if sequence.is_null() || (*sequence).regions.is_null() {
+            return c::_spAtlasAttachmentLoader_createAttachment(
+                loader, skin, kind, name, path, sequence,
+            );
+        }
+        let regions = (*sequence).regions;
+        let count = (*regions).size;
+        (*regions).size = 0;
+        let attachment =
+            c::_spAtlasAttachmentLoader_createAttachment(loader, skin, kind, name, path, sequence);
+        (*regions).size = count;
+        if attachment.is_null() {
+            return attachment;
+        }
+        let atlas = (*loader.cast::<c::spAtlasAttachmentLoader>()).atlas;
+        let base = std::ffi::CStr::from_ptr(path).to_bytes();
+        for i in 0..count {
+            let number = ((*sequence).start + i).to_string();
+            let pad = usize::try_from((*sequence).digits)
+                .unwrap_or(0)
+                .saturating_sub(number.len());
+            let mut name = Vec::with_capacity(base.len() + pad + number.len());
+            name.extend_from_slice(base);
+            name.resize(name.len() + pad, b'0');
+            name.extend_from_slice(number.as_bytes());
+            let region = std::ffi::CString::new(name)
+                .ok()
+                .map_or(std::ptr::null_mut(), |name| {
+                    c::spAtlas_findRegion(atlas, name.as_ptr())
+                });
+            if region.is_null() {
+                c::spAttachment_dispose(attachment);
+                c::_spAttachmentLoader_setError(
+                    loader,
+                    c"Couldn't load sequence for attachment: ".as_ptr(),
+                    path,
+                );
+                return std::ptr::null_mut();
+            }
+            let texture = std::ptr::addr_of_mut!((*region).super_0);
+            (*texture).rendererObject = texture.cast();
+            *(*regions).items.offset(i as isize) = texture;
+        }
+        attachment
+    }
 }
 
 /// 한 프레임의 그릴 조각을 그리기 순서대로 만든다(클리핑 반영).
@@ -193,71 +326,82 @@ fn draw_pieces(skeleton: &mut rusty_spine::Skeleton, clipper: &mut SkeletonClipp
             clipper.clip_end(&slot);
             continue;
         };
-        let (mut positions, mut uvs, mut indices, color, page) =
-            if let Some(mesh) = attachment.as_mesh() {
-                // SAFETY: 아래 C 호출은 모두 이 슬롯의 부착물(`mesh`)과 그 배열에 대한 것이다.
-                // `spMeshAttachment_updateRegion` 은 `uvs` 를 `worldVerticesLength` 칸으로 (다시) 만들고,
-                // `compute_world_vertices` 는 `world` 에 `count` 칸을 쓴다(`world` 는 정확히 그 길이다).
-                // 삼각형 배열은 `trianglesCount` 칸이고, 그 값이 정점 수 안인지 확인한 뒤에만 쓴다.
-                unsafe {
-                    rusty_spine::c::spMeshAttachment_updateRegion(mesh.c_ptr());
-                    let Ok(count) = usize::try_from(mesh.world_vertices_length()) else {
-                        clipper.clip_end(&slot);
-                        continue;
-                    };
-                    let uv_ptr = mesh.uvs();
-                    let tri_ptr = mesh.triangles();
-                    let tri_count = usize::try_from(mesh.triangles_count()).unwrap_or(0);
-                    if count == 0 || count % 2 != 0 || uv_ptr.is_null() || tri_ptr.is_null() {
-                        clipper.clip_end(&slot);
-                        continue;
-                    }
-                    let mut world = vec![0.0_f32; count];
-                    mesh.compute_world_vertices(
-                        &slot,
-                        0,
-                        mesh.world_vertices_length(),
-                        &mut world,
-                        0,
-                        2,
-                    );
-                    let uv = std::slice::from_raw_parts(uv_ptr, count);
-                    let triangles = std::slice::from_raw_parts(tri_ptr, tri_count);
-                    let vertices = count / 2;
-                    if triangles.iter().any(|&t| usize::from(t) >= vertices) {
-                        clipper.clip_end(&slot);
-                        continue;
-                    }
-                    (
-                        pairs(&world),
-                        pairs(uv),
-                        triangles.to_vec(),
-                        mesh.color(),
-                        atlas_page_name(&mut mesh.renderer_object()),
-                    )
+        let (mut positions, mut uvs, mut indices, color, page) = if let Some(mesh) =
+            attachment.as_mesh()
+        {
+            // SAFETY: 아래 C 호출은 모두 이 슬롯의 부착물(`mesh`)과 그 배열에 대한 것이다.
+            // 시퀀스 메시는 `spSequence_apply` 가 지금 프레임의 영역을 달기 전까지 `region` 이
+            // NULL 이라, 먼저 적용하고 그래도 비어 있으면 그리지 않는다(#218).
+            // `spMeshAttachment_updateRegion` 은 `uvs` 를 `worldVerticesLength` 칸으로 (다시) 만들고,
+            // `compute_world_vertices` 는 `world` 에 `count` 칸을 쓴다(`world` 는 정확히 그 길이다).
+            // 삼각형 배열은 `trianglesCount` 칸이고, 그 값이 정점 수 안인지 확인한 뒤에만 쓴다.
+            unsafe {
+                let sequence = (*mesh.c_ptr()).sequence;
+                if !sequence.is_null() {
+                    rusty_spine::c::spSequence_apply(sequence, slot.c_ptr(), attachment.c_ptr());
                 }
-            } else if let Some(region) = attachment.as_region() {
-                let mut world = [0.0_f32; 8];
-                // SAFETY: 사각형 부착물은 정점 4 개(8 칸)를 쓴다. 이 슬롯의 부착물이다.
-                let page = unsafe {
-                    region.compute_world_vertices(&slot, &mut world, 0, 2);
-                    atlas_page_name(&mut region.renderer_object())
+                if (*mesh.c_ptr()).region.is_null() {
+                    clipper.clip_end(&slot);
+                    continue;
+                }
+                rusty_spine::c::spMeshAttachment_updateRegion(mesh.c_ptr());
+                let Ok(count) = usize::try_from(mesh.world_vertices_length()) else {
+                    clipper.clip_end(&slot);
+                    continue;
                 };
-                let uv = region.uvs();
+                let uv_ptr = mesh.uvs();
+                let tri_ptr = mesh.triangles();
+                let tri_count = usize::try_from(mesh.triangles_count()).unwrap_or(0);
+                if count == 0 || count % 2 != 0 || uv_ptr.is_null() || tri_ptr.is_null() {
+                    clipper.clip_end(&slot);
+                    continue;
+                }
+                let mut world = vec![0.0_f32; count];
+                mesh.compute_world_vertices(
+                    &slot,
+                    0,
+                    mesh.world_vertices_length(),
+                    &mut world,
+                    0,
+                    2,
+                );
+                let uv = std::slice::from_raw_parts(uv_ptr, count);
+                let triangles = std::slice::from_raw_parts(tri_ptr, tri_count);
+                let vertices = count / 2;
+                if triangles.iter().any(|&t| usize::from(t) >= vertices) {
+                    clipper.clip_end(&slot);
+                    continue;
+                }
                 (
                     pairs(&world),
-                    pairs(&uv),
-                    vec![0, 1, 2, 2, 3, 0],
-                    region.color(),
-                    page,
+                    pairs(uv),
+                    triangles.to_vec(),
+                    mesh.color(),
+                    atlas_page_name(&mut mesh.renderer_object()),
                 )
-            } else if let Some(clip) = attachment.as_clipping() {
-                clipper.clip_start(&slot, &clip);
-                continue;
-            } else {
-                clipper.clip_end(&slot);
-                continue;
+            }
+        } else if let Some(region) = attachment.as_region() {
+            let mut world = [0.0_f32; 8];
+            // SAFETY: 사각형 부착물은 정점 4 개(8 칸)를 쓴다. 이 슬롯의 부착물이다.
+            let page = unsafe {
+                region.compute_world_vertices(&slot, &mut world, 0, 2);
+                atlas_page_name(&mut region.renderer_object())
             };
+            let uv = region.uvs();
+            (
+                pairs(&world),
+                pairs(&uv),
+                vec![0, 1, 2, 2, 3, 0],
+                region.color(),
+                page,
+            )
+        } else if let Some(clip) = attachment.as_clipping() {
+            clipper.clip_start(&slot, &clip);
+            continue;
+        } else {
+            clipper.clip_end(&slot);
+            continue;
+        };
 
         if clipper.is_clipping() {
             // SAFETY: 위에서 확인한 메시(삼각형 값 < 정점 수, UV 는 정점과 같은 수)를 넘긴다. 결과
@@ -719,5 +863,157 @@ mod tests {
         };
         assert_eq!((out.width, out.height), (16, 16));
         assert!(out.frames[0].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    }
+
+    /// 한 줄 16픽셀 페이지에 1x1 영역 `f1`..`f12`(x = 0..11)와 `g09`..`g11`(x = 12..14).
+    fn sequence_atlas() -> String {
+        let mut atlas = String::from("page.png\nsize: 16,1\nfilter: Nearest,Nearest\n");
+        for i in 1..=12 {
+            atlas.push_str(&format!("f{i}\nbounds: {},0,1,1\n", i - 1));
+        }
+        for (x, name) in [(12, "g09"), (13, "g10"), (14, "g11")] {
+            atlas.push_str(&format!("{name}\nbounds: {x},0,1,1\n"));
+        }
+        atlas
+    }
+
+    /// x 픽셀의 빨강이 `10 * x + 5` 인 16x1 텍스처.
+    fn sequence_textures() -> HashMap<String, Texture> {
+        let rgba = (0..16u8).flat_map(|x| [10 * x + 5, 0, 0, 255]).collect();
+        HashMap::from([(
+            "page.png".to_owned(),
+            Texture {
+                width: 16,
+                height: 1,
+                rgba,
+            },
+        )])
+    }
+
+    /// 슬롯 하나에 4x4 시퀀스 부착물 하나. `mesh` 면 메시, 아니면 사각형.
+    fn sequence_json(mesh: bool, path: &str, sequence: &str) -> String {
+        let attachment = if mesh {
+            format!(
+                r#"{{ "type": "mesh", "path": "{path}", "width": 4, "height": 4, "hull": 4,
+                    "uvs": [0,0, 1,0, 1,1, 0,1], "triangles": [0,1,2, 2,3,0],
+                    "vertices": [0,0, 4,0, 4,-4, 0,-4], "sequence": {sequence} }}"#
+            )
+        } else {
+            format!(
+                r#"{{ "path": "{path}", "x": 2, "y": -2, "width": 4, "height": 4, "sequence": {sequence} }}"#
+            )
+        };
+        format!(
+            r#"{{
+                "skeleton": {{ "spine": "4.1.0" }},
+                "bones": [ {{ "name": "root" }} ],
+                "slots": [ {{ "name": "s", "bone": "root", "attachment": "a" }} ],
+                "skins": [ {{ "name": "default", "attachments": {{ "s": {{ "a": {attachment} }} }} }} ]
+            }}"#
+        )
+    }
+
+    /// 시퀀스 부착물(#218): 메시는 그리기 전에 지금 프레임의 영역을 달아야 하고(전에는 NULL 영역을
+    /// 읽어 죽었다), 영역 이름은 `digits` 보다 긴 번호(`f10`…)도 버퍼를 넘지 않고 찾는다.
+    #[test]
+    fn renders_sequence_attachments() {
+        let atlas = sequence_atlas();
+        let textures = sequence_textures();
+        let options = RenderOptions {
+            animation: None,
+            skin: None,
+            fps: 10,
+            max_frames: 1,
+            max_side: 64,
+        };
+        let red = |out: &Rendered| out.frames[0][((out.width + 1) * 4) as usize];
+        // setupIndex 10 = f11(x = 10), 두 자리 번호이고 digits 는 0.
+        let two_digits = r#"{ "count": 12, "start": 1, "digits": 0, "setupIndex": 10 }"#;
+        // digits 2 는 0 을 채운다: g09, g10, g11 중 setupIndex 1 = g10(x = 13).
+        let padded = r#"{ "count": 3, "start": 9, "digits": 2, "setupIndex": 1 }"#;
+        for mesh in [true, false] {
+            for (path, sequence, x) in [("f", two_digits, 10u8), ("g", padded, 13)] {
+                let json = sequence_json(mesh, path, sequence);
+                let skeleton = load(&atlas, json.as_bytes(), SkelFormat::Json, "4.1.0");
+                let Ok(skeleton) = skeleton else {
+                    unreachable!("mesh {mesh} {path}: {skeleton:?}");
+                };
+                let out = skeleton.render(&options, &textures);
+                let Ok(out) = out else {
+                    unreachable!("mesh {mesh} {path}: {out:?}");
+                };
+                assert_eq!((out.width, out.height), (4, 4), "mesh {mesh} {path}");
+                assert!(out.missing_pages.is_empty(), "mesh {mesh} {path}");
+                // 이웃 영역과는 빨강이 10 씩 다르다. 색 계산의 반올림만 허용한다.
+                let got = red(&out);
+                assert!(got.abs_diff(10 * x + 5) <= 2, "mesh {mesh} {path}: {got}");
+            }
+        }
+
+        // 아틀라스에 없는 프레임(f13)이 있으면 읽기 오류로 끝난다.
+        let missing = r#"{ "count": 13, "start": 1 }"#;
+        for mesh in [true, false] {
+            let json = sequence_json(mesh, "f", missing);
+            let err = load(&atlas, json.as_bytes(), SkelFormat::Json, "4.1.0").map(|_| ());
+            assert!(err.is_err(), "mesh {mesh}");
+        }
+    }
+
+    /// 시퀀스 타임라인이 프레임마다 영역을 바꾼다(#218 리뷰). 0초 f1, 0.1초 f10, 0.2초 f12.
+    #[test]
+    fn sequence_timeline_changes_the_region() {
+        let sequence = r#"{ "count": 12, "start": 1, "digits": 0 }"#;
+        let keys = r#"[ { "time": 0, "index": 0 }, { "time": 0.05, "index": 9 },
+                        { "time": 0.15, "index": 11 }, { "time": 0.3, "index": 11 } ]"#;
+        let options = RenderOptions {
+            animation: None,
+            skin: None,
+            fps: 10,
+            max_frames: 3,
+            max_side: 64,
+        };
+        let atlas = sequence_atlas();
+        let textures = sequence_textures();
+        for mesh in [true, false] {
+            let json = sequence_json(mesh, "f", sequence).replacen(
+                r#""skins""#,
+                &format!(
+                    r#""animations": {{ "flip": {{ "attachments": {{ "default": {{ "s": {{ "a": {{ "sequence": {keys} }} }} }} }} }} }},
+                    "skins""#
+                ),
+                1,
+            );
+            let skeleton = load(&atlas, json.as_bytes(), SkelFormat::Json, "4.1.0");
+            let Ok(skeleton) = skeleton else {
+                unreachable!("mesh {mesh}: {skeleton:?}");
+            };
+            let out = skeleton.render(&options, &textures);
+            let Ok(out) = out else {
+                unreachable!("mesh {mesh}: {out:?}");
+            };
+            assert_eq!(out.frames.len(), 3, "mesh {mesh}");
+            for (frame, x) in out.frames.iter().zip([0u8, 9, 11]) {
+                let got = frame[((out.width + 1) * 4) as usize];
+                assert!(got.abs_diff(10 * x + 5) <= 2, "mesh {mesh} x {x}: {got}");
+            }
+        }
+    }
+
+    /// 로더의 `createAttachment` 가 기본 아틀라스 로더의 것이 아니면 바꾸지 않고 오류다(#220 리뷰).
+    #[test]
+    #[expect(unsafe_code, reason = "로더 포인터를 넘긴다")]
+    fn refuses_an_unexpected_attachment_loader() {
+        install_callbacks();
+        let Ok(atlas) = Atlas::new(ATLAS.as_bytes(), "") else {
+            unreachable!();
+        };
+        let reader = SkeletonJson::new(Arc::new(atlas));
+        // SAFETY: `SkeletonJson::new` 가 만든 기본 아틀라스 로더다.
+        let loader = unsafe { (*reader.c_ptr()).attachmentLoader };
+        // SAFETY: 같은 로더. 두 번째는 이미 바뀐 함수라 거절한다.
+        assert!(unsafe { use_safe_sequence_loader(loader) }.is_ok());
+        assert!(unsafe { use_safe_sequence_loader(loader) }.is_err());
+        // SAFETY: 널 로더는 읽지 않고 거절한다.
+        assert!(unsafe { use_safe_sequence_loader(std::ptr::null_mut()) }.is_err());
     }
 }
