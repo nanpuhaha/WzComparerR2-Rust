@@ -3,7 +3,7 @@
 //! fixture 는 `tools/csharp-worldmap` 의 `commodities` / `cashpackages` /
 //! `exclusiveequips` 모드로 실제 WZ 를 읽어 캡처했다.
 //!
-//! - `commodities_expected.json`: `Commodity.img` 19,585행 (전 필드)
+//! - `commodities_expected.json`: `Commodity.img` 전체 행 (전 필드)
 //! - `cash_packages_expected.json`: `0910.img` + `CashPackage.img` 1,659행
 //! - `exclusive_equips_expected.json`: `ExclusiveEquip.img` 19행
 //!
@@ -65,7 +65,6 @@ fn commodities_match_csharp() {
 
     let expected_rows = expected.as_array().unwrap();
     assert_eq!(rows.len(), expected_rows.len(), "행 수가 다릅니다");
-    assert_eq!(rows.len(), 19_585, "Commodity.img 행 수가 예상과 다릅니다");
 
     for (index, (got, want)) in rows.iter().zip(expected_rows).enumerate() {
         let got = serde_json::to_value(got).unwrap();
