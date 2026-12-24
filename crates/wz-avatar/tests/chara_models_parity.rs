@@ -165,7 +165,16 @@ fn gear_levels_match_csharp() {
     assert!(!index.is_empty(), "split WZ 파일을 찾지 못했습니다");
     let mut cache = HashMap::new();
     let rows = expected["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 300, "level 이미지 수");
+    // 이미지·노드 수는 게임 패치마다 바뀌므로 C# 이 같은 데이터에서 센 값과 맞춘다(#222).
+    assert_eq!(
+        rows.len() as u64,
+        expected["count"].as_u64().unwrap(),
+        "level 이미지 수"
+    );
+    let want_levels: usize = rows
+        .iter()
+        .map(|row| row["levels"].as_array().map_or(0, Vec::len))
+        .sum();
 
     let mut level_total = 0usize;
     for want in rows {
@@ -184,7 +193,7 @@ fn gear_levels_match_csharp() {
         });
         assert_eq!(&got, want, "{file}/{image_name} 불일치");
     }
-    assert_eq!(level_total, 1_528, "GearLevelInfo 노드 수");
+    assert_eq!(level_total, want_levels, "GearLevelInfo 노드 수");
 }
 
 #[test]
