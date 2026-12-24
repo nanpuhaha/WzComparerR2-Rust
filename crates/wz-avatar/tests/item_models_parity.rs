@@ -435,7 +435,12 @@ fn item_hashes_match_csharp() {
         assert_eq!(hash, want["sha256"].as_str().unwrap(), "{file} 해시");
         total += count;
     }
-    assert_eq!(total, 33_334, "전체 아이템 수");
+    // 아이템 수는 게임 패치마다 바뀌므로 C# 이 같은 데이터에서 센 값과 맞춘다(#222).
+    assert_eq!(
+        total,
+        expected["total"].as_u64().unwrap() as usize,
+        "전체 아이템 수"
+    );
 }
 
 // 컴파일러가 `get_value_i32` 를 실제로 쓰는지 확인하기 위한 작은 검증.

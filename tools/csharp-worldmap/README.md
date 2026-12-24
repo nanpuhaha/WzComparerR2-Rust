@@ -16,12 +16,14 @@ Windows(.NET 8 SDK, 원본 릴리스 폴더의 DLL):
 dotnet run -c Release `
   -p:HarnessTargetFramework=net8.0-windows -p:RuntimeIdentifier=win-x64 `
   -p:WzLibPath=$rel\WzComparerR2.WzLib.dll -p:CommonPath=$rel\WzComparerR2.Common.dll `
-  -p:PluginBasePath=$rel\WzComparerR2.PluginBase.dll -p:NetworkPath=$rel\WzComparerR2.Network.dll `
-  -p:MonoGamePath=$rel\Lib\MonoGame.Framework.dll `
+  -p:PluginBasePath=$rel\WzComparerR2.PluginBase.dll `
+  -p:NetworkPath=$rel\Plugin\WzComparerR2.Network\WzComparerR2.Network.dll `
+  -p:ComparerPath=$rel\WzComparerR2.dll -p:MonoGamePath=$rel\Lib\MonoGame.Framework.dll `
   -- gearproptypes
 ```
 
-기본값은 macOS 용(`net10.0`, `osx-arm64`, NuGet 의 MonoGame)이다. `StringLinker.Load` 는 원본마다 인자 수가
+`ComparerPath` 가 없으면 `EasyCompareReference.cs` 가 `WzComparerR2` 를 찾지 못해 빌드가 실패한다.
+`$rel` 은 원본 릴리스를 푼 폴더다. 기본값은 macOS 용(`net10.0`, `osx-arm64`, NuGet 의 MonoGame)이다. `StringLinker.Load` 는 원본마다 인자 수가
 달라(seotbeo 5개, 예전 빌드 3개) `LinkerCompat.Load` 가 실제 인자 수에 맞춰 부른다.
 
 Commands:
