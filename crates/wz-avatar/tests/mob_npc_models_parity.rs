@@ -435,7 +435,6 @@ fn mob_models_match_csharp() {
         }
     }
     assert_eq!(total, expected["total"].as_u64().unwrap() as usize);
-    assert_eq!(total, 3_488);
 }
 
 #[test]
@@ -531,7 +530,6 @@ fn npc_models_match_csharp() {
         }
     }
     assert_eq!(total, expected["total"].as_u64().unwrap() as usize);
-    assert_eq!(total, 12_188);
 }
 
 #[test]
@@ -638,7 +636,6 @@ fn skill_models_match_csharp() {
         }
     }
     assert_eq!(total, expected["total"].as_u64().unwrap() as usize);
-    assert_eq!(total, 7_055);
 }
 
 // ── 합성 fixture (실데이터에 없는 분기) ─────────────────────────

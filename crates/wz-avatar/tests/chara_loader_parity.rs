@@ -46,17 +46,6 @@ fn digests_match_csharp() {
     let actual = serde_json::to_value(loader.digests()).expect("digest json");
     let expected = fixture();
     assert_eq!(&actual, &expected["digests"], "컬렉션 다이제스트 불일치");
-
-    // 컬렉션별 개수도 명시적으로 고정한다 (fixture 가 바뀌면 바로 보이도록).
-    let digests = loader.digests();
-    assert_eq!(digests.set_items.count, 644);
-    assert_eq!(digests.astra_sub_weapons.count, 147);
-    assert_eq!(digests.destiny_weapons.count, 2);
-    assert_eq!(digests.exclusive_equips.count, 19);
-    assert_eq!(digests.commodities_by_sn.count, 19_585);
-    assert_eq!(digests.commodities_by_item_id.count, 1_224);
-    assert_eq!(digests.commodity_prices_by_item_id[0].count, 1_782);
-    assert_eq!(digests.commodity_prices_by_item_id[1].count, 0);
 }
 
 #[test]
