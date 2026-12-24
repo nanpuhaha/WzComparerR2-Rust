@@ -309,7 +309,11 @@ fn gear_upgrade_matches_csharp() {
         expected["total_cases"].as_u64().unwrap(),
         "전체 케이스 수"
     );
-    assert_eq!(total_cases, 1_480_320);
+    // 스크롤 × 장비 × count. 장비 수는 게임 패치마다 바뀐다(#222).
+    assert_eq!(
+        total_cases,
+        total_gears * (scrolls.len() * counts.len()) as u64
+    );
 }
 
 fn prop_value_of(kind: &str, value: &Value) -> PropValue {
@@ -481,8 +485,8 @@ fn gear_combine_matches_csharp() {
         );
     }
     assert_eq!(sample_cursor, samples.len(), "샘플을 모두 확인해야 한다");
+    // 장비 수는 게임 패치마다 바뀌므로 C# 이 센 값과만 맞춘다(#222).
     assert_eq!(gears, expected["gears"].as_u64().unwrap());
-    assert_eq!(gears, 41_120);
 }
 
 /// fixture 의 `"copy"` 프로브는 C# 과 같은 값을, `"alias"` 프로브는 문서화된

@@ -665,7 +665,7 @@ class Program
         var commodityRoot = FindImage(est, "Commodity.img");
         var str = new Wz_Structure(); str.Load(stringPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
         CashPackageTooltipReference.Run(itemRoot, cashRoot, commodityRoot, linker);
     }
 
@@ -975,7 +975,7 @@ class Program
 
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1005,7 +1005,7 @@ class Program
         var st = new Wz_Structure(); st.Load(mapWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1041,7 +1041,7 @@ class Program
         var st = new Wz_Structure(); st.Load(mobWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1084,7 +1084,7 @@ class Program
         var st = new Wz_Structure(); st.Load(skillWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1137,7 +1137,7 @@ class Program
         var st = new Wz_Structure(); st.Load(npcWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1237,7 +1237,7 @@ class Program
         var st = new Wz_Structure(); st.Load(consumeWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1285,7 +1285,7 @@ class Program
         var morphSt = new Wz_Structure(); morphSt.Load(morphWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1342,7 +1342,7 @@ class Program
         var st = new Wz_Structure(); st.Load(tamingWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1381,7 +1381,7 @@ class Program
         var st = new Wz_Structure(); st.Load(characterWzPath);
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1443,7 +1443,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, null))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, null))
         {
             Console.WriteLine("{\"error\":\"string linker load failed\"}");
             return;
@@ -1532,7 +1532,7 @@ class Program
 
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
         linker.StringItem.TryGetValue(int.Parse(itemId), out var sr);
         Console.WriteLine(JsonSerializer.Serialize(new {
             id = itemId,
@@ -1943,7 +1943,7 @@ class Program
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var etc = new Wz_Structure(); etc.Load(etcWzPath);
         var linker = new StringLinker();
-        if (!linker.Load(str.wz_files[0], null, etc.wz_files[0]))
+        if (!LinkerCompat.Load(linker, str.wz_files[0], null, etc.wz_files[0]))
         {
             Console.WriteLine("{\"error\":\"linker load failed\"}");
             return;
@@ -2310,7 +2310,7 @@ class Program
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var etc = new Wz_Structure(); etc.Load(etcWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, etc.wz_files[0]);
+        LinkerCompat.Load(linker, str.wz_files[0], null, etc.wz_files[0]);
         var locImage = etc.WzNode.Nodes.FirstOrDefault(n => n.Text == "NpcLocation.img")?.Value as Wz_Image;
         locImage?.TryExtract();
         var rows = new List<object>();
@@ -2512,7 +2512,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
         var st = new Wz_Structure(); st.Load(mapWzPath);
         var rows = new List<object>();
         foreach (Wz_Node n in st.WzNode.Nodes)
@@ -2733,7 +2733,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
         string NameOf(int id)
         {
             linker.StringItem.TryGetValue(id, out var sr);
@@ -2860,7 +2860,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
         var rows = new List<object>();
         foreach (var file in Directory.GetFiles(Path.Combine(dataRoot, "Item", dir), "*.wz").OrderBy(x => x))
         {
@@ -3205,7 +3205,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
 
         var parts = new string[][]
         {
@@ -3283,7 +3283,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
 
         // Mob/<id>.img 존재 여부 + 필드 (원본은 열린 Mob 구조 전체를 검색)
         var found = new Dictionary<int, Wz_Node>();
@@ -3342,7 +3342,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
 
         var files = Directory.GetFiles(Path.Combine(dataRoot, "Skill"), "*.wz", SearchOption.AllDirectories)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
@@ -3511,7 +3511,7 @@ class Program
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
 
         var rows = new List<object>();
         foreach (var dir in new[] { "Cash", "Consume", "Install", "Etc", "Special", "Pet" })
@@ -5076,7 +5076,7 @@ return tostring(ok) .. '|' .. tostring(acc)
     {
         var str = new Wz_Structure(); str.Load(stringWzPath);
         var linker = new StringLinker();
-        linker.Load(str.wz_files[0], null, null);
+        LinkerCompat.Load(linker, str.wz_files[0], null, null);
 
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(fixturePath));
         var rows = new List<object>();

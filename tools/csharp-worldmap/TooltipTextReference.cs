@@ -57,7 +57,7 @@ static class TooltipTextReference
         {
             var st = new Wz_Structure();
             st.Load(stringPath);
-            linker.Load(st.wz_files[0], null, null);
+            LinkerCompat.Load(linker, st.wz_files[0], null, null);
         }
         // Etc 는 FamiliarSkill/MonsterBook/WorldArchive 를 담는다.
         var etcPath = Path.Combine(dataRoot, "Etc", "Etc_000.wz");

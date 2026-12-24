@@ -1,11 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- 기본은 macOS(net10.0, osx-arm64). Windows 에서 .NET 8 로 돌릴 때는
+         -p:HarnessTargetFramework=net8.0-windows -p:RuntimeIdentifier=win-x64 를 준다(README). -->
+    <HarnessTargetFramework Condition="'$(HarnessTargetFramework)' == ''">net10.0</HarnessTargetFramework>
+    <TargetFramework>$(HarnessTargetFramework)</TargetFramework>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- LuaConsole NLua CLR 브리지 검증용. osx-arm64 네이티브 Lua를 함께 배포한다. -->
-    <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">osx-arm64</RuntimeIdentifier>
+    <!-- 릴리스의 Lib/MonoGame.Framework.dll 등 다른 위치는 -p:MonoGamePath=... 로 준다. -->
+    <MonoGamePath Condition="'$(MonoGamePath)' == ''">$(NuGetPackageRoot)monogame.framework.windowsdx/3.8.2.1105/lib/net8.0-windows7.0/MonoGame.Framework.dll</MonoGamePath>
     <DefineConstants Condition="'$(MapRenderPath)' != ''">$(DefineConstants);HAS_MAPRENDER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
@@ -33,8 +38,7 @@
          Microsoft.Xna.Framework 타입을 쓴다. 원본도 같은 MonoGame DLL 을
          참조하므로, 순수 수학 타입은 macOS 에서 그대로 실행 가능하다. -->
     <Reference Include="MonoGame.Framework">
-      <HintPath>$(NuGetPackageRoot)monogame.framework.windowsdx/3.8.2.1105/lib/net8.0-windows7.0/MonoGame.Framework.dll</HintPath>
-
+      <HintPath>$(MonoGamePath)</HintPath>
     </Reference>
     <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />
