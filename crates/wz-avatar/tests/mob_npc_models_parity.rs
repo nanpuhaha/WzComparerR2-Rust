@@ -344,12 +344,20 @@ fn mob_models_match_csharp() {
     let lookup = DataRootLookup::new(&root);
     let files = split_files(&root.join("Mob"));
     let rows = expected["rows"].as_array().unwrap();
-    assert_eq!(files.len(), rows.len(), "Mob WZ 파일 수");
+    // 경로 정렬 순서는 OS 마다 다르므로 행은 `file` 값으로 찾는다.
+    let by_file: HashMap<&str, &Value> = rows
+        .iter()
+        .map(|row| (row["file"].as_str().unwrap(), row))
+        .collect();
+    assert_eq!(by_file.len(), rows.len(), "fixture 에 중복 file 키");
+    assert_eq!(files.len(), by_file.len(), "Mob WZ 파일 수");
 
     let mut total = 0usize;
-    for (file, want) in files.iter().zip(rows) {
+    for file in &files {
         let relative_file = relative(&root, file);
-        assert_eq!(relative_file, want["file"].as_str().unwrap());
+        let want = *by_file
+            .get(relative_file.as_str())
+            .unwrap_or_else(|| panic!("{relative_file}: fixture 에 없는 파일"));
         let mut payload = String::new();
         let mut images_total = 0usize;
         let mut rejected_name = 0usize;
