@@ -247,6 +247,8 @@ static class GearOpsReference
         }
 
         // 합성 케이스 — 모든 조합 키와 object 값 타입.
+        // 번호는 원본 표의 선언 순서라 원본에 항목이 들어가면 밀린다(#222). 이름으로 적는다.
+        static int P(string name) => (int)Enum.Parse(typeof(CharaSim.GearPropType), name);
         var intCases = new List<object>();
         void IntCase(string id, params (int prop, int value)[] pairs)
         {
@@ -273,31 +275,31 @@ static class GearOpsReference
             });
         }
 
-        IntCase("only_all_stat", (13, 2));
-        IntCase("all_stat_mhp25", (13, 2), (17, 50));
-        IntCase("all_stat_mhp25_zero", (13, 0), (17, 0));
-        IntCase("all_stat_mhp50_mmp50", (13, 2), (17, 100), (19, 100));
-        IntCase("all_stat_mhp_wrong", (13, 2), (17, 100), (19, 50));
-        IntCase("all_stat_mmp_extra", (13, 2), (17, 50), (19, 51));
-        IntCase("mhp_mmp_equal", (17, 50), (19, 50));
-        IntCase("mhp_mmp_diff", (17, 50), (19, 51));
-        IntCase("mhpr_mmpr_equal", (18, 5), (20, 5));
-        IntCase("mhpr_mmpr_diff", (18, 5), (20, 6));
-        IntCase("pad_mad_equal", (23, 7), (25, 7));
-        IntCase("pad_mad_diff", (23, 7), (25, 8));
-        IntCase("pdd_mdd_equal", (28, 9), (29, 9));
-        IntCase("pdd_mdd_diff", (28, 9), (29, 10));
-        IntCase("acc_eva_equal", (31, 4), (32, 4));
-        IntCase("acc_eva_diff", (31, 4), (32, 5));
-        IntCase("pre_all_stat_mhp25", (11, 2), (13, 2), (17, 50));
-        IntCase("pre_all_stat_mhp25_mhp", (11, 2), (17, 50));
-        IntCase("pre_all_stat_mhp50", (12, 2), (13, 2), (17, 100), (19, 100));
-        IntCase("pre_mhp_mmp", (15, 5), (17, 5), (19, 5));
-        IntCase("pre_pad_mad", (22, 7), (23, 7), (25, 7));
-        IntCase("all_pre_merged", (11, 2), (12, 2), (13, 2), (15, 5), (17, 5), (19, 5));
-        IntCase("all_pre_acc", (30, 4), (31, 4), (32, 4));
-        IntCase("unrelated", (3, 10), (5, 20), (204, 1), (1000, 120));
-        IntCase("overflow_all_stat", (13, int.MaxValue), (17, -25));
+        IntCase("only_all_stat", (P("incAllStat"), 2));
+        IntCase("all_stat_mhp25", (P("incAllStat"), 2), (P("incMHP"), 50));
+        IntCase("all_stat_mhp25_zero", (P("incAllStat"), 0), (P("incMHP"), 0));
+        IntCase("all_stat_mhp50_mmp50", (P("incAllStat"), 2), (P("incMHP"), 100), (P("incMMP"), 100));
+        IntCase("all_stat_mhp_wrong", (P("incAllStat"), 2), (P("incMHP"), 100), (P("incMMP"), 50));
+        IntCase("all_stat_mmp_extra", (P("incAllStat"), 2), (P("incMHP"), 50), (P("incMMP"), 51));
+        IntCase("mhp_mmp_equal", (P("incMHP"), 50), (P("incMMP"), 50));
+        IntCase("mhp_mmp_diff", (P("incMHP"), 50), (P("incMMP"), 51));
+        IntCase("mhpr_mmpr_equal", (P("incMHPr"), 5), (P("incMMPr"), 5));
+        IntCase("mhpr_mmpr_diff", (P("incMHPr"), 5), (P("incMMPr"), 6));
+        IntCase("pad_mad_equal", (P("incPAD"), 7), (P("incMAD"), 7));
+        IntCase("pad_mad_diff", (P("incPAD"), 7), (P("incMAD"), 8));
+        IntCase("pdd_mdd_equal", (P("incPDD"), 9), (P("incMDD"), 9));
+        IntCase("pdd_mdd_diff", (P("incPDD"), 9), (P("incMDD"), 10));
+        IntCase("acc_eva_equal", (P("incACC"), 4), (P("incEVA"), 4));
+        IntCase("acc_eva_diff", (P("incACC"), 4), (P("incEVA"), 5));
+        IntCase("pre_all_stat_mhp25", (P("incAllStat_incMHP25"), 2), (P("incAllStat"), 2), (P("incMHP"), 50));
+        IntCase("pre_all_stat_mhp25_mhp", (P("incAllStat_incMHP25"), 2), (P("incMHP"), 50));
+        IntCase("pre_all_stat_mhp50", (P("incAllStat_incMHP50_incMMP50"), 2), (P("incAllStat"), 2), (P("incMHP"), 100), (P("incMMP"), 100));
+        IntCase("pre_mhp_mmp", (P("incMHP_incMMP"), 5), (P("incMHP"), 5), (P("incMMP"), 5));
+        IntCase("pre_pad_mad", (P("incPAD_incMAD"), 7), (P("incPAD"), 7), (P("incMAD"), 7));
+        IntCase("all_pre_merged", (P("incAllStat_incMHP25"), 2), (P("incAllStat_incMHP50_incMMP50"), 2), (P("incAllStat"), 2), (P("incMHP_incMMP"), 5), (P("incMHP"), 5), (P("incMMP"), 5));
+        IntCase("all_pre_acc", (P("incACC_incEVA"), 4), (P("incACC"), 4), (P("incEVA"), 4));
+        IntCase("unrelated", (P("incSTR"), 10), (P("incDEX"), 20), (P("cash"), 1), (P("reqLevel"), 120));
+        IntCase("overflow_all_stat", (P("incAllStat"), int.MaxValue), (P("incMHP"), -25));
 
         var objectCases = new List<object>();
         void ObjCase(string id, params (int prop, string type, double value)[] pairs)
@@ -332,15 +334,15 @@ static class GearOpsReference
             });
         }
 
-        ObjCase("float_mhpr", (18, "float", 1.5), (20, "float", 1.5));
-        ObjCase("float_mhpr_diff", (18, "float", 1.5), (20, "float", 1.6));
-        ObjCase("float_all_stat_alone", (13, "float", 2.0));
-        ObjCase("float_all_stat_not_int", (13, "float", 2.0), (17, "int", 50));
-        ObjCase("int_all_stat_float_mhp", (13, "int", 2), (17, "float", 50));
-        ObjCase("float_mhp_mmp", (17, "float", 50), (19, "float", 50));
-        ObjCase("mixed_mhp_mmp", (17, "int", 50), (19, "float", 50));
-        ObjCase("float_pad_mad", (23, "float", 1.5), (25, "float", 1.5));
-        ObjCase("duplicate", (3, "int", 1), (3, "int", 2));
+        ObjCase("float_mhpr", (P("incMHPr"), "float", 1.5), (P("incMMPr"), "float", 1.5));
+        ObjCase("float_mhpr_diff", (P("incMHPr"), "float", 1.5), (P("incMMPr"), "float", 1.6));
+        ObjCase("float_all_stat_alone", (P("incAllStat"), "float", 2.0));
+        ObjCase("float_all_stat_not_int", (P("incAllStat"), "float", 2.0), (P("incMHP"), "int", 50));
+        ObjCase("int_all_stat_float_mhp", (P("incAllStat"), "int", 2), (P("incMHP"), "float", 50));
+        ObjCase("float_mhp_mmp", (P("incMHP"), "float", 50), (P("incMMP"), "float", 50));
+        ObjCase("mixed_mhp_mmp", (P("incMHP"), "int", 50), (P("incMMP"), "float", 50));
+        ObjCase("float_pad_mad", (P("incPAD"), "float", 1.5), (P("incMAD"), "float", 1.5));
+        ObjCase("duplicate", (P("incSTR"), "int", 1), (P("incSTR"), "int", 2));
 
         Console.WriteLine(JsonSerializer.Serialize(new
         {
