@@ -373,7 +373,7 @@
     "result": {
       "content": [
         {
-          "text": "{\"model\":{\"ability_time_limited\":[],\"addition_grade\":0,\"addition_hide_desc\":false,\"additional_options\":[null,null,null],\"additions\":[],\"alien_stone_slot\":null,\"can_potential\":true,\"cash\":false,\"cosmetic_gender\":3,\"diff\":0,\"epic\":false,\"epic_hs\":null,\"fix_level\":false,\"gender\":2,\"genesis_skills\":[],\"grade\":0,\"grade_name\":\"C\",\"hammer\":0,\"has_tuc\":true,\"icon\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"icon_raw\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"id\":1302000,\"illusion_ring_preview\":null,\"is_genesis_weapon\":false,\"levels\":null,\"limited_label\":{\"grade_tooltip\":null,\"icon_label_num\":15,\"tooltip_name\":\"LIMITED 라벨\",\"tooltip_name_color\":-473983},\"max_star\":5,\"options\":[null,null,null],\"platinum_hammer\":0,\"props\":[{\"name\":\"incPAD\",\"v\":17,\"value\":23},{\"name\":\"tuc\",\"v\":7,\"value\":200},{\"name\":\"reqLevel\",\"v\":10,\"value\":1000},{\"name\":\"reqSTR\",\"v\":0,\"value\":1001},{\"name\":\"reqDEX\",\"v\":0,\"value\":1002},{\"name\":\"reqINT\",\"v\":0,\"value\":1003},{\"name\":\"reqLUK\",\"v\":0,\"value\":1004},{\"name\":\"reqJob\",\"v\":0,\"value\":1005}],\"req_spec_jobs\":[],\"sample\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"scroll_up\":0,\"seals\":null,\"specific_target_desc\":null,\"standard_props\":[{\"name\":\"incPAD\",\"v\":17,\"value\":23},{\"name\":\"tuc\",\"v\":7,\"value\":200},{\"name\":\"reqLevel\",\"v\":10,\"value\":1000},{\"name\":\"reqSTR\",\"v\":0,\"value\":1001},{\"name\":\"reqDEX\",\"v\":0,\"value\":1002},{\"name\":\"reqINT\",\"v\":0,\"value\":1003},{\"name\":\"reqLUK\",\"v\":0,\"value\":1004},{\"name\":\"reqJob\",\"v\":0,\"value\":1005}],\"star\":0,\"state\":0,\"state_name\":\"itemList\",\"time_limited\":false,\"tool_tip_preview\":null,\"type_code\":130,\"variable_stat\":[]},\"path\":\"01302000.img\"}",
+          "text": "{\"model\":{\"ability_time_limited\":[],\"addition_grade\":0,\"addition_hide_desc\":false,\"additional_options\":[null,null,null],\"additions\":[],\"alien_stone_slot\":null,\"can_potential\":true,\"cash\":false,\"cosmetic_gender\":3,\"diff\":0,\"epic\":false,\"epic_hs\":null,\"fix_level\":false,\"gender\":2,\"genesis_skills\":[],\"grade\":0,\"grade_name\":\"C\",\"hammer\":0,\"has_tuc\":true,\"icon\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"icon_raw\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"id\":1302000,\"illusion_ring_preview\":null,\"is_genesis_weapon\":false,\"levels\":null,\"limited_label\":{\"grade_tooltip\":null,\"icon_label_num\":15,\"tooltip_name\":\"LIMITED 라벨\",\"tooltip_name_color\":-473983},\"max_star\":5,\"options\":[null,null,null],\"platinum_hammer\":0,\"props\":[{\"name\":\"incPAD\",\"v\":17,\"value\":25},{\"name\":\"tuc\",\"v\":7,\"value\":200},{\"name\":\"reqLevel\",\"v\":10,\"value\":1000},{\"name\":\"reqSTR\",\"v\":0,\"value\":1001},{\"name\":\"reqDEX\",\"v\":0,\"value\":1002},{\"name\":\"reqINT\",\"v\":0,\"value\":1003},{\"name\":\"reqLUK\",\"v\":0,\"value\":1004},{\"name\":\"reqJob\",\"v\":0,\"value\":1005}],\"req_spec_jobs\":[],\"sample\":{\"has_png\":false,\"height\":0,\"origin_x\":0,\"origin_y\":0,\"width\":0},\"scroll_up\":0,\"seals\":null,\"specific_target_desc\":null,\"standard_props\":[{\"name\":\"incPAD\",\"v\":17,\"value\":25},{\"name\":\"tuc\",\"v\":7,\"value\":200},{\"name\":\"reqLevel\",\"v\":10,\"value\":1000},{\"name\":\"reqSTR\",\"v\":0,\"value\":1001},{\"name\":\"reqDEX\",\"v\":0,\"value\":1002},{\"name\":\"reqINT\",\"v\":0,\"value\":1003},{\"name\":\"reqLUK\",\"v\":0,\"value\":1004},{\"name\":\"reqJob\",\"v\":0,\"value\":1005}],\"star\":0,\"state\":0,\"state_name\":\"itemList\",\"time_limited\":false,\"tool_tip_preview\":null,\"type_code\":130,\"variable_stat\":[]},\"path\":\"01302000.img\"}",
           "type": "text"
         }
       ],
@@ -438,7 +438,7 @@
             {
               "name": "incPAD",
               "v": 17,
-              "value": 23
+              "value": 25
             },
             {
               "name": "tuc",
@@ -491,7 +491,7 @@
             {
               "name": "incPAD",
               "v": 17,
-              "value": 23
+              "value": 25
             },
             {
               "name": "tuc",

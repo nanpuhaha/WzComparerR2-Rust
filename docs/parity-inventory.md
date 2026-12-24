@@ -27,7 +27,7 @@
 | `CharaEquip.cs` 슬롯 매핑/빈 슬롯/추가·교체 | `crates/wz-avatar/src/chara_equip.rs` | ✅ | 슬롯 18,387조합(타입 0..2000+enum 경계 × index -1..7) + 빈 슬롯 11 + 추가/교체 39, C# `charequip` |
 | `Character.cs` `UpdateProps`/`ChangeGear`/`CheckGearEnabled`/`CheckJobReq`/`CalcAttack`/`ExpToNextLevel` | `crates/wz-avatar/src/character.rs` | ✅ | `CalcAttack` 288케이스 double 비트, `ExpToNextLevel` 0..300, `CheckJobReq` 72케이스, 실제 WZ 장비 6 시나리오(세트 포함), C# `charstatus`/`character` |
 | `CharaSimLoader.cs` 통합 적재 + `LoadSetItem`/`ClearAll`/`GetActionDelay` | `crates/wz-avatar/src/chara_loader.rs` | ✅ | 실제 Data: 세트 644/아스트라 147/데스티니 2/배타 19/SN 19,585/아이템ID 1,224/가격 1,782+0, 액션 3,916 delay, C# `charaloader` |
-| `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 192개 완전 일치 |
+| `GearPropType.cs` 이름/값 표 + `Enum.Parse` | `crates/wz-db/src/gear_prop.rs` | ✅ | C# `Enum.GetNames/Values` 194개 완전 일치(seotbeo `a718a32`·릴리스 `m26111600`, #222) |
 | `Item.cs` + `ItemBase.cs` (`info`/`spec`/`corespec`) | `crates/wz-avatar/src/item.rs` | ✅ | 6개 그룹 이미지 455 + 기능 13 + 전체 33,334 해시, C# `itemmodels`/`itemhash` |
 | `ItemPropType.cs` / `ItemSpecType.cs` / `ItemCoreSpecType.cs` + `Enum.Parse` | `crates/wz-db/src/item_prop.rs` | ✅ | C# `itemenums` 55+8+17 완전 일치 |
 | `GearLevelInfo.cs` + `Gear/Item`의 case 병합 | `crates/wz-avatar/src/gear_level_info.rs` | ✅ | 실제 300 이미지/1,528 레벨, C# 전 필드 일치 (`chara_models_parity`) |
