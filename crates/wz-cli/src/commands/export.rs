@@ -24,24 +24,50 @@ pub fn cmd_export_png(
     target_path: &str,
     sub_node: Option<&str>,
     out_path: &Path,
+    mode: super::daemon::DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // 경로 해석과 디코딩은 `canvas.export_png` 와 같은 `wz-app` 함수가 한다. `--node` 는 경로 뒤에
-    // 붙인다(`a.img` + `b/c` → `a.img/b/c`).
+    // 경로 해석과 디코딩은 `canvas.export_png` 가 한다. `--daemon`(기본 auto)에 따라 데몬에 맡기고,
+    // 데몬을 쓰지 않으면 같은 `wz-app` 함수를 프로세스 안에서 부른다. `--node` 는 경로 뒤에 붙인다
+    // (`a.img` + `b/c` → `a.img/b/c`).
     let with_node = |target: &str| match sub_node {
         Some(sub) => format!("{}/{sub}", target.trim_end_matches('/')),
         None => target.to_owned(),
     };
     let engine = wz_app::Engine::default();
     let cx = super::ops::local_context();
-    let image = match wz_app::ops::export_png(&engine, wz, &with_node(target_path), &cx) {
-        // 예전 `find_entry_offset` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
-        Err(err) if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") => {
-            let target = with_img_suffix(target_path);
-            wz_app::ops::export_png(&engine, wz, &with_node(&target), &cx).map_err(|_| err)?
+    let artifact_dir = super::ops::default_artifact_dir();
+    let export = |path: String| -> Result<(u32, u32, Vec<u8>), ExportPngError> {
+        let input = serde_json::json!({ "root": wz.to_string_lossy(), "path": path });
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        match super::daemon::relay_op(mode, "canvas.export_png", &input, &artifact_dir, &cancel) {
+            super::daemon::Relayed::Done(result) => read_exported_png(&result?).map_err(Into::into),
+            super::daemon::Relayed::Required(why) => Err(ExportPngError::DaemonRequired(why)),
+            super::daemon::Relayed::Local => {
+                let image = wz_app::ops::export_png(&engine, wz, &path, &cx)?;
+                Ok((image.width, image.height, image.bytes))
+            }
         }
-        other => other?,
     };
-    let (w, h, bytes) = (image.width, image.height, image.bytes);
+    let result = match export(with_node(target_path)) {
+        // 예전 `find_entry_offset` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
+        Err(ExportPngError::App(err))
+            if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") =>
+        {
+            export(with_node(&with_img_suffix(target_path))).map_err(|e| match e {
+                ExportPngError::App(_) => ExportPngError::App(err),
+                other => other,
+            })
+        }
+        other => other,
+    };
+    let (w, h, bytes) = match result {
+        Ok(image) => image,
+        Err(ExportPngError::App(err)) => return Err(err.into()),
+        Err(ExportPngError::DaemonRequired(why)) => {
+            eprintln!("wz: 데몬이 필요하다(--daemon require): {why}");
+            std::process::exit(super::daemon::EXIT_DAEMON_REQUIRED);
+        }
+    };
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
@@ -52,6 +78,41 @@ pub fn cmd_export_png(
         bytes.len()
     );
     Ok(())
+}
+
+/// `export-png` 의 실패: 연산 오류, 또는 `require` 인데 데몬을 쓸 수 없음.
+enum ExportPngError {
+    App(wz_app::AppError),
+    DaemonRequired(String),
+}
+
+impl From<wz_app::AppError> for ExportPngError {
+    fn from(err: wz_app::AppError) -> Self {
+        Self::App(err)
+    }
+}
+
+/// 데몬이 돌려준 `canvas.export_png` 출력에서 크기와 PNG 바이트를 꺼낸다. 산출물이 파일이면 읽은
+/// 뒤 지운다(이 호출만 쓰는 임시 파일이다).
+fn read_exported_png(output: &serde_json::Value) -> Result<(u32, u32, Vec<u8>), wz_app::AppError> {
+    let size = |name: &str| {
+        output
+            .get(name)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| wz_app::AppError::internal(format!("데몬 응답에 {name} 가 없다")))
+    };
+    let png = output
+        .get("png")
+        .ok_or_else(|| wz_app::AppError::internal("데몬 응답에 png 가 없다"))?;
+    let bytes = wz_app::read_artifact(png)?;
+    if let Some(path) = png
+        .pointer("/location/path")
+        .and_then(serde_json::Value::as_str)
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok((size("width")?, size("height")?, bytes))
 }
 
 /// `wz item-tooltip-image`: `item.tooltip_image` 과 같은 함수로 그려 PNG 로 저장한다.

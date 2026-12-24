@@ -100,7 +100,7 @@ pub(crate) fn local_context() -> OpContext {
     )
 }
 
-fn default_artifact_dir() -> PathBuf {
+pub(crate) fn default_artifact_dir() -> PathBuf {
     std::env::temp_dir().join("wzcr-artifacts")
 }
 
