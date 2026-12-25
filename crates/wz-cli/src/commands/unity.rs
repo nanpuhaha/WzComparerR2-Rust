@@ -2,9 +2,22 @@
 
 use std::path::Path;
 
+use serde_json::{json, Value};
+
+use super::daemon::DaemonMode;
+use super::relay::{relay, typed, with_artifact};
+
 /// `wz unity-info`.
-pub fn cmd_unity_info(root: &Path, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let out = serde_json::to_value(wz_app::ops::unity_info(&wz_app::Engine::default(), root)?)?;
+pub fn cmd_unity_info(
+    root: &Path,
+    json: bool,
+    mode: DaemonMode,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let relayed = relay(mode, "unity.info", &[("root", root)], json!({}), Ok)?;
+    let out: Value = match relayed {
+        Some(out) => out,
+        None => serde_json::to_value(wz_app::ops::unity_info(&wz_app::Engine::default(), root)?)?,
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
@@ -30,12 +43,27 @@ pub fn cmd_unity_info(root: &Path, json: bool) -> Result<(), Box<dyn std::error:
 }
 
 /// `wz unity-ls`.
-pub fn cmd_unity_ls(root: &Path, path: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let out = serde_json::to_value(wz_app::ops::unity_list(
-        &wz_app::Engine::default(),
-        root,
-        path,
-    )?)?;
+pub fn cmd_unity_ls(
+    root: &Path,
+    path: &str,
+    json: bool,
+    mode: DaemonMode,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let relayed = relay(
+        mode,
+        "unity.list",
+        &[("root", root)],
+        json!({ "path": path }),
+        Ok,
+    )?;
+    let out: Value = match relayed {
+        Some(out) => out,
+        None => serde_json::to_value(wz_app::ops::unity_list(
+            &wz_app::Engine::default(),
+            root,
+            path,
+        )?)?,
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
@@ -57,12 +85,33 @@ pub fn cmd_unity_image(
     path: &str,
     region: Option<&str>,
     out: &Path,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let engine = wz_app::Engine::default();
-    let source = engine.unity_source(root)?;
-    let image = wz_app::ops::unity_png(&source, path.trim_matches('/'), region)?;
-    std::fs::write(out, &image.bytes)?;
-    println!("{} ({}x{})", out.display(), image.width, image.height);
+    let relayed = relay(
+        mode,
+        "unity.image",
+        &[("root", root)],
+        json!({ "path": path, "region": region }),
+        with_artifact("png"),
+    )?;
+    let (output, bytes) = match relayed {
+        Some(done) => done,
+        None => {
+            let source = wz_app::Engine::default().unity_source(root)?;
+            let image = wz_app::ops::unity_png(&source, path.trim_matches('/'), region)?;
+            (
+                json!({ "width": image.width, "height": image.height }),
+                image.bytes,
+            )
+        }
+    };
+    std::fs::write(out, &bytes)?;
+    println!(
+        "{} ({}x{})",
+        out.display(),
+        output["width"],
+        output["height"]
+    );
     Ok(())
 }
 
@@ -71,17 +120,35 @@ pub fn cmd_unity_sound(
     root: &Path,
     path: &str,
     out: &Path,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let engine = wz_app::Engine::default();
-    let source = engine.unity_source(root)?;
-    let sound = wz_app::ops::unity_ogg(&source, path.trim_matches('/'))?;
-    std::fs::write(out, &sound.bytes)?;
+    let relayed = relay(
+        mode,
+        "unity.sound",
+        &[("root", root)],
+        json!({ "path": path }),
+        with_artifact("ogg"),
+    )?;
+    let (output, bytes) = match relayed {
+        Some(done) => done,
+        None => {
+            let source = wz_app::Engine::default().unity_source(root)?;
+            let sound = wz_app::ops::unity_ogg(&source, path.trim_matches('/'))?;
+            let output = json!({
+                "channels": sound.channels,
+                "frequency": sound.frequency,
+                "duration_ms": sound.duration_ms,
+            });
+            (output, sound.bytes)
+        }
+    };
+    std::fs::write(out, &bytes)?;
     println!(
         "{} ({}ch {}Hz {}ms)",
         out.display(),
-        sound.channels,
-        sound.frequency,
-        sound.duration_ms
+        output["channels"],
+        output["frequency"],
+        output["duration_ms"]
     );
     Ok(())
 }
@@ -92,15 +159,26 @@ pub fn cmd_unity_compare(
     new: &Path,
     pixels: bool,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let options = wz_unity_compare_options(pixels);
-    let out = wz_app::ops::unity_compare(
-        &wz_app::Engine::default(),
-        old,
-        new,
-        options,
-        &super::ops::local_context(),
+    let relayed = relay(
+        mode,
+        "unity.compare",
+        &[("old", old), ("new", new)],
+        json!({ "pixels": options.pixels, "max_node_changes": options.max_node_changes }),
+        typed::<wz_app::ops::UnityCompareOutput>,
     )?;
+    let out = match relayed {
+        Some(out) => out,
+        None => wz_app::ops::unity_compare(
+            &wz_app::Engine::default(),
+            old,
+            new,
+            options,
+            &super::ops::local_context(),
+        )?,
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
@@ -160,7 +238,7 @@ pub fn cmd_unity_easy_compare(
 
 /// 이미지 변화 하나를 텍스트 줄로. 경로·값·오류 모두 한 줄씩 남는다.
 fn change_lines(change: &wz_app::ops::UnityImageChange) -> Vec<String> {
-    let mark = match change.kind {
+    let mark = match &*change.kind {
         "added" => "+",
         "removed" => "-",
         _ => "~",
@@ -224,8 +302,8 @@ mod tests {
     fn read_errors_stay_on_one_line() {
         let change = wz_app::ops::UnityImageChange {
             path: "Character/a.img".into(),
-            kind: "changed",
-            content: "wzjs",
+            kind: "changed".into(),
+            content: "wzjs".into(),
             nodes: Vec::new(),
             truncated: false,
             error: Some("stand\n0: 깨짐".into()),

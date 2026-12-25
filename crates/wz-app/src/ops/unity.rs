@@ -4,6 +4,7 @@
 //! 쓴다. 논리 경로는 `.img` 앞까지가 폴더, 이미지 열쇠 뒤는 WZJS 트리다
 //! (`Character/00002000.img/stand1/0/body`).
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -794,12 +795,12 @@ pub struct UnityCompareInput {
 }
 
 /// 마디 하나의 변화.
-#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityNodeChange {
     /// 이미지 안 경로.
     pub path: String,
     /// `added`·`removed`·`changed`.
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -807,13 +808,13 @@ pub struct UnityNodeChange {
 }
 
 /// 이미지 하나의 변화.
-#[derive(Debug, Serialize, schemars::JsonSchema, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct UnityImageChange {
     pub path: String,
     /// `added`·`removed`·`changed`.
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     /// `wzjs`·`text`·`sound`·`object`.
-    pub content: &'static str,
+    pub content: Cow<'static, str>,
     /// 바뀐 마디(이미지가 통째로 더해지거나 빠지면 비어 있다).
     pub nodes: Vec<UnityNodeChange>,
     /// 마디 변화가 상한에서 잘렸는지.
@@ -824,7 +825,8 @@ pub struct UnityImageChange {
 }
 
 /// `unity.compare` 출력.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#234).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UnityCompareOutput {
     pub added: usize,
     pub removed: usize,
@@ -897,9 +899,9 @@ pub fn unity_compare(
         .map_err(|e| AppError::invalid_input(e.to_string()))?;
     cx.check_cancelled()?;
     let kind = |k: ChangeKind| match k {
-        ChangeKind::Added => "added",
-        ChangeKind::Removed => "removed",
-        ChangeKind::Changed => "changed",
+        ChangeKind::Added => Cow::Borrowed("added"),
+        ChangeKind::Removed => "removed".into(),
+        ChangeKind::Changed => "changed".into(),
     };
     let changes = summary
         .changes
@@ -907,7 +909,7 @@ pub fn unity_compare(
         .map(|c| UnityImageChange {
             path: c.key,
             kind: kind(c.kind),
-            content: c.content,
+            content: c.content.into(),
             nodes: c
                 .nodes
                 .into_iter()

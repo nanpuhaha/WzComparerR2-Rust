@@ -23,7 +23,8 @@ use clap::{Parser, Subcommand};
 )]
 struct Cli {
     /// 데몬 사용: auto(떠 있으면 사용), require(데몬만, 없으면 종료 코드 4), off. 기본은 `WZ_DAEMON` 또는 auto.
-    /// 데몬을 거칠 수 있는 명령은 call·mcp·gui·export-png 다. 그 밖의 데이터 명령은 늘 프로세스 안에서
+    /// call·mcp·gui 와, `wz ops` 의 연산과 결과가 같은 데이터 명령(detect·tree --json·export-png·
+    /// export-xml·character·map-render·unity-ls 등)이 따른다. 그 밖의 데이터 명령은 늘 프로세스 안에서
     /// 돌므로 require 면 실행하지 않고 종료 코드 4(데몬으로 돌리려면 `wz call <연산>`)
     #[arg(long, global = true, value_enum)]
     daemon: Option<commands::daemon::DaemonMode>,
@@ -1720,21 +1721,40 @@ enum Command {
 }
 
 impl Command {
-    /// `--daemon`/`WZ_DAEMON` 을 따르는 명령인지. 연산을 데몬에 맡길 수 있는 명령(call·mcp·gui·
-    /// export-png)과, 데이터를 읽지 않는 관리 명령(version·ops·daemon·config)이다. 나머지는 프로세스
-    /// 안에서만 돌므로 `require` 면 실행하지 않는다.
+    /// `--daemon`/`WZ_DAEMON` 을 따르는 명령인지: 연산을 데몬에 맡길 수 있는 명령과, 데이터를 읽지 않는
+    /// 관리 명령(version·ops·daemon·config). 나머지는 프로세스 안에서만 돌므로 `require` 면 실행하지
+    /// 않는다. 연산이 만들지 못하는 형식(`tree` 텍스트, `--format frames`)도 나머지에 든다.
     fn uses_daemon_mode(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Call { .. }
-                | Self::Mcp { .. }
-                | Self::Gui { .. }
-                | Self::ExportPng { .. }
-                | Self::Version
-                | Self::Ops { .. }
-                | Self::Daemon { .. }
-                | Self::Config { .. }
-        )
+            | Self::Mcp { .. }
+            | Self::Gui { .. }
+            | Self::Version
+            | Self::Ops { .. }
+            | Self::Daemon { .. }
+            | Self::Config { .. }
+            | Self::Detect { .. }
+            | Self::ExportPng { .. }
+            | Self::ExportXml { .. }
+            | Self::ItemTooltipImage { .. }
+            | Self::TooltipImages { .. }
+            | Self::AvatarRender { .. }
+            | Self::Character { .. }
+            | Self::MapRender { .. }
+            | Self::MapMinimap { .. }
+            | Self::SpineInfo { .. }
+            | Self::SpineRender { .. }
+            | Self::UnityInfo { .. }
+            | Self::UnityLs { .. }
+            | Self::UnityImage { .. }
+            | Self::UnitySound { .. }
+            | Self::UnityCompare { .. } => true,
+            Self::Tree { json, .. } => *json,
+            Self::ChatBalloonRing { format, .. } | Self::Overlay { format, .. } => {
+                format != "frames"
+            }
+            _ => false,
+        }
     }
 }
 
@@ -2038,12 +2058,15 @@ fn run_cli() {
             commands::daemon::DaemonMode::resolve(cli.daemon)
         {
             eprintln!(
-                "wz: 데몬이 필요하다(--daemon require): 이 명령은 데몬을 거치지 않고 프로세스 안에서만 돈다. \
+                "wz: 데몬이 필요하다(--daemon require): 이 명령(또는 이 출력 형식)은 데몬을 거치지 않고 프로세스 안에서만 돈다. \
                  데몬으로 돌리려면 `wz call <연산>` 을 쓰고, 아니면 --daemon 을 auto·off 로 둔다"
             );
             std::process::exit(commands::daemon::EXIT_DAEMON_REQUIRED);
         }
     }
+    let mode = || -> Result<commands::daemon::DaemonMode, Box<dyn std::error::Error>> {
+        commands::daemon::DaemonMode::resolve(cli.daemon).map_err(Into::into)
+    };
     let result = match cli.command {
         Command::Version => cmd_version(),
         Command::Ops { json } => commands::cmd_ops(json),
@@ -2133,13 +2156,13 @@ fn run_cli() {
         Command::Fmt { n } => cmd_fmt(n),
         Command::Probe { which, len, json } => cmd_probe(&which, len, json),
         Command::Corpus { out } => cmd_corpus(&out),
-        Command::Detect { wz, json } => cmd_detect(&wz, json),
+        Command::Detect { wz, json } => mode().and_then(|mode| cmd_detect(&wz, json, mode)),
         Command::Tree {
             wz,
             hash_version,
             shallow,
             json,
-        } => cmd_tree(&wz, hash_version, shallow, json),
+        } => mode().and_then(|mode| cmd_tree(&wz, hash_version, shallow, json, mode)),
         Command::Image {
             wz,
             offset,
@@ -2211,10 +2234,7 @@ fn run_cli() {
             path,
             node,
             out,
-        } => match commands::daemon::DaemonMode::resolve(cli.daemon) {
-            Ok(mode) => cmd_export_png(&wz, &path, node.as_deref(), &out, mode),
-            Err(message) => Err(message.into()),
-        },
+        } => mode().and_then(|mode| cmd_export_png(&wz, &path, node.as_deref(), &out, mode)),
         Command::ExportAnim {
             wz,
             path,
@@ -2253,7 +2273,7 @@ fn run_cli() {
             path,
             include_png,
             out,
-        } => cmd_export_xml(&wz, &path, include_png, &out),
+        } => mode().and_then(|mode| cmd_export_xml(&wz, &path, include_png, &out, mode)),
         Command::SkillTooltipExport {
             wz,
             string,
@@ -2352,7 +2372,9 @@ fn run_cli() {
             strings,
             out,
             json,
-        } => commands::cmd_item_tooltip_image(&data_root, &path, &strings, &out, json),
+        } => mode().and_then(|mode| {
+            commands::cmd_item_tooltip_image(&data_root, &path, &strings, &out, json, mode)
+        }),
         Command::TooltipImages {
             kind,
             data_root,
@@ -2360,7 +2382,9 @@ fn run_cli() {
             strings,
             out,
             json,
-        } => commands::cmd_tooltip_images(&kind, &data_root, paths, &strings, &out, json),
+        } => mode().and_then(|mode| {
+            commands::cmd_tooltip_images(&kind, &data_root, paths, &strings, &out, json, mode)
+        }),
         Command::AvatarRender {
             data_root,
             skin,
@@ -2369,22 +2393,32 @@ fn run_cli() {
             frame,
             out,
             json,
-        } => commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json),
-        Command::UnityInfo { root, json } => commands::cmd_unity_info(&root, json),
-        Command::UnityLs { root, path, json } => commands::cmd_unity_ls(&root, &path, json),
+        } => mode().and_then(|mode| {
+            commands::cmd_avatar_render(&data_root, skin, &items, action, frame, &out, json, mode)
+        }),
+        Command::UnityInfo { root, json } => {
+            mode().and_then(|mode| commands::cmd_unity_info(&root, json, mode))
+        }
+        Command::UnityLs { root, path, json } => {
+            mode().and_then(|mode| commands::cmd_unity_ls(&root, &path, json, mode))
+        }
         Command::UnityImage {
             root,
             path,
             region,
             out,
-        } => commands::cmd_unity_image(&root, &path, region.as_deref(), &out),
-        Command::UnitySound { root, path, out } => commands::cmd_unity_sound(&root, &path, &out),
+        } => mode().and_then(|mode| {
+            commands::cmd_unity_image(&root, &path, region.as_deref(), &out, mode)
+        }),
+        Command::UnitySound { root, path, out } => {
+            mode().and_then(|mode| commands::cmd_unity_sound(&root, &path, &out, mode))
+        }
         Command::UnityCompare {
             old,
             new,
             pixels,
             json,
-        } => commands::cmd_unity_compare(&old, &new, pixels, json),
+        } => mode().and_then(|mode| commands::cmd_unity_compare(&old, &new, pixels, json, mode)),
         Command::UnityEasyCompare {
             old,
             new,
@@ -2410,19 +2444,21 @@ fn run_cli() {
             data_root,
             path,
             json,
-        } => commands::cmd_spine_info(&data_root, &path, json),
+        } => mode().and_then(|mode| commands::cmd_spine_info(&data_root, &path, json, mode)),
         Command::ChatBalloonRing {
             data_root,
             path,
             format,
             out,
-        } => commands::cmd_chat_balloon_ring(&data_root, &path, &format, &out),
+        } => mode().and_then(|mode| {
+            commands::cmd_chat_balloon_ring(&data_root, &path, &format, &out, mode)
+        }),
         Command::Overlay {
             data_root,
             spec,
             format,
             out,
-        } => commands::cmd_overlay(&data_root, &spec, &format, &out),
+        } => mode().and_then(|mode| commands::cmd_overlay(&data_root, &spec, &format, &out, mode)),
         Command::SpineRender {
             data_root,
             path,
@@ -2432,19 +2468,22 @@ fn run_cli() {
             max_frames,
             out,
             json,
-        } => commands::cmd_spine_render(
-            &data_root,
-            wz_app::ops::SpineRenderInput {
-                root: data_root.display().to_string(),
-                path,
-                animation,
-                skin,
-                fps,
-                max_frames,
-            },
-            &out,
-            json,
-        ),
+        } => mode().and_then(|mode| {
+            commands::cmd_spine_render(
+                &data_root,
+                wz_app::ops::SpineRenderInput {
+                    root: data_root.display().to_string(),
+                    path,
+                    animation,
+                    skin,
+                    fps,
+                    max_frames,
+                },
+                &out,
+                json,
+                mode,
+            )
+        }),
         Command::MapMinimap {
             data_root,
             path,
@@ -2452,14 +2491,26 @@ fn run_cli() {
             center,
             out,
             json,
-        } => commands::cmd_map_minimap(&data_root, &path, mirror, center.as_deref(), &out, json),
+        } => mode().and_then(|mode| {
+            commands::cmd_map_minimap(
+                &data_root,
+                &path,
+                mirror,
+                center.as_deref(),
+                &out,
+                json,
+                mode,
+            )
+        }),
         Command::MapRender {
             data_root,
             path,
             rect,
             out,
             json,
-        } => commands::cmd_map_render(&data_root, &path, rect.as_deref(), &out, json),
+        } => mode().and_then(|mode| {
+            commands::cmd_map_render(&data_root, &path, rect.as_deref(), &out, json, mode)
+        }),
         Command::ItemTooltipRender {
             data_root,
             fixture,
@@ -2562,7 +2613,9 @@ fn run_cli() {
             version,
             equips,
             json,
-        } => commands::cmd_character(&data, job, level, &version, &equips, json),
+        } => mode().and_then(|mode| {
+            commands::cmd_character(&data, job, level, &version, &equips, json, mode)
+        }),
         Command::CharaIndex {
             data,
             sets,
@@ -2745,6 +2798,11 @@ fn run_cli() {
     };
 
     if let Err(e) = result {
+        // `require` 인데 데몬으로 돌릴 수 없었다.
+        if let Some(commands::relay::RelayError::DaemonRequired(_)) = e.downcast_ref() {
+            eprintln!("wz: {e}");
+            std::process::exit(commands::daemon::EXIT_DAEMON_REQUIRED);
+        }
         eprintln!("오류: {e}");
         std::process::exit(1);
     }

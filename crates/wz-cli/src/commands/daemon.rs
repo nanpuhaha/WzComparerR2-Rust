@@ -131,7 +131,7 @@ impl wz_mcp::Relay for McpRelay {
     }
 }
 
-fn warn(message: &str) {
+pub(super) fn warn(message: &str) {
     eprintln!("wz: 경고: {message}");
 }
 
