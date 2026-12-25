@@ -557,12 +557,20 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
             "{line}: 데몬이 {op} 를 돌리지 않았다\n{on:?}"
         );
         // 데몬에는 절대 경로를 보내므로 연산이 되돌려 주는 데이터 경로도 절대 경로다.
+        // macOS 는 임시 폴더(`/var`)가 `/private/var` 링크라 작업 폴더가 푼 경로로 보인다.
+        let roots = [
+            dir.path().canonicalize().unwrap(),
+            std::path::absolute(dir.path()).unwrap(),
+        ];
         let plain = |bytes: &[u8]| {
-            let root = std::path::absolute(dir.path()).unwrap();
-            let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
-            String::from_utf8_lossy(bytes)
-                .replace(&prefix.replace('\\', "\\\\"), "")
-                .replace(&prefix, "")
+            let mut text = String::from_utf8_lossy(bytes).into_owned();
+            for root in &roots {
+                let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+                text = text
+                    .replace(&prefix.replace('\\', "\\\\"), "")
+                    .replace(&prefix, "");
+            }
+            text
         };
         assert_eq!(on.status.code(), off.status.code(), "{line}: {on:?}");
         assert_eq!(plain(&on.stdout), plain(&off.stdout), "{line}");
