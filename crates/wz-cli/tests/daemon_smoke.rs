@@ -643,22 +643,29 @@ fn large_artifacts_match_and_leave_no_temporary_files() {
 fn non_utf8_paths_stay_in_process() {
     use std::os::unix::ffi::OsStrExt as _;
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(std::ffi::OsStr::from_bytes(b"a\xff.wz"));
+    let odd = std::ffi::OsStr::from_bytes(b"a\xff");
+    let file = dir.path().join(odd);
     write(file.clone(), &corpus_builder::props_pkg1());
+    // 인자는 평범한 상대 경로지만 작업 폴더 이름이 UTF-8 이 아니다.
+    let folder = dir.path().join("sub").join(odd);
+    write(folder.join("a.wz"), &corpus_builder::props_pkg1());
     let daemon = Daemon::start(dir.path());
-    let run = |mode: &str| {
-        Command::new(env!("CARGO_BIN_EXE_wz"))
-            .args(["--daemon", mode, "tree", "--json"])
-            .arg(&file)
-            .env("WZ_DAEMON_SOCKET", &daemon.socket)
-            .output()
-            .unwrap()
-    };
-    let (off, auto, require) = (run("off"), run("auto"), run("require"));
-    assert!(off.status.success(), "{off:?}");
-    assert_eq!(auto.stdout, off.stdout);
-    assert!(String::from_utf8_lossy(&auto.stderr).contains("UTF-8"));
-    assert_eq!(require.status.code(), Some(4), "{require:?}");
+    for (cwd, arg) in [(dir.path(), file.as_path()), (&folder, Path::new("a.wz"))] {
+        let run = |mode: &str| {
+            Command::new(env!("CARGO_BIN_EXE_wz"))
+                .args(["--daemon", mode, "tree", "--json"])
+                .arg(arg)
+                .current_dir(cwd)
+                .env("WZ_DAEMON_SOCKET", &daemon.socket)
+                .output()
+                .unwrap()
+        };
+        let (off, auto, require) = (run("off"), run("auto"), run("require"));
+        assert!(off.status.success(), "{off:?}");
+        assert_eq!(auto.stdout, off.stdout, "{auto:?}");
+        assert!(String::from_utf8_lossy(&auto.stderr).contains("UTF-8"));
+        assert_eq!(require.status.code(), Some(4), "{require:?}");
+    }
 }
 
 /// 데몬이 없으면 `auto` 는 조용히 프로세스 안에서, `require` 는 아무것도 쓰지 않고 종료 코드 4.

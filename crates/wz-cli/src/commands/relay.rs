@@ -56,6 +56,9 @@ pub fn relay<T>(
         return Ok(None);
     }
     for (field, path) in paths {
+        // 데몬은 작업 폴더가 다르다. 상대 경로는 절대 경로로 푼 뒤에 본다(작업 폴더 이름이 UTF-8 이
+        // 아닐 수도 있다).
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let Some(text) = path.to_str() else {
             let why = format!(
                 "UTF-8 이 아닌 경로는 데몬에 보낼 수 없다: {}",
