@@ -41,7 +41,7 @@ pub const GIF_MAX_DELAY_MS: i64 = u16::MAX as i64 * 10;
 pub const MAX_LAYERS: usize = 64;
 
 /// 범위(히트박스) 층 설정(원본 "범위 설정" 창).
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HitboxInput {
     /// 층 `path` 애니메이션의 프레임별 `lt`·`rb` 를 따라간다(`lt` 는 더할 위치).
@@ -68,7 +68,7 @@ pub struct HitboxInput {
 }
 
 /// Spine 층 설정.
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpineLayerInput {
     /// 애니메이션 이름. 생략하면 첫 애니메이션.
@@ -85,14 +85,14 @@ pub(crate) const SPINE_LAYER_MAX_FRAMES: usize = 600;
 pub(crate) const SPINE_LAYER_FPS: u32 = 33;
 
 /// 층 하나. `path` 나 `hitbox` 중 적어도 하나가 있어야 한다. 빈 값은 원본 기본값.
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OverlayLayerInput {
     /// 애니메이션(번호 프레임)이나 캔버스의 가상 경로. 범위 층에서는 자동 범위의 출처.
     #[serde(default)]
     pub path: Option<String>,
     /// 있으면 범위 층.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hitbox: Option<HitboxInput>,
     /// 층 이름(없으면 노드 이름, 범위는 "범위").
     #[serde(default)]
@@ -112,7 +112,7 @@ pub struct OverlayLayerInput {
     #[serde(default)]
     pub multi_frame: Option<String>,
     /// `path` 의 Spine 스켈레톤을 층으로(원본 `SpineLoader.Detect`). `spine` 기능 빌드에서만 그린다.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spine: Option<SpineLayerInput>,
     /// 장면에서 층이 시작하는 시각(ms).
     #[serde(default)]
@@ -197,7 +197,7 @@ pub struct OverlayLayerInput {
 }
 
 /// 장면 설정(CLI 의 JSON 파일과 같은 모양).
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OverlaySpec {
     /// 아래에서 위 순서의 층.

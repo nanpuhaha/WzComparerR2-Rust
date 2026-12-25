@@ -538,9 +538,10 @@ pub fn cmd_overlay(
         .map_err(|e| format!("장면 파일을 읽지 못했다: {}: {e}", spec_path.display()))?;
     let spec: wz_app::ops::OverlaySpec = serde_json::from_str(&text)
         .map_err(|e| format!("장면 파일이 올바르지 않다: {}: {e}", spec_path.display()))?;
-    if format != "frames" {
-        // 장면 파일은 `anim.overlay` 입력에서 `root`·`format` 만 뺀 모양이다(위에서 확인했다).
-        let mut input: Value = serde_json::from_str(&text)?;
+    if format != "frames" && mode != DaemonMode::Off {
+        // 장면은 `anim.overlay` 입력에서 `root`·`format` 만 뺀 모양이다. 장면 파일은 필드 순서 배열일
+        // 수도 있어, 원문이 아니라 읽은 장면으로 요청 객체를 만든다.
+        let mut input = serde_json::to_value(&spec)?;
         input["format"] = format.into();
         let relayed = relay(
             mode,

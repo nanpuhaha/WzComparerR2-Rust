@@ -462,6 +462,11 @@ fn command_data(dir: &Path) {
             "scene.json",
             br##"{ "layers": [{ "path": "Effect.img/anim" }], "background": "#ffffff" }"##.to_vec(),
         ),
+        // 같은 장면을 필드 순서 배열로 쓴 것(층까지). 장면 파일은 이 모양도 읽는다.
+        (
+            "scene_array.json",
+            br##"[[["Effect.img/anim"]], null, "#ffffff"]"##.to_vec(),
+        ),
     ] {
         write(dir.join(rel), &bytes);
     }
@@ -512,6 +517,8 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("chat_balloon.ring", "chat-balloon-ring UI.wz ChatBalloon.img/broken --out {out}/r.png"),
         ("anim.overlay", "overlay Overlay.wz scene.json --out {out}/o.png"),
         ("anim.overlay", "overlay Overlay.wz scene.json --format gif --out {out}/o.gif"),
+        ("anim.overlay", "overlay Overlay.wz scene_array.json --out {out}/o.png"),
+        ("anim.overlay", "overlay Overlay.wz scene_array.json --format gif --out {out}/o.gif"),
         ("unity.info", "unity-info Classic"),
         ("unity.info", "unity-info Classic --json"),
         ("unity.list", "unity-ls Classic Character/00002000.img"),
@@ -578,6 +585,19 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         assert!(on_files == off_files, "{line}: 저장한 파일이 다르다");
         if line.contains("{out}") && on.status.success() {
             assert!(!on_files.is_empty(), "{line}: 저장한 파일이 없다");
+        }
+    }
+    // 배열 장면은 두 길에서 똑같이 실패하는 것이 아니라 객체 장면과 같은 그림이 된다.
+    for mode in ["off", "require"] {
+        for format in ["apng", "gif"] {
+            let [object, array] = ["scene", "scene_array"].map(|scene| {
+                let line =
+                    format!("overlay Overlay.wz {scene}.json --format {format} --out {{out}}/o");
+                let (output, files) = run(mode, &line);
+                assert!(output.status.success(), "{mode}: {line}: {output:?}");
+                files
+            });
+            assert!(object == array, "{mode} {format}: 저장한 파일이 다르다");
         }
     }
     let left: Vec<_> = std::fs::read_dir(&temp).unwrap().flatten().collect();
