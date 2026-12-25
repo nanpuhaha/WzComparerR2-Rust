@@ -269,12 +269,17 @@ fn set_tooltip_keeps_out_of_range_values() {
 fn matches_csharp_fixture() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/gear_combine_v2_expected.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!(
-            "skip: {} 없음 (C# 하네스 gearcombinev2 로 생성)",
-            path.display()
-        );
-        return;
+    // fixture 가 아직 없을 때만 건너뛴다(#225 에 미검증으로 남김). 있는데 못 읽으면 실패.
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "skip: {} 없음 (C# 하네스 gearcombinev2 로 생성)",
+                path.display()
+            );
+            return;
+        }
+        Err(err) => panic!("{}: {err}", path.display()),
     };
     let expected: Value = serde_json::from_str(&text).unwrap();
     let cases = expected["cases"].as_array().unwrap();
