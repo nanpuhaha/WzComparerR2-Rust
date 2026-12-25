@@ -7,7 +7,7 @@
 //! 실측 (2026-11, 이 저장소 `Data`):
 //! - 맵 23/23 존재 — 220080100~300 은 `Map/Map/Map2/Map2_000.wz`,
 //!   41000xxxx 는 `Map/Map/Map4/Map4_000.wz`.
-//! - 몹 9/11 존재 — `Mob/_Canvas/_Canvas_0NN.wz`. `8500013`(이계의
+//! - 몹 9/11 존재 — `Mob/_Canvas/_Canvas_NNN.wz`. `8500013`(이계의
 //!   파풀라투스)/`8500014`(시간의 틈)는 이 데이터셋에 없다. 즉
 //!   `/summon preset 2`(시간의 틈)와 `3`(이계의 파풀라투스)는 원본에서도
 //!   `SummonMob` 이 `false` 를 돌려 소환에 실패한다 (WZ 부재).
@@ -83,36 +83,28 @@ fn summon_preset_mobs_exist_in_real_data() {
         return;
     };
 
-    // (몹 ID, 실데이터 캔버스 파일). `Mob/Mob.wz` 에는 이미지가 없고
-    // `Mob/_Canvas/_Canvas_0NN.wz` 에 나뉘어 있다.
-    let known: &[(i32, &str)] = &[
-        (8500000, "_Canvas_006.wz"),
-        (8880830, "_Canvas_028.wz"),
-        (8880831, "_Canvas_029.wz"),
-        (8880832, "_Canvas_030.wz"),
-        (8880837, "_Canvas_031.wz"),
-        (8880839, "_Canvas_032.wz"),
-        (8880840, "_Canvas_033.wz"),
-        (8880841, "_Canvas_034.wz"),
-        (8880842, "_Canvas_035.wz"),
-    ];
+    // `Mob/Mob.wz` 에는 이미지가 없고 `Mob/_Canvas/_Canvas_NNN.wz` 에 나뉘어
+    // 있다. 패치마다 파일 번호가 밀리므로 전체에서 찾는다.
+    let canvas_dir = root.join("Mob/_Canvas");
+    let Ok(entries) = std::fs::read_dir(&canvas_dir) else {
+        eprintln!("skip: {} 없음", canvas_dir.display());
+        return;
+    };
+    let images: Vec<String> = entries
+        .filter_map(|entry| image_names(&entry.ok()?.path()))
+        .flatten()
+        .collect();
 
-    let mut checked = 0;
-    for (mob_id, canvas) in known {
-        let path = root.join("Mob/_Canvas").join(canvas);
-        let Some(names) = image_names(&path) else {
-            eprintln!("skip: {} 없음", path.display());
-            return;
-        };
+    for mob_id in [
+        8500000, 8880830, 8880831, 8880832, 8880837, 8880839, 8880840, 8880841, 8880842,
+    ] {
         let image = format!("{mob_id}.img");
         assert!(
-            names.contains(&image),
+            images.contains(&image),
             "{} 안에 {image} 없음",
-            path.display()
+            canvas_dir.display()
         );
-        checked += 1;
     }
-    assert_eq!(checked, 9);
 
     // 이 데이터셋에 없는 두 몹은 테이블에는 남아 있다. 원본 `/summon preset` 은
     // `MapData.SummonMob` 이 WZ 를 못 찾아 `false` 를 돌려 소환에 실패한다.
