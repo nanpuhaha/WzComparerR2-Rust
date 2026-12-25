@@ -705,31 +705,6 @@ fn is_plugin_entry(name: &str, by_name: &BTreeMap<&str, &PublicType>, depth: usi
         .unwrap_or(false)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_fixture_assembly() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/WzComparerR2.FixturePlugin.dll");
-        if !path.exists() {
-            return;
-        }
-        let asm = read_assembly(&path).unwrap();
-        assert_eq!(asm.name, "WzComparerR2.FixturePlugin");
-        assert_eq!(asm.version.as_deref(), Some("1.2.3.4"));
-        assert_eq!(asm.title.as_deref(), Some("픽스처 플러그인"));
-        assert_eq!(asm.company.as_deref(), Some("테스트 작성자"));
-        assert_eq!(asm.informational_version.as_deref(), Some("9.9.9-beta"));
-        assert_eq!(asm.file_version.as_deref(), Some("5.6.7.8"));
-        assert_eq!(
-            plugin_types(&asm),
-            vec!["Fixture.AlphaPlugin", "Fixture.DerivedPlugin"]
-        );
-    }
-}
-
 /// `PluginManager.LoadPlugin`이 만드는 `PluginInfo.Instance`가 노출하는 값.
 ///
 /// 원본 `PluginEntry`의 기본 프로퍼티 규칙:
@@ -763,4 +738,29 @@ pub fn plugin_entries(assembly: &DotnetAssembly) -> Vec<PluginEntryInfo> {
                 .or_else(|| assembly.file_version.clone()),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_fixture_assembly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/WzComparerR2.FixturePlugin.dll");
+        if !path.exists() {
+            return;
+        }
+        let asm = read_assembly(&path).unwrap();
+        assert_eq!(asm.name, "WzComparerR2.FixturePlugin");
+        assert_eq!(asm.version.as_deref(), Some("1.2.3.4"));
+        assert_eq!(asm.title.as_deref(), Some("픽스처 플러그인"));
+        assert_eq!(asm.company.as_deref(), Some("테스트 작성자"));
+        assert_eq!(asm.informational_version.as_deref(), Some("9.9.9-beta"));
+        assert_eq!(asm.file_version.as_deref(), Some("5.6.7.8"));
+        assert_eq!(
+            plugin_types(&asm),
+            vec!["Fixture.AlphaPlugin", "Fixture.DerivedPlugin"]
+        );
+    }
 }

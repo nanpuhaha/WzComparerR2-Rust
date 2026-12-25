@@ -212,82 +212,6 @@ impl DirTree {
     }
 }
 
-#[cfg(test)]
-mod find_offset_tests {
-    use super::*;
-
-    fn entry(node_type: u8, name: &str, offset: u64) -> RawEntry {
-        RawEntry {
-            node_type,
-            name: Some(Arc::from(name)),
-            name_ref: None,
-            data_len: 0,
-            cs32: 0,
-            file_pos: 0,
-            offset: Some(offset),
-        }
-    }
-
-    #[test]
-    fn skips_whole_subtree_of_earlier_sibling() {
-        // /A/A1/x.img, /B/b.img — blocks: [A, A1, B] (전위 순회).
-        let tree = DirTree {
-            root: DirBlock {
-                entries: vec![
-                    entry(node_type::DIRECTORY, "A", 1),
-                    entry(node_type::DIRECTORY, "B", 2),
-                ],
-            },
-            blocks: vec![
-                DirBlock {
-                    entries: vec![entry(node_type::DIRECTORY, "A1", 3)],
-                },
-                DirBlock {
-                    entries: vec![entry(node_type::IMAGE, "x.img", 100)],
-                },
-                DirBlock {
-                    entries: vec![entry(node_type::IMAGE, "b.img", 200)],
-                },
-            ],
-        };
-        assert_eq!(tree.find_offset("/A/A1/x.img"), Some(100));
-        assert_eq!(tree.find_offset("/B/b.img"), Some(200));
-        assert_eq!(tree.find_offset("B/b"), Some(200));
-        assert_eq!(tree.find_offset("/B"), Some(2));
-        assert_eq!(tree.find_offset("/B/x.img"), None);
-        assert_eq!(tree.find_offset("/A/A1/x.img/y"), None);
-        assert_eq!(tree.find_offset(""), None);
-        assert!(tree.path_is_unambiguous("/A/A1/x.img"));
-        assert!(tree.path_is_unambiguous("B/b"));
-        assert!(!tree.path_is_unambiguous("/B/x.img"));
-        assert!(!tree.path_is_unambiguous(""));
-    }
-
-    #[test]
-    fn repeated_names_are_ambiguous() {
-        // /A/x.img 와 /A/x.img(같은 이름 둘), /A/y.img 하나. `find_offset` 은 첫 것을 고른다.
-        let tree = DirTree {
-            root: DirBlock {
-                entries: vec![
-                    entry(node_type::IMAGE, "top.img", 5),
-                    entry(node_type::DIRECTORY, "A", 1),
-                ],
-            },
-            blocks: vec![DirBlock {
-                entries: vec![
-                    entry(node_type::IMAGE, "x.img", 100),
-                    entry(node_type::IMAGE, "x.img", 101),
-                    entry(node_type::IMAGE, "y.img", 102),
-                ],
-            }],
-        };
-        assert_eq!(tree.find_offset("/A/x.img"), Some(100));
-        assert!(!tree.path_is_unambiguous("/A/x.img"));
-        assert!(tree.path_is_unambiguous("/A/y.img"));
-        assert!(tree.path_is_unambiguous("/top.img"));
-    }
-}
-
 /// 파싱 설정.
 pub struct DirTreeContext<'a> {
     /// 감지된 컨테이너 (헤더 형식 판정에 쓴다).
@@ -895,5 +819,81 @@ impl std::error::Error for DirTreeError {}
 impl From<wz_error::WzError> for DirTreeError {
     fn from(e: wz_error::WzError) -> Self {
         Self::Io(e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod find_offset_tests {
+    use super::*;
+
+    fn entry(node_type: u8, name: &str, offset: u64) -> RawEntry {
+        RawEntry {
+            node_type,
+            name: Some(Arc::from(name)),
+            name_ref: None,
+            data_len: 0,
+            cs32: 0,
+            file_pos: 0,
+            offset: Some(offset),
+        }
+    }
+
+    #[test]
+    fn skips_whole_subtree_of_earlier_sibling() {
+        // /A/A1/x.img, /B/b.img — blocks: [A, A1, B] (전위 순회).
+        let tree = DirTree {
+            root: DirBlock {
+                entries: vec![
+                    entry(node_type::DIRECTORY, "A", 1),
+                    entry(node_type::DIRECTORY, "B", 2),
+                ],
+            },
+            blocks: vec![
+                DirBlock {
+                    entries: vec![entry(node_type::DIRECTORY, "A1", 3)],
+                },
+                DirBlock {
+                    entries: vec![entry(node_type::IMAGE, "x.img", 100)],
+                },
+                DirBlock {
+                    entries: vec![entry(node_type::IMAGE, "b.img", 200)],
+                },
+            ],
+        };
+        assert_eq!(tree.find_offset("/A/A1/x.img"), Some(100));
+        assert_eq!(tree.find_offset("/B/b.img"), Some(200));
+        assert_eq!(tree.find_offset("B/b"), Some(200));
+        assert_eq!(tree.find_offset("/B"), Some(2));
+        assert_eq!(tree.find_offset("/B/x.img"), None);
+        assert_eq!(tree.find_offset("/A/A1/x.img/y"), None);
+        assert_eq!(tree.find_offset(""), None);
+        assert!(tree.path_is_unambiguous("/A/A1/x.img"));
+        assert!(tree.path_is_unambiguous("B/b"));
+        assert!(!tree.path_is_unambiguous("/B/x.img"));
+        assert!(!tree.path_is_unambiguous(""));
+    }
+
+    #[test]
+    fn repeated_names_are_ambiguous() {
+        // /A/x.img 와 /A/x.img(같은 이름 둘), /A/y.img 하나. `find_offset` 은 첫 것을 고른다.
+        let tree = DirTree {
+            root: DirBlock {
+                entries: vec![
+                    entry(node_type::IMAGE, "top.img", 5),
+                    entry(node_type::DIRECTORY, "A", 1),
+                ],
+            },
+            blocks: vec![DirBlock {
+                entries: vec![
+                    entry(node_type::IMAGE, "x.img", 100),
+                    entry(node_type::IMAGE, "x.img", 101),
+                    entry(node_type::IMAGE, "y.img", 102),
+                ],
+            }],
+        };
+        assert_eq!(tree.find_offset("/A/x.img"), Some(100));
+        assert!(!tree.path_is_unambiguous("/A/x.img"));
+        assert!(tree.path_is_unambiguous("/A/y.img"));
+        assert!(tree.path_is_unambiguous("/top.img"));
     }
 }

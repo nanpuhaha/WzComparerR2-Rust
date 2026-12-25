@@ -154,35 +154,6 @@ fn decode_key(json: &Value, field: &str, decrypt: &KeyDecryptor<'_>) -> io::Resu
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "key decrypt failed"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    #[test]
-    fn frame_round_trip_plain_and_rc4() {
-        for use_rc4 in [false, true] {
-            let mut buf = Vec::new();
-            let mut w = if use_rc4 { Rc4::new(b"key1") } else { None };
-            write_frame(&mut buf, &mut w, b"hello").unwrap();
-            let mut r = if use_rc4 { Rc4::new(b"key1") } else { None };
-            let mut cursor = Cursor::new(buf);
-            assert_eq!(
-                read_frame(&mut cursor, &mut r).unwrap().as_deref(),
-                Some(&b"hello"[..])
-            );
-            assert!(read_frame(&mut cursor, &mut r).unwrap().is_none());
-        }
-    }
-
-    #[test]
-    fn base64_decode_round_trip() {
-        assert_eq!(crate::base64::decode("AQID").unwrap(), vec![1, 2, 3]);
-        assert_eq!(crate::base64::decode("AQI=").unwrap(), vec![1, 2]);
-        assert_eq!(crate::base64::decode("").unwrap(), Vec::<u8>::new());
-    }
-}
-
 /// 재접속 백오프. 원본은 실패 시 5초 고정, 성공 후 재접속 시도는 즉시였다.
 /// 여기서는 시도별 지연을 명시적으로 계산해 테스트 가능하게 한다.
 #[derive(Debug, Clone)]
@@ -308,5 +279,34 @@ where
         self.reconnects += 1;
         self.session = None;
         self.connect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn frame_round_trip_plain_and_rc4() {
+        for use_rc4 in [false, true] {
+            let mut buf = Vec::new();
+            let mut w = if use_rc4 { Rc4::new(b"key1") } else { None };
+            write_frame(&mut buf, &mut w, b"hello").unwrap();
+            let mut r = if use_rc4 { Rc4::new(b"key1") } else { None };
+            let mut cursor = Cursor::new(buf);
+            assert_eq!(
+                read_frame(&mut cursor, &mut r).unwrap().as_deref(),
+                Some(&b"hello"[..])
+            );
+            assert!(read_frame(&mut cursor, &mut r).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn base64_decode_round_trip() {
+        assert_eq!(crate::base64::decode("AQID").unwrap(), vec![1, 2, 3]);
+        assert_eq!(crate::base64::decode("AQI=").unwrap(), vec![1, 2]);
+        assert_eq!(crate::base64::decode("").unwrap(), Vec::<u8>::new());
     }
 }
