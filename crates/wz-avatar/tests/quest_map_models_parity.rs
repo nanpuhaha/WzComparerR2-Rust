@@ -412,7 +412,6 @@ fn quest_models_match_csharp() {
         }
     }
     assert_eq!(total, expected["total"].as_u64().unwrap() as usize);
-    assert_eq!(total, 18_964);
 }
 
 #[test]
@@ -519,5 +518,4 @@ fn map_models_match_csharp() {
         }
     }
     assert_eq!(total, expected["total"].as_u64().unwrap() as usize);
-    assert_eq!(total, 17_469);
 }

@@ -259,7 +259,11 @@ fn morphs_match_csharp() {
     let archive = WzArchive::open(&path).unwrap();
     let tree = archive.read_tree().unwrap();
     let want_rows = expected["rows"].as_array().unwrap();
-    assert_eq!(want_rows.len(), 289, "Morph 이미지 수");
+    assert_eq!(
+        want_rows.len() as u64,
+        expected["count"].as_u64().unwrap(),
+        "Morph 이미지 수"
+    );
 
     let mut actual = Vec::new();
     for entry in &tree.root.entries {

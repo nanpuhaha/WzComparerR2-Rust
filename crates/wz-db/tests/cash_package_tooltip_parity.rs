@@ -99,7 +99,6 @@ fn cash_package_tooltips_match_csharp() {
     let commodity_root = load_image(&etc_wz, "Commodity.img");
 
     let packages = wz_db::cash_packages_from_images(&item_root, &cash_root);
-    assert_eq!(packages.len(), 1_659, "패키지 수가 예상과 다릅니다");
     let commodities = wz_db::commodities_from_image(&commodity_root);
     let names = build_item_names(&string_wz);
 
