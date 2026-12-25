@@ -102,8 +102,21 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                                         wz_avatar::render_gear_tooltip(root, &gear)
                                     });
                                 } else {
-                                    let lines: Vec<String> =
-                                        props.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+                                    // 분할 WZ 로 다시 찾지 못한 경우(단일 `Character.wz` 등)에도
+                                    // 고른 이미지의 `info` 로 특수 스킬 반지 줄을 붙인다(#226).
+                                    let info = node
+                                        .object_children()
+                                        .iter()
+                                        .find(|c| c.name.as_ref() == "info");
+                                    let mut lines: Vec<String> = info
+                                        .and_then(wz_avatar::special_skill_ring_line)
+                                        .into_iter()
+                                        .collect();
+                                    lines.extend(props.iter().map(|(k, v)| format!("{k}: {v}")));
+                                    lines.extend(
+                                        info.map(wz_avatar::special_skill_ring_tags)
+                                            .unwrap_or_default(),
+                                    );
                                     // 검증된 ItemTooltip 파이프라인으로 렌더한다:
                                     // 서식 파서 → 세로 배치 → 아이콘 확대/합성 → 게임 폰트.
                                     let desc = tooltip_id
@@ -134,8 +147,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                                             .ok()
                                             .map(|(w, h, rgba)| (w, h, rgba, origin))
                                     });
-                                    let top_attributes: Vec<String> =
-                                        props.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+                                    let top_attributes: Vec<String> = lines.clone();
                                     let bottom_attributes: Vec<String> = Vec::new();
                                     state.tooltip_bitmap = data_root.as_deref().and_then(|root| {
                                         if let (Some((w, h, rgba, origin)), Some(desc)) =

@@ -1286,7 +1286,10 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   (`crates/wz-avatar/src/gear_tooltip.rs`). `info/activeSkillRing > 0` 이면 액티브,
   아니고 `info/passiveSkillRing > 0` 이면 패시브. 툴팁 맨 앞에 `반지 종류 : {종류} 특수 스킬 반지`,
   능력치 줄 뒤에 `아이템 그룹 내 중복 장착 불가 (특수 스킬 반지)` / `{종류} 특수 스킬 반지 중복 장착 불가`.
-- `build_gear_tooltip_full` 과 `wz-app` `tooltip.image`(장비) 가 이 줄을 쓴다.
+- `build_gear_tooltip_full` 과 `wz-app` `tooltip.image`(장비) 가 이 줄을 쓴다. GUI 인스펙터는
+  분할 WZ(`Character/Ring/*.wz`)에서 장비를 다시 찾으면 `build_gear_tooltip_full` 을, 못 찾으면
+  (단일 `Character.wz` 등) 고른 이미지의 `info` 로 같은 줄을 붙인다.
+  시험: `crates/wz-app/tests/tooltip_image_ops.rs` 의 합성 반지(순서 전체 비교).
 - **`GearPropType` 표는 바꾸지 않았다.** 원본 `712e107` 은 `passiveSkillRing`(1158) 을 넣어
   `blockUpgradeExtraOption`·`blockUpgradeStarforce`·`mintable` 을 1씩 밀지만, 최신 원본 릴리스는
   아직 `m26111600` 이고 C# 하네스·fixture 가 그 릴리스 기준이다. 반지 값은 번호 대신 `info` 노드
