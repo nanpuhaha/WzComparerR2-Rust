@@ -12,6 +12,8 @@
     <!-- 릴리스의 Lib/MonoGame.Framework.dll 등 다른 위치는 -p:MonoGamePath=... 로 준다. -->
     <MonoGamePath Condition="'$(MonoGamePath)' == ''">$(NuGetPackageRoot)monogame.framework.windowsdx/3.8.2.1105/lib/net8.0-windows7.0/MonoGame.Framework.dll</MonoGamePath>
     <DefineConstants Condition="'$(MapRenderPath)' != ''">$(DefineConstants);HAS_MAPRENDER</DefineConstants>
+    <!-- `settooltip`: 릴리스의 Lib/0Harmony.dll 을 -p:HarmonyPath=... 로 줄 때만(Windows). -->
+    <DefineConstants Condition="'$(HarmonyPath)' != ''">$(DefineConstants);HAS_HARMONY</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="WzComparerR2.WzLib">
@@ -34,6 +36,11 @@
     <Reference Include="WzComparerR2.MapRender" Condition="'$(MapRenderPath)' != ''">
       <HintPath>$(MapRenderPath)</HintPath>
     </Reference>
+    <!-- `settooltip`: 원본 렌더러의 그리기 호출을 가로챈다. -->
+    <Reference Include="0Harmony" Condition="'$(HarmonyPath)' != ''">
+      <HintPath>$(HarmonyPath)</HintPath>
+    </Reference>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" Condition="'$(HarmonyPath)' != ''" />
     <!-- `mapmath`: 원본 MathHelper2/Camera/PatchVisibility/RenderAnimate 는
          Microsoft.Xna.Framework 타입을 쓴다. 원본도 같은 MonoGame DLL 을
          참조하므로, 순수 수학 타입은 macOS 에서 그대로 실행 가능하다. -->

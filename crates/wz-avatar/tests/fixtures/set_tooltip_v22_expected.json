@@ -1,0 +1,287 @@
+{
+  "cases": [
+    {
+      "id": "all_stat_hp",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "올스탯: +20, 최대 HP : +1000",
+        "공격력 / 마력  +30"
+      ],
+      "error": null
+    },
+    {
+      "id": "all_stat_hp",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "올스탯  +20",
+        "최대 HP  +1000",
+        "공격력  +30",
+        "마력  +30"
+      ],
+      "error": null
+    },
+    {
+      "id": "all_stat_hp_mp",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "올스탯: +10, 최대 HP / 최대 MP : +500"
+      ],
+      "error": null
+    },
+    {
+      "id": "all_stat_hp_mp",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "올스탯  +10",
+        "최대 HP  +500",
+        "최대 MP  +500"
+      ],
+      "error": null
+    },
+    {
+      "id": "all_stat_hp_mp_unequal",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "올스탯  +10",
+        "최대 HP  +500",
+        "최대 MP  +400"
+      ],
+      "error": null
+    },
+    {
+      "id": "all_stat_hp_mp_unequal",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "올스탯  +10",
+        "최대 HP  +500",
+        "최대 MP  +400"
+      ],
+      "error": null
+    },
+    {
+      "id": "pairs",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "최대 HP / 최대 MP  +5%",
+        "방어력  +100"
+      ],
+      "error": null
+    },
+    {
+      "id": "pairs",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "최대 HP  +5%",
+        "최대 MP  +5%",
+        "방어력  +100"
+      ],
+      "error": null
+    },
+    {
+      "id": "hp_mp_pair",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "최대 HP / 최대 MP  +300"
+      ],
+      "error": null
+    },
+    {
+      "id": "hp_mp_pair",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "최대 HP  +300",
+        "최대 MP  +300"
+      ],
+      "error": null
+    },
+    {
+      "id": "singles",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "STR  +10",
+        "DEX  +20",
+        "INT  +30",
+        "LUK  +40",
+        "올스탯  +5",
+        "올스탯  +6%",
+        "최대 HP  +7%",
+        "이동속도  +8",
+        "점프력  +9",
+        "데미지  +12%",
+        "보스 몬스터 공격 시 데미지 +30%",
+        "몬스터 방어율 무시  +10%",
+        "공격력  +3%"
+      ],
+      "error": null
+    },
+    {
+      "id": "singles",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "STR  +10",
+        "DEX  +20",
+        "INT  +30",
+        "LUK  +40",
+        "올스탯  +5",
+        "올스탯  +6%",
+        "최대 HP  +7%",
+        "이동속도  +8",
+        "점프력  +9",
+        "데미지  +12%",
+        "보스 몬스터 공격 시 데미지 +30%",
+        "몬스터 방어율 무시  +10%",
+        "공격력  +3%"
+      ],
+      "error": null
+    },
+    {
+      "id": "no_prop_string",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "STR  +1"
+      ],
+      "error": "NullReferenceException"
+    },
+    {
+      "id": "no_prop_string",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "STR  +1"
+      ],
+      "error": "NullReferenceException"
+    },
+    {
+      "id": "order_and_filter",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "올스탯: +20, 최대 HP : +1000",
+        "공격력  +30"
+      ],
+      "error": null
+    },
+    {
+      "id": "order_and_filter",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "올스탯  +20",
+        "최대 HP  +1000",
+        "공격력  +30"
+      ],
+      "error": null
+    },
+    {
+      "id": "negative",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "이동속도  -5"
+      ],
+      "error": null
+    },
+    {
+      "id": "negative",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "이동속도  -5"
+      ],
+      "error": null
+    },
+    {
+      "id": "two_counts",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "올스탯: +5, 최대 HP : +250",
+        "3세트 효과",
+        "공격력  +10"
+      ],
+      "error": null
+    },
+    {
+      "id": "two_counts",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "올스탯  +5",
+        "최대 HP  +250",
+        "3세트 효과",
+        "공격력  +10"
+      ],
+      "error": null
+    },
+    {
+      "id": "world_effect",
+      "combine": true,
+      "lines": [
+        "[ 월드 내 중복 착용 효과 (2 / 3) ]",
+        "올스탯: +5, 최대 HP : +250"
+      ],
+      "error": null
+    },
+    {
+      "id": "world_effect",
+      "combine": false,
+      "lines": [
+        "[ 월드 내 중복 착용 효과 (2 / 3) ]",
+        "올스탯  +5",
+        "최대 HP  +250"
+      ],
+      "error": null
+    },
+    {
+      "id": "active_skill",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "[12345] 스킬 사용 가능"
+      ],
+      "error": null
+    },
+    {
+      "id": "active_skill",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "[12345] 스킬 사용 가능"
+      ],
+      "error": null
+    },
+    {
+      "id": "bonus_by_time",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "1小时后",
+        "공격력 : +5"
+      ],
+      "error": null
+    },
+    {
+      "id": "bonus_by_time",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "1小时后",
+        "공격력 : +5"
+      ],
+      "error": null
+    }
+  ]
+}

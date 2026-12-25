@@ -1328,8 +1328,19 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   효과 속성은 원본 `PropsV5` 처럼 키 번호 순으로 돌고 `IsV5SupportPropType`
   이 거짓인 키를 뺀다. 두 새 키는 `올스탯: +{a}, 최대 HP : +{b}` /
   `올스탯: +{a}, 최대 HP / 최대 MP : +{b}` 로 그린다.
-- 시험: `crates/wz-avatar/tests/gear_combine_v2.rs`(원본 본문을 따라간 기대값).
-  C# `gearcombinev2` 출력 `gear_combine_v2_expected.json` 이 있으면 24케이스도 대조.
+- 시험: `crates/wz-avatar/tests/gear_combine_v2.rs`. 원본 본문을 따라간 기대값과,
+  C# `gearcombinev2` 가 릴리스 `m26102401`(`a718a32` 와 같은 소스)로 낸
+  `gear_combine_v2_expected.json` 24케이스가 일치한다.
+- 세트 툴팁 문구: C# `settooltip` 이 원본 `SetItemTooltipRender22` 에서 가로챈
+  `set_tooltip_v22_expected.json`(입력 `set_tooltip_v22_cases.json`, 13케이스 ×
+  합산 켬/끔, `m26102401`)과 Rust 는 26건 중 2건만 같다. **맞추지 않은 차이**(#225):
+  원본은 일반 속성 줄의 `:` 를 지워 `공격력  +30`(18건은 이 차이뿐), 스킬 줄은
+  `[{이름}] 스킬 사용 가능`(Rust `<{이름}> Lv.{n}`), `bonusByTime` 은 `{n}小时后`
+  줄이 먼저 나온다. `GetGearPropString` 이 null 인 속성(`incCriticaldamage`)에서는
+  원본이 `NullReferenceException` 을 낸다(Rust 는 그 줄을 건너뜀).
+  `Option`·`OptionToMob`·파츠 목록은 대조하지 않았다. 최신 릴리스 `m26111600` 은
+  합산 줄을 `올스탯  +{a}, 최대 HP  +{b}` 로 바꿨다(소스 diff 로만 확인, 미실행).
+  이 fixture 를 읽어 자동 비교하는 Rust 시험은 아직 없다.
 
 ### `Clone`
 

@@ -27,6 +27,12 @@ dotnet run -c Release `
 달라(seotbeo 5개, 예전 빌드 3개) `LinkerCompat.Load` 가 실제 인자 수에 맞춰 부른다.
 
 Commands:
+- `settooltip <cases.json>` — 원본 `SetItemTooltipRender22` 가 그리는 세트 효과
+  제목·문구를 Harmony 로 가로채 stdout 에 낸다(Windows, 데이터 불필요). 위 인자에
+  `-p:HarmonyPath=$rel\Lib\0Harmony.dll` 을 더해 빌드하고, `CharaSimResource.dll`
+  을 실행 파일 폴더에 복사한다. 릴리스에 `Lib\` 가 있으면 DLL 경로도 `$rel\Lib\`.
+  입력 `crates/wz-avatar/tests/fixtures/set_tooltip_v22_cases.json`, 출력
+  `set_tooltip_v22_expected.json`.
 - `particlesim <cases.json> <out.json>` — 파티클 시뮬레이션 오라클.
   배포본 `WzComparerR2.MapRender.dll` 의 실제 `Particles.ParticleSystem`/
   `ParticleEmitter` 를 macOS 에서 **직접 인스턴스화**한다(XNA `Vector2`/`Color`
