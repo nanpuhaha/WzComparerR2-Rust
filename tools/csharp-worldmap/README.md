@@ -948,19 +948,22 @@ Rust `wz_avatar::Item` / `wz_db::ITEM_PROP_*` exactly. CLI:
 `wz item-tooltip`).
 
 Verified gear model and methods (`gearfx`, `gearmodels`, `gearhelpers`,
-`gearupgrade`, `gearcombine`, `gearclone`):
+`gearupgrade`, `gearcombine`, `gearcombinev2`, `gearclone`):
 ```
 41,120 gears across 24 Character WZ files -> per-file SHA-256 + 22+46 rows
 GetGearType/GetGender/GetCosmeticGender for 0..2,000,000 -> SHA-256
 12 real scrolls x 41,120 gears x count 1/2/5 = 1,480,320 Upgrade cases
 41,120 real Props/PropsV5 CombineProperties results -> per-file SHA-256
 34 synthetic CombineProperties cases (all combined keys, int/float, errors)
+24 synthetic CombinePropertiesV2 cases (gearcombinev2, no Data needed)
 5 Clone probes (Props/Additions/Options/Star/Levels/VariableStat/StandardProps)
 ```
 `Gear.CreateFromNode` runs for real with icon nodes neutralized so the GDI
 decode is skipped; PNG existence/size/origin comes from a UOL walk, matching
 Rust `BitmapOriginRef`. `gearupgrade` walks `Gear.Upgrade`, `gearcombine`
-walks both `CombineProperties` overloads, and `gearclone` records which
+walks both `CombineProperties` overloads, `gearcombinev2` walks
+`CombinePropertiesV2` (seotbeo `a718a32`, set tooltips; Rust
+`crates/wz-avatar/tests/gear_combine_v2.rs`), and `gearclone` records which
 fields C# shares between an original and its `Clone()`. Rust comparison:
 `crates/wz-avatar/tests/gear_ops_parity.rs`. CLI: `wz gear-upgrade`.
 

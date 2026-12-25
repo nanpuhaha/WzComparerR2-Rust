@@ -3,13 +3,82 @@
 //! 원본 `WzComparerR2/CharaSimControl/SetItemTooltipRender22.cs` 의 GDI 비의존
 //! 텍스트/상태 구성 부분을 이식한다.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
+use wz_db::gear_prop::GearPropType;
 use wz_db::linker::StringLinker;
 use wz_db::{gear_type_string, get_gear_type, get_gender};
 
+use crate::gear::{combine_properties_v2, is_v5_support_prop_type, CombinedPropValue, PropValue};
 use crate::gear_tooltip::gear_prop_line;
-use crate::set_item::{SetItem, SetProp};
+use crate::set_item::{SetItem, SetItemEffect, SetProp};
+
+const INC_ALL_STAT_MHP: GearPropType = GearPropType::named("incAllStat_incMHP");
+const INC_ALL_STAT_MHP_MMP: GearPropType = GearPropType::named("incAllStat_incMHP_incMMP");
+
+/// 세트 효과 한 줄을 그릴 값.
+enum EffectProp<'a> {
+    Int(i64),
+    AllStatHp { all_stat: i32, hp: i32 },
+    Other(&'a SetProp),
+}
+
+/// 원본 `effect.Value.PropsV5` 와 `IsCombineProperties ? Gear.CombinePropertiesV2(..) : ..`.
+///
+/// `SetItemEffect.props` 는 `SortedDictionary<GearPropType, object>` 라 키 번호 순으로
+/// 돌고, `PropsV5` 는 `Gear.IsV5SupportPropType` 이 거짓인 키(`incMDD`·`incACC`·`incEVA`
+/// 계열)를 뺀다. 합산은 `i32` 범위의 int 값만 대상이라 목록 값(`Option` 등)과 범위 밖
+/// 값은 그대로 둔다.
+fn effect_props(effect: &SetItemEffect, combine: bool) -> Vec<(GearPropType, EffectProp<'_>)> {
+    let mut v5: Vec<(GearPropType, &SetProp)> = effect
+        .props
+        .iter()
+        .filter_map(|(name, value)| Some((GearPropType::parse_exact(name)?, value)))
+        .filter(|(prop, _)| is_v5_support_prop_type(*prop))
+        .collect();
+    v5.sort_by_key(|(prop, _)| *prop);
+    if !combine {
+        return v5
+            .into_iter()
+            .map(|(prop, value)| match value {
+                SetProp::Int(v) => (prop, EffectProp::Int(*v)),
+                other => (prop, EffectProp::Other(other)),
+            })
+            .collect();
+    }
+    // 원본 값은 `int` 다. 파서가 `i64` 로 보존한 범위 밖 값은 잘라서 합치면 다른
+    // 값끼리 같아질 수 있어, 합산에 넣지 않고 원래 값으로 따로 그린다.
+    let mut ints: BTreeMap<GearPropType, i32> = BTreeMap::new();
+    let mut wide: Vec<(GearPropType, i64)> = Vec::new();
+    for (prop, value) in &v5 {
+        if let SetProp::Int(v) = value {
+            match i32::try_from(*v) {
+                Ok(v) => {
+                    ints.insert(*prop, v);
+                }
+                Err(_) => wide.push((*prop, *v)),
+            }
+        }
+    }
+    let mut out: Vec<(GearPropType, EffectProp<'_>)> = combine_properties_v2(&ints)
+        .into_iter()
+        .map(|(prop, value)| match value {
+            CombinedPropValue::Value(PropValue::Int(v)) => (prop, EffectProp::Int(i64::from(v))),
+            CombinedPropValue::Value(PropValue::Float(v)) => (prop, EffectProp::Int(v as i64)),
+            CombinedPropValue::Value(PropValue::Double(v)) => (prop, EffectProp::Int(v as i64)),
+            CombinedPropValue::AllStatHp { all_stat, hp } => {
+                (prop, EffectProp::AllStatHp { all_stat, hp })
+            }
+        })
+        .collect();
+    out.extend(wide.into_iter().map(|(prop, v)| (prop, EffectProp::Int(v))));
+    out.extend(v5.into_iter().filter_map(|(prop, value)| match value {
+        SetProp::Int(_) => None,
+        other => Some((prop, EffectProp::Other(other))),
+    }));
+    out.sort_by_key(|(prop, _)| *prop);
+    out
+}
 
 /// 세트 파츠 한 줄.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +125,7 @@ fn set_item_gear_type_label(gear_type: i32) -> &'static str {
 pub fn build_set_item_tooltip(
     set: &SetItem,
     linker: Option<&StringLinker>,
-    _combine_properties: bool,
+    combine_properties: bool,
 ) -> SetItemTooltip {
     let title = set.set_item_name.clone().unwrap_or_default();
     let max_count = if set.parts {
@@ -151,13 +220,30 @@ pub fn build_set_item_tooltip(
         };
 
         let mut lines = Vec::new();
-        for (prop_name, prop_val) in &eff.props {
-            match prop_val {
-                SetProp::Int(v) => {
-                    if let Some(line) = gear_prop_line(prop_name, *v) {
+        for (prop, prop_val) in effect_props(eff, combine_properties) {
+            let prop_val = match prop_val {
+                EffectProp::Int(v) => {
+                    if let Some(line) = prop.name().and_then(|name| gear_prop_line(name, v)) {
                         lines.push(line);
                     }
+                    continue;
                 }
+                EffectProp::AllStatHp { all_stat, hp } => {
+                    // a718a32 `SetItemTooltipRender22`: `List<int>` 두 값을 한 줄로.
+                    let second = if prop == INC_ALL_STAT_MHP {
+                        "최대 HP"
+                    } else {
+                        debug_assert_eq!(prop, INC_ALL_STAT_MHP_MMP);
+                        "최대 HP / 최대 MP"
+                    };
+                    lines.push(format!("올스탯: +{all_stat}, {second} : +{hp}"));
+                    continue;
+                }
+                EffectProp::Other(value) => value,
+            };
+            match prop_val {
+                // 합산 결과가 아닌 int 는 위에서 그렸다.
+                SetProp::Int(_) => {}
                 SetProp::Option(ops) => {
                     for op in ops {
                         if let Some(s) = &op.summary {

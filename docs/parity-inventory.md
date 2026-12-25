@@ -1313,6 +1313,24 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   `incPDD`+`incMDD`, `incACC`+`incEVA`)과 이미 합쳐진 키가 있을 때의 skip
   순서를 원본 `switch`/`goto` 그대로 유지했다.
 
+### `CombinePropertiesV2` (seotbeo `a718a32`, 릴리스 `m26111600`)
+
+- `combine_properties_v2`(int) / `combine_properties_v2_object`(object). 값은
+  `CombinedPropValue::Value(PropValue)` 이거나, 원본이 `List<int>` 를 넣는 두 키
+  `incAllStat_incMHP`(MMP 없음)·`incAllStat_incMHP_incMMP`(MHP == MMP) 의
+  `CombinedPropValue::AllStatHp { all_stat, hp }`.
+- V1 과 달리 HP 가 올스탯×25/×50 일 필요가 없고 `incAllStat_incMHP25`·
+  `incAllStat_incMHP50_incMMP50` 을 만들지 않는다. 나머지 쌍은 V1 과 같다.
+- 언박싱 순서는 `new List<int>{ (int)올스탯, (int)HP }` 그대로라 `NotInt` 는
+  `incAllStat` 를 먼저 본다. 합성 키 번호가 원래 키보다 작아 `combinedProps.Add`
+  가 겹치는 경우는 없다.
+- 세트 툴팁 `build_set_item_tooltip(.., combine_properties)` 가 인자를 따른다.
+  효과 속성은 원본 `PropsV5` 처럼 키 번호 순으로 돌고 `IsV5SupportPropType`
+  이 거짓인 키를 뺀다. 두 새 키는 `올스탯: +{a}, 최대 HP : +{b}` /
+  `올스탯: +{a}, 최대 HP / 최대 MP : +{b}` 로 그린다.
+- 시험: `crates/wz-avatar/tests/gear_combine_v2.rs`(원본 본문을 따라간 기대값).
+  C# `gearcombinev2` 출력 `gear_combine_v2_expected.json` 이 있으면 24케이스도 대조.
+
 ### `Clone`
 
 원본은 `MemberwiseClone` 뒤 `Props`(새 딕셔너리), `Options`(새 배열),

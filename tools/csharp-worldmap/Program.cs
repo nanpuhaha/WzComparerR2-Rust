@@ -7020,6 +7020,7 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "gearhelpers") GearModelReference.Run(args);
         else if (args[0] == "gearupgrade") GearOpsReference.Run(args);
         else if (args[0] == "gearcombine") GearOpsReference.Run(args);
+        else if (args[0] == "gearcombinev2") GearOpsReference.Run(args);
         else if (args[0] == "gearclone") GearOpsReference.Run(args);
         else if (args[0] == "charstatus") CharacterModelReference.Run(args);
         else if (args[0] == "charequip") CharacterModelReference.Run(args);

@@ -14,6 +14,8 @@ using CharaSim = WzComparerR2.CharaSim;
 // - `gearcombine <Data>`: 실제 `Props`/`PropsV5` 결합 해시 + 합성 조합 케이스
 //   (모든 조합 키, object 값 타입, 중복 키, int 언박싱 실패).
 // - `gearclone <Data>`: Clone 뒤 원본/복제 수정이 서로 미치는 영향 프로브.
+// - `gearcombinev2`: `Gear.CombinePropertiesV2`(a718a32, 세트 툴팁용) 합성 케이스.
+//   데이터가 필요 없다. Rust `crates/wz-avatar/tests/gear_combine_v2.rs` 가 읽는다.
 static class GearOpsReference
 {
     const char FS = '\u001f';
@@ -24,6 +26,7 @@ static class GearOpsReference
         if (args[0] == "gearupgrade") Upgrade(args[1]);
         else if (args[0] == "gearcombine") Combine(args[1]);
         else if (args[0] == "gearclone") CloneProbe(args[1]);
+        else if (args[0] == "gearcombinev2") CombineV2();
     }
 
     static void SigValue(StringBuilder sb, long value) =>
@@ -351,6 +354,74 @@ static class GearOpsReference
             samples,
             cases = intCases.Concat(objectCases).ToList(),
         }));
+    }
+
+    // ── gearcombinev2 ─────────────────────────────────────────────
+    static void CombineV2()
+    {
+        // 번호는 원본 표의 선언 순서라 이름으로 적는다(#222).
+        static int P(string name) => (int)Enum.Parse(typeof(CharaSim.GearPropType), name);
+        var cases = new List<object>();
+        void Case(string id, params (int prop, string type, double value)[] pairs)
+        {
+            var input = pairs.Select(p => new KeyValuePair<CharaSim.GearPropType, object>(
+                    (CharaSim.GearPropType)p.prop,
+                    p.type == "int" ? (object)(int)p.value : (object)(float)p.value))
+                .ToList();
+            object output = null;
+            string error = null;
+            try
+            {
+                output = CharaSim.Gear.CombinePropertiesV2(input).OrderBy(kv => (int)kv.Key).Select(kv =>
+                {
+                    object value = kv.Value;
+                    if (value is List<int> list)
+                        return new object[] { (int)kv.Key, "list", list };
+                    string type = value is int ? "int" : value is float ? "float" : value.GetType().Name;
+                    return new object[] { (int)kv.Key, type, Convert.ToDouble(value, CultureInfo.InvariantCulture) };
+                }).ToList();
+            }
+            catch (Exception e)
+            {
+                error = e.GetType().Name;
+            }
+            cases.Add(new
+            {
+                id,
+                input = pairs.Select(p => new object[] { p.prop, p.type, p.value }).ToList(),
+                output,
+                error,
+            });
+        }
+        (int, string, double) I(string name, double v) => (P(name), "int", v);
+        (int, string, double) F(string name, double v) => (P(name), "float", v);
+
+        Case("only_all_stat", I("incAllStat", 2));
+        Case("all_stat_mhp", I("incAllStat", 20), I("incMHP", 1000));
+        Case("all_stat_mhp25", I("incAllStat", 2), I("incMHP", 50));
+        Case("all_stat_mhp_mmp_equal", I("incAllStat", 10), I("incMHP", 500), I("incMMP", 500));
+        Case("all_stat_mhp_mmp_diff", I("incAllStat", 10), I("incMHP", 500), I("incMMP", 400));
+        Case("all_stat_mmp_only", I("incAllStat", 10), I("incMMP", 500));
+        Case("mhp_mmp_equal", I("incMHP", 300), I("incMMP", 300));
+        Case("mhp_mmp_diff", I("incMHP", 300), I("incMMP", 301));
+        Case("mhpr_mmpr", I("incMHPr", 5), I("incMMPr", 5));
+        Case("pad_mad", I("incPAD", 30), I("incMAD", 30));
+        Case("pad_mad_diff", I("incPAD", 30), I("incMAD", 31));
+        Case("pdd_mdd", I("incPDD", 100), I("incMDD", 100));
+        Case("acc_eva", I("incACC", 4), I("incEVA", 4));
+        Case("pre_all_stat_mhp", I("incAllStat_incMHP", 7), I("incAllStat", 2), I("incMHP", 50));
+        Case("pre_all_stat_mhp_mmp", I("incAllStat_incMHP_incMMP", 7), I("incAllStat", 2), I("incMHP", 5), I("incMMP", 5));
+        Case("pre_mhp_mmp", I("incMHP_incMMP", 5), I("incAllStat", 2), I("incMHP", 5), I("incMMP", 5));
+        Case("pre_pad_mad", I("incPAD_incMAD", 7), I("incPAD", 7), I("incMAD", 7));
+        Case("unrelated", I("incSTR", 10), I("incDEX", 20), I("cash", 1), I("reqLevel", 120));
+        Case("float_all_stat_mhp", F("incAllStat", 2), I("incMHP", 50));
+        Case("int_all_stat_float_mhp", I("incAllStat", 2), F("incMHP", 50));
+        Case("float_all_stat_mixed_hp_mp", F("incAllStat", 2), I("incMHP", 50), F("incMMP", 50));
+        Case("float_all_stat_float_hp_mp", F("incAllStat", 2), F("incMHP", 50), F("incMMP", 50));
+        Case("float_pad_mad", F("incPAD", 1.5), F("incMAD", 1.5));
+        Case("duplicate", I("incSTR", 1), I("incSTR", 2));
+
+        Console.WriteLine(JsonSerializer.Serialize(new { cases }));
     }
 
     // ── gearclone ─────────────────────────────────────────────────
