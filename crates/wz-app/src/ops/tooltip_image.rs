@@ -281,7 +281,7 @@ fn tooltip_text(
                 .map(|sr| sr.name.clone())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("{id:08}"));
-            let mut lines = wz_avatar::gear_stat_lines(info);
+            let mut lines = wz_avatar::gear_body_lines(info);
             let star = wz_avatar::gear_max_star(info);
             if star > 0 {
                 lines.push(format!("최대 스타포스 : {star}"));

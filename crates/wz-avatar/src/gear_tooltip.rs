@@ -429,6 +429,67 @@ pub fn gear_stat_lines(info: &Node) -> Vec<String> {
     lines
 }
 
+/// 특수 스킬 반지 종류. 원본 seotbeo `712e107` `GearTooltipRender22` 의 "반지 종류".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecialSkillRing {
+    /// `info/activeSkillRing > 0`.
+    Active,
+    /// `info/passiveSkillRing > 0`. 둘 다 있으면 원본처럼 액티브가 먼저다.
+    Passive,
+}
+
+impl SpecialSkillRing {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Active => "액티브",
+            Self::Passive => "패시브",
+        }
+    }
+}
+
+/// 장비 `info` 의 특수 스킬 반지 종류.
+///
+/// `passiveSkillRing` 은 원본 릴리스(`m26111600`) 이후에 `GearPropType` 에 들어와
+/// 아직 [`wz_db::gear_prop::GearPropType`] 표에는 없다(#226). 그래서 번호가 아니라
+/// `info` 의 노드 이름으로 읽는다.
+pub fn special_skill_ring(info: &Node) -> Option<SpecialSkillRing> {
+    let positive = |key: &str| int(info, key).is_some_and(|v| v > 0);
+    if positive("activeSkillRing") {
+        Some(SpecialSkillRing::Active)
+    } else if positive("passiveSkillRing") {
+        Some(SpecialSkillRing::Passive)
+    } else {
+        None
+    }
+}
+
+/// "반지 종류" 줄 (`반지 종류 : 액티브 특수 스킬 반지`).
+pub fn special_skill_ring_line(info: &Node) -> Option<String> {
+    special_skill_ring(info).map(|ring| format!("반지 종류 : {} 특수 스킬 반지", ring.label()))
+}
+
+/// 특수 스킬 반지의 중복 장착 경고 태그 두 줄(원본은 한 태그 안의 `\n`).
+///
+/// 원본 릴리스는 `activeSkillRing != 0` 일 때 액티브 문구만 냈고, `712e107` 부터
+/// 두 반지 모두 `> 0` 일 때 종류에 맞는 문구를 낸다.
+pub fn special_skill_ring_tags(info: &Node) -> Vec<String> {
+    match special_skill_ring(info) {
+        Some(ring) => vec![
+            "아이템 그룹 내 중복 장착 불가 (특수 스킬 반지)".to_string(),
+            format!("{} 특수 스킬 반지 중복 장착 불가", ring.label()),
+        ],
+        None => Vec::new(),
+    }
+}
+
+/// 장비 툴팁 본문 줄: "반지 종류", 능력치 줄([`gear_stat_lines`]), 특수 스킬 반지 경고 순.
+pub fn gear_body_lines(info: &Node) -> Vec<String> {
+    let mut lines: Vec<String> = special_skill_ring_line(info).into_iter().collect();
+    lines.extend(gear_stat_lines(info));
+    lines.extend(special_skill_ring_tags(info));
+    lines
+}
+
 /// 장비 `info` 노드의 최대 스타포스(0 이면 강화 불가).
 pub fn gear_max_star(info: &Node) -> i32 {
     max_star(info)
@@ -454,7 +515,7 @@ pub fn build_gear_tooltip_full(
 ) -> Option<GearTooltip> {
     let (node, source) = find_item_image(data_root, slot, item_id)?;
     let info = child(&node, "info").unwrap_or(&node);
-    let mut lines = gear_stat_lines(info);
+    let mut lines = gear_body_lines(info);
     let icon = child(info, "icon")
         .and_then(|n| n.first_canvas())
         .and_then(|png| wz_image::decode_png_ref_to_rgba(&png, &source).ok());
