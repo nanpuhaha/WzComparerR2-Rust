@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::daemon::DaemonMode;
-use super::relay::{relay, typed, with_artifact, RelayError};
+use super::relay::{fall_back, relay, typed, with_artifact, RelayError};
 use serde_json::{json, Value};
 use wz_avatar::{render_skill_tooltip, Skill};
 use wz_core::WzArchive;
@@ -353,6 +353,15 @@ fn count(value: &Value) -> usize {
     value.as_array().map_or(0, Vec::len)
 }
 
+/// 데몬 빌드에 Spine 런타임이 없을 때의 까닭.
+const NO_DAEMON_SPINE: &str = "데몬 빌드에 Spine 런타임이 없다";
+
+/// 데몬과 이 프로그램은 `spine` 기능만 다를 수 있다(연산 목록 지문은 같다). 이쪽에 런타임이 있으면
+/// `auto` 는 데몬이 못 하는 그리기를 프로세스 안에서 한다. `require` 는 데몬의 답을 그대로 쓴다.
+fn prefer_local_spine(mode: DaemonMode) -> bool {
+    cfg!(feature = "spine") && mode == DaemonMode::Auto
+}
+
 /// `wz spine-info`: `spine.info` 와 같은 함수(#111).
 pub fn cmd_spine_info(
     data_root: &Path,
@@ -367,6 +376,12 @@ pub fn cmd_spine_info(
         json!({ "path": path }),
         typed::<wz_app::ops::SpineInfoOutput>,
     )?;
+    let relayed = match relayed {
+        Some(info) if !info.runtime && prefer_local_spine(mode) => {
+            fall_back(mode, NO_DAEMON_SPINE.into())?
+        }
+        other => other,
+    };
     let info = match relayed {
         Some(info) => info,
         None => wz_app::ops::spine_info(
@@ -609,7 +624,15 @@ pub fn cmd_spine_render(
                 .collect::<Result<Vec<_>, _>>()?;
             Ok((output, pngs))
         },
-    )?;
+    );
+    let relayed = match relayed {
+        Err(RelayError::App(err))
+            if err.code == wz_app::ErrorCode::UnsupportedFormat && prefer_local_spine(mode) =>
+        {
+            fall_back(mode, err.message)?
+        }
+        other => other?,
+    };
     let (mut summary, pngs) = match relayed {
         Some(done) => done,
         None => {

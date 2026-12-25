@@ -83,7 +83,7 @@ pub fn relay<T>(
 }
 
 /// 데몬 결과를 쓰지 못한다. `auto` 는 까닭을 알리고 프로세스 안에서, `require` 는 멈춘다.
-fn fall_back<T>(mode: DaemonMode, why: String) -> Result<Option<T>, RelayError> {
+pub fn fall_back<T>(mode: DaemonMode, why: String) -> Result<Option<T>, RelayError> {
     if mode == DaemonMode::Require {
         return Err(RelayError::DaemonRequired(why));
     }
