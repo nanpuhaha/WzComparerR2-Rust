@@ -1080,7 +1080,8 @@ impl PropValue {
 pub enum CombinePropertiesError {
     /// 입력에 같은 `GearPropType` 이 두 번 있다 (`SortedDictionary.Add`).
     DuplicateKey(GearPropType),
-    /// `incAllStat` 값이 `int` 가 아니다 (`(int)prop.Value`).
+    /// 언박싱한 값이 `int` 가 아니다 (`(int)prop.Value`). V1 은 `incAllStat`,
+    /// V2 는 `incAllStat` 또는 `incMHP`.
     NotInt(GearPropType),
 }
 
@@ -1278,6 +1279,169 @@ fn combine_object_map(
             }
             _ => {
                 combined.insert(*prop, *value);
+            }
+        }
+    }
+    Ok(combined)
+}
+
+/// `Gear.CombinePropertiesV2` 결과 값.
+///
+/// 원본은 `object` 를 그대로 넘기지만 `incAllStat_incMHP`·`incAllStat_incMHP_incMMP`
+/// 두 키만은 `List<int>{올스탯, HP}` 를 담는다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CombinedPropValue {
+    /// 입력 값 그대로(또는 쌍을 접은 한쪽 값).
+    Value(PropValue),
+    /// `List<int>{ (int)incAllStat, (int)incMHP }`.
+    AllStatHp { all_stat: i32, hp: i32 },
+}
+
+const INC_ALL_STAT_MHP: GearPropType = GearPropType::named("incAllStat_incMHP");
+const INC_ALL_STAT_MHP_MMP: GearPropType = GearPropType::named("incAllStat_incMHP_incMMP");
+
+/// `Gear.CombinePropertiesV2(IEnumerable<KeyValuePair<GearPropType, object>>)` 의 int 판.
+///
+/// 원본 seotbeo `a718a32`(릴리스 `m26111600`)에서 세트 툴팁용으로 들어왔다.
+/// [`combine_properties`] 와 달리 `incAllStat` 는 HP 가 올스탯×25 가 아니어도
+/// `incMHP` 와 묶인다. 출력은 키 오름차순.
+pub fn combine_properties_v2(
+    props: &BTreeMap<GearPropType, i32>,
+) -> Vec<(GearPropType, CombinedPropValue)> {
+    let wrapped: BTreeMap<GearPropType, PropValue> = props
+        .iter()
+        .map(|(prop, value)| (*prop, PropValue::Int(*value)))
+        .collect();
+    // int 입력은 언박싱이 실패하지 않는다. 실패 경로가 없으니 빈 결과로 대신한다.
+    combine_v2_map(&wrapped)
+        .map(|combined| combined.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// `Gear.CombinePropertiesV2(IEnumerable<KeyValuePair<GearPropType, object>>)`.
+///
+/// 입력은 순서 있는 쌍 목록이다. 중복 키는 원본 `SortedDictionary.Add` 처럼
+/// [`CombinePropertiesError::DuplicateKey`], `(int)` 언박싱 실패는
+/// [`CombinePropertiesError::NotInt`] 로 돌려준다.
+pub fn combine_properties_v2_object(
+    props: &[(GearPropType, PropValue)],
+) -> Result<Vec<(GearPropType, CombinedPropValue)>, CombinePropertiesError> {
+    let mut prop_cache = BTreeMap::new();
+    for (prop, value) in props {
+        if prop_cache.insert(*prop, *value).is_some() {
+            return Err(CombinePropertiesError::DuplicateKey(*prop));
+        }
+    }
+    Ok(combine_v2_map(&prop_cache)?.into_iter().collect())
+}
+
+/// 원본 `CombinePropertiesV2` 본문. 합성 키는 모두 원래 키보다 번호가 작아
+/// 먼저 처리되므로 `combinedProps.Add` 가 겹치는 일은 없다.
+fn combine_v2_map(
+    prop_cache: &BTreeMap<GearPropType, PropValue>,
+) -> Result<BTreeMap<GearPropType, CombinedPropValue>, CombinePropertiesError> {
+    let mut combined: BTreeMap<GearPropType, CombinedPropValue> = BTreeMap::new();
+    // 짝이 같은 값이면 합성 키 하나로 접는다(`incMHPr`/`incPAD`/`incPDD`/`incACC` 계열).
+    fn pair(
+        combined: &mut BTreeMap<GearPropType, CombinedPropValue>,
+        prop_cache: &BTreeMap<GearPropType, PropValue>,
+        prop: GearPropType,
+        value: PropValue,
+        (left, right, merged): (GearPropType, GearPropType, GearPropType),
+    ) {
+        if combined.contains_key(&merged) {
+            return;
+        }
+        let other = if prop == left { right } else { left };
+        if prop_cache.get(&other).is_some_and(|o| value.equals(*o)) {
+            combined.insert(merged, CombinedPropValue::Value(value));
+            return;
+        }
+        combined.insert(prop, CombinedPropValue::Value(value));
+    }
+    let as_int = |prop: GearPropType, value: PropValue| {
+        value.as_int().ok_or(CombinePropertiesError::NotInt(prop))
+    };
+    for (&prop, &value) in prop_cache {
+        match prop {
+            INC_ALL_STAT => {
+                if combined.contains_key(&INC_ALL_STAT_MHP)
+                    || combined.contains_key(&INC_ALL_STAT_MHP_MMP)
+                {
+                    continue;
+                }
+                let mhp = prop_cache.get(&INC_MHP).copied();
+                let mmp = prop_cache.get(&INC_MMP).copied();
+                if let (Some(mhp), None) = (mhp, mmp) {
+                    // `new List<int>() { (int)prop.Value, (int)obj }` — 올스탯을 먼저 언박싱한다.
+                    let all_stat = as_int(prop, value)?;
+                    let hp = as_int(INC_MHP, mhp)?;
+                    combined.insert(
+                        INC_ALL_STAT_MHP,
+                        CombinedPropValue::AllStatHp { all_stat, hp },
+                    );
+                    continue;
+                }
+                if let (Some(mhp), Some(mmp)) = (mhp, mmp) {
+                    if mhp.equals(mmp) {
+                        let all_stat = as_int(prop, value)?;
+                        let hp = as_int(INC_MHP, mhp)?;
+                        combined.insert(
+                            INC_ALL_STAT_MHP_MMP,
+                            CombinedPropValue::AllStatHp { all_stat, hp },
+                        );
+                        continue;
+                    }
+                }
+                combined.insert(prop, CombinedPropValue::Value(value));
+            }
+            INC_MHP | INC_MMP => {
+                // `case incMHP:` 는 `incAllStat_incMHP` 가 있으면 빠지고 `case incMMP:` 로 간다.
+                if prop == INC_MHP && combined.contains_key(&INC_ALL_STAT_MHP) {
+                    continue;
+                }
+                if combined.contains_key(&INC_MHP_MMP)
+                    || combined.contains_key(&INC_ALL_STAT_MHP_MMP)
+                {
+                    continue;
+                }
+                let other = if prop == INC_MHP { INC_MMP } else { INC_MHP };
+                if prop_cache.get(&other).is_some_and(|o| value.equals(*o)) {
+                    combined.insert(INC_MHP_MMP, CombinedPropValue::Value(value));
+                    continue;
+                }
+                combined.insert(prop, CombinedPropValue::Value(value));
+            }
+            INC_MHPR | INC_MMPR => pair(
+                &mut combined,
+                prop_cache,
+                prop,
+                value,
+                (INC_MHPR, INC_MMPR, INC_MHPR_MMPR),
+            ),
+            INC_PAD | INC_MAD => pair(
+                &mut combined,
+                prop_cache,
+                prop,
+                value,
+                (INC_PAD, INC_MAD, INC_PAD_MAD),
+            ),
+            INC_PDD | INC_MDD => pair(
+                &mut combined,
+                prop_cache,
+                prop,
+                value,
+                (INC_PDD, INC_MDD, INC_PDD_MDD),
+            ),
+            INC_ACC | INC_EVA => pair(
+                &mut combined,
+                prop_cache,
+                prop,
+                value,
+                (INC_ACC, INC_EVA, INC_ACC_EVA),
+            ),
+            _ => {
+                combined.insert(prop, CombinedPropValue::Value(value));
             }
         }
     }
