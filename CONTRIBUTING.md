@@ -65,8 +65,9 @@ gate 가 다 보지 않는 것이 있어, 해당하면 따로 돌립니다.
 
 | 바꾼 것 | 더 돌릴 것 |
 |---|---|
-| 의존성, `deny.toml`, `xtask/src/arch.rs` | `cargo xtask verify-deny-cases` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 필요) |
+| 의존성, `deny.toml`, `crates/wz-gui/deny.toml`, `xtask/src/arch.rs` | `cargo xtask verify-deny-cases` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 필요) |
 | Linux 에서 고친 `wz-gui` | `cargo clippy --manifest-path crates/wz-gui/Cargo.toml --no-default-features --all-targets -- -D warnings` |
+| Spine 관련 코드(`spine` 기능) | 아래 [Spine 기능](#spine-기능) |
 
 - cargo-deny 가 없으면 gate 는 의존성 금지 검사를 알리고 건너뜁니다. CI 의 `crate-boundaries` 가 이 검사와
   `verify-deny-cases` 를 돌립니다.
@@ -74,6 +75,21 @@ gate 가 다 보지 않는 것이 있어, 해당하면 따로 돌립니다.
   반영됩니다.
 - `wz-gui` 시험은 Windows 의 gate 에서만 돌고, Linux 의 gate 는 `wz-gui` 시험 코드를 린트하지 않습니다.
 - MSRV 는 CI 의 `test (ubuntu-latest)` 가 잠금 파일 그대로 확인합니다.
+
+### Spine 기능
+
+공식 Spine 런타임을 쓰는 `spine` 기능은 기본으로 꺼져 있어([`docs/spine.md`](docs/spine.md)) gate 가 보지
+않습니다. CI 의 `test (ubuntu-latest)` 가 기능을 켜고 따로 돌리는 아래 검사를 로컬에서도 확인해 주세요.
+
+```bash
+export WZ_DAEMON=off   # 떠 있는 데몬을 거치지 않게
+features=wz-spine/runtime,wz-app/spine,wz-cli/spine
+cargo +1.90 check -p wz-spine -p wz-app -p wz-cli --all-targets --features "$features" --locked
+cargo clippy -p wz-spine -p wz-app -p wz-cli --all-targets --features "$features" -- -D warnings
+cargo test -p wz-spine -p wz-app -p wz-cli --features "$features" --lib --test spine_ops --test spine_cli
+```
+
+첫 번째 `cargo +1.90` 검사에는 `rustup toolchain install 1.90 --profile minimal` 로 받은 툴체인이 필요합니다.
 
 ### 골든 파일
 
@@ -106,8 +122,9 @@ C# 하네스([`tools/csharp-worldmap/README.md`](tools/csharp-worldmap/README.md
 
 ## 코드 규칙
 
-- **크레이트 경계**: 직접 의존성과 소스 경로는 `xtask/src/arch.rs` 의 `RULES`, 전이 의존성은 `deny.toml` 이
-  정합니다. 검사를 통과시키려고 규칙을 넓히지 말고, 꼭 필요하면 PR 에 이유를 적어 주세요.
+- **크레이트 경계**: 직접 의존성과 소스 경로는 `xtask/src/arch.rs` 의 `RULES` 가 정합니다. 전이 의존성은
+  워크스페이스가 루트 `deny.toml`, 독립 패키지인 `wz-gui` 가 `crates/wz-gui/deny.toml` 을 따로 씁니다.
+  검사를 통과시키려고 규칙을 넓히지 말고, 꼭 필요하면 PR 에 이유를 적어 주세요.
 - **패닉과 출력**: 시험 밖의 코드에 `unwrap`·`expect`·`panic!` 을 늘리지 않고 오류를 돌려줍니다. 라이브러리
   크레이트에는 `println!`·`eprintln!` 도 넣지 않습니다(`wz` 같은 바이너리는 예외). 개수를 줄였다면
   `cargo xtask lint-ratchet --update` 로 기준선을 낮춰 주세요.
