@@ -362,6 +362,22 @@ fn prefer_local_spine(mode: DaemonMode) -> bool {
     cfg!(feature = "spine") && mode == DaemonMode::Auto
 }
 
+/// 그리는 연산(`spine.render`, Spine 층이 있는 `anim.overlay`)의 데몬 답이 "런타임 없음"이면
+/// [`prefer_local_spine`] 에 따라 프로세스 안에서 돌게 한다.
+fn local_if_daemon_lacks_spine<T>(
+    mode: DaemonMode,
+    relayed: Result<Option<T>, RelayError>,
+) -> Result<Option<T>, RelayError> {
+    match relayed {
+        Err(RelayError::App(err))
+            if err.code == wz_app::ErrorCode::UnsupportedFormat && prefer_local_spine(mode) =>
+        {
+            fall_back(mode, err.message)
+        }
+        other => other,
+    }
+}
+
 /// `wz spine-info`: `spine.info` 와 같은 함수(#111).
 pub fn cmd_spine_info(
     data_root: &Path,
@@ -532,8 +548,8 @@ pub fn cmd_overlay(
             &[("root", data_root)],
             input,
             with_artifact("animation"),
-        )?;
-        if let Some((output, bytes)) = relayed {
+        );
+        if let Some((output, bytes)) = local_if_daemon_lacks_spine(mode, relayed)? {
             write_out(out, &bytes)?;
             println!(
                 "오버레이 층 {}개, {}프레임 저장: {} ({}x{})",
@@ -625,14 +641,7 @@ pub fn cmd_spine_render(
             Ok((output, pngs))
         },
     );
-    let relayed = match relayed {
-        Err(RelayError::App(err))
-            if err.code == wz_app::ErrorCode::UnsupportedFormat && prefer_local_spine(mode) =>
-        {
-            fall_back(mode, err.message)?
-        }
-        other => other?,
-    };
+    let relayed = local_if_daemon_lacks_spine(mode, relayed)?;
     let (mut summary, pngs) = match relayed {
         Some(done) => done,
         None => {
