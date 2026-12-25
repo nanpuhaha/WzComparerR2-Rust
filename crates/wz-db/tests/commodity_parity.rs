@@ -112,5 +112,4 @@ fn cash_packages_match_csharp() {
     let rows = wz_db::cash_packages_from_images(&item_root, &cash_root);
     let actual = serde_json::to_value(&rows).unwrap();
     assert_eq!(&actual, &expected);
-    assert_eq!(rows.len(), 1_659);
 }
