@@ -238,6 +238,32 @@ fn set_tooltip_without_combine_keeps_lines_in_prop_order() {
     );
 }
 
+#[test]
+fn set_tooltip_keeps_out_of_range_values() {
+    // `as i32` 로 자르면 4294967326 이 30 이 되어 incMAD 30 과 잘못 합쳐진다.
+    let wide = (1_i64 << 32) + 30;
+    let set = set_with(&[("incPAD", wide), ("incMAD", 30), ("incSTR", wide)]);
+    for combine in [true, false] {
+        let lines = &build_set_item_tooltip(&set, None, combine).effects[0].lines;
+        assert_eq!(
+            lines,
+            &vec![
+                format!("STR : +{wide}"),
+                format!("공격력 : +{wide}"),
+                "마력 : +30".to_string(),
+            ],
+            "combine={combine}"
+        );
+    }
+    // 올스탯 쌍도 범위 밖 HP 와는 묶지 않는다.
+    let set = set_with(&[("incAllStat", 10), ("incMHP", wide)]);
+    let lines = &build_set_item_tooltip(&set, None, true).effects[0].lines;
+    assert_eq!(
+        lines,
+        &vec!["올스탯 : +10".to_string(), format!("최대 HP : +{wide}")]
+    );
+}
+
 /// C# 하네스 `gearcombinev2` 출력과 대조한다. fixture 가 아직 없으면 건너뛴다.
 #[test]
 fn matches_csharp_fixture() {

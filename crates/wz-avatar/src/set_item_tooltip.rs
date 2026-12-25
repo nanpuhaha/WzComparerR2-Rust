@@ -27,7 +27,8 @@ enum EffectProp<'a> {
 ///
 /// `SetItemEffect.props` 는 `SortedDictionary<GearPropType, object>` 라 키 번호 순으로
 /// 돌고, `PropsV5` 는 `Gear.IsV5SupportPropType` 이 거짓인 키(`incMDD`·`incACC`·`incEVA`
-/// 계열)를 뺀다. 합산은 int 값만 대상이라 목록 값(`Option` 등)은 그대로 둔다.
+/// 계열)를 뺀다. 합산은 `i32` 범위의 int 값만 대상이라 목록 값(`Option` 등)과 범위 밖
+/// 값은 그대로 둔다.
 fn effect_props(effect: &SetItemEffect, combine: bool) -> Vec<(GearPropType, EffectProp<'_>)> {
     let mut v5: Vec<(GearPropType, &SetProp)> = effect
         .props
@@ -45,14 +46,20 @@ fn effect_props(effect: &SetItemEffect, combine: bool) -> Vec<(GearPropType, Eff
             })
             .collect();
     }
-    let ints: BTreeMap<GearPropType, i32> = v5
-        .iter()
-        .filter_map(|(prop, value)| match value {
-            // 원본 값은 `int` 로 들어온다(`Convert.ToInt32`).
-            SetProp::Int(v) => Some((*prop, *v as i32)),
-            _ => None,
-        })
-        .collect();
+    // 원본 값은 `int` 다. 파서가 `i64` 로 보존한 범위 밖 값은 잘라서 합치면 다른
+    // 값끼리 같아질 수 있어, 합산에 넣지 않고 원래 값으로 따로 그린다.
+    let mut ints: BTreeMap<GearPropType, i32> = BTreeMap::new();
+    let mut wide: Vec<(GearPropType, i64)> = Vec::new();
+    for (prop, value) in &v5 {
+        if let SetProp::Int(v) = value {
+            match i32::try_from(*v) {
+                Ok(v) => {
+                    ints.insert(*prop, v);
+                }
+                Err(_) => wide.push((*prop, *v)),
+            }
+        }
+    }
     let mut out: Vec<(GearPropType, EffectProp<'_>)> = combine_properties_v2(&ints)
         .into_iter()
         .map(|(prop, value)| match value {
@@ -64,6 +71,7 @@ fn effect_props(effect: &SetItemEffect, combine: bool) -> Vec<(GearPropType, Eff
             }
         })
         .collect();
+    out.extend(wide.into_iter().map(|(prop, v)| (prop, EffectProp::Int(v))));
     out.extend(v5.into_iter().filter_map(|(prop, value)| match value {
         SetProp::Int(_) => None,
         other => Some((prop, EffectProp::Other(other))),
