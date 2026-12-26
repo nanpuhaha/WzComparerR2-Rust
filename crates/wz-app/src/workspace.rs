@@ -588,6 +588,13 @@ fn dir_children(dir: &VDir) -> Result<Vec<(String, NodeKind)>, AppError> {
         };
         push(entry.name.clone(), kind);
     }
+    // 읽지 못한 팩에만 있는 폴더도 목록에 둔다. 빼면 루트를 훑는 연산이 그 폴더를 모르고 지나간다.
+    // 들어가면 [`dir_child`] 가 그 팩의 오류를 낸다.
+    for (file, _) in &dir.unreadable {
+        if let Some(folder) = wz_core::packs::folder_of(file) {
+            push(folder.to_owned(), NodeKind::Directory);
+        }
+    }
     Ok(out)
 }
 

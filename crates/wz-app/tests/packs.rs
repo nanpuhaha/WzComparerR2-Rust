@@ -295,6 +295,29 @@ fn an_unreadable_pack_blocks_only_its_own_folder() {
     assert!(err.message.contains("other.mn"), "{}", err.message);
 }
 
+#[test]
+fn a_folder_only_an_unreadable_pack_has_is_listed_and_not_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    pack(&root, "Mob_00000.ms", "Mob", &corpus_builder::models_pkg1());
+    write(&root, "Packs/Skill_00000.ms", b"not a pack");
+    let engine = Engine::default();
+    let run = |op: &str, input: Value| call(&engine, op, &root, input);
+    let list = run("node.list", json!({ "path": "" })).unwrap();
+    assert!(list.to_string().contains("\"Skill\""), "{list}");
+    // 루트 전체를 훑으면 빠진 채로 끝나지 않고 알린다. 다른 폴더만 보면 된다.
+    for (op, mut input) in [
+        ("node.search", json!({ "name": "maxHP" })),
+        ("node.query", json!({ "props": ["info/maxHP=150"] })),
+    ] {
+        input["path"] = json!("");
+        let err = run(op, input.clone()).unwrap_err();
+        assert!(err.message.contains("Skill_00000.ms"), "{op}: {err:?}");
+        input["path"] = json!("Mob");
+        run(op, input).unwrap();
+    }
+}
+
 /// 열 권한이 없는 팩도 그 폴더만 막는다. 관리자(root)는 권한을 무시하므로 건너뛴다.
 #[cfg(unix)]
 #[test]
