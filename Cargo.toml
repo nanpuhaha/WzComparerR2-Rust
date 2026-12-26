@@ -102,7 +102,8 @@ lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
 flate2 = "1.0"
 crc32fast = "1.4"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# `float_roundtrip`: 데몬·MCP 가 JSON 으로 받은 실수를 다시 쓸 때 끝자리가 달라지지 않게 한다(#234).
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 # 연산 입력·출력의 JSON Schema(2020-12). MCP 도구 스키마와 `wz ops` 가 여기서 나온다.
 schemars = "1.2"
 regex = "1.11"

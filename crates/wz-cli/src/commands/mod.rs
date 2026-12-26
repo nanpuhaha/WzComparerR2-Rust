@@ -37,6 +37,7 @@ mod ops;
 mod oracle;
 pub use ops::*;
 mod patch;
+pub mod relay;
 mod sound;
 pub use oracle::*;
 pub use patch::*;

@@ -383,6 +383,338 @@ fn export_png_follows_the_daemon_mode() {
     );
 }
 
+fn write(path: PathBuf, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// `dir` 아래 모든 파일의 상대 경로와 바이트.
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path.strip_prefix(dir).unwrap().to_path_buf(), bytes);
+            }
+        }
+    }
+    found
+}
+
+/// 운영체제 기본 폰트(툴팁 그림용). 없으면 툴팁 그림은 두 길 모두 같은 오류로 끝난다.
+fn system_font() -> Vec<u8> {
+    [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+    .into_iter()
+    .find_map(|path| std::fs::read(path).ok())
+    .unwrap_or_default()
+}
+
+/// 아래 표의 명령이 쓰는 합성 데이터.
+fn command_data(dir: &Path) {
+    use wz_unity::sample::{write_sample, SampleSpec};
+    data_root(dir);
+    let (map, tile, obj, back) = corpus_builder::map_scene_pkg1();
+    let (body, cap) = corpus_builder::avatar_canvas_pkg1();
+    let mini = corpus_builder::minimap_pkg1();
+    for (rel, bytes) in [
+        (
+            "Data/Character/Weapon/Weapon_000.wz",
+            corpus_builder::props_pkg1(),
+        ),
+        ("Data/Effect/Effect_000.wz", corpus_builder::spine_pkg1()),
+        ("Tip/Mob/Mob_000.wz", corpus_builder::models_pkg1()),
+        (
+            "Tip/Item/Consume/Consume_000.wz",
+            corpus_builder::item_tooltip_pkg1(),
+        ),
+        (
+            "Tip/String/String_000.wz",
+            corpus_builder::world_strings_pkg1(),
+        ),
+        (
+            "Tip/Etc/Etc_001.wz",
+            corpus_builder::font_etc_pkg1(&system_font()),
+        ),
+        ("Scene/Map/Map/Map1/Map1_000.wz", map),
+        ("Scene/Map/Tile/Tile_000.wz", tile),
+        ("Scene/Map/Obj/Obj_000.wz", obj),
+        ("Scene/Map/Back/Back_000.wz", back),
+        ("Avatar/Character/_Canvas/_Canvas_000.wz", body),
+        ("Avatar/Character/Cap/_Canvas/_Canvas_000.wz", cap),
+        ("Mini/Map/Map/Map1/Map1_000.wz", mini.map),
+        ("Mini/Map/Map_000.wz", mini.helper),
+        ("Mini/UI/UI_000.wz", mini.ui),
+        ("Mini/Npc/Npc_000.wz", mini.npc),
+        ("Mini/Mob/Mob_000.wz", mini.mob),
+        ("UI.wz", corpus_builder::chat_balloon_pkg1()),
+        ("Overlay.wz", corpus_builder::overlay_pkg1()),
+        (
+            "scene.json",
+            br##"{ "layers": [{ "path": "Effect.img/anim" }], "background": "#ffffff" }"##.to_vec(),
+        ),
+        // 같은 장면을 필드 순서 배열로 쓴 것(층까지). 장면 파일은 이 모양도 읽는다.
+        (
+            "scene_array.json",
+            br##"[[["Effect.img/anim"]], null, "#ffffff"]"##.to_vec(),
+        ),
+    ] {
+        write(dir.join(rel), &bytes);
+    }
+    wz_unity::sample::write_classic_dir(&dir.join("Classic")).unwrap();
+    write_sample(&dir.join("ClassicA"), &SampleSpec::default()).unwrap();
+    let changed = SampleSpec {
+        info: 9,
+        ..SampleSpec::default()
+    };
+    write_sample(&dir.join("ClassicB"), &changed).unwrap();
+}
+
+/// 데몬으로 돌리는 기존 명령(#234)은 `require` 와 `off` 의 표준 출력·표준 오류·종료 코드·저장한 파일이
+/// 같고, 실제로 데몬이 그 연산을 돌렸다(로그). `{out}` 은 실행마다 따로 만드는 폴더다.
+#[test]
+fn commands_relayed_to_the_daemon_match_in_process_runs() {
+    const CASES: &[(&str, &str)] = &[
+        ("archive.detect", "detect Data/Item/Item_000.wz"),
+        ("archive.detect", "detect Data/Item/Item_000.wz --json"),
+        ("archive.detect", "detect scene.json"),
+        ("archive.detect", "detect 없음.wz"),
+        ("archive.tree", "tree Data/Item/Item_000.wz --json"),
+        ("archive.tree", "tree Data --json"),
+        ("canvas.export_png", "export-png Data Item/canvas.img --out {out}/a.png"),
+        ("node.export_xml", "export-xml Data Item/01000000.img --out {out}/sub/a.xml"),
+        // `.img` 를 뺀 이름과, 끝내 없는 이름.
+        ("node.export_xml", "export-xml Data/Item/Item_000.wz canvas --include-png --out {out}/b.xml"),
+        ("node.export_xml", "export-xml Data/Item/Item_000.wz nope --out {out}/c.xml"),
+        ("item.tooltip_image", "item-tooltip-image Tip Item/Consume/0200.img/02000000 --out {out}/i.png --json"),
+        ("item.tooltip_image", "item-tooltip-image Tip Item/Consume/0200.img/02000000 --out {out}/i.png"),
+        ("tooltip.image", "tooltip-images --kind mob Tip Mob/8800000.img Mob/9999999.img --out {out}/t"),
+        ("tooltip.image", "tooltip-images --kind mob Tip Mob/8800000.img Mob/9999999.img --out {out}/t --json"),
+        ("avatar.render", "avatar-render Avatar --item 1002000 --out {out}/v.png"),
+        ("avatar.render", "avatar-render Avatar --item 1002000:Cap --action stand1 --frame 1 --out {out}/v.png --json"),
+        ("character.stats", "character Data --level 10 --eq 1000000 --eq 1999999"),
+        ("character.stats", "character Data --level 10 --eq 1000000 --json"),
+        ("character.stats", "character Data --version nope"),
+        ("map.render", "map-render Scene Map/Map/Map1/100000000.img --out {out}/m.png"),
+        ("map.render", "map-render Scene Map/Map/Map1/100000000.img --rect=-10,-10,30,30 --out {out}/m.png --json"),
+        ("map.minimap", "map-minimap Mini Map/Map/Map1/100000000.img --out {out}/m.png"),
+        ("map.minimap", "map-minimap Mini Map/Map/Map1/100000000.img --mirror --center=-50,0 --out {out}/m.png --json"),
+        ("spine.info", "spine-info Data Effect/Spine.img/v4"),
+        ("spine.info", "spine-info Data Effect/Spine.img/v4 --json"),
+        ("spine.render", "spine-render Data Effect/Spine.img/v4/box.json --fps 10 --out {out}/s"),
+        ("spine.render", "spine-render Data Effect/Spine.img/v4/box.json --fps 10 --out {out}/s --json"),
+        ("chat_balloon.ring", "chat-balloon-ring UI.wz ChatBalloon.img/ring --out {out}/r.png"),
+        ("chat_balloon.ring", "chat-balloon-ring UI.wz ChatBalloon.img/ring --format gif --out {out}/r.gif"),
+        ("chat_balloon.ring", "chat-balloon-ring UI.wz ChatBalloon.img/broken --out {out}/r.png"),
+        ("anim.overlay", "overlay Overlay.wz scene.json --out {out}/o.png"),
+        ("anim.overlay", "overlay Overlay.wz scene.json --format gif --out {out}/o.gif"),
+        ("anim.overlay", "overlay Overlay.wz scene_array.json --out {out}/o.png"),
+        ("anim.overlay", "overlay Overlay.wz scene_array.json --format gif --out {out}/o.gif"),
+        ("unity.info", "unity-info Classic"),
+        ("unity.info", "unity-info Classic --json"),
+        ("unity.list", "unity-ls Classic Character/00002000.img"),
+        ("unity.list", "unity-ls Classic --json"),
+        ("unity.image", "unity-image Classic Character/00002000.img/stand/0 --out {out}/u.png"),
+        ("unity.image", "unity-image Classic Character/00002000.img/info --out {out}/u.png"),
+        ("unity.sound", "unity-sound Classic Sound/Bgm00.img/GoPicnic --out {out}/u.ogg"),
+        ("unity.compare", "unity-compare ClassicA ClassicB"),
+        ("unity.compare", "unity-compare ClassicA ClassicB --pixels --json"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    command_data(dir.path());
+    let temp = dir.path().join("tmp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let log = dir.path().join("wzd.log");
+    let log_arg = log.display().to_string();
+    let daemon = Daemon::start_with(dir.path(), &["--log-file", &log_arg]);
+    let calls = |op: &str| {
+        let text = std::fs::read_to_string(&log).unwrap();
+        text.matches(&format!("op={op} ")).count()
+    };
+    let run = |mode: &str, line: &str| {
+        let out = dir.path().join("out");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(["--daemon", mode])
+            .args(line.replace("{out}", "out").split(' '))
+            .current_dir(dir.path())
+            .env("WZ_DAEMON_SOCKET", &daemon.socket)
+            .env("TMPDIR", &temp)
+            .env("TMP", &temp)
+            .output()
+            .unwrap();
+        (output, files(&out))
+    };
+    for (op, line) in CASES {
+        let (off, off_files) = run("off", line);
+        let before = calls(op);
+        let (on, on_files) = run("require", line);
+        assert!(
+            calls(op) > before,
+            "{line}: 데몬이 {op} 를 돌리지 않았다\n{on:?}"
+        );
+        // 데몬에는 절대 경로를 보내므로 연산이 되돌려 주는 데이터 경로도 절대 경로다.
+        // macOS 는 임시 폴더(`/var`)가 `/private/var` 링크라 작업 폴더가 푼 경로로 보인다.
+        let roots = [
+            dir.path().canonicalize().unwrap(),
+            std::path::absolute(dir.path()).unwrap(),
+        ];
+        let plain = |bytes: &[u8]| {
+            let mut text = String::from_utf8_lossy(bytes).into_owned();
+            for root in &roots {
+                let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+                text = text
+                    .replace(&prefix.replace('\\', "\\\\"), "")
+                    .replace(&prefix, "");
+            }
+            text
+        };
+        assert_eq!(on.status.code(), off.status.code(), "{line}: {on:?}");
+        assert_eq!(plain(&on.stdout), plain(&off.stdout), "{line}");
+        assert_eq!(plain(&on.stderr), plain(&off.stderr), "{line}");
+        assert!(on_files == off_files, "{line}: 저장한 파일이 다르다");
+        if line.contains("{out}") && on.status.success() {
+            assert!(!on_files.is_empty(), "{line}: 저장한 파일이 없다");
+        }
+    }
+    // 배열 장면은 두 길에서 똑같이 실패하는 것이 아니라 객체 장면과 같은 그림이 된다.
+    for mode in ["off", "require"] {
+        for format in ["apng", "gif"] {
+            let [object, array] = ["scene", "scene_array"].map(|scene| {
+                let line =
+                    format!("overlay Overlay.wz {scene}.json --format {format} --out {{out}}/o");
+                let (output, files) = run(mode, &line);
+                assert!(output.status.success(), "{mode}: {line}: {output:?}");
+                files
+            });
+            assert!(object == array, "{mode} {format}: 저장한 파일이 다르다");
+        }
+    }
+    let left: Vec<_> = std::fs::read_dir(&temp).unwrap().flatten().collect();
+    assert!(left.is_empty(), "임시 산출물이 남았다: {left:?}");
+}
+
+/// 응답에 바로 넣지 못하는 큰 산출물(256 KiB 초과)도 같은 파일이 되고, 데몬이 쓴 임시 파일은 남지 않는다.
+#[test]
+fn large_artifacts_match_and_leave_no_temporary_files() {
+    let dir = tempfile::tempdir().unwrap();
+    // 압축되지 않는 400x400 그림(약 640 KB).
+    let mut state = 1u32;
+    let texels: Vec<u8> = (0..400 * 400 * 4)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let mut builder = corpus_builder::WzBuilder::new();
+    let root = builder.root_property_begin();
+    let format = corpus_builder::tex_format::ARGB8888;
+    builder.canvas_plain("canvas", 400, 400, format, 0, 1, &texels);
+    builder.root_property_end(root, 1);
+    let body = builder.into_vec();
+    write(
+        dir.path().join("Big.wz"),
+        &corpus_builder::pkg1_with_images(&[("big.img", &body)]),
+    );
+    let temp = dir.path().join("tmp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let daemon = Daemon::start(dir.path());
+    for (command, extra) in [
+        ("export-png", &["--out"][..]),
+        ("export-xml", &["--include-png", "--out"]),
+    ] {
+        let run = |mode: &str| {
+            let out = dir.path().join(format!("{mode}.bin"));
+            let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+                .args(["--daemon", mode, command, "Big.wz", "big.img"])
+                .args(extra)
+                .arg(&out)
+                .current_dir(dir.path())
+                .env("WZ_DAEMON_SOCKET", &daemon.socket)
+                .env("TMPDIR", &temp)
+                .env("TMP", &temp)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{command} {mode}: {output:?}");
+            std::fs::read(out).unwrap()
+        };
+        let local = run("off");
+        assert!(local.len() > 256 * 1024, "{command}: {}", local.len());
+        assert!(run("require") == local, "{command}: 바이트가 다르다");
+        let left: Vec<_> = std::fs::read_dir(&temp).unwrap().flatten().collect();
+        assert!(left.is_empty(), "{command}: 임시 산출물이 남았다: {left:?}");
+    }
+}
+
+/// JSON 에 담지 못하는(UTF-8 이 아닌) 경로는 `auto` 가 까닭을 알리고 프로세스 안에서, `require` 는
+/// 종료 코드 4. macOS·Windows 는 이런 이름을 만들 수 없어 Linux 에서만 본다.
+#[cfg(target_os = "linux")]
+#[test]
+fn non_utf8_paths_stay_in_process() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let odd = std::ffi::OsStr::from_bytes(b"a\xff");
+    let file = dir.path().join(odd);
+    write(file.clone(), &corpus_builder::props_pkg1());
+    // 인자는 평범한 상대 경로지만 작업 폴더 이름이 UTF-8 이 아니다.
+    let folder = dir.path().join("sub").join(odd);
+    write(folder.join("a.wz"), &corpus_builder::props_pkg1());
+    let daemon = Daemon::start(dir.path());
+    for (cwd, arg) in [(dir.path(), file.as_path()), (&folder, Path::new("a.wz"))] {
+        let run = |mode: &str| {
+            Command::new(env!("CARGO_BIN_EXE_wz"))
+                .args(["--daemon", mode, "tree", "--json"])
+                .arg(arg)
+                .current_dir(cwd)
+                .env("WZ_DAEMON_SOCKET", &daemon.socket)
+                .output()
+                .unwrap()
+        };
+        let (off, auto, require) = (run("off"), run("auto"), run("require"));
+        assert!(off.status.success(), "{off:?}");
+        assert_eq!(auto.stdout, off.stdout, "{auto:?}");
+        assert!(String::from_utf8_lossy(&auto.stderr).contains("UTF-8"));
+        assert_eq!(require.status.code(), Some(4), "{require:?}");
+    }
+}
+
+/// 데몬이 없으면 `auto` 는 조용히 프로세스 안에서, `require` 는 아무것도 쓰지 않고 종료 코드 4.
+#[test]
+fn relayed_commands_without_a_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    data_root(dir.path());
+    let export = |mode: &str| {
+        let args = [
+            "--daemon",
+            mode,
+            "export-xml",
+            "Data",
+            "Item/canvas.img",
+            "--out",
+            "a.xml",
+        ];
+        wz_without_daemon(dir.path(), &args)
+    };
+    let required = export("require");
+    assert_eq!(required.status.code(), Some(4), "{required:?}");
+    assert!(required.stdout.is_empty());
+    assert!(!dir.path().join("a.xml").exists());
+    let auto = export("auto");
+    assert!(auto.status.success(), "{auto:?}");
+    assert!(auto.stderr.is_empty(), "{auto:?}");
+    assert!(dir.path().join("a.xml").exists());
+}
+
 /// 데몬을 거치지 않는 데이터 명령은 `--daemon require` 면(데몬이 떠 있어도) 돌지 않고 종료 코드 4.
 /// `WZ_DAEMON=require` 도 같고, auto·off 와 관리 명령은 그대로 돈다.
 #[test]
@@ -409,6 +741,24 @@ fn require_refuses_commands_that_never_use_the_daemon() {
         assert_eq!(out.status.code(), Some(4), "{args:?} {env:?}: {out:?}");
         assert!(out.stdout.is_empty());
         assert!(String::from_utf8_lossy(&out.stderr).contains("wz call"));
+    }
+    // 연산이 만들지 못하는 형식도 같다.
+    for args in [
+        &[
+            "chat-balloon-ring",
+            "Data",
+            "a.img",
+            "--format",
+            "frames",
+            "--out",
+            "f",
+        ][..],
+        &[
+            "overlay", "Data", "a.json", "--format", "frames", "--out", "f",
+        ],
+    ] {
+        let out = run(&[&["--daemon", "require"], args].concat(), None);
+        assert_eq!(out.status.code(), Some(4), "{args:?}: {out:?}");
     }
     for mode in ["auto", "off"] {
         let mut args = vec!["--daemon", mode];

@@ -48,7 +48,7 @@ pub struct SpineInfoInput {
 }
 
 /// 아틀라스 페이지.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SpinePage {
     /// 페이지 이름(아틀라스 노드의 형제 캔버스 경로).
     pub name: String,
@@ -57,7 +57,7 @@ pub struct SpinePage {
 }
 
 /// 애니메이션.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SpineAnimation {
     pub name: String,
     /// 길이(초).
@@ -65,7 +65,8 @@ pub struct SpineAnimation {
 }
 
 /// `spine.info` 출력.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#234).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SpineInfoOutput {
     /// 데이터의 Spine 버전(`4.1.19`).
     pub version: String,

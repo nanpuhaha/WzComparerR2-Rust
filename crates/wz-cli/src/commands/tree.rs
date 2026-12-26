@@ -3,17 +3,29 @@ pub fn cmd_tree(
     hash_version: u64,
     shallow: bool,
     json: bool,
+    mode: super::daemon::DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use wz_core::WzArchive;
 
     if json {
         // `archive.tree`(#64)과 같은 함수.
-        let engine = wz_app::Engine::default();
-        let cx = wz_app::OpContext::new(
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            wz_app::ArtifactPolicy::new(std::env::temp_dir()),
-        );
-        let out = wz_app::ops::tree_file(&engine, path, hash_version, shallow, &cx)?;
+        let relayed = super::relay::relay(
+            mode,
+            "archive.tree",
+            &[("path", path)],
+            serde_json::json!({ "hash_version": hash_version, "shallow": shallow }),
+            super::relay::typed::<wz_app::ops::TreeOutput>,
+        )?;
+        let out = match relayed {
+            Some(out) => out,
+            None => wz_app::ops::tree_file(
+                &wz_app::Engine::default(),
+                path,
+                hash_version,
+                shallow,
+                &super::ops::local_context(),
+            )?,
+        };
         println!("{}", serde_json::to_string(&out)?);
         return Ok(());
     }

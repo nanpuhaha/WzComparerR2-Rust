@@ -54,7 +54,11 @@ pub trait Operation: Send + Sync + 'static {
 
 ## 3. CLI
 
-- 전역 옵션 `--daemon auto|require|off` (환경 변수 `WZ_DAEMON`). `auto`는 "데몬이 있으면 쓴다". 데몬을 자동으로 띄우지 않는다. CI와 오라클 차분은 `off`. 이 모드를 따르는 명령은 `call`·`mcp`·`gui`·`export-png`(`canvas.export_png`, 산출물을 `wz_app::read_artifact`로 읽어 `--out`에 씀)와 데이터를 읽지 않는 관리 명령(`version`·`ops`·`daemon`·`config`)이다. 그 밖의 데이터 명령은 프로세스 안에서만 돌므로 `require`면 실행하지 않고 종료 코드 4다(#195, 시험 `daemon_smoke.rs`).
+- 전역 옵션 `--daemon auto|require|off` (환경 변수 `WZ_DAEMON`). `auto`는 "데몬이 있으면 쓴다". 데몬을 자동으로 띄우지 않는다. CI와 오라클 차분은 `off`. 이 모드를 따르는 명령은 `call`·`mcp`·`gui`, 연산과 결과가 같은 데이터 명령, 데이터를 읽지 않는 관리 명령(`version`·`ops`·`daemon`·`config`)이다. 그 밖의 데이터 명령은 프로세스 안에서만 돌므로 `require`면 실행하지 않고 종료 코드 4다(#195, 시험 `daemon_smoke.rs`).
+  - 데몬으로 돌리는 데이터 명령(#195·#234): `detect`, `tree --json`, `character`, `export-png`, `export-xml`, `item-tooltip-image`, `tooltip-images`, `avatar-render`, `map-render`, `map-minimap`, `spine-info`, `spine-render`, `chat-balloon-ring`·`overlay`(apng·gif), `unity-info`·`unity-ls`·`unity-image`·`unity-sound`·`unity-compare`. 목록은 `wz-cli`의 `Command::uses_daemon_mode`가 정한다.
+  - 공통 길은 `commands/relay.rs`의 `relay`다. 데몬에 연산을 맡기고, 쓰지 않으면(`off`, 데몬 없음, `auto`의 실패) 같은 `wz-app` 함수를 프로세스 안에서 부른 뒤 한 곳에서 출력한다. 산출물은 `wz_app::read_artifact`로 읽어 `--out`에 쓰고, 큰 산출물이 놓이는 폴더는 호출마다 따로 만들어 읽은 뒤 지운다. UTF-8이 아닌 경로는 JSON에 담지 못하므로 `auto`는 프로세스 안에서 돈다.
+  - 데몬에는 절대 경로를 보내므로, 연산이 되돌려 주는 데이터 경로(`unity-info`의 번들 폴더, 오류 문장)는 상대 경로를 줘도 절대 경로로 나온다.
+  - 연산이 모자란 `sound`·`tree` 텍스트·`export-anim`·`diff`·`query`·`*-model`은 #235에서 다룬다. `easy-compare`·`unity-easy-compare`는 호출자 폴더에 상한 없이 쓰므로(ADR-0007) 프로세스 안에 둔다.
 - 새 명령: `wz ops [--json]`, `wz call <op> --input <json>`, `wz mcp`, `wz daemon run|start|stop|status|install|uninstall`, `wz gui`.
 - stdout에는 결과만, 진행률과 경고는 stderr. 종료 코드: 0 성공, 1 기타, 2 입력 오류, 3 찾을 수 없음, 4 데몬 필요.
 

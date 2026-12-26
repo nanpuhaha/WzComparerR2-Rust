@@ -13,7 +13,7 @@ pub struct DetectInput {
 }
 
 /// 헤더에서 읽은 컨테이너 정보.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Header {
     /// 컨테이너 프로파일(`PKG1`, `PKG2_32B_HEADER` …).
     pub profile: String,
@@ -32,7 +32,7 @@ pub struct Header {
 }
 
 /// 확정된 클라이언트 버전 정보.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Version {
     /// 클라이언트 버전(KMST).
     pub wz_version: u32,
@@ -45,7 +45,8 @@ pub struct Version {
 }
 
 /// `archive.detect` 출력.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#234).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DetectOutput {
     /// 파일 크기(바이트).
     pub file_size: u64,
@@ -163,7 +164,7 @@ pub fn detect_file(
 }
 
 /// 디렉터리 블록 엔트리 종류.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryType {
     /// 하위 디렉터리.
@@ -175,7 +176,7 @@ pub enum EntryType {
 }
 
 /// 디렉터리 블록 엔트리 하나(원본 값 그대로).
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TreeEntry {
     /// 종류.
     #[serde(rename = "type")]
@@ -205,7 +206,8 @@ pub struct TreeInput {
 }
 
 /// `archive.tree` 출력(`wz tree --json` 과 같다).
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#234).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TreeOutput {
     /// 루트 블록.
     pub root: Vec<TreeEntry>,
