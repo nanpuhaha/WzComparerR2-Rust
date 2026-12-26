@@ -11,7 +11,7 @@ use wz_db::{gear_type_string, get_gear_type, get_gender};
 
 use crate::gear::{combine_properties_v2, is_v5_support_prop_type, CombinedPropValue, PropValue};
 use crate::gear_tooltip::gear_prop_line;
-use crate::set_item::{SetItem, SetItemEffect, SetProp};
+use crate::set_item::{SetItem, SetItemEffect, SetItemOptionToMob, SetProp};
 
 const INC_ALL_STAT_MHP: GearPropType = GearPropType::named("incAllStat_incMHP");
 const INC_ALL_STAT_MHP_MMP: GearPropType = GearPropType::named("incAllStat_incMHP_incMMP");
@@ -78,6 +78,29 @@ fn effect_props(effect: &SetItemEffect, combine: bool) -> Vec<(GearPropType, Eff
     }));
     out.sort_by_key(|(prop, _)| *prop);
     out
+}
+
+/// 원본 `SetItemOptionToMob.ConvertSummary`.
+fn option_to_mob_line(op: &SetItemOptionToMob) -> String {
+    let mob = op
+        .mob_name
+        .clone()
+        .or_else(|| op.mobs.first().map(i32::to_string))
+        .unwrap_or_default();
+    let mut line = format!("{mob} 공격시 ");
+    for (key, value) in &op.props {
+        match key.as_str() {
+            "damR" => line.push_str(&format!("데미지 {value}% 증가, ")),
+            _ => {
+                line.push_str(&gear_prop_line(key, *value).unwrap_or_default());
+                line.push_str(", ");
+            }
+        }
+    }
+    // 원본은 속성이 없어도 마지막 두 글자를 자른다.
+    line.pop();
+    line.pop();
+    line
 }
 
 /// 세트 파츠 한 줄.
@@ -224,19 +247,20 @@ pub fn build_set_item_tooltip(
             let prop_val = match prop_val {
                 EffectProp::Int(v) => {
                     if let Some(line) = prop.name().and_then(|name| gear_prop_line(name, v)) {
-                        lines.push(line);
+                        // 원본은 일반 속성 줄에서만 `:` 를 지운다.
+                        lines.push(line.replace(':', ""));
                     }
                     continue;
                 }
                 EffectProp::AllStatHp { all_stat, hp } => {
-                    // a718a32 `SetItemTooltipRender22`: `List<int>` 두 값을 한 줄로.
+                    // 릴리스 `m26111600`: `List<int>` 두 값을 한 줄로.
                     let second = if prop == INC_ALL_STAT_MHP {
                         "최대 HP"
                     } else {
                         debug_assert_eq!(prop, INC_ALL_STAT_MHP_MMP);
                         "최대 HP / 최대 MP"
                     };
-                    lines.push(format!("올스탯: +{all_stat}, {second} : +{hp}"));
+                    lines.push(format!("올스탯  +{all_stat}, {second}  +{hp}"));
                     continue;
                 }
                 EffectProp::Other(value) => value,
@@ -252,31 +276,24 @@ pub fn build_set_item_tooltip(
                     }
                 }
                 SetProp::OptionToMob(ops) => {
-                    for op in ops {
-                        let mob_label = op.mob_name.as_deref().unwrap_or("몬스터");
-                        for (k, v) in &op.props {
-                            if let Some(line) = gear_prop_line(k, *v) {
-                                lines.push(format!("{mob_label} 대상 {line}"));
-                            }
-                        }
-                    }
+                    lines.extend(ops.iter().map(option_to_mob_line));
                 }
                 SetProp::ActiveSkill(skills) => {
                     for sk in skills {
-                        let skill_name = linker
+                        let name = linker
                             .and_then(|l| l.string_skill.get(&sk.skill_id))
-                            .map(|s| s.name.as_str())
-                            .unwrap_or("(null)");
-                        lines.push(format!("<{skill_name}> Lv.{}", sk.level));
+                            .map_or_else(
+                                || sk.skill_id.to_string(),
+                                |s| s.name.replace("\r\n", ""),
+                            );
+                        lines.push(format!("[{name}] 스킬 사용 가능"));
                     }
                 }
                 SetProp::BonusByTime(bonuses) => {
                     for b in bonuses {
-                        for (k, v) in &b.props {
-                            if let Some(line) = gear_prop_line(k, *v) {
-                                lines.push(line);
-                            }
-                        }
+                        // 원본이 중국어 그대로 그린다.
+                        lines.push(format!("{}小时后", b.term_start));
+                        lines.extend(b.props.iter().filter_map(|(k, v)| gear_prop_line(k, *v)));
                     }
                 }
             }

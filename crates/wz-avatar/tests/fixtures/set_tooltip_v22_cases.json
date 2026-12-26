@@ -1,0 +1,19 @@
+{"cases":[
+ {"id":"all_stat_hp","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incAllStat":20,"incMHP":1000,"incPAD":30,"incMAD":30}}]},
+ {"id":"all_stat_hp_mp","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incAllStat":10,"incMHP":500,"incMMP":500}}]},
+ {"id":"all_stat_hp_mp_unequal","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incAllStat":10,"incMHP":500,"incMMP":400}}]},
+ {"id":"pairs","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incMHPr":5,"incMMPr":5,"incPDD":100,"incMDD":100,"incACC":4,"incEVA":4}}]},
+ {"id":"hp_mp_pair","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incMHP":300,"incMMP":300}}]},
+ {"id":"singles","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incSTR":10,"incDEX":20,"incINT":30,"incLUK":40,"incAllStat":5,"statR":6,"incMHPr":7,"incPADr":3,"incSpeed":8,"incJump":9,"bdR":30,"imdR":10,"damR":12}}]},
+ {"id":"no_prop_string","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incSTR":1,"incCriticaldamage":5}}]},
+ {"id":"order_and_filter","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incPAD":30,"incMHP":1000,"incAllStat":20,"incACC":5}}]},
+ {"id":"negative","set_item_id":1,"complete_count":2,"effects":[{"count":2,"props":{"incSpeed":-5}}]},
+ {"id":"two_counts","set_item_id":1,"complete_count":3,"effects":[{"count":2,"props":{"incAllStat":5,"incMHP":250}},{"count":3,"props":{"incPAD":10}}]},
+ {"id":"world_effect","set_item_id":-1,"complete_count":3,"effects":[{"count":2,"props":{"incAllStat":5,"incMHP":250}}]},
+ {"id":"active_skill","set_item_id":1,"complete_count":2,"effects":[{"count":2,"active_skill":[{"skill_id":12345,"level":2}]}]},
+ {"id":"bonus_by_time","set_item_id":1,"complete_count":2,"effects":[{"count":2,"bonus_by_time":[{"term_start":1,"props":[["incPAD",5]]}]}]},
+ {"id":"bonus_by_time_ordered","set_item_id":1,"complete_count":2,"effects":[{"count":2,"bonus_by_time":[{"term_start":24,"props":[["incPAD",5],["incSTR",3],["incMHP",100]]}]}]},
+ {"id":"option_to_mob","set_item_id":1,"complete_count":2,"effects":[{"count":2,"option_to_mob":[{"mob_name":"보스 몬스터","mobs":[100100],"props":[["incPAD",10],["damR",15],["incSTR",3]]}]}]},
+ {"id":"option_to_mob_no_name","set_item_id":1,"complete_count":2,"effects":[{"count":2,"option_to_mob":[{"mobs":[100100],"props":[["damR",5]]},{"mobs":[],"props":[["incMAD",2]]}]}]},
+ {"id":"option_to_mob_no_props","set_item_id":1,"complete_count":2,"effects":[{"count":2,"option_to_mob":[{"mob_name":"슬라임","mobs":[],"props":[]}]}]}
+]}

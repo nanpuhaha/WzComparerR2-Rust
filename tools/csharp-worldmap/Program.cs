@@ -7022,6 +7022,9 @@ return tostring(ok) .. '|' .. tostring(acc)
         else if (args[0] == "gearcombine") GearOpsReference.Run(args);
         else if (args[0] == "gearcombinev2") GearOpsReference.Run(args);
         else if (args[0] == "gearclone") GearOpsReference.Run(args);
+#if HAS_HARMONY
+        else if (args[0] == "settooltip") SetTooltipReference.Run(args);
+#endif
         else if (args[0] == "charstatus") CharacterModelReference.Run(args);
         else if (args[0] == "charequip") CharacterModelReference.Run(args);
         else if (args[0] == "character") CharacterModelReference.Run(args);

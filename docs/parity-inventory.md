@@ -1344,10 +1344,23 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   가 겹치는 경우는 없다.
 - 세트 툴팁 `build_set_item_tooltip(.., combine_properties)` 가 인자를 따른다.
   효과 속성은 원본 `PropsV5` 처럼 키 번호 순으로 돌고 `IsV5SupportPropType`
-  이 거짓인 키를 뺀다. 두 새 키는 `올스탯: +{a}, 최대 HP : +{b}` /
-  `올스탯: +{a}, 최대 HP / 최대 MP : +{b}` 로 그린다.
-- 시험: `crates/wz-avatar/tests/gear_combine_v2.rs`(원본 본문을 따라간 기대값).
-  C# `gearcombinev2` 출력 `gear_combine_v2_expected.json` 이 있으면 24케이스도 대조.
+  이 거짓인 키를 뺀다. 두 새 키는 릴리스 `m26111600` 처럼
+  `올스탯  +{a}, 최대 HP  +{b}` / `올스탯  +{a}, 최대 HP / 최대 MP  +{b}` 로
+  그린다.
+- 시험: `crates/wz-avatar/tests/gear_combine_v2.rs`. 원본 본문을 따라간 기대값과,
+  C# `gearcombinev2` 가 릴리스 `m26102401`·`m26111600` 에서 똑같이 낸
+  `gear_combine_v2_expected.json` 24케이스가 일치한다.
+- 세트 툴팁 문구: 릴리스 `m26111600` 에 맞춘다. 일반 속성 줄은 `:` 를 지우고,
+  스킬 줄은 `[{이름}] 스킬 사용 가능`(이름이 없으면 스킬 번호), `bonusByTime` 은
+  `{n}小时后` 줄(원본이 중국어)을 먼저 내고 속성 줄의 `:` 는 남긴다.
+  `OptionToMob` 은 몹마다 `{몹} 공격시 {속성}, {속성}` 한 줄이다. 두 목록의 속성은
+  데이터에 있는 순서다.
+- 시험: `crates/wz-avatar/tests/set_tooltip_v22.rs` 가 C# `settooltip` 출력
+  `set_tooltip_v22_expected.json`(입력 `set_tooltip_v22_cases.json`, 17케이스 ×
+  합산 켬/끔, 릴리스 `m26111600`) 중 32건과 일치한다. 나머지 2건은
+  `GetGearPropString` 이 null 인 속성
+  (`incCriticaldamage`)에서 원본이 `NullReferenceException` 을 내는 케이스다
+  (Rust 는 그 줄만 건너뛰고 제목과 `STR` 줄을 낸다. `no_prop_string_skips_only_the_unknown_line` 이 확인). `Option`·파츠 목록은 대조하지 않았다.
 
 ### `Clone`
 

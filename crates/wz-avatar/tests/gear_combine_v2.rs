@@ -1,8 +1,8 @@
 //! `Gear.CombinePropertiesV2`(seotbeo `a718a32`, 릴리스 `m26111600`) 이식 시험.
 //!
-//! 기대값은 원본 C# 본문을 손으로 따라간 것이다. C# 하네스 `gearcombinev2` 가
-//! 같은 케이스를 실제로 돌린 결과(`fixtures/gear_combine_v2_expected.json`)가 있으면
-//! [`matches_csharp_fixture`] 가 그것과도 비교한다.
+//! 손으로 쓴 기대값은 원본 C# 본문을 따라간 것이고, [`matches_csharp_fixture`] 는
+//! C# 하네스 `gearcombinev2` 가 원본 릴리스 `m26102401` 로 낸 결과
+//! (`fixtures/gear_combine_v2_expected.json`)와 비교한다.
 
 use std::collections::BTreeMap;
 
@@ -205,8 +205,8 @@ fn set_tooltip_combines_when_asked() {
     assert_eq!(
         lines,
         &vec![
-            "올스탯: +20, 최대 HP : +1000".to_string(),
-            "공격력 / 마력 : +30".to_string(),
+            "올스탯  +20, 최대 HP  +1000".to_string(),
+            "공격력 / 마력  +30".to_string(),
         ]
     );
 
@@ -214,7 +214,7 @@ fn set_tooltip_combines_when_asked() {
     let lines = &build_set_item_tooltip(&set, None, true).effects[0].lines;
     assert_eq!(
         lines,
-        &vec!["올스탯: +10, 최대 HP / 최대 MP : +500".to_string()]
+        &vec!["올스탯  +10, 최대 HP / 최대 MP  +500".to_string()]
     );
 }
 
@@ -231,9 +231,9 @@ fn set_tooltip_without_combine_keeps_lines_in_prop_order() {
     assert_eq!(
         lines,
         &vec![
-            "올스탯 : +20".to_string(),
-            "최대 HP : +1000".to_string(),
-            "공격력 : +30".to_string(),
+            "올스탯  +20".to_string(),
+            "최대 HP  +1000".to_string(),
+            "공격력  +30".to_string(),
         ]
     );
 }
@@ -248,9 +248,9 @@ fn set_tooltip_keeps_out_of_range_values() {
         assert_eq!(
             lines,
             &vec![
-                format!("STR : +{wide}"),
-                format!("공격력 : +{wide}"),
-                "마력 : +30".to_string(),
+                format!("STR  +{wide}"),
+                format!("공격력  +{wide}"),
+                "마력  +30".to_string(),
             ],
             "combine={combine}"
         );
@@ -260,28 +260,15 @@ fn set_tooltip_keeps_out_of_range_values() {
     let lines = &build_set_item_tooltip(&set, None, true).effects[0].lines;
     assert_eq!(
         lines,
-        &vec!["올스탯 : +10".to_string(), format!("최대 HP : +{wide}")]
+        &vec!["올스탯  +10".to_string(), format!("최대 HP  +{wide}")]
     );
 }
 
-/// C# 하네스 `gearcombinev2` 출력과 대조한다. fixture 가 아직 없으면 건너뛴다.
+/// C# 하네스 `gearcombinev2` 출력과 대조한다.
 #[test]
 fn matches_csharp_fixture() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/gear_combine_v2_expected.json");
-    // fixture 가 아직 없을 때만 건너뛴다(#225 에 미검증으로 남김). 있는데 못 읽으면 실패.
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!(
-                "skip: {} 없음 (C# 하네스 gearcombinev2 로 생성)",
-                path.display()
-            );
-            return;
-        }
-        Err(err) => panic!("{}: {err}", path.display()),
-    };
-    let expected: Value = serde_json::from_str(&text).unwrap();
+    let text = include_str!("fixtures/gear_combine_v2_expected.json");
+    let expected: Value = serde_json::from_str(text).unwrap();
     let cases = expected["cases"].as_array().unwrap();
     assert!(!cases.is_empty());
     for case in cases {
