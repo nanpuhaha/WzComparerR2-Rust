@@ -2,13 +2,16 @@
 
 use std::path::Path;
 
+use super::daemon::DaemonMode;
+use super::relay::{fall_back, relay, typed, with_artifact, RelayError};
+use serde_json::{json, Value};
 use wz_avatar::{render_skill_tooltip, Skill};
 use wz_core::WzArchive;
 use wz_db::linker::StringLinker;
 use wz_db::skill_summary::{parse_skill_summary_with_resolver, SkillSummaryOptions};
 use wz_db::skill_tooltip::SkillTooltip;
 use wz_db::Arena;
-use wz_image::{decode_png_ref_to_rgba, encode_apng_rgba8, encode_gif_rgba8, encode_png_rgba8};
+use wz_image::{decode_png_ref_to_rgba, encode_png_rgba8};
 
 fn split_img_and_subpath(full: &str) -> (&str, Option<&str>) {
     if let Some(pos) = full.find(".img/") {
@@ -24,10 +27,10 @@ pub fn cmd_export_png(
     target_path: &str,
     sub_node: Option<&str>,
     out_path: &Path,
-    mode: super::daemon::DaemonMode,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 경로 해석과 디코딩은 `canvas.export_png` 가 한다. `--daemon`(기본 auto)에 따라 데몬에 맡기고,
-    // 데몬을 쓰지 않으면 같은 `wz-app` 함수를 프로세스 안에서 부른다. `--node` 는 경로 뒤에 붙인다
+    // 데몬을 쓰지 않으면 같은 `wz-app` 함수를 프로세스 안에서 부른다(#234). `--node` 는 경로 뒤에 붙인다
     // (`a.img` + `b/c` → `a.img/b/c`).
     let with_node = |target: &str| match sub_node {
         Some(sub) => format!("{}/{sub}", target.trim_end_matches('/')),
@@ -35,84 +38,63 @@ pub fn cmd_export_png(
     };
     let engine = wz_app::Engine::default();
     let cx = super::ops::local_context();
-    let artifact_dir = super::ops::default_artifact_dir();
-    let export = |path: String| -> Result<(u32, u32, Vec<u8>), ExportPngError> {
-        let input = serde_json::json!({ "root": wz.to_string_lossy(), "path": path });
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        match super::daemon::relay_op(mode, "canvas.export_png", &input, &artifact_dir, &cancel) {
-            super::daemon::Relayed::Done(result) => read_exported_png(&result?).map_err(Into::into),
-            super::daemon::Relayed::Required(why) => Err(ExportPngError::DaemonRequired(why)),
-            super::daemon::Relayed::Local => {
-                let image = wz_app::ops::export_png(&engine, wz, &path, &cx)?;
-                Ok((image.width, image.height, image.bytes))
-            }
+    let (output, bytes) = retry_with_img_suffix(target_path, |target| {
+        let path = with_node(target);
+        let relayed = relay(
+            mode,
+            "canvas.export_png",
+            &[("root", wz)],
+            json!({ "path": path }),
+            with_artifact("png"),
+        )?;
+        if let Some(done) = relayed {
+            return Ok(done);
         }
-    };
-    let result = match export(with_node(target_path)) {
-        // 예전 `find_entry_offset` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
-        Err(ExportPngError::App(err))
-            if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") =>
-        {
-            export(with_node(&with_img_suffix(target_path))).map_err(|e| match e {
-                ExportPngError::App(_) => ExportPngError::App(err),
-                other => other,
-            })
-        }
-        other => other,
-    };
-    let (w, h, bytes) = match result {
-        Ok(image) => image,
-        Err(ExportPngError::App(err)) => return Err(err.into()),
-        Err(ExportPngError::DaemonRequired(why)) => {
-            eprintln!("wz: 데몬이 필요하다(--daemon require): {why}");
-            std::process::exit(super::daemon::EXIT_DAEMON_REQUIRED);
-        }
-    };
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, &bytes)?;
+        let image = wz_app::ops::export_png(&engine, wz, &path, &cx)?;
+        Ok((
+            json!({ "width": image.width, "height": image.height }),
+            image.bytes,
+        ))
+    })?;
+    write_out(out_path, &bytes)?;
     println!(
-        "PNG 저장 완료: {} ({w}x{h}, {} 바이트)",
+        "PNG 저장 완료: {} ({}x{}, {} 바이트)",
         out_path.display(),
+        output["width"],
+        output["height"],
         bytes.len()
     );
     Ok(())
 }
 
-/// `export-png` 의 실패: 연산 오류, 또는 `require` 인데 데몬을 쓸 수 없음.
-enum ExportPngError {
-    App(wz_app::AppError),
-    DaemonRequired(String),
-}
-
-impl From<wz_app::AppError> for ExportPngError {
-    fn from(err: wz_app::AppError) -> Self {
-        Self::App(err)
+/// 예전 `find_entry_offset` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
+/// 붙여도 없으면 처음 오류를 돌려준다.
+fn retry_with_img_suffix<T>(
+    target: &str,
+    run: impl Fn(&str) -> Result<T, RelayError>,
+) -> Result<T, RelayError> {
+    match run(target) {
+        Err(RelayError::App(err))
+            if err.code == wz_app::ErrorCode::NotFound && !target.contains(".img") =>
+        {
+            run(&with_img_suffix(target)).map_err(|again| match again {
+                // 둘 다 없으면 준 이름으로 알린다. 찾은 뒤의 실패(잘못된 옵션 등)는 그대로 둔다.
+                RelayError::App(again) if again.code == wz_app::ErrorCode::NotFound => {
+                    RelayError::App(err)
+                }
+                other => other,
+            })
+        }
+        other => other,
     }
 }
 
-/// 데몬이 돌려준 `canvas.export_png` 출력에서 크기와 PNG 바이트를 꺼낸다. 산출물이 파일이면 읽은
-/// 뒤 지운다(이 호출만 쓰는 임시 파일이다).
-fn read_exported_png(output: &serde_json::Value) -> Result<(u32, u32, Vec<u8>), wz_app::AppError> {
-    let size = |name: &str| {
-        output
-            .get(name)
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| wz_app::AppError::internal(format!("데몬 응답에 {name} 가 없다")))
-    };
-    let png = output
-        .get("png")
-        .ok_or_else(|| wz_app::AppError::internal("데몬 응답에 png 가 없다"))?;
-    let bytes = wz_app::read_artifact(png)?;
-    if let Some(path) = png
-        .pointer("/location/path")
-        .and_then(serde_json::Value::as_str)
-    {
-        let _ = std::fs::remove_file(path);
+/// 산출물 파일을 쓴다. 폴더가 없으면 만든다.
+fn write_out(out_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
     }
-    Ok((size("width")?, size("height")?, bytes))
+    std::fs::write(out_path, bytes)
 }
 
 /// `wz item-tooltip-image`: `item.tooltip_image` 과 같은 함수로 그려 PNG 로 저장한다.
@@ -122,33 +104,42 @@ pub fn cmd_item_tooltip_image(
     strings: &str,
     out_path: &Path,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let engine = wz_app::Engine::default();
-    let cx = super::ops::local_context();
-    let rendered = wz_app::ops::item_tooltip_image(&engine, data_root, path, strings, &cx)?;
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, &rendered.image.bytes)?;
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
+    let relayed = relay(
+        mode,
+        "item.tooltip_image",
+        &[("root", data_root)],
+        json!({ "path": path, "strings": strings }),
+        with_artifact("png"),
+    )?;
+    let (mut output, bytes) = match relayed {
+        Some(done) => done,
+        None => {
+            let engine = wz_app::Engine::default();
+            let cx = super::ops::local_context();
+            let rendered = wz_app::ops::item_tooltip_image(&engine, data_root, path, strings, &cx)?;
+            let output = json!({
                 "path": rendered.path,
                 "id": rendered.id,
                 "width": rendered.image.width,
                 "height": rendered.image.height,
-                "out": out_path.display().to_string(),
                 "text": rendered.text,
-            }))?
-        );
+            });
+            (output, rendered.image.bytes)
+        }
+    };
+    write_out(out_path, &bytes)?;
+    if json {
+        output["out"] = out_path.display().to_string().into();
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         println!(
             "PNG 저장 완료: {} ({}x{}, {} 바이트)",
             out_path.display(),
-            rendered.image.width,
-            rendered.image.height,
-            rendered.image.bytes.len()
+            output["width"],
+            output["height"],
+            bytes.len()
         );
     }
     Ok(())
@@ -167,6 +158,38 @@ fn tooltip_file_name(path: &str) -> String {
     format!("{stem}.png")
 }
 
+/// `tooltip.image` 출력을 프로세스 안 실행([`wz_app::ops::tooltip_images`])과 같은 모양으로 읽는다.
+fn read_tooltip_items(
+    mut output: Value,
+) -> Result<Vec<wz_app::ops::TooltipResult>, wz_app::AppError> {
+    let items: Vec<Value> = typed(output["items"].take())?;
+    items
+        .into_iter()
+        .map(|mut item| {
+            let path: String = typed(item["path"].take())?;
+            if let Some(error) = item.get_mut("error") {
+                let err = wz_app::AppError::new(
+                    typed(error["code"].take())?,
+                    typed::<String>(error["message"].take())?,
+                );
+                return Ok((path, Err(err)));
+            }
+            let bytes = super::relay::take_artifact(&mut item, "png")?;
+            let rendered = wz_app::ops::RenderedTooltip {
+                title: typed(item["title"].take())?,
+                // 줄이 없으면 연산 출력에서 빠진다.
+                lines: typed::<Option<_>>(item["lines"].take())?.unwrap_or_default(),
+                image: wz_app::ops::PngImage {
+                    width: typed(item["width"].take())?,
+                    height: typed(item["height"].take())?,
+                    bytes,
+                },
+            };
+            Ok((path, Ok(rendered)))
+        })
+        .collect()
+}
+
 /// `wz tooltip-images`: `tooltip.image` 과 같은 함수로 그려 `--out` 폴더에 PNG 로 저장한다.
 /// 경로 하나가 실패해도 나머지는 저장하고, 실패가 있으면 끝에 오류로 알린다.
 pub fn cmd_tooltip_images(
@@ -176,17 +199,29 @@ pub fn cmd_tooltip_images(
     strings: &str,
     out_dir: &Path,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let kind: wz_app::ops::TooltipKind = serde_json::from_value(serde_json::json!(kind))?;
-    let input = wz_app::ops::TooltipImageInput {
-        root: data_root.to_string_lossy().into_owned(),
-        kind,
-        paths,
-        strings: strings.to_owned(),
+    let relayed = relay(
+        mode,
+        "tooltip.image",
+        &[("root", data_root)],
+        json!({ "kind": kind, "paths": paths, "strings": strings }),
+        read_tooltip_items,
+    )?;
+    let results = match relayed {
+        Some(items) => items,
+        None => {
+            let input = wz_app::ops::TooltipImageInput {
+                root: data_root.to_string_lossy().into_owned(),
+                kind: serde_json::from_value(json!(kind))?,
+                paths,
+                strings: strings.to_owned(),
+            };
+            let engine = wz_app::Engine::default();
+            let cx = super::ops::local_context();
+            wz_app::ops::tooltip_images(&engine, &input, &cx)?
+        }
     };
-    let engine = wz_app::Engine::default();
-    let cx = super::ops::local_context();
-    let results = wz_app::ops::tooltip_images(&engine, &input, &cx)?;
     std::fs::create_dir_all(out_dir)?;
     let mut report = Vec::with_capacity(results.len());
     let mut failed = 0usize;
@@ -234,6 +269,7 @@ pub fn cmd_tooltip_images(
 }
 
 /// `wz avatar-render`: `avatar.render` 과 같은 함수로 합성해 PNG 로 저장한다.
+#[allow(clippy::too_many_arguments)]
 pub fn cmd_avatar_render(
     data_root: &Path,
     skin: i32,
@@ -242,6 +278,7 @@ pub fn cmd_avatar_render(
     frame: Option<usize>,
     out_path: &Path,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let items = items
         .iter()
@@ -257,39 +294,91 @@ pub fn cmd_avatar_render(
             Ok(wz_app::ops::AvatarItem { id, slot })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let input = wz_app::ops::AvatarRenderInput {
-        root: data_root.display().to_string(),
-        skin,
-        items,
-        action,
-        frame,
+    let relayed = relay(
+        mode,
+        "avatar.render",
+        &[("root", data_root)],
+        json!({
+            "skin": skin,
+            "items": items.iter().map(|i| json!({ "id": i.id, "slot": i.slot })).collect::<Vec<_>>(),
+            "action": action,
+            "frame": frame,
+        }),
+        with_artifact("png"),
+    )?;
+    let (output, bytes) = match relayed {
+        Some(done) => done,
+        None => {
+            let input = wz_app::ops::AvatarRenderInput {
+                root: data_root.display().to_string(),
+                skin,
+                items,
+                action,
+                frame,
+            };
+            let rendered = wz_app::ops::render_avatar(&input, &super::ops::local_context())?;
+            let output = json!({
+                "width": rendered.image.width,
+                "height": rendered.image.height,
+                "origin_x": rendered.origin.0,
+                "origin_y": rendered.origin.1,
+                "parts": rendered.parts,
+            });
+            (output, rendered.image.bytes)
+        }
     };
-    let rendered = wz_app::ops::render_avatar(&input, &super::ops::local_context())?;
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, &rendered.image.bytes)?;
+    write_out(out_path, &bytes)?;
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "width": rendered.image.width,
-                "height": rendered.image.height,
-                "origin": [rendered.origin.0, rendered.origin.1],
+            serde_json::to_string_pretty(&json!({
+                "width": output["width"],
+                "height": output["height"],
+                "origin": [output["origin_x"], output["origin_y"]],
                 "out": out_path.display().to_string(),
-                "parts": rendered.parts,
+                "parts": output["parts"],
             }))?
         );
     } else {
         println!(
             "PNG 저장 완료: {} ({}x{}, 파트 {}개)",
             out_path.display(),
-            rendered.image.width,
-            rendered.image.height,
-            rendered.parts.len()
+            output["width"],
+            output["height"],
+            count(&output["parts"])
         );
     }
     Ok(())
+}
+
+/// JSON 배열의 길이.
+fn count(value: &Value) -> usize {
+    value.as_array().map_or(0, Vec::len)
+}
+
+/// 데몬 빌드에 Spine 런타임이 없을 때의 까닭.
+const NO_DAEMON_SPINE: &str = "데몬 빌드에 Spine 런타임이 없다";
+
+/// 데몬과 이 프로그램은 `spine` 기능만 다를 수 있다(연산 목록 지문은 같다). 이쪽에 런타임이 있으면
+/// `auto` 는 데몬이 못 하는 그리기를 프로세스 안에서 한다. `require` 는 데몬의 답을 그대로 쓴다.
+fn prefer_local_spine(mode: DaemonMode) -> bool {
+    cfg!(feature = "spine") && mode == DaemonMode::Auto
+}
+
+/// 그리는 연산(`spine.render`, Spine 층이 있는 `anim.overlay`)의 데몬 답이 "런타임 없음"이면
+/// [`prefer_local_spine`] 에 따라 프로세스 안에서 돌게 한다.
+fn local_if_daemon_lacks_spine<T>(
+    mode: DaemonMode,
+    relayed: Result<Option<T>, RelayError>,
+) -> Result<Option<T>, RelayError> {
+    match relayed {
+        Err(RelayError::App(err))
+            if err.code == wz_app::ErrorCode::UnsupportedFormat && prefer_local_spine(mode) =>
+        {
+            fall_back(mode, err.message)
+        }
+        other => other,
+    }
 }
 
 /// `wz spine-info`: `spine.info` 와 같은 함수(#111).
@@ -297,13 +386,30 @@ pub fn cmd_spine_info(
     data_root: &Path,
     path: &str,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let info = wz_app::ops::spine_info(
-        &wz_app::Engine::default(),
-        data_root,
-        path,
-        &super::ops::local_context(),
+    let relayed = relay(
+        mode,
+        "spine.info",
+        &[("root", data_root)],
+        json!({ "path": path }),
+        typed::<wz_app::ops::SpineInfoOutput>,
     )?;
+    let relayed = match relayed {
+        Some(info) if !info.runtime && prefer_local_spine(mode) => {
+            fall_back(mode, NO_DAEMON_SPINE.into())?
+        }
+        other => other,
+    };
+    let info = match relayed {
+        Some(info) => info,
+        None => wz_app::ops::spine_info(
+            &wz_app::Engine::default(),
+            data_root,
+            path,
+            &super::ops::local_context(),
+        )?,
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&info)?);
         return Ok(());
@@ -337,35 +443,55 @@ pub fn cmd_spine_info(
     Ok(())
 }
 
-/// `wz spine-render`: `spine.render` 와 같은 함수로 프레임 PNG 와 `frames.json` 을 쓴다(#111).
 /// `wz chat-balloon-ring`: `chat_balloon.ring` 과 같은 합치기. `apng`·`gif` 는 파일 하나,
-/// `frames` 는 폴더에 `frame_000.png`… 와 `frames.json`(크기·기준점·delay).
+/// `frames` 는 폴더에 `frame_000.png`… 와 `frames.json`(크기·기준점·delay). 연산은 애니메이션 하나만
+/// 돌려주므로 `frames` 는 늘 프로세스 안에서 만든다.
 pub fn cmd_chat_balloon_ring(
     data_root: &Path,
     path: &str,
     format: &str,
     out: &Path,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let frames = wz_app::ops::chat_balloon_ring(
-        &wz_app::Engine::default(),
-        data_root,
-        path,
-        &super::ops::local_context(),
-    )?;
+    let local_frames = || {
+        wz_app::ops::chat_balloon_ring(
+            &wz_app::Engine::default(),
+            data_root,
+            path,
+            &super::ops::local_context(),
+        )
+    };
     match format {
         "apng" | "gif" => {
-            let (width, height, bytes) = wz_app::ops::encode_frames(&frames, format == "gif")?;
-            if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(out, bytes)?;
+            let relayed = relay(
+                mode,
+                "chat_balloon.ring",
+                &[("root", data_root)],
+                json!({ "path": path, "format": format }),
+                with_artifact("animation"),
+            )?;
+            let (output, bytes) = match relayed {
+                Some(done) => done,
+                None => {
+                    let frames = local_frames()?;
+                    let (width, height, bytes) =
+                        wz_app::ops::encode_frames(&frames, format == "gif")?;
+                    let output =
+                        json!({ "frames": frames.len(), "width": width, "height": height });
+                    (output, bytes)
+                }
+            };
+            write_out(out, &bytes)?;
             println!(
-                "말풍선 반지 {}프레임 저장: {} ({width}x{height})",
-                frames.len(),
-                out.display()
+                "말풍선 반지 {}프레임 저장: {} ({}x{})",
+                output["frames"],
+                out.display(),
+                output["width"],
+                output["height"]
             );
         }
         "frames" => {
+            let frames = local_frames()?;
             std::fs::create_dir_all(out)?;
             let (width, height, composed) = wz_image::compose_anim_frames(&frames);
             let mut files = Vec::new();
@@ -399,12 +525,14 @@ pub fn cmd_chat_balloon_ring(
 }
 
 /// `wz overlay`: `anim.overlay` 와 같은 함수로 층을 겹친다. `apng`·`gif` 는 파일 하나,
-/// `frames` 는 폴더에 `frame_000.png`… 와 `frames.json`(크기·왼쪽 위·delay·층).
+/// `frames` 는 폴더에 `frame_000.png`… 와 `frames.json`(크기·왼쪽 위·delay·층). 연산은 애니메이션
+/// 하나만 돌려주므로 `frames` 는 늘 프로세스 안에서 만든다.
 pub fn cmd_overlay(
     data_root: &Path,
     spec_path: &Path,
     format: &str,
     out: &Path,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(format, "apng" | "gif" | "frames") {
         return Err(format!("알 수 없는 형식이다: {format} (apng|gif|frames)").into());
@@ -413,6 +541,31 @@ pub fn cmd_overlay(
         .map_err(|e| format!("장면 파일을 읽지 못했다: {}: {e}", spec_path.display()))?;
     let spec: wz_app::ops::OverlaySpec = serde_json::from_str(&text)
         .map_err(|e| format!("장면 파일이 올바르지 않다: {}: {e}", spec_path.display()))?;
+    if format != "frames" && mode != DaemonMode::Off {
+        // 장면은 `anim.overlay` 입력에서 `root`·`format` 만 뺀 모양이다. 장면 파일은 필드 순서 배열일
+        // 수도 있어, 원문이 아니라 읽은 장면으로 요청 객체를 만든다.
+        let mut input = serde_json::to_value(&spec)?;
+        input["format"] = format.into();
+        let relayed = relay(
+            mode,
+            "anim.overlay",
+            &[("root", data_root)],
+            input,
+            with_artifact("animation"),
+        );
+        if let Some((output, bytes)) = local_if_daemon_lacks_spine(mode, relayed)? {
+            write_out(out, &bytes)?;
+            println!(
+                "오버레이 층 {}개, {}프레임 저장: {} ({}x{})",
+                count(&output["layers"]),
+                output["frames"],
+                out.display(),
+                output["width"],
+                output["height"]
+            );
+            return Ok(());
+        }
+    }
     let max_delay = match format {
         "apng" => Some(wz_app::ops::OVERLAY_APNG_MAX_DELAY_MS),
         "gif" => Some(wz_app::ops::OVERLAY_GIF_MAX_DELAY_MS),
@@ -451,11 +604,7 @@ pub fn cmd_overlay(
             serde_json::to_string_pretty(&summary)?,
         )?;
     } else {
-        let bytes = wz_app::ops::encode_overlay(render, format == "gif")?;
-        if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(out, bytes)?;
+        write_out(out, &wz_app::ops::encode_overlay(render, format == "gif")?)?;
     }
     println!(
         "오버레이 층 {}개, {}프레임 저장: {} ({}x{})",
@@ -468,36 +617,65 @@ pub fn cmd_overlay(
     Ok(())
 }
 
+/// `wz spine-render`: `spine.render` 와 같은 함수로 프레임 PNG 와 `frames.json` 을 쓴다(#111).
 pub fn cmd_spine_render(
     data_root: &Path,
     input: wz_app::ops::SpineRenderInput,
     out_dir: &Path,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let rendered = wz_app::ops::render_spine(
-        &wz_app::Engine::default(),
-        data_root,
-        &input,
-        &super::ops::local_context(),
-    )?;
+    let relayed = relay(
+        mode,
+        "spine.render",
+        &[("root", data_root)],
+        json!({
+            "path": input.path,
+            "animation": input.animation,
+            "skin": input.skin,
+            "fps": input.fps,
+            "max_frames": input.max_frames,
+        }),
+        |mut output| {
+            let frames: Vec<Value> = typed(output["frames"].take())?;
+            let pngs = frames
+                .iter()
+                .map(wz_app::read_artifact)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((output, pngs))
+        },
+    );
+    let relayed = local_if_daemon_lacks_spine(mode, relayed)?;
+    let (mut summary, pngs) = match relayed {
+        Some(done) => done,
+        None => {
+            let rendered = wz_app::ops::render_spine(
+                &wz_app::Engine::default(),
+                data_root,
+                &input,
+                &super::ops::local_context(),
+            )?;
+            let summary = json!({
+                "version": rendered.version,
+                "animation": rendered.animation,
+                "duration": rendered.duration,
+                "width": rendered.width,
+                "height": rendered.height,
+                "origin": rendered.origin,
+                "delay_ms": rendered.delay_ms,
+                "missing_pages": rendered.missing_pages,
+            });
+            (summary, rendered.pngs())
+        }
+    };
     std::fs::create_dir_all(out_dir)?;
     let mut files = Vec::new();
-    for (i, png) in rendered.pngs().iter().enumerate() {
+    for (i, png) in pngs.iter().enumerate() {
         let name = format!("frame_{i:03}.png");
         std::fs::write(out_dir.join(&name), png)?;
         files.push(name);
     }
-    let summary = serde_json::json!({
-        "version": rendered.version,
-        "animation": rendered.animation,
-        "duration": rendered.duration,
-        "width": rendered.width,
-        "height": rendered.height,
-        "origin": rendered.origin,
-        "delay_ms": rendered.delay_ms,
-        "missing_pages": rendered.missing_pages,
-        "frames": files,
-    });
+    summary["frames"] = json!(files);
     std::fs::write(
         out_dir.join("frames.json"),
         serde_json::to_string_pretty(&summary)?,
@@ -509,17 +687,15 @@ pub fn cmd_spine_render(
             "프레임 {}장 저장: {} ({}x{}, {}ms, 기준점 {},{})",
             files.len(),
             out_dir.display(),
-            rendered.width,
-            rendered.height,
-            rendered.delay_ms,
-            rendered.origin[0],
-            rendered.origin[1]
+            summary["width"],
+            summary["height"],
+            summary["delay_ms"],
+            summary["origin"][0],
+            summary["origin"][1]
         );
-        if !rendered.missing_pages.is_empty() {
-            println!(
-                "  텍스처를 못 찾은 페이지: {}",
-                rendered.missing_pages.join(", ")
-            );
+        let missing: Vec<String> = typed(summary["missing_pages"].take())?;
+        if !missing.is_empty() {
+            println!("  텍스처를 못 찾은 페이지: {}", missing.join(", "));
         }
     }
     Ok(())
@@ -533,6 +709,7 @@ pub fn cmd_map_minimap(
     center: Option<&str>,
     out_path: &Path,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let center = match center {
         Some(text) => {
@@ -548,25 +725,28 @@ pub fn cmd_map_minimap(
         }
         None => None,
     };
-    let input = wz_app::ops::MinimapRenderInput {
-        root: data_root.display().to_string(),
-        path: path.to_owned(),
-        mirror,
-        center,
-    };
-    let rendered = wz_app::ops::render_minimap(
-        &wz_app::Engine::default(),
-        &input,
-        &super::ops::local_context(),
+    let relayed = relay(
+        mode,
+        "map.minimap",
+        &[("root", data_root)],
+        json!({ "path": path, "mirror": mirror, "center": center }),
+        with_artifact("png"),
     )?;
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, &rendered.image.bytes)?;
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
+    let (mut output, bytes) = match relayed {
+        Some(done) => done,
+        None => {
+            let input = wz_app::ops::MinimapRenderInput {
+                root: data_root.display().to_string(),
+                path: path.to_owned(),
+                mirror,
+                center,
+            };
+            let rendered = wz_app::ops::render_minimap(
+                &wz_app::Engine::default(),
+                &input,
+                &super::ops::local_context(),
+            )?;
+            let output = json!({
                 "width": rendered.image.width,
                 "height": rendered.image.height,
                 "area": rendered.area,
@@ -577,18 +757,23 @@ pub fn cmd_map_minimap(
                 "map_name": rendered.map_name,
                 "names_drawn": rendered.names_drawn,
                 "mark": rendered.mark,
-                "out": out_path.display().to_string(),
-            }))?
-        );
+            });
+            (output, rendered.image.bytes)
+        }
+    };
+    write_out(out_path, &bytes)?;
+    if json {
+        output["out"] = out_path.display().to_string().into();
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         println!(
             "PNG 저장 완료: {} ({}x{}, 아이콘 {}, 못 찾은 아이콘 {}, 제목 {})",
             out_path.display(),
-            rendered.image.width,
-            rendered.image.height,
-            rendered.icons,
-            rendered.missing_icons,
-            if rendered.names_drawn {
+            output["width"],
+            output["height"],
+            output["icons"],
+            output["missing_icons"],
+            if output["names_drawn"] == true {
                 "그림"
             } else {
                 "없음(게임 폰트·문자열 없음)"
@@ -605,6 +790,7 @@ pub fn cmd_map_render(
     rect: Option<&str>,
     out_path: &Path,
     json: bool,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let rect = match rect {
         Some(text) => {
@@ -625,42 +811,50 @@ pub fn cmd_map_render(
         }
         None => None,
     };
-    let input = wz_app::ops::MapRenderInput {
-        root: data_root.display().to_string(),
-        path: path.to_owned(),
-        rect,
-    };
-    let rendered = wz_app::ops::render_map(
-        &wz_app::Engine::default(),
-        &input,
-        &super::ops::local_context(),
+    let relayed = relay(
+        mode,
+        "map.render",
+        &[("root", data_root)],
+        json!({ "path": path, "rect": rect }),
+        with_artifact("png"),
     )?;
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, &rendered.image.bytes)?;
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
+    let (mut output, bytes) = match relayed {
+        Some(done) => done,
+        None => {
+            let input = wz_app::ops::MapRenderInput {
+                root: data_root.display().to_string(),
+                path: path.to_owned(),
+                rect,
+            };
+            let rendered = wz_app::ops::render_map(
+                &wz_app::Engine::default(),
+                &input,
+                &super::ops::local_context(),
+            )?;
+            let output = json!({
                 "width": rendered.image.width,
                 "height": rendered.image.height,
                 "rect": rendered.rect,
                 "counts": rendered.counts,
-                "out": out_path.display().to_string(),
-            }))?
-        );
+            });
+            (output, rendered.image.bytes)
+        }
+    };
+    write_out(out_path, &bytes)?;
+    if json {
+        output["out"] = out_path.display().to_string().into();
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
-        let c = &rendered.counts;
+        let c = &output["counts"];
         println!(
             "PNG 저장 완료: {} ({}x{}, 배경 {} · 오브젝트 {} · 타일 {}, 못 찾음 {})",
             out_path.display(),
-            rendered.image.width,
-            rendered.image.height,
-            c.backs,
-            c.objects,
-            c.tiles,
-            c.missing
+            output["width"],
+            output["height"],
+            c["backs"],
+            c["objects"],
+            c["tiles"],
+            c["missing"]
         );
     }
     Ok(())
@@ -711,58 +905,16 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
     ))
 }
 
-/// `#RRGGBB`.
-fn parse_hex_color(text: &str) -> Result<[u8; 3], String> {
-    let hex = text.trim().trim_start_matches('#');
-    if hex.len() != 6 {
-        return Err(format!("색은 `#RRGGBB` 다: {text}"));
-    }
-    let v = u32::from_str_radix(hex, 16).map_err(|_| format!("색은 `#RRGGBB` 다: {text}"))?;
-    Ok([(v >> 16) as u8, (v >> 8) as u8, v as u8])
-}
-
-/// transparent | #RRGGBB | mosaic[:#c0,#c1,size].
-fn parse_background(text: &str) -> Result<wz_image::AnimBackground, String> {
-    let lower = text.trim().to_ascii_lowercase();
-    if lower == "transparent" {
-        return Ok(wz_image::AnimBackground::Transparent);
-    }
-    if let Some(rest) = lower.strip_prefix("mosaic") {
-        // 원본 `MosaicInfo` 의 기본(빈 색·0)일 때 GUI 가 쓰는 밝은 회색·흰색 8칸과 비슷하게.
-        let (mut c0, mut c1, mut block) = ([204, 204, 204], [255, 255, 255], 8u32);
-        if let Some(args) = rest.strip_prefix(':') {
-            let parts: Vec<&str> = args.split(',').collect();
-            let [a, b, n] = parts[..] else {
-                return Err(format!(
-                    "--background mosaic:#RRGGBB,#RRGGBB,칸크기 이다: {text}"
-                ));
-            };
-            c0 = parse_hex_color(a)?;
-            c1 = parse_hex_color(b)?;
-            block = n
-                .trim()
-                .parse()
-                .map_err(|_| format!("모자이크 칸 크기는 정수다: {n}"))?;
-        } else if !rest.is_empty() {
-            return Err(format!("알 수 없는 배경: {text}"));
-        }
-        return Ok(wz_image::AnimBackground::Mosaic {
-            color0: [c0[0], c0[1], c0[2], 255],
-            color1: [c1[0], c1[1], c1[2], 255],
-            block: block.max(1),
-        });
-    }
-    Ok(wz_image::AnimBackground::Color(parse_hex_color(text)?))
-}
-
 pub fn cmd_export_anim(
     wz: &Path,
     target_path: &str,
     sub_node: Option<&str>,
     options: &AnimExportOptions,
     out_path: &Path,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // 경로 해석·링크(`_outlink` 등) 해석·디코딩은 `wz-app` 이 한다(`export-png` 와 같다).
+    use wz_app::ops::{AnimExport, AnimFormat};
+
     // `--node` 는 경로 안의 하위 경로를 바꾼다(`a.img/b` + `c` → `a.img/c`).
     let with_node = |target: &str| match sub_node {
         Some(sub) => format!(
@@ -771,135 +923,22 @@ pub fn cmd_export_anim(
         ),
         None => target.to_owned(),
     };
-    let engine = wz_app::Engine::default();
-    let cx = super::ops::local_context();
-    let raw_frames = match wz_app::ops::anim_frames(&engine, wz, &with_node(target_path), &cx) {
-        // `export-png` 처럼 `.img` 를 빼고 쓴 이미지 이름도 받는다.
-        Err(err) if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") => {
-            let target = with_img_suffix(target_path);
-            wz_app::ops::anim_frames(&engine, wz, &with_node(&target), &cx).map_err(|_| err)?
-        }
-        other => other?,
-    };
-    if raw_frames.is_empty() {
-        return Err("애니메이션 프레임을 찾지 못했습니다.".into());
-    }
-
     let clip = wz_image::AnimClip {
         start_ms: options.start_ms,
         stop_ms: options.stop_ms,
         rect: options.clip.as_deref().map(parse_clip_rect).transpose()?,
         output: options.size.as_deref().map(parse_size).transpose()?,
-        background: parse_background(&options.background)?,
+        background: wz_app::ops::parse_anim_background(&options.background)?,
     };
-    let write = |bytes: &[u8]| -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(out_path, bytes)?;
-        Ok(())
-    };
-
-    // 한 시점 캡처: 그 시각에 보이는 프레임만 같은 사각형·배경·크기로 그린다.
-    if let Some(at) = options.capture_ms {
-        let idx = wz_image::frame_at(&raw_frames, u64::from(at)).ok_or("프레임이 없다")?;
-        let mut one = raw_frames[idx].clone();
-        one.delay_ms = 1;
-        let still = wz_image::clip_anim(
-            &[one],
-            &wz_image::AnimClip {
-                start_ms: None,
-                stop_ms: None,
-                rect: Some(
-                    clip.rect
-                        .unwrap_or_else(|| wz_image::anim_bounds(&raw_frames)),
-                ),
-                ..clip
-            },
-        )?;
-        let (rgba, _) = &still.frames[0];
-        write(&encode_png_rgba8(still.width, still.height, rgba))?;
-        println!(
-            "캡처 저장 완료: {} ({}ms, 프레임 {idx}, {}x{})",
-            out_path.display(),
-            at,
-            still.width,
-            still.height
-        );
-        return Ok(());
-    }
-
-    // 잘라내기·크기·배경을 하나도 주지 않은 `frames` 는 예전처럼 각 프레임을 제 크기로 쓴다.
-    // 합친 캔버스를 만들지 않으므로 원점이 멀리 떨어진 프레임도 상한에 걸리지 않는다.
-    let untouched = clip.start_ms.is_none()
-        && clip.stop_ms.is_none()
-        && clip.rect.is_none()
-        && clip.output.is_none()
-        && matches!(clip.background, wz_image::AnimBackground::Transparent);
-    if untouched && options.format.eq_ignore_ascii_case("frames") {
-        std::fs::create_dir_all(out_path)?;
-        for (idx, f) in raw_frames.iter().enumerate() {
-            let p = out_path.join(format!("frame_{idx:04}.png"));
-            std::fs::write(&p, encode_png_rgba8(f.width, f.height, &f.rgba))?;
-        }
-        println!(
-            "프레임 {}개 저장 완료: {}",
-            raw_frames.len(),
-            out_path.display()
-        );
-        return Ok(());
-    }
-
-    let clipped = wz_image::clip_anim(&raw_frames, &clip)?;
-    let (width, height) = (clipped.width, clipped.height);
     let fmt = options.format.to_ascii_lowercase();
-    match fmt.as_str() {
-        "frames" => {
-            std::fs::create_dir_all(out_path)?;
-            for (idx, (rgba, _)) in clipped.frames.iter().enumerate() {
-                let p = out_path.join(format!("frame_{idx:04}.png"));
-                std::fs::write(&p, encode_png_rgba8(width, height, rgba))?;
-            }
-            println!(
-                "프레임 {}개 저장 완료: {}",
-                clipped.frames.len(),
-                out_path.display()
-            );
-            return Ok(());
-        }
-        "ffmpeg" => {
-            // 원본 `FFmpegEncoder` 는 고정 프레임률(`IsFixedFrameRate`)이라 `MinDelay` 간격으로 다시 뽑는다.
-            let step = options.min_delay.max(1);
-            let frames = wz_image::resample_fixed(&clipped, step);
-            if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
-            }
-            super::ffmpeg::encode_with_ffmpeg(
-                &options.ffmpeg,
-                options
-                    .ffmpeg_args
-                    .as_deref()
-                    .unwrap_or(super::ffmpeg::DEFAULT_FFMPEG_ARGS),
-                width,
-                height,
-                step,
-                &frames,
-                out_path,
-            )?;
-            println!(
-                "애니메이션 저장 완료 (ffmpeg): {} ({width}x{height}, {}프레임, {step}ms 간격)",
-                out_path.display(),
-                frames.len()
-            );
-            return Ok(());
-        }
-        _ => {}
-    }
-    let anim_frames = clipped.anim_frames();
-    let bytes = match fmt.as_str() {
-        "gif" => encode_gif_rgba8(width, height, &anim_frames, 0)?,
-        "index-gif" => wz_image::encode_index_gif_rgba8(width, height, &anim_frames, 0)?,
-        "apng" | "png" => encode_apng_rgba8(width, height, &anim_frames, 0)?,
+    // ffmpeg 는 외부 실행이라 이 프로세스가 돌리고, 연산에서는 프레임만 받는다.
+    let (op_format, format) = match fmt.as_str() {
+        "gif" => ("gif", AnimFormat::Gif),
+        "index-gif" => ("index_gif", AnimFormat::IndexGif),
+        "apng" | "png" => ("apng", AnimFormat::Apng),
+        "frames" | "ffmpeg" => ("frames", AnimFormat::Frames),
+        // 한 시점 캡처는 형식을 보지 않는다.
+        _ if options.capture_ms.is_some() => ("frames", AnimFormat::Frames),
         other => {
             return Err(format!(
                 "지원하지 않는 애니메이션 포맷: {other} (gif|index-gif|apng|frames|ffmpeg)"
@@ -907,14 +946,175 @@ pub fn cmd_export_anim(
             .into())
         }
     };
-    write(&bytes)?;
+    // 잘라내기·크기·배경을 하나도 주지 않은 `frames` 는 예전처럼 각 프레임을 제 크기로 쓴다.
+    // 합친 캔버스를 만들지 않으므로 원점이 멀리 떨어진 프레임도 상한에 걸리지 않는다.
+    let untouched =
+        fmt == "frames" && options.capture_ms.is_none() && clip == wz_image::AnimClip::default();
+    let mut input = json!({ "format": op_format, "capture_ms": options.capture_ms });
+    if !untouched {
+        input["clip"] = json!({
+            "start_ms": clip.start_ms,
+            "stop_ms": clip.stop_ms,
+            "rect": clip.rect.map(|r| [r.left, r.top, r.right, r.bottom]),
+            "size": clip.output.map(|(w, h)| [w, h]),
+            "background": options.background,
+        });
+    }
+
+    // 경로 해석·링크(`_outlink` 등) 해석·디코딩·그리기는 `canvas.export_anim` 과 같은 `wz-app`
+    // 함수가 한다. `export-png` 처럼 `.img` 를 빼고 쓴 이미지 이름도 받는다.
+    let engine = wz_app::Engine::default();
+    let cx = super::ops::local_context();
+    let ffmpeg = fmt == "ffmpeg" && options.capture_ms.is_none();
+    let exported = retry_with_img_suffix(target_path, |target| {
+        let path = with_node(target);
+        let mut input = input.clone();
+        input["path"] = path.as_str().into();
+        let relayed = relay(
+            mode,
+            "canvas.export_anim",
+            &[("root", wz)],
+            input,
+            |output| {
+                let anim = read_anim(output)?;
+                Ok(if ffmpeg {
+                    Exported::Raw(decode_frames(&anim)?)
+                } else {
+                    Exported::Encoded(anim)
+                })
+            },
+        )?;
+        if let Some(exported) = relayed {
+            return Ok(exported);
+        }
+        let frames = wz_app::ops::anim_frames(&engine, wz, &path, &cx)?;
+        // ffmpeg 에는 픽셀을 그대로 넘긴다(PNG 로 싸는 것은 데몬에서 받을 때뿐이다).
+        Ok(if ffmpeg {
+            Exported::Raw(wz_app::ops::clip_frames(&frames, &clip, &path)?)
+        } else {
+            let clip = (!untouched).then_some(&clip);
+            let capture = options.capture_ms;
+            Exported::Encoded(wz_app::ops::export_anim(
+                &frames, format, clip, capture, &path,
+            )?)
+        })
+    })?;
+    let anim = match exported {
+        Exported::Raw(clipped) => return encode_clip_with_ffmpeg(&clipped, options, out_path),
+        Exported::Encoded(anim) => anim,
+    };
+    let AnimExport { width, height, .. } = anim;
+
+    if let (Some(at), Some(idx), [png]) =
+        (options.capture_ms, anim.captured_frame, &anim.images[..])
+    {
+        write_out(out_path, png)?;
+        println!(
+            "캡처 저장 완료: {} ({at}ms, 프레임 {idx}, {width}x{height})",
+            out_path.display()
+        );
+        return Ok(());
+    }
+    if fmt == "frames" {
+        std::fs::create_dir_all(out_path)?;
+        for (idx, png) in anim.images.iter().enumerate() {
+            std::fs::write(out_path.join(format!("frame_{idx:04}.png")), png)?;
+        }
+        println!(
+            "프레임 {}개 저장 완료: {}",
+            anim.images.len(),
+            out_path.display()
+        );
+        return Ok(());
+    }
+    let bytes = anim.animation.ok_or("애니메이션 결과가 없다")?;
+    write_out(out_path, &bytes)?;
     println!(
         "애니메이션 저장 완료 ({fmt}): {} ({width}x{height}, {}프레임, {} 바이트)",
         out_path.display(),
-        anim_frames.len(),
+        anim.delays_ms.len(),
         bytes.len()
     );
     Ok(())
+}
+
+/// `wz export-anim` 이 받은 결과.
+enum Exported {
+    /// 파일 바이트(GIF·APNG·프레임 PNG·캡처).
+    Encoded(wz_app::ops::AnimExport),
+    /// ffmpeg 에 넘길 픽셀.
+    Raw(wz_image::ClippedAnim),
+}
+
+/// 데몬이 PNG 로 준 프레임을 픽셀로.
+fn decode_frames(
+    anim: &wz_app::ops::AnimExport,
+) -> Result<wz_image::ClippedAnim, wz_app::AppError> {
+    let frames = anim
+        .images
+        .iter()
+        .zip(&anim.delays_ms)
+        .map(|(png, delay)| Ok((wz_image::decode_png_rgba8(png)?.2, *delay)))
+        .collect::<Result<_, String>>()
+        .map_err(wz_app::AppError::internal)?;
+    Ok(wz_image::ClippedAnim {
+        width: anim.width,
+        height: anim.height,
+        frames,
+    })
+}
+
+/// 원본 `FFmpegEncoder` 는 고정 프레임률(`IsFixedFrameRate`)이라 `MinDelay` 간격으로 다시 뽑는다.
+fn encode_clip_with_ffmpeg(
+    clipped: &wz_image::ClippedAnim,
+    options: &AnimExportOptions,
+    out_path: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height) = (clipped.width, clipped.height);
+    let step = options.min_delay.max(1);
+    let frames = wz_image::resample_fixed(clipped, step);
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    super::ffmpeg::encode_with_ffmpeg(
+        &options.ffmpeg,
+        options
+            .ffmpeg_args
+            .as_deref()
+            .unwrap_or(super::ffmpeg::DEFAULT_FFMPEG_ARGS),
+        width,
+        height,
+        step,
+        &frames,
+        out_path,
+    )?;
+    println!(
+        "애니메이션 저장 완료 (ffmpeg): {} ({width}x{height}, {}프레임, {step}ms 간격)",
+        out_path.display(),
+        frames.len()
+    );
+    Ok(())
+}
+
+/// `canvas.export_anim` 출력을 프로세스 안에서 만든 것과 같은 값으로.
+fn read_anim(mut output: Value) -> Result<wz_app::ops::AnimExport, wz_app::AppError> {
+    let animation = output
+        .get("animation")
+        .is_some()
+        .then(|| super::relay::take_artifact(&mut output, "animation"))
+        .transpose()?;
+    let images: Vec<Value> = typed::<Option<_>>(output["images"].take())?.unwrap_or_default();
+    Ok(wz_app::ops::AnimExport {
+        width: typed(output["width"].take())?,
+        height: typed(output["height"].take())?,
+        delays_ms: typed(output["delays_ms"].take())?,
+        animation,
+        images: images
+            .iter()
+            .map(wz_app::read_artifact)
+            .collect::<Result<_, _>>()?,
+        captured_frame: typed(output["captured_frame"].take())?,
+    })
 }
 
 pub fn cmd_export_xml(
@@ -922,22 +1122,28 @@ pub fn cmd_export_xml(
     target_path: &str,
     include_png: bool,
     out_path: &Path,
+    mode: DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // 경로 해석과 변환은 `node.export_xml` 과 같은 `wz-app` 함수가 한다.
+    // 경로 해석과 변환은 `node.export_xml` 과 같은 `wz-app` 함수가 한다. `.img` 를 빼고 쓴 이름은
+    // `export-png` 처럼 받는다.
     let engine = wz_app::Engine::default();
     let cx = super::ops::local_context();
-    let xml = match wz_app::ops::export_xml(&engine, wz, target_path, include_png, &cx) {
-        // `export-png` 처럼 `.img` 를 빼고 쓴 이미지 이름(`canvas` → `canvas.img`)도 받는다.
-        Err(err) if err.code == wz_app::ErrorCode::NotFound && !target_path.contains(".img") => {
-            let target = with_img_suffix(target_path);
-            wz_app::ops::export_xml(&engine, wz, &target, include_png, &cx).map_err(|_| err)?
+    let xml = retry_with_img_suffix(target_path, |target| {
+        let relayed = relay(
+            mode,
+            "node.export_xml",
+            &[("root", wz)],
+            json!({ "path": target, "include_png": include_png }),
+            with_artifact("xml"),
+        )?;
+        match relayed {
+            Some((_, bytes)) => Ok(bytes),
+            None => {
+                Ok(wz_app::ops::export_xml(&engine, wz, target, include_png, &cx)?.into_bytes())
+            }
         }
-        other => other?,
-    };
-    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(out_path, xml.as_bytes())?;
+    })?;
+    write_out(out_path, &xml)?;
     println!(
         "XML 저장 완료: {} ({} 바이트)",
         out_path.display(),

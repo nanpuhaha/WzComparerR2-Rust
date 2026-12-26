@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use serde_json::json;
+use serde_json::{json, Value};
 use wz_avatar::CharaEquip;
 
 pub fn cmd_character(
@@ -16,85 +16,107 @@ pub fn cmd_character(
     version: &str,
     equips: &[i32],
     json: bool,
+    mode: super::daemon::DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // `character.stats` 연산과 같은 함수(#110).
-    let sim = wz_app::ops::simulate_character(
-        data,
-        &wz_app::ops::CharacterRequest {
-            job,
-            level,
-            version,
-            equips,
-        },
-        &super::ops::local_context(),
+    // `character.stats` 연산과 같은 함수·같은 JSON(#110).
+    let relayed = super::relay::relay(
+        mode,
+        "character.stats",
+        &[("root", data)],
+        json!({ "job": job, "level": level, "version": version, "equips": equips }),
+        Ok,
     )?;
+    let stats: Value = match relayed {
+        Some(stats) => stats,
+        None => {
+            let sim = wz_app::ops::simulate_character(
+                data,
+                &wz_app::ops::CharacterRequest {
+                    job,
+                    level,
+                    version,
+                    equips,
+                },
+                &super::ops::local_context(),
+            )?;
+            wz_app::ops::character_stats_json(&sim)
+        }
+    };
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&wz_app::ops::character_stats_json(&sim))?
-        );
+        println!("{}", serde_json::to_string_pretty(&stats)?);
         return Ok(());
     }
-    let character = &sim.character;
-    let sets = &sim.sets;
-    let failures = &sim.failures;
-
+    let props = &stats["props"];
     println!(
         "직업 {} / 레벨 {} / HP {}/{} / MP {}/{} / EXP {}/{}",
-        character.status.job,
-        character.status.level,
-        character.status.hp(),
-        character.status.max_hp.get_sum(),
-        character.status.mp(),
-        character.status.max_mp.get_sum(),
-        character.status.exp(),
-        character.status.exptnl(),
+        stats["job"],
+        stats["level"],
+        stats["hp"],
+        props["max_hp"]["sum"],
+        stats["mp"],
+        props["max_mp"]["sum"],
+        stats["exp"],
+        stats["exptnl"],
     );
-    let props = [
-        ("STR", &character.status.strength),
-        ("DEX", &character.status.dexterity),
-        ("INT", &character.status.intelligence),
-        ("LUK", &character.status.luck),
-        ("최대 HP", &character.status.max_hp),
-        ("최대 MP", &character.status.max_mp),
-        ("공격력", &character.status.pa_damage),
-        ("마력", &character.status.ma_damage),
-        ("방어력", &character.status.pd_damage),
-        ("마법방어력", &character.status.md_damage),
-        ("명중치", &character.status.p_accurate),
-        ("회피치", &character.status.p_evasion),
-        ("크리티컬", &character.status.critical_rate),
-        ("이동속도", &character.status.move_speed),
-        ("점프력", &character.status.jump),
-        ("크리티컬 데미지", &character.status.critical_damage),
-    ];
-    for (label, prop) in props {
-        println!("{label}: {}", prop.format_sum());
+    for (label, name) in [
+        ("STR", "strength"),
+        ("DEX", "dexterity"),
+        ("INT", "intelligence"),
+        ("LUK", "luck"),
+        ("최대 HP", "max_hp"),
+        ("최대 MP", "max_mp"),
+        ("공격력", "pa_damage"),
+        ("마력", "ma_damage"),
+        ("방어력", "pd_damage"),
+        ("마법방어력", "md_damage"),
+        ("명중치", "p_accurate"),
+        ("회피치", "p_evasion"),
+        ("크리티컬", "critical_rate"),
+        ("이동속도", "move_speed"),
+        ("점프력", "jump"),
+        ("크리티컬 데미지", "critical_damage"),
+    ] {
+        println!("{label}: {}", text(&props[name]["text"]));
     }
-    let (max, min) = character.calc_attack();
-    println!("공격력 계산(원본 CalcAttack): {max} / {min}");
-    for (slot, gear) in character.equip.gear_slots.iter().enumerate() {
-        if let Some(gear) = gear {
-            println!(
-                "장비 슬롯 {slot}: {} (type {}, {})",
-                gear.item_id,
-                gear.gear_type,
-                gear.state.name()
-            );
-        }
-    }
-    for set in sets.iter().filter(|set| set.current_count > 0) {
+    // JSON 표기(`12.0`)가 아니라 수로 쓴다(`12`).
+    let attack = |name: &str| stats["attack"][name].as_f64().unwrap_or_default();
+    println!(
+        "공격력 계산(원본 CalcAttack): {} / {}",
+        attack("max"),
+        attack("min")
+    );
+    // 캐시 장비는 `--json` 에만 있다.
+    for gear in items(&stats["equip"]).filter(|gear| gear["cash"] != true) {
         println!(
-            "세트 {} {}: {}개",
-            set.set_item_id,
-            set.set_item_name.as_deref().unwrap_or(""),
-            set.current_count
+            "장비 슬롯 {}: {} (type {}, {})",
+            gear["slot"],
+            gear["item"],
+            gear["type"],
+            text(&gear["state"])
         );
     }
-    for failure in failures {
-        eprintln!("경고: {failure}");
+    for set in items(&stats["set_items"]) {
+        println!(
+            "세트 {} {}: {}개",
+            set["id"],
+            text(&set["name"]),
+            set["count"]
+        );
+    }
+    for failure in items(&stats["failures"]) {
+        eprintln!("경고: {}", text(failure));
     }
     Ok(())
+}
+
+/// JSON 문자열의 내용(문자열이 아니면 빈 문자열).
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+/// JSON 배열의 항목.
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
 }
 
 pub fn cmd_chara_equip(

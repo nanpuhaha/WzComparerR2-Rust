@@ -106,6 +106,27 @@ impl AppError {
                 == Some(true)
     }
 
+    /// 연산의 크기 한도를 넘은 [`ErrorCode::InvalidInput`]. `details.over_limit` 가 참이라 한도가 더 큰
+    /// 호출자(CLI)가 잘못된 입력과 가르고 프로세스 안에서 돌릴 수 있다([`Self::is_over_limit`]).
+    #[must_use]
+    pub fn over_limit(message: impl Into<String>) -> Self {
+        let mut err = Self::invalid_input(message);
+        err.details = Some(serde_json::json!({ "over_limit": true }));
+        err
+    }
+
+    /// [`Self::over_limit`] 로 만든 오류인지(데몬을 거쳐 온 JSON 에서도 같다).
+    #[must_use]
+    pub fn is_over_limit(&self) -> bool {
+        self.code == ErrorCode::InvalidInput
+            && self
+                .details
+                .as_ref()
+                .and_then(|d| d.get("over_limit"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+    }
+
     /// [`ErrorCode::Cancelled`].
     #[must_use]
     pub fn cancelled() -> Self {

@@ -13,7 +13,7 @@ pub struct DetectInput {
 }
 
 /// 헤더에서 읽은 컨테이너 정보.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Header {
     /// 컨테이너 프로파일(`PKG1`, `PKG2_32B_HEADER` …).
     pub profile: String,
@@ -32,7 +32,7 @@ pub struct Header {
 }
 
 /// 확정된 클라이언트 버전 정보.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Version {
     /// 클라이언트 버전(KMST).
     pub wz_version: u32,
@@ -44,8 +44,20 @@ pub struct Version {
     pub reason: String,
 }
 
+impl Version {
+    fn of(d: &wz_core::detect_version::Detection) -> Self {
+        Self {
+            wz_version: d.profile.wz_version,
+            hash_version: format!("{:#018x}", d.hash_version),
+            root_entry_count: d.root_entry_count,
+            reason: d.reason.clone(),
+        }
+    }
+}
+
 /// `archive.detect` 출력.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#234).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DetectOutput {
     /// 파일 크기(바이트).
     pub file_size: u64,
@@ -137,18 +149,7 @@ pub fn detect_file(
         hash2: detected.hash2.map(|h| format!("{h:#018x}")),
     };
     let (version, version_error) = match engine.archive(path, 0) {
-        Ok(archive) => {
-            let d = archive.detection();
-            (
-                Some(Version {
-                    wz_version: d.profile.wz_version,
-                    hash_version: format!("{:#018x}", d.hash_version),
-                    root_entry_count: d.root_entry_count,
-                    reason: d.reason.clone(),
-                }),
-                None,
-            )
-        }
+        Ok(archive) => (Some(Version::of(archive.detection())), None),
         Err(err) => (None, Some(err.message)),
     };
     // 아카이브 열기(버전 판별)는 중간에 멈출 수 없다. 끝난 뒤 취소됐으면 결과를 버린다.
@@ -163,7 +164,7 @@ pub fn detect_file(
 }
 
 /// 디렉터리 블록 엔트리 종류.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryType {
     /// 하위 디렉터리.
@@ -175,7 +176,7 @@ pub enum EntryType {
 }
 
 /// 디렉터리 블록 엔트리 하나(원본 값 그대로).
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TreeEntry {
     /// 종류.
     #[serde(rename = "type")]
@@ -202,15 +203,25 @@ pub struct TreeInput {
     /// 루트 블록만 읽는다.
     #[serde(default)]
     pub shallow: bool,
+    /// 이 읽기에 쓴 버전(`hash_version` 으로 강제한 값 포함)과 헤더 길이도 돌려준다.
+    #[serde(default)]
+    pub with_version: bool,
 }
 
-/// `archive.tree` 출력(`wz tree --json` 과 같다).
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+/// `archive.tree` 출력(`with_version` 이 없으면 `wz tree --json` 과 같다).
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#234).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TreeOutput {
     /// 루트 블록.
     pub root: Vec<TreeEntry>,
     /// 하위 디렉터리 블록들(파일에 나오는 순서).
     pub subdirs: Vec<Vec<TreeEntry>>,
+    /// `with_version` 을 줬을 때 이 읽기에 쓴 버전.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<Version>,
+    /// `with_version` 을 줬을 때 헤더 길이.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_size: Option<u32>,
 }
 
 /// `archive.tree`: 디렉터리 블록 원본(오프셋·길이·체크섬).
@@ -239,12 +250,13 @@ impl Operation for ArchiveTree {
             std::path::Path::new(&input.path),
             input.hash_version,
             input.shallow,
+            input.with_version,
             cx,
         )
     }
 }
 
-/// `archive.tree` 와 `wz tree --json` 이 함께 쓰는 디렉터리 블록 읽기.
+/// `archive.tree` 와 `wz tree` 가 함께 쓰는 디렉터리 블록 읽기.
 ///
 /// # Errors
 ///
@@ -254,6 +266,7 @@ pub fn tree_file(
     path: &std::path::Path,
     hash_version: u64,
     shallow: bool,
+    with_version: bool,
     cx: &OpContext,
 ) -> Result<TreeOutput, AppError> {
     use wz_core::dirtree::{node_type, DirBlock};
@@ -285,8 +298,11 @@ pub fn tree_file(
             })
             .collect()
     };
+    let detection = with_version.then(|| archive.detection());
     Ok(TreeOutput {
         root: block(&tree.root),
         subdirs: tree.blocks.iter().map(block).collect(),
+        version: detection.map(Version::of),
+        header_size: detection.map(|d| d.detected.header_len),
     })
 }

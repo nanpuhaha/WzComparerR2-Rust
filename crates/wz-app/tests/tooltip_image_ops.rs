@@ -282,3 +282,66 @@ fn old_quest_info_draws_act_rewards() {
         );
     }
 }
+
+/// 특수 스킬 반지(#226): `tooltip.image` 장비 경로가 반지 종류 → 능력치 → 그룹 중복 경고 →
+/// 종류별 중복 경고 순으로 그린다. 둘 다 있으면 액티브, 반지가 아니면 줄이 늘지 않는다.
+#[test]
+fn tooltip_image_draws_special_skill_ring_lines_in_order() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let ring = |flags: &[(&str, i32)]| {
+        let mut b = corpus_builder::WzBuilder::new();
+        let root = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("incSTR", 5);
+        for (name, value) in flags {
+            b.value_int(name, *value);
+        }
+        b.property_end(info, 1 + flags.len());
+        b.root_property_end(root, 1);
+        b.into_vec()
+    };
+    let passive = ring(&[("passiveSkillRing", 1)]);
+    let both = ring(&[("passiveSkillRing", 1), ("activeSkillRing", 1)]);
+    let plain = ring(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path(), Some(&font));
+    let pack = root.join("Character/Ring/Ring_000.wz");
+    std::fs::create_dir_all(pack.parent().unwrap()).unwrap();
+    std::fs::write(
+        &pack,
+        corpus_builder::pkg1_with_images(&[
+            ("01113000.img", &passive),
+            ("01113001.img", &both),
+            ("01113002.img", &plain),
+        ]),
+    )
+    .unwrap();
+
+    let lines = |id: &str| -> Vec<String> {
+        let path = format!("Character/Ring/{id}.img");
+        let out = call(json!({ "root": root, "kind": "gear", "paths": [path] })).unwrap();
+        let item = &out["items"][0];
+        assert!(item.get("error").is_none(), "{id}: {item}");
+        item["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap().to_string())
+            .collect()
+    };
+    let stat = lines("01113002");
+    assert_eq!(stat.len(), 1, "{stat:?}");
+    assert!(stat[0].contains("STR"), "{stat:?}");
+    let ring_lines = |kind: &str| {
+        vec![
+            format!("반지 종류 : {kind} 특수 스킬 반지"),
+            stat[0].clone(),
+            "아이템 그룹 내 중복 장착 불가 (특수 스킬 반지)".to_string(),
+            format!("{kind} 특수 스킬 반지 중복 장착 불가"),
+        ]
+    };
+    assert_eq!(lines("01113000"), ring_lines("패시브"));
+    assert_eq!(lines("01113001"), ring_lines("액티브"));
+}

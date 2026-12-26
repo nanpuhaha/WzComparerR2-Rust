@@ -25,7 +25,7 @@ Rust 로 재구현하는 것을 목표로 합니다.
 
 ## 요구 사항
 
-- Rust **1.90+** (`rust-toolchain.toml` 참고)
+- Rust **1.90+**, `wz-gui` 는 **1.95+** (`rust-toolchain.toml` 참고)
 - Linux/macOS/Windows. GUI는 wgpu 백엔드(Vulkan/Metal/DX12)를 사용합니다.
 
 ## 빌드 및 테스트
@@ -114,7 +114,7 @@ wz daemon install          # 로그온할 때 자동으로 뜨게 등록 (system
 wz daemon install --print  # 쓸 파일과 명령만 보기
 ```
 
-`--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 데몬을 거치는 명령은 `call`·`mcp`·`gui`·`export-png` 이고, 그 밖의 데이터 명령(`tree`·`get` 등)은 늘 프로세스 안에서 돌므로 `require` 면 실행하지 않고 종료 코드 4 로 끝납니다(데몬으로 돌리려면 `wz call <연산>`). 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 설정은 `daemon.toml`(`wz daemon config` 가 위치와 실제 값을 보여 줌)이나 명령줄 인자로 바꿉니다. 로그는 시작·종료와 호출마다 한 줄(연산·걸린 시간·실패 코드)이며, `--log-file`/`log_file` 이 없으면 stderr 로 갑니다. 로그 파일은 10 MiB 를 넘으면 `<파일>.1` 로 옮기고 새로 씁니다(`--log-level`/`log_level`: off·error·warn·info·debug·trace). 데몬은 5분 동안 연결·호출이 없으면 열린 WZ 파일을 닫아(`--idle-release <초>`, 0 은 끄기) 게임 패처가 파일을 바꿀 수 있게 합니다. 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
+`--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 데몬을 거치는 명령은 `call`·`mcp`·`gui` 와, 연산과 결과가 같은 `detect`·`tree`·`character`·`export-png`·`export-anim`·`export-xml`·`sound`·`item-tooltip-image`·`tooltip-images`·`avatar-render`·`map-render`·`map-minimap`·`spine-info`·`spine-render`·`chat-balloon-ring`·`overlay`(`--format frames` 제외)·`unity-info`·`unity-ls`·`unity-image`·`unity-sound`·`unity-compare` 입니다. 그 밖의 데이터 명령(`diff`·`query` 등)은 늘 프로세스 안에서 돌므로 `require` 면 실행하지 않고 종료 코드 4 로 끝납니다(데몬으로 돌리려면 `wz call <연산>`). 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 설정은 `daemon.toml`(`wz daemon config` 가 위치와 실제 값을 보여 줌)이나 명령줄 인자로 바꿉니다. 로그는 시작·종료와 호출마다 한 줄(연산·걸린 시간·실패 코드)이며, `--log-file`/`log_file` 이 없으면 stderr 로 갑니다. 로그 파일은 10 MiB 를 넘으면 `<파일>.1` 로 옮기고 새로 씁니다(`--log-level`/`log_level`: off·error·warn·info·debug·trace). 데몬은 5분 동안 연결·호출이 없으면 열린 WZ 파일을 닫아(`--idle-release <초>`, 0 은 끄기) 게임 패처가 파일을 바꿀 수 있게 합니다. 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
 
 ## GUI
 
@@ -138,6 +138,10 @@ wz gui --wait -- --smoke Data/Map.wz   # `--` 뒤는 GUI 인자, --wait 은 GUI 
 - [`docs/architecture-audit.md`](docs/architecture-audit.md) — 모듈 구조 감사
 - [`docs/avatar-parity.md`](docs/avatar-parity.md) — 아바타 앵커/프리즘/zmap 현황
 - [`docs/release-checklist.md`](docs/release-checklist.md) — 공개 릴리스 체크리스트
+
+## 기여하기
+
+이슈와 PR 을 올리는 방법, 빌드·검증 규칙은 [`CONTRIBUTING.md`](CONTRIBUTING.md)를 참고하세요.
 
 ## 보안
 

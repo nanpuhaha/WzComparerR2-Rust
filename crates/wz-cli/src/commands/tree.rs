@@ -1,67 +1,82 @@
+use wz_app::ops::{EntryType, TreeEntry, TreeOutput};
+
 pub fn cmd_tree(
     path: &std::path::Path,
     hash_version: u64,
     shallow: bool,
     json: bool,
+    mode: super::daemon::DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use wz_core::WzArchive;
-
+    // `archive.tree`(#64)과 같은 함수. 버전·헤더 길이는 텍스트에만 쓴다.
+    let relayed = super::relay::relay(
+        mode,
+        "archive.tree",
+        &[("path", path)],
+        serde_json::json!({
+            "hash_version": hash_version,
+            "shallow": shallow,
+            "with_version": !json,
+        }),
+        super::relay::typed::<TreeOutput>,
+    )?;
+    let out = match relayed {
+        Some(out) => out,
+        None => wz_app::ops::tree_file(
+            &wz_app::Engine::default(),
+            path,
+            hash_version,
+            shallow,
+            !json,
+            &super::ops::local_context(),
+        )?,
+    };
     if json {
-        // `archive.tree`(#64)과 같은 함수.
-        let engine = wz_app::Engine::default();
-        let cx = wz_app::OpContext::new(
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            wz_app::ArtifactPolicy::new(std::env::temp_dir()),
-        );
-        let out = wz_app::ops::tree_file(&engine, path, hash_version, shallow, &cx)?;
         println!("{}", serde_json::to_string(&out)?);
         return Ok(());
     }
-
-    let archive = WzArchive::open_with_hash_version(path, hash_version)?;
-
-    println!("파일: {}", archive.source().describe());
-    println!(
-        "프로파일: {} / KMST{}",
-        archive.detection().reason,
-        archive.detection().profile.wz_version
-    );
-    println!("hashVersion: {:#018x}", archive.detection().hash_version);
-    println!("headerSize: {}", archive.detection().detected.header_len);
-
-    let tree = archive.read_tree_with_mode(shallow)?;
-    print_tree(&tree, 0);
+    let (Some(version), Some(header_size)) = (&out.version, out.header_size) else {
+        return Err("트리 결과에 버전이 없다".into());
+    };
+    println!("파일: {}", path.display());
+    println!("프로파일: {} / KMST{}", version.reason, version.wz_version);
+    println!("hashVersion: {}", version.hash_version);
+    println!("headerSize: {header_size}");
+    print_tree(&out);
     Ok(())
 }
-pub fn print_tree(tree: &wz_core::dirtree::DirTree, indent: usize) {
-    use wz_core::dirtree::node_type;
-    let pad = "  ".repeat(indent);
-    println!("{}./", pad);
-    for e in &tree.root.entries {
-        let kind = match e.node_type {
-            node_type::DIRECTORY => "dir ",
-            node_type::IMAGE_NAMED_BY_REF => "img*",
-            _ => "img ",
-        };
-        let name = e.name.as_deref().unwrap_or("<참조>");
-        match e.offset {
-            Some(off) => println!("{pad}  {kind} {name}  @{off} ({} 바이트)", e.data_len),
-            None => println!("{pad}  {kind} {name}  @? (오프셋 미해결)"),
+
+fn print_tree(tree: &TreeOutput) {
+    println!("./");
+    for entry in &tree.root {
+        let (kind, name) = label(entry);
+        match entry.offset {
+            Some(off) => println!("  {kind} {name}  @{off} ({} 바이트)", entry.len),
+            None => println!("  {kind} {name}  @? (오프셋 미해결)"),
         }
     }
-    for b in &tree.blocks {
-        println!("{}├─ 하위 블록 ({} 엔트리)", pad, b.entries.len());
-        for e in &b.entries {
-            let kind = match e.node_type {
-                node_type::DIRECTORY => "dir ",
-                node_type::IMAGE_NAMED_BY_REF => "img*",
-                _ => "img ",
-            };
-            let name = e.name.as_deref().unwrap_or("<참조>");
-            match e.offset {
-                Some(off) => println!("{pad}│  {kind} {name}  @{off}"),
-                None => println!("{pad}│  {kind} {name}  @?"),
+    for block in &tree.subdirs {
+        println!("├─ 하위 블록 ({} 엔트리)", block.len());
+        for entry in block {
+            let (kind, name) = label(entry);
+            match entry.offset {
+                Some(off) => println!("│  {kind} {name}  @{off}"),
+                None => println!("│  {kind} {name}  @?"),
             }
         }
     }
+}
+
+/// 종류와 이름. 풀지 못한 이름은 빈 문자열로 온다.
+fn label(entry: &TreeEntry) -> (&'static str, &str) {
+    let kind = match entry.kind {
+        EntryType::Dir => "dir ",
+        EntryType::ImageRef => "img*",
+        EntryType::Image => "img ",
+    };
+    let name = if entry.name.is_empty() {
+        "<참조>"
+    } else {
+        &entry.name
+    };
+    (kind, name)
 }
