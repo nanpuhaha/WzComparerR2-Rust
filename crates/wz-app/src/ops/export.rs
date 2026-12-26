@@ -153,8 +153,46 @@ pub struct ExportSoundOutput {
     pub extension: String,
     /// 길이(밀리초, WZ 에 적힌 값).
     pub duration_ms: i32,
+    /// WZ 에 적힌 데이터 길이(바이트). WAV 는 머리를 붙이므로 파일 크기와 다르다.
+    pub data_len: u32,
+    /// `WAVEFORMATEX`(있을 때).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<SoundFormat>,
     /// 소리 파일. 작으면 응답 안에, 크면 산출물 디렉터리의 파일로.
     pub sound: Artifact,
+}
+
+/// `WAVEFORMATEX` 의 고정 필드.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SoundFormat {
+    /// 형식 번호(1 PCM, 0x55 MP3).
+    pub format_tag: u16,
+    /// 채널 수.
+    pub channels: u16,
+    /// 초당 표본 수.
+    pub samples_per_sec: u32,
+    /// 초당 평균 바이트 수.
+    pub avg_bytes_per_sec: u32,
+    /// 블록 정렬(바이트).
+    pub block_align: u16,
+    /// 표본당 비트 수.
+    pub bits_per_sample: u16,
+    /// 확장 필드 길이(`cbSize`).
+    pub cb_size: u16,
+}
+
+impl From<&wz_core::WaveFormat> for SoundFormat {
+    fn from(f: &wz_core::WaveFormat) -> Self {
+        Self {
+            format_tag: f.format_tag,
+            channels: f.channels,
+            samples_per_sec: f.samples_per_sec,
+            avg_bytes_per_sec: f.avg_bytes_per_sec,
+            block_align: f.block_align,
+            bits_per_sample: f.bits_per_sample,
+            cb_size: f.cb_size,
+        }
+    }
 }
 
 /// [`export_sound`] 결과.
@@ -279,6 +317,8 @@ impl Operation for SoundExport {
             codec: file.codec_name().to_owned(),
             extension: file.extension.to_owned(),
             duration_ms: file.duration_ms,
+            data_len: file.data_len,
+            format: file.format.as_ref().map(SoundFormat::from),
             sound,
         })
     }

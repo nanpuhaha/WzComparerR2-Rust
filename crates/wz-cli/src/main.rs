@@ -1723,7 +1723,7 @@ enum Command {
 impl Command {
     /// `--daemon`/`WZ_DAEMON` 을 따르는 명령인지: 연산을 데몬에 맡길 수 있는 명령과, 데이터를 읽지 않는
     /// 관리 명령(version·ops·daemon·config). 나머지는 프로세스 안에서만 돌므로 `require` 면 실행하지
-    /// 않는다. 연산이 만들지 못하는 형식(`tree` 텍스트, `--format frames`)도 나머지에 든다.
+    /// 않는다. 연산이 만들지 못하는 형식(`overlay`·`chat-balloon-ring` 의 `--format frames`)도 나머지에 든다.
     fn uses_daemon_mode(&self) -> bool {
         match self {
             Self::Call { .. }
@@ -1734,8 +1734,11 @@ impl Command {
             | Self::Daemon { .. }
             | Self::Config { .. }
             | Self::Detect { .. }
+            | Self::Tree { .. }
             | Self::ExportPng { .. }
             | Self::ExportXml { .. }
+            | Self::ExportAnim { .. }
+            | Self::Sound { .. }
             | Self::ItemTooltipImage { .. }
             | Self::TooltipImages { .. }
             | Self::AvatarRender { .. }
@@ -1757,7 +1760,6 @@ impl Command {
             | Self::SkillModel { .. }
             | Self::ItemsModel { .. }
             | Self::GearModel { .. } => true,
-            Self::Tree { json, .. } => *json,
             Self::ChatBalloonRing { format, .. } | Self::Overlay { format, .. } => {
                 format != "frames"
             }
@@ -2239,7 +2241,7 @@ fn run_cli() {
             path,
             out,
             play,
-        } => cmd_sound(&wz, &path, out.as_deref(), play),
+        } => mode().and_then(|mode| cmd_sound(&wz, &path, out.as_deref(), play, mode)),
         Command::ExportPng {
             wz,
             path,
@@ -2261,24 +2263,27 @@ fn run_cli() {
             ffmpeg,
             ffmpeg_args,
             min_delay,
-        } => cmd_export_anim(
-            &wz,
-            &path,
-            node.as_deref(),
-            &AnimExportOptions {
-                format,
-                start_ms,
-                stop_ms,
-                clip,
-                size,
-                background,
-                capture_ms,
-                ffmpeg,
-                ffmpeg_args,
-                min_delay,
-            },
-            &out,
-        ),
+        } => mode().and_then(|mode| {
+            cmd_export_anim(
+                &wz,
+                &path,
+                node.as_deref(),
+                &AnimExportOptions {
+                    format,
+                    start_ms,
+                    stop_ms,
+                    clip,
+                    size,
+                    background,
+                    capture_ms,
+                    ffmpeg,
+                    ffmpeg_args,
+                    min_delay,
+                },
+                &out,
+                mode,
+            )
+        }),
         Command::ExportXml {
             wz,
             path,

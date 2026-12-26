@@ -285,6 +285,33 @@ fn export_anim_clips_scales_captures_and_writes_index_gif() {
     }
 }
 
+/// `.img` 를 뺀 이름을 고쳐 찾은 뒤의 오류는 "경로 없음"이 아니라 그 오류로 알린다(#239 리뷰).
+#[test]
+fn export_anim_reports_the_clip_error_after_adding_the_img_suffix() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = outlink_data_root(dir.path());
+    let error = |image: &str| {
+        let out = wz()
+            .arg("export-anim")
+            .arg(data.join("Mob").join("Mob_000.wz"))
+            .args([image, "--node", "move", "--start-ms", "900", "--out"])
+            .arg(dir.path().join("bad.gif"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{image}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let short = error("0100100");
+    assert!(short.contains("900ms"), "{short}");
+    assert_eq!(short, error("0100100.img"));
+    // 두 이름 모두 없으면 준 이름으로 알린다.
+    let missing = error("nope");
+    assert!(
+        missing.contains("nope") && !missing.contains("nope.img"),
+        "{missing}"
+    );
+}
+
 /// #106: ffmpeg 에 고정 간격 BGRA 프레임을 표준 입력으로 보낸다. 진짜 ffmpeg 대신 받은 인자와
 /// 입력을 적는 스크립트를 쓴다.
 #[cfg(unix)]

@@ -42,8 +42,9 @@ pub use balloon::{
     MergeError, MAX_PIXELS as BALLOON_MAX_PIXELS, MAX_SIDE as BALLOON_MAX_SIDE, REQUIRED_PARTS,
 };
 pub use canvas::{
-    anim_frames, anim_frames_in, encode_anim, export_png, export_png_in, AnimImage,
-    CanvasExportAnim, CanvasExportPng, CanvasPixels, ExportAnimInput, ExportAnimOutput, PngImage,
+    anim_frames, anim_frames_in, clip_frames, encode_anim, export_anim, export_png, export_png_in,
+    parse_anim_background, AnimClipInput, AnimExport, AnimFormat, AnimImage, CanvasExportAnim,
+    CanvasExportPng, CanvasPixels, ExportAnimInput, ExportAnimOutput, PngImage,
 };
 pub use character::{
     character_stats_json, parse_formula_version, simulate_character, CharacterRequest,
@@ -61,7 +62,7 @@ pub use easy_tooltip_images::{
 };
 pub use easy_tooltips::{tooltip_kinds, EasyTooltipIds, TooltipKindName};
 pub use engine::EngineStatsOp;
-pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile};
+pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile, SoundFormat};
 pub use map::{
     render_map, MapRect, MapRender, MapRenderCounts, MapRenderInput, MapRenderOutput, RenderedMap,
 };
