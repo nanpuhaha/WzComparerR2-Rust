@@ -235,9 +235,11 @@ fn a_pack_without_read_permission_blocks_only_its_own_folder() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let (_, root) = both_layouts(dir.path());
-    let locked = root.join("Packs/Skill_00000.ms");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::File::open(&locked).is_ok() {
+    let lock = |file: &Path| {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::File::open(file).is_err()
+    };
+    if !lock(&root.join("Packs/Skill_00000.ms")) {
         return;
     }
     let engine = Engine::default();
@@ -246,6 +248,26 @@ fn a_pack_without_read_permission_blocks_only_its_own_folder() {
     get("Mob/8800000.img").unwrap();
     let err = get("Skill/100.img").unwrap_err();
     assert!(err.message.contains("Skill_00000.ms"), "{}", err.message);
+
+    // 읽지 못한 팩만 있는 두 데이터 루트가 서로의 묶음을 쓰지 않는다.
+    let models = corpus_builder::models_pkg1();
+    let roots = ["Skill", "Mob"].map(|folder| {
+        let root = dir.path().join(format!("Only{folder}"));
+        write(&root, &format!("{folder}/{folder}_000.wz"), &models);
+        assert!(lock(&pack(
+            &root,
+            &format!("{folder}_00000.ms"),
+            folder,
+            &models
+        )));
+        (root, folder)
+    });
+    for (root, folder) in &roots {
+        let input = json!({ "path": format!("{folder}/100.img") });
+        let err = call(&engine, "node.get", root, input).unwrap_err();
+        let file = format!("{folder}_00000.ms");
+        assert!(err.message.contains(&file), "{}", err.message);
+    }
 }
 
 #[test]

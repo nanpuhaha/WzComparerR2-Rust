@@ -249,7 +249,12 @@ impl Engine {
         let generation = self.generation.load(Ordering::Acquire);
         let checked = Instant::now();
         let keys: Vec<_> = paths.iter().map(|path| archive_key(path, 0).ok()).collect();
-        if let Some(slot) = self.lock_packs().iter_mut().find(|s| s.keys == keys) {
+        // 읽지 못한 팩의 열쇠는 모두 같으므로(`None`) 경로도 함께 본다. 다른 데이터 루트의 묶음을 쓰지 않는다.
+        if let Some(slot) = self
+            .lock_packs()
+            .iter_mut()
+            .find(|s| s.keys == keys && s.files.iter().map(|(path, _)| path).eq(&paths))
+        {
             slot.files = files;
             slot.checked = checked;
             slot.last_used = tick;
