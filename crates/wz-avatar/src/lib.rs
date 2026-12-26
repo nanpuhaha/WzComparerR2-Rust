@@ -95,8 +95,9 @@ pub use gear_level_info::{
 };
 pub use gear_sealed_info::{parse_sealed_node, GearSealedInfo, UnknownSealedProp};
 pub use gear_tooltip::{
-    build_gear_tooltip, build_gear_tooltip_full, gear_max_star, gear_prop_line, gear_stat_lines,
-    render_gear_tooltip, tooltip_stat_line, GearTooltip,
+    build_gear_tooltip, build_gear_tooltip_full, gear_body_lines, gear_max_star, gear_prop_line,
+    gear_stat_lines, render_gear_tooltip, special_skill_ring, special_skill_ring_line,
+    special_skill_ring_tags, tooltip_stat_line, GearTooltip, SpecialSkillRing,
 };
 pub use gear_tooltip::{
     gear_prop_diff_pair, gear_prop_diff_string, gear_prop_line_with_sign, gear_prop_pair,
