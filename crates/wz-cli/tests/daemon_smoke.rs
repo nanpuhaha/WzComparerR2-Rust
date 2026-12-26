@@ -508,6 +508,8 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --start-ms 900 --out {out}/a.gif"),
         ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz 0100100 --node move --out {out}/a.gif"),
         ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz nope --out {out}/a.gif"),
+        ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz 0100100 --node move --start-ms 900 --out {out}/a.gif"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --size 8193x4 --out {out}/a.gif"),
         ("sound.export", "sound Sound.wz Bgm/pcm --out {out}/s"),
         ("sound.export", "sound Sound.wz Bgm.img/pcm"),
         ("sound.export", "sound Sound.wz Bgm.img/nope"),
@@ -574,7 +576,23 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
             .unwrap();
         (output, files(&out))
     };
-    for (op, line) in CASES {
+    let mut cases = CASES.to_vec();
+    // 진짜 ffmpeg 대신 받은 픽셀을 그대로 저장하는 스크립트.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let fake = dir.path().join("fake-ffmpeg");
+        write(
+            fake.clone(),
+            b"#!/bin/sh\nfor last; do :; done\ncat > \"$last\"\n",
+        );
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cases.push((
+            "canvas.export_anim",
+            "export-anim Anim Mob/0100100.img/move --format ffmpeg --ffmpeg ./fake-ffmpeg --size 5x4 --out {out}/a.mp4",
+        ));
+    }
+    for (op, line) in &cases {
         let (off, off_files) = run("off", line);
         let before = calls(op);
         let (on, on_files) = run("require", line);
@@ -708,12 +726,15 @@ fn canvases_over_the_daemon_limit_run_in_process() {
     let (required, bytes) = run("require", "5000x4");
     assert_eq!(required.status.code(), Some(4), "{required:?}");
     assert!(bytes.is_none());
-    let (bad, _) = run("auto", "0x4");
-    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
-    assert!(
-        !String::from_utf8_lossy(&bad.stderr).contains("프로세스 안"),
-        "{bad:?}"
-    );
+    // 이 명령의 한도(8192px)까지 넘으면 잘못된 입력이다: 다시 돌리지 않고 `off` 와 같은 오류로 끝난다.
+    for size in ["0x4", "8193x4", "4x8193"] {
+        let (off, _) = run("off", size);
+        for mode in ["auto", "require"] {
+            let (bad, _) = run(mode, size);
+            assert_eq!(bad.status.code(), Some(1), "{mode} {size}: {bad:?}");
+            assert_eq!(bad.stderr, off.stderr, "{mode} {size}");
+        }
+    }
 }
 
 /// JSON 에 담지 못하는(UTF-8 이 아닌) 경로는 `auto` 가 까닭을 알리고 프로세스 안에서, `require` 는

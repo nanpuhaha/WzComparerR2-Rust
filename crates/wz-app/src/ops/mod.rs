@@ -38,7 +38,7 @@ pub use balloon::{
     MergeError, MAX_PIXELS as BALLOON_MAX_PIXELS, MAX_SIDE as BALLOON_MAX_SIDE, REQUIRED_PARTS,
 };
 pub use canvas::{
-    anim_frames, anim_frames_in, encode_anim, export_anim, export_png, export_png_in,
+    anim_frames, anim_frames_in, clip_frames, encode_anim, export_anim, export_png, export_png_in,
     parse_anim_background, AnimClipInput, AnimExport, AnimFormat, AnimImage, CanvasExportAnim,
     CanvasExportPng, CanvasPixels, ExportAnimInput, ExportAnimOutput, PngImage,
 };

@@ -523,7 +523,7 @@ pub fn export_anim(
             ..AnimExport::default()
         });
     }
-    let clipped = wz_image::clip_anim(frames, clip_or_full).map_err(AppError::invalid_input)?;
+    let clipped = clip_frames(frames, clip_or_full, what)?;
     let (width, height) = (clipped.width, clipped.height);
     let anim = clipped.anim_frames();
     let mut out = AnimExport {
@@ -548,6 +548,23 @@ pub fn export_anim(
     Ok(out)
 }
 
+/// 프레임을 잘라 배경과 함께 그린 픽셀. 파일로 만들기 전 단계라 `wz export-anim --format ffmpeg` 가
+/// 바로 쓴다.
+///
+/// # Errors
+///
+/// 프레임이 없거나 사각형·크기·구간이 맞지 않으면 `invalid_input`.
+pub fn clip_frames(
+    frames: &[ExportFrame],
+    clip: &wz_image::AnimClip,
+    what: &str,
+) -> Result<wz_image::ClippedAnim, AppError> {
+    if frames.is_empty() {
+        return Err(no_frames(what));
+    }
+    wz_image::clip_anim(frames, clip).map_err(AppError::invalid_input)
+}
+
 fn no_frames(what: &str) -> AppError {
     AppError::invalid_input(format!("애니메이션 프레임을 찾지 못했다: {what}"))
 }
@@ -557,7 +574,15 @@ fn no_frames(what: &str) -> AppError {
 fn check_clip_limit(frames: &[ExportFrame], clip: &wz_image::AnimClip) -> Result<(), AppError> {
     let rect = clip.rect.unwrap_or_else(|| wz_image::anim_bounds(frames));
     let rect = (rect.width(), rect.height());
-    for (width, height) in [rect, clip.output.unwrap_or(rect)] {
+    let sizes = [rect, clip.output.unwrap_or(rect)];
+    // CLI 의 한도까지 넘으면 어디서 돌려도 잘못된 입력이다. `clip_anim` 이 그리기 전에 거절한다.
+    if sizes
+        .iter()
+        .any(|&(w, h)| w.max(h) > wz_image::MAX_ANIM_SIDE)
+    {
+        return Ok(());
+    }
+    for (width, height) in sizes {
         if width > super::balloon::MAX_SIDE
             || height > super::balloon::MAX_SIDE
             || u64::from(width) * u64::from(height) > super::balloon::MAX_PIXELS

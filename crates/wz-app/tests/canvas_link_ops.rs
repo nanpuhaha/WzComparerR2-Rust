@@ -312,6 +312,8 @@ fn canvas_export_anim_clips_captures_and_returns_frames() {
     for bad in [
         json!({ "clip": { "background": "blue" } }),
         json!({ "clip": { "size": [0, 4] } }),
+        // CLI 의 한도(8192)도 넘는다.
+        json!({ "clip": { "size": [8193, 4] } }),
         json!({ "clip": { "start_ms": 900 } }),
     ] {
         let err = run(bad.clone()).unwrap_err();

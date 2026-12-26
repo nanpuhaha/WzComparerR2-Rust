@@ -78,8 +78,11 @@ fn retry_with_img_suffix<T>(
             if err.code == wz_app::ErrorCode::NotFound && !target.contains(".img") =>
         {
             run(&with_img_suffix(target)).map_err(|again| match again {
-                RelayError::App(_) => RelayError::App(err),
-                required => required,
+                // 둘 다 없으면 준 이름으로 알린다. 찾은 뒤의 실패(잘못된 옵션 등)는 그대로 둔다.
+                RelayError::App(again) if again.code == wz_app::ErrorCode::NotFound => {
+                    RelayError::App(err)
+                }
+                other => other,
             })
         }
         other => other,
@@ -962,7 +965,8 @@ pub fn cmd_export_anim(
     // 함수가 한다. `export-png` 처럼 `.img` 를 빼고 쓴 이미지 이름도 받는다.
     let engine = wz_app::Engine::default();
     let cx = super::ops::local_context();
-    let anim = retry_with_img_suffix(target_path, |target| {
+    let ffmpeg = fmt == "ffmpeg" && options.capture_ms.is_none();
+    let exported = retry_with_img_suffix(target_path, |target| {
         let path = with_node(target);
         let mut input = input.clone();
         input["path"] = path.as_str().into();
@@ -971,23 +975,34 @@ pub fn cmd_export_anim(
             "canvas.export_anim",
             &[("root", wz)],
             input,
-            read_anim,
+            |output| {
+                let anim = read_anim(output)?;
+                Ok(if ffmpeg {
+                    Exported::Raw(decode_frames(&anim)?)
+                } else {
+                    Exported::Encoded(anim)
+                })
+            },
         )?;
-        match relayed {
-            Some(anim) => Ok(anim),
-            None => {
-                let frames = wz_app::ops::anim_frames(&engine, wz, &path, &cx)?;
-                let clip = (!untouched).then_some(&clip);
-                Ok(wz_app::ops::export_anim(
-                    &frames,
-                    format,
-                    clip,
-                    options.capture_ms,
-                    &path,
-                )?)
-            }
+        if let Some(exported) = relayed {
+            return Ok(exported);
         }
+        let frames = wz_app::ops::anim_frames(&engine, wz, &path, &cx)?;
+        // ffmpeg 에는 픽셀을 그대로 넘긴다(PNG 로 싸는 것은 데몬에서 받을 때뿐이다).
+        Ok(if ffmpeg {
+            Exported::Raw(wz_app::ops::clip_frames(&frames, &clip, &path)?)
+        } else {
+            let clip = (!untouched).then_some(&clip);
+            let capture = options.capture_ms;
+            Exported::Encoded(wz_app::ops::export_anim(
+                &frames, format, clip, capture, &path,
+            )?)
+        })
     })?;
+    let anim = match exported {
+        Exported::Raw(clipped) => return encode_clip_with_ffmpeg(&clipped, options, out_path),
+        Exported::Encoded(anim) => anim,
+    };
     let AnimExport { width, height, .. } = anim;
 
     if let (Some(at), Some(idx), [png]) =
@@ -1012,42 +1027,6 @@ pub fn cmd_export_anim(
         );
         return Ok(());
     }
-    if fmt == "ffmpeg" {
-        // 원본 `FFmpegEncoder` 는 고정 프레임률(`IsFixedFrameRate`)이라 `MinDelay` 간격으로 다시 뽑는다.
-        let step = options.min_delay.max(1);
-        let clipped = wz_image::ClippedAnim {
-            width,
-            height,
-            frames: anim
-                .images
-                .iter()
-                .zip(&anim.delays_ms)
-                .map(|(png, delay)| Ok((wz_image::decode_png_rgba8(png)?.2, *delay)))
-                .collect::<Result<_, String>>()?,
-        };
-        let frames = wz_image::resample_fixed(&clipped, step);
-        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        super::ffmpeg::encode_with_ffmpeg(
-            &options.ffmpeg,
-            options
-                .ffmpeg_args
-                .as_deref()
-                .unwrap_or(super::ffmpeg::DEFAULT_FFMPEG_ARGS),
-            width,
-            height,
-            step,
-            &frames,
-            out_path,
-        )?;
-        println!(
-            "애니메이션 저장 완료 (ffmpeg): {} ({width}x{height}, {}프레임, {step}ms 간격)",
-            out_path.display(),
-            frames.len()
-        );
-        return Ok(());
-    }
     let bytes = anim.animation.ok_or("애니메이션 결과가 없다")?;
     write_out(out_path, &bytes)?;
     println!(
@@ -1055,6 +1034,64 @@ pub fn cmd_export_anim(
         out_path.display(),
         anim.delays_ms.len(),
         bytes.len()
+    );
+    Ok(())
+}
+
+/// `wz export-anim` 이 받은 결과.
+enum Exported {
+    /// 파일 바이트(GIF·APNG·프레임 PNG·캡처).
+    Encoded(wz_app::ops::AnimExport),
+    /// ffmpeg 에 넘길 픽셀.
+    Raw(wz_image::ClippedAnim),
+}
+
+/// 데몬이 PNG 로 준 프레임을 픽셀로.
+fn decode_frames(
+    anim: &wz_app::ops::AnimExport,
+) -> Result<wz_image::ClippedAnim, wz_app::AppError> {
+    let frames = anim
+        .images
+        .iter()
+        .zip(&anim.delays_ms)
+        .map(|(png, delay)| Ok((wz_image::decode_png_rgba8(png)?.2, *delay)))
+        .collect::<Result<_, String>>()
+        .map_err(wz_app::AppError::internal)?;
+    Ok(wz_image::ClippedAnim {
+        width: anim.width,
+        height: anim.height,
+        frames,
+    })
+}
+
+/// 원본 `FFmpegEncoder` 는 고정 프레임률(`IsFixedFrameRate`)이라 `MinDelay` 간격으로 다시 뽑는다.
+fn encode_clip_with_ffmpeg(
+    clipped: &wz_image::ClippedAnim,
+    options: &AnimExportOptions,
+    out_path: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height) = (clipped.width, clipped.height);
+    let step = options.min_delay.max(1);
+    let frames = wz_image::resample_fixed(clipped, step);
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    super::ffmpeg::encode_with_ffmpeg(
+        &options.ffmpeg,
+        options
+            .ffmpeg_args
+            .as_deref()
+            .unwrap_or(super::ffmpeg::DEFAULT_FFMPEG_ARGS),
+        width,
+        height,
+        step,
+        &frames,
+        out_path,
+    )?;
+    println!(
+        "애니메이션 저장 완료 (ffmpeg): {} ({width}x{height}, {}프레임, {step}ms 간격)",
+        out_path.display(),
+        frames.len()
     );
     Ok(())
 }
