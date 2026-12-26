@@ -20,7 +20,7 @@
 mod common;
 
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Output};
 use std::time::{Duration, Instant};
 
 use common::{wz, StopOnDrop};
@@ -41,11 +41,7 @@ fn closing_the_window_leaves_the_daemon_for_cli_and_mcp() {
     // 이 컴퓨터의 `daemon.toml`(MCP HTTP 포트 등)을 따르지 않게 빈 설정을 준다.
     let config = dir.path().join("daemon.toml");
     std::fs::write(&config, "").unwrap();
-    let socket = if cfg!(windows) {
-        format!("wz-gui-window-{}", std::process::id())
-    } else {
-        dir.path().join("sock").join("d.sock").display().to_string()
-    };
+    let socket = socket(dir.path(), "wz-gui-window");
     let _stop = StopOnDrop {
         socket: &socket,
         dir: dir.path(),
@@ -91,6 +87,33 @@ fn closing_the_window_leaves_the_daemon_for_cli_and_mcp() {
     let mcp = common::mcp_node_list(&socket, dir.path());
     assert_eq!(mcp["result"]["isError"], false, "{mcp}");
     assert_eq!(daemon_pid(&socket, dir.path()), Some(pid));
+}
+
+/// 끝나지 않는 단계는 마감에 이름을 남기고 멈춘다. 끝나지 않는 프로세스로 앞에서 도는 데몬을 쓴다.
+#[test]
+fn a_step_past_its_deadline_is_named_and_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = socket(dir.path(), "wz-step-limit");
+    let config = dir.path().join("daemon.toml");
+    std::fs::write(&config, "").unwrap();
+    let mut endless = Command::new(env!("CARGO_BIN_EXE_wz"));
+    endless
+        .args(["daemon", "run"])
+        .env("WZ_DAEMON_SOCKET", &socket)
+        .env("WZ_DAEMON_CONFIG", &config);
+    let err = common::output_within("끝나지 않는 단계", &mut endless, Duration::from_secs(2))
+        .expect_err("앞에서 도는 데몬은 스스로 끝나지 않는다");
+    assert!(err.contains("끝나지 않는 단계"), "{err}");
+    assert_eq!(daemon_pid(&socket, dir.path()), None);
+}
+
+/// 이 시험만 쓰는 데몬 소켓.
+fn socket(dir: &Path, name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}-{}", std::process::id())
+    } else {
+        dir.join("sock").join("d.sock").display().to_string()
+    }
 }
 
 /// 떠 있는 데몬의 pid.
@@ -173,9 +196,17 @@ impl Drop for Gui {
     }
 }
 
+/// 창을 다루는 도구 하나를 돌린다.
+fn run(command: &mut Command) -> Output {
+    common::output_within(&format!("{command:?}"), command, PATIENCE)
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
 #[cfg(target_os = "linux")]
 mod desktop {
     use std::process::Command;
+
+    use super::run;
 
     /// `parent` 가 띄운 프로세스(`wz gui --wait` 의 자식은 GUI 하나다). `wz` 는 명령을 주 스레드가
     /// 아닌 스레드에서 돌리므로 모든 스레드의 자식을 본다.
@@ -189,10 +220,7 @@ mod desktop {
 
     /// `pid` 의 창을 찾아 창 관리자에 닫기를 부탁한다(`WM_DELETE_WINDOW`). 창이 아직 없으면 거짓.
     pub fn request_close(pid: u32) -> bool {
-        let listed = Command::new("wmctrl")
-            .args(["-l", "-p"])
-            .output()
-            .expect("wmctrl 이 필요하다");
+        let listed = run(Command::new("wmctrl").args(["-l", "-p"]));
         let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
         // `<창 id> <데스크톱> <pid> <호스트> <제목>`
         let window = listed.lines().find_map(|line| {
@@ -201,10 +229,8 @@ mod desktop {
             (columns.nth(1)? == pid.to_string()).then_some(id)
         });
         window.is_some_and(|id| {
-            Command::new("wmctrl")
-                .args(["-i", "-c", id])
-                .status()
-                .unwrap()
+            run(Command::new("wmctrl").args(["-i", "-c", id]))
+                .status
                 .success()
         })
     }
@@ -218,11 +244,15 @@ mod desktop {
 mod desktop {
     use std::process::Command;
 
+    use super::run;
+
     fn powershell(script: &str) -> String {
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .output()
-            .unwrap();
+        let out = run(Command::new("powershell").args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ]));
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
