@@ -66,8 +66,10 @@ tailscale serve status    # https://my-pc.tail1234.ts.net/ → http://127.0.0.1:
   이 된다. 대상 주소의 IPv6 대괄호를 지키는 수정(tailscale/tailscale#21058)이 들어간 Tailscale 이
   필요하다(v1.102.5 소스에는 없고 v1.104.1 소스에는 있다). 기본 `127.0.0.1` 은 상관없다.
 * 인터넷에 여는 `tailscale funnel` 은 쓰지 않는다. 토큰이 있어도 게임 데이터를 바깥에 열 까닭이 없다.
-* 끄기: `tailscale serve reset`. 이 기기의 다른 serve 설정도 함께 지우니, 다른 것이 있으면
-  `tailscale serve status` 를 보고 그 항목만 끈다.
+* 끄기: `tailscale serve --https=443 off` 로 이 설정만 끈다. `tailscale serve reset` 은 이 기기의
+  다른 serve 설정도 함께 지운다.
+* tailnet 의 다른 기기가 모두 붙을 수 있다. 붙을 기기를 줄이려면 관리 콘솔의 접근 정책(ACL)으로
+  데몬 기기의 443 을 그 기기에만 연다.
 
 ## 3. 에이전트 설정
 
@@ -114,4 +116,61 @@ stdio 도 그대로다(`wz mcp --data-root <폴더>`).
 
 클라우드 CI 는 루프백 HTTP 까지만 시험한다(`crates/wz-cli/tests/mcp_http.rs`). 다른 기기에서
 tailnet 으로 붙어 `tools/list` 와 `wz_node_list` 가 되는지는 데몬을 띄운 기기와 다른 기기에서
-확인한다.
+확인한다. 아래는 게임 데이터가 있는 Windows PC 에서 데몬을 띄우고 Mac 에서 붙는 예다. 두 기기가
+같은 tailnet 에 로그인돼 있어야 한다.
+
+### Windows PC(데몬, PowerShell)
+
+1. `wz daemon config` 로 `daemon.toml` 위치를 본다.
+2. 이 기기의 tailnet 이름을 본다. 끝의 `.` 은 뺀다.
+
+   ```powershell
+   (tailscale status --json | ConvertFrom-Json).Self.DNSName
+   ```
+
+3. `daemon.toml` 에 1 의 `[mcp_http]` 를 적는다. `data_roots` 는 게임 데이터 폴더, `allowed_hosts`
+   는 2 의 이름이다.
+4. `wz daemon stop`, `wz daemon start` 다음 `wz daemon status` 에
+   `MCP HTTP: http://127.0.0.1:52187/mcp` 가 보이는지 본다.
+5. 관리 콘솔에서 HTTPS 인증서를 켜고 `tailscale serve --bg http://127.0.0.1:52187`,
+   `tailscale serve status` 를 실행한다.
+6. 토큰 파일(4 의 `wz daemon status` 가 알려 준다)을 Taildrop 으로 Mac 에 보낸다.
+   Taildrop 은 자기 기기 사이에서만 오간다.
+
+   ```powershell
+   tailscale file cp <토큰 파일> <mac 이름>:
+   ```
+
+### Mac(접속)
+
+1. `tailscale status` 에 Windows PC 가 보이는지 본다.
+2. 받은 토큰을 환경 변수로 읽고 파일은 지운다. 토큰을 명령줄에 직접 치면 셸 기록에 남는다.
+
+   ```sh
+   tailscale file get ~/Downloads
+   export WZ_MCP_TOKEN="$(cat ~/Downloads/mcp-token)"
+   rm ~/Downloads/mcp-token
+   ```
+
+3. 길이 열렸는지 본다. 토큰 없이 `401` 이면 tailnet·인증서·`allowed_hosts` 가 맞다.
+   `403` 이면 `allowed_hosts` 의 이름이 다르다. 연결이 안 되면 `tailscale serve status` 를 본다.
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' https://<windows 이름>/mcp
+   ```
+
+4. 3 의 Claude Code 명령으로 붙고 `claude mcp list` 에서 연결됐는지 본다. 에이전트에게
+   `wz_node_list` 를 `path` `""` 로 불러 달라고 해서 데이터 폴더 목록이 나오면 성공이다.
+   `claude mcp add` 는 펼친 토큰을 Claude Code 사용자 설정 파일에 적으니 그 파일을 공유하지 않는다.
+   토큰을 파일에 남기지 않으려면 3 의 `.mcp.json` 처럼 `${WZ_MCP_TOKEN}` 으로 적고, 그 파일은
+   커밋하지 않는다.
+
+### 끄기·되돌리기
+
+* Mac: `claude mcp remove wz`.
+* Windows PC: `tailscale serve --https=443 off`, `daemon.toml` 의 `enabled = false`, 데몬 다시 띄우기.
+  `wz daemon status` 에 `MCP HTTP: 꺼짐` 이 보이면 닫힌 것이다.
+* 토큰이 새어 나갔으면 토큰 파일을 지우고 데몬을 다시 띄운다. 새 토큰이 생기고 예전 토큰은 401 이다.
+
+토큰·기기 이름·tailnet 이름은 이슈·PR·채팅에 붙이지 않는다. 결과를 적을 때는 상태 코드와
+도구 이름만 적는다.
