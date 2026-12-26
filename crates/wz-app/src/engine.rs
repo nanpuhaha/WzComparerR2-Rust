@@ -50,6 +50,13 @@ struct ArchiveKey {
 /// 키에 넣는 앞부분 해시 범위.
 const HEADER_HASH_LEN: u64 = 64 * 1024;
 
+/// 연 `Packs` 의 팩 하나. 트리만 [`PackSet`] 이 들고, 핸들은 이것으로 [`Engine::pack_archive`] 에서 얻는다.
+#[derive(Debug)]
+pub(crate) struct PackFile {
+    path: PathBuf,
+    key: ArchiveKey,
+}
+
 #[derive(Debug)]
 struct Slot {
     archive: Arc<WzArchive>,
@@ -82,7 +89,8 @@ pub struct Engine {
     misses: AtomicU64,
     /// 연 Unity Classic World 폴더(#151). 번들 색인을 만드는 데 오래 걸려 몇 개만 들고 있는다.
     unity: Mutex<Vec<UnitySlot>>,
-    /// 데이터 루트마다 연 `Packs`. 팩이 많으면 엔트리 테이블을 푸는 데 오래 걸려 묶음으로 들고 있는다.
+    /// 데이터 루트마다 읽은 `Packs` 의 트리. 팩이 많으면 엔트리 테이블을 푸는 데 오래 걸려 묶음으로
+    /// 들고 있는다. 열린 핸들은 `archives` 에만 있어 `max_open_archives` 를 함께 따른다.
     packs: Mutex<Vec<PackSlot>>,
 }
 
@@ -173,12 +181,48 @@ impl Engine {
         let key = archive_key(path, hash_version)?;
         let tick = self.clock.fetch_add(1, Ordering::Relaxed);
 
-        if let Some(slot) = self.lock().get_mut(&key) {
-            slot.last_used = tick;
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(Arc::clone(&slot.archive));
+        if let Some(archive) = self.cached(&key, tick) {
+            return Ok(archive);
         }
+        self.open_and_cache(path, key, tick)
+    }
 
+    /// `Packs` 의 팩을 연다. 열린 것이 있으면 [`Self::packs`] 가 조금 전에 확인했으므로 그대로 쓴다.
+    ///
+    /// # Errors
+    ///
+    /// 트리를 읽은 뒤 파일이 바뀌었거나 읽지 못하면 [`AppError`].
+    pub(crate) fn pack_archive(&self, file: &PackFile) -> Result<Arc<WzArchive>, AppError> {
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        if let Some(archive) = self.cached(&file.key, tick) {
+            return Ok(archive);
+        }
+        // 트리의 오프셋은 읽을 때의 파일에만 맞다. 바뀌었으면 묶음을 버려 다음 호출이 새로 읽게 한다.
+        if archive_key(&file.path, 0).ok().as_ref() != Some(&file.key) {
+            self.lock_packs()
+                .retain(|s| !s.keys.iter().flatten().any(|key| *key == file.key));
+            return Err(AppError::internal(format!(
+                "{}: 읽는 동안 팩이 바뀌었다. 다시 실행하라",
+                file.path.display()
+            )));
+        }
+        self.open_and_cache(&file.path, file.key.clone(), tick)
+    }
+
+    fn cached(&self, key: &ArchiveKey, tick: u64) -> Option<Arc<WzArchive>> {
+        let mut archives = self.lock();
+        let slot = archives.get_mut(key)?;
+        slot.last_used = tick;
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        Some(Arc::clone(&slot.archive))
+    }
+
+    fn open_and_cache(
+        &self,
+        path: &Path,
+        key: ArchiveKey,
+        tick: u64,
+    ) -> Result<Arc<WzArchive>, AppError> {
         // 여는 동안 락을 쥐지 않는다. 같은 파일을 동시에 처음 열면 둘 다 열고 하나만 남는다.
         let generation = self.generation.load(Ordering::Acquire);
         let archive = Arc::new(open_keyed(path, &key)?);
@@ -211,7 +255,7 @@ impl Engine {
         self.lock_packs().clear();
     }
 
-    /// 데이터 루트의 `Packs` 를 연다. 팩 파일들의 이름·크기·수정 시각이 그대로면 연 것을 재사용하되,
+    /// 데이터 루트의 `Packs` 트리를 읽는다. 팩 파일들의 이름·크기·수정 시각이 그대로면 읽은 것을 재사용하되,
     /// [`PACK_RECHECK`] 가 지났으면 [`Self::archive`] 와 같은 열쇠로 다시 확인한다.
     ///
     /// # Errors
@@ -262,7 +306,13 @@ impl Engine {
             return Ok(Arc::clone(&slot.set));
         }
         cx.check_cancelled()?;
-        let set = Arc::new(PackSet::open(&paths));
+        let pack_files = paths.iter().zip(&keys).map(|(path, key)| {
+            key.clone().map(|key| PackFile {
+                path: path.clone(),
+                key,
+            })
+        });
+        let set = Arc::new(PackSet::open(&paths, pack_files));
         cx.check_cancelled()?;
         self.misses.fetch_add(set.len() as u64, Ordering::Relaxed);
         let mut slots = self.lock_packs();
@@ -444,8 +494,7 @@ impl Engine {
     #[must_use]
     pub fn stats(&self) -> EngineStats {
         EngineStats {
-            open_archives: self.lock().len()
-                + self.lock_packs().iter().map(|s| s.set.len()).sum::<usize>(),
+            open_archives: self.lock().len(),
             archive_hits: self.hits.load(Ordering::Relaxed),
             archive_misses: self.misses.load(Ordering::Relaxed),
         }

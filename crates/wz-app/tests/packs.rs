@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
-use wz_app::{AppError, ArtifactPolicy, Engine, ErrorCode, OpContext, Registry};
+use wz_app::{AppError, ArtifactPolicy, Engine, EngineConfig, ErrorCode, OpContext, Registry};
 
 fn cx() -> OpContext {
     OpContext::new(
@@ -175,6 +175,48 @@ fn links_reach_a_folder_that_only_packs_have() {
         call(&engine, "mob.model", root, input).unwrap()
     };
     assert_eq!(model(&root), model(&wz));
+
+    // 팩 파일 이름이 안의 폴더 이름과 달라도 트리를 보고 알아본다.
+    let root = dir.path().join("Combined");
+    write(&root, "Npc/Npc_000.wz", &models);
+    write(&root, "Skill/Skill_000.wz", &models);
+    pack(&root, "Combined_00000.ms", "Mob", &mob);
+    pack(&root, "Combined_00001.ms", "Mob/_Canvas", &canvas);
+    assert_eq!(model(&root), model(&wz));
+}
+
+#[test]
+fn packs_count_toward_the_open_archive_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    let models = corpus_builder::models_pkg1();
+    for folder in ["Mob", "Npc", "Skill"] {
+        pack(&root, &format!("{folder}_00000.ms"), folder, &models);
+    }
+    write(&root, "Map/Map_000.wz", &models);
+    let engine = Engine::new(EngineConfig {
+        max_open_archives: 2,
+    });
+    // 두 번째 바퀴는 닫힌 팩을 다시 연다.
+    for _ in 0..2 {
+        for folder in ["Mob", "Npc", "Map", "Skill"] {
+            let input = json!({ "path": format!("{folder}/8800000.img"), "depth": 1 });
+            let out = call(&engine, "node.get", &root, input).unwrap();
+            assert!(!out["node"]["children"].as_array().unwrap().is_empty());
+            let open = engine.stats().open_archives;
+            assert!(open <= 2, "{folder}: {open}");
+        }
+    }
+    // 여러 팩의 이미지를 한 번에 읽는 연산도 끝난 뒤 상한 안이다.
+    let found = call(
+        &engine,
+        "node.search",
+        &root,
+        json!({ "path": "", "name": "maxHP", "max_images": 50 }),
+    )
+    .unwrap();
+    assert_ne!(found["hits"], json!([]));
+    assert!(engine.stats().open_archives <= 2);
 }
 
 #[test]
@@ -281,7 +323,8 @@ fn packs_are_opened_once_and_again_after_a_patch() {
     get("Mob/8800000.img").unwrap();
     get("Mob/8800000.img").unwrap();
     let stats = engine.stats();
-    assert_eq!((stats.open_archives, stats.archive_misses), (1, 1));
+    // 트리를 읽을 때 한 번, 이미지를 읽을 핸들로 한 번 열었다.
+    assert_eq!((stats.open_archives, stats.archive_misses), (1, 2));
 
     get("Skill/100.img").unwrap_err();
     pack(&root, "Skill_00000.ms", "Skill", &models);
@@ -318,6 +361,16 @@ fn a_pack_rewritten_with_the_same_size_and_time_is_opened_again() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     get("Mob/2.img/level").unwrap();
     get("Mob/1.img/level").unwrap_err();
+
+    // 트리만 읽고 핸들을 열기 전에 바뀌면 옛 오프셋으로 읽지 않고, 다음 호출은 새 트리를 본다.
+    let engine = Engine::default();
+    let get = |path: &str| call(&engine, "node.get", &root, json!({ "path": path }));
+    get("Mob").unwrap();
+    pack(&root, "Mob_00000.ms", "Mob", &image(3));
+    let handle = std::fs::File::options().write(true).open(&file).unwrap();
+    handle.set_modified(before.modified().unwrap()).unwrap();
+    get("Mob/2.img/level").unwrap_err();
+    get("Mob/3.img/level").unwrap();
 }
 
 #[test]

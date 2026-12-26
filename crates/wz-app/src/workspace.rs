@@ -27,6 +27,7 @@ use wz_core::dirtree::{node_type, DirBlock, DirTree};
 use wz_core::image::{ImageValue, Node};
 use wz_core::WzArchive;
 
+use crate::engine::PackFile;
 use crate::{AppError, Engine, OpContext};
 
 /// 노드 종류.
@@ -84,8 +85,25 @@ pub(crate) struct ImageRef {
     pub offset: u64,
 }
 
+/// 디렉터리 블록이 든 아카이브.
+#[derive(Debug, Clone)]
+enum Handle {
+    Wz(Arc<WzArchive>),
+    /// `Packs` 의 팩. 이미지를 읽을 때 연다. 팩이 많아도 `max_open_archives` 를 넘겨 들고 있지 않는다.
+    Pack(Arc<PackFile>),
+}
+
+impl Handle {
+    fn open(&self, engine: &Engine) -> Result<Arc<WzArchive>, AppError> {
+        match self {
+            Self::Wz(archive) => Ok(Arc::clone(archive)),
+            Self::Pack(file) => engine.pack_archive(file),
+        }
+    }
+}
+
 /// 아카이브 하나의 디렉터리 블록.
-type Part = (Arc<WzArchive>, Arc<ADir>);
+type Part = (Handle, Arc<ADir>);
 
 /// 여러 출처를 합친 디렉터리.
 #[derive(Debug, Clone, Default)]
@@ -102,7 +120,7 @@ pub(crate) struct VDir {
     unreadable: Vec<(PathBuf, AppError)>,
 }
 
-/// 데이터 루트의 `Packs` 를 연 것.
+/// 데이터 루트의 `Packs` 를 읽은 트리들.
 #[derive(Debug, Default)]
 pub(crate) struct PackSet {
     parts: Vec<Part>,
@@ -110,15 +128,20 @@ pub(crate) struct PackSet {
 }
 
 impl PackSet {
-    pub(crate) fn open(files: &[PathBuf]) -> Self {
+    /// `packs` 는 `files` 순서이고, 열쇠를 만들지 못한 팩은 `None` 이다.
+    pub(crate) fn open(files: &[PathBuf], packs: impl Iterator<Item = Option<PackFile>>) -> Self {
         let mut set = Self::default();
-        for (file, opened) in files.iter().zip(wz_core::packs::open_all(files)) {
-            match opened {
-                Ok((archive, tree)) => set
+        let opened = wz_core::packs::open_all(files);
+        for ((file, pack), opened) in files.iter().zip(packs).zip(opened) {
+            let tree = opened.map_err(AppError::from).and_then(|(_, tree)| {
+                let pack = pack.ok_or_else(|| AppError::internal("파일을 확인할 수 없다"))?;
+                Ok((pack, tree))
+            });
+            match tree {
+                Ok((pack, tree)) => set
                     .parts
-                    .push((Arc::new(archive), Arc::new(build_adir(&tree)))),
+                    .push((Handle::Pack(Arc::new(pack)), Arc::new(build_adir(&tree)))),
                 Err(err) => {
-                    let err = AppError::from(err);
                     let message = format!("{}: {}", file.display(), err.message);
                     set.unreadable
                         .push((file.clone(), AppError::new(err.code, message)));
@@ -128,7 +151,7 @@ impl PackSet {
         set
     }
 
-    /// 열린 팩 수.
+    /// 읽은 팩 수.
     pub(crate) fn len(&self) -> usize {
         self.parts.len()
     }
@@ -140,6 +163,15 @@ impl PackSet {
                 .iter()
                 .any(|e| e.name == name && matches!(e.kind, AKind::Dir(_)))
         })
+    }
+
+    /// [`Self::has_dir`] 이거나, 읽지 못해 트리를 볼 수 없는 팩의 파일 이름이 `name` 폴더의 것인가.
+    pub(crate) fn may_have_dir(&self, name: &str) -> bool {
+        self.has_dir(name)
+            || self
+                .unreadable
+                .iter()
+                .any(|(file, _)| wz_core::packs::folder_of(file) == Some(name))
     }
 }
 
@@ -166,7 +198,7 @@ impl VDir {
     }
 
     /// 블록 순서의 엔트리. 팩의 이미지가 덮은 이미지는 뺀다. 팩이 아닌 WZ 안의 같은 이름은 모두 남긴다.
-    fn entries(&self) -> Vec<(&Arc<WzArchive>, &AEntry)> {
+    fn entries(&self) -> Vec<(&Handle, &AEntry)> {
         let is_image = |entry: &AEntry| matches!(entry.kind, AKind::Image { .. });
         // 이미지 이름 → 그것을 가진 마지막 팩의 블록 번호.
         let mut winner: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -177,15 +209,13 @@ impl VDir {
         }
         self.all_parts()
             .enumerate()
-            .flat_map(|(index, (archive, adir))| {
-                adir.entries
-                    .iter()
-                    .map(move |entry| (index, archive, entry))
+            .flat_map(|(index, (handle, adir))| {
+                adir.entries.iter().map(move |entry| (index, handle, entry))
             })
             .filter(|(index, _, entry)| {
                 !is_image(entry) || winner.get(entry.name.as_str()).is_none_or(|w| w == index)
             })
-            .map(|(_, archive, entry)| (archive, entry))
+            .map(|(_, handle, entry)| (handle, entry))
             .collect()
     }
 }
@@ -313,11 +343,11 @@ impl Workspace {
 
     fn root_dir(&self, engine: &Engine, cx: &OpContext) -> Result<VDir, AppError> {
         if self.root.is_file() {
-            let (archive, adir) = open_part(engine, &self.root, cx)?;
+            let part = open_part(engine, &self.root, cx)?;
             Ok(VDir {
                 fs_dir: None,
                 own_name: None,
-                parts: vec![(archive, adir)],
+                parts: vec![part],
                 ..VDir::default()
             })
         } else {
@@ -471,15 +501,23 @@ pub(crate) fn dir_entries(
     // 이름별로 아직 내주지 않은 이미지 엔트리(블록 순서). `dir_children` 도 같은 순서로 이미지를 넣는다.
     let mut images: std::collections::HashMap<&str, std::collections::VecDeque<Option<ImageRef>>> =
         std::collections::HashMap::new();
-    for (archive, entry) in dir.entries() {
+    // 같은 블록의 엔트리는 이어서 나오므로 아카이브는 블록마다 한 번만 연다.
+    let mut last: Option<(&Handle, Arc<WzArchive>)> = None;
+    for (handle, entry) in dir.entries() {
         if let AKind::Image { offset } = entry.kind {
+            let archive = match &last {
+                Some((opened, archive)) if std::ptr::eq(*opened, handle) => Arc::clone(archive),
+                _ => {
+                    cx.check_cancelled()?;
+                    let archive = handle.open(engine)?;
+                    last = Some((handle, Arc::clone(&archive)));
+                    archive
+                }
+            };
             images
                 .entry(entry.name.as_str())
                 .or_default()
-                .push_back(offset.map(|offset| ImageRef {
-                    archive: Arc::clone(archive),
-                    offset,
-                }));
+                .push_back(offset.map(|offset| ImageRef { archive, offset }));
         }
     }
     let mut out = Vec::new();
@@ -548,7 +586,7 @@ fn dir_child(
 
     // 이미지가 먼저다: 같은 이름의 디렉터리와 이미지는 실제로 함께 나오지 않는다.
     // 같은 이름의 이미지가 여럿이면 마지막 것이다(속성 노드와 같은 규칙).
-    for (archive, adir) in dir.all_parts().rev() {
+    for (handle, adir) in dir.all_parts().rev() {
         for entry in adir.entries.iter().rev() {
             if entry.name != name {
                 continue;
@@ -561,7 +599,7 @@ fn dir_child(
                     )
                 })?;
                 return Ok(Some(Located::Image(ImageRef {
-                    archive: Arc::clone(archive),
+                    archive: handle.open(engine)?,
                     offset,
                 })));
             }
@@ -589,10 +627,10 @@ fn dir_child(
         (&dir.parts, &mut merged.parts),
         (&dir.packs, &mut merged.packs),
     ] {
-        for (archive, adir) in from {
+        for (handle, adir) in from {
             for entry in adir.entries.iter().filter(|e| e.name == name) {
                 if let AKind::Dir(sub) = &entry.kind {
-                    into.push((Arc::clone(archive), Arc::clone(sub)));
+                    into.push((handle.clone(), Arc::clone(sub)));
                     found = true;
                 }
             }
@@ -728,17 +766,13 @@ fn vdir_from_fs(
 
 /// WZ 파일 하나를 열어 디렉터리 트리를 읽는다. 파일 하나의 트리 읽기는 중간에 멈출 수 없으니
 /// 파일마다 앞뒤로 취소를 본다.
-fn open_part(
-    engine: &Engine,
-    file: &Path,
-    cx: &OpContext,
-) -> Result<(Arc<WzArchive>, Arc<ADir>), AppError> {
+fn open_part(engine: &Engine, file: &Path, cx: &OpContext) -> Result<Part, AppError> {
     cx.check_cancelled()?;
     let archive = engine.archive(file, 0)?;
     cx.check_cancelled()?;
     let tree = archive.read_tree().map_err(AppError::from)?;
     cx.check_cancelled()?;
-    Ok((archive, Arc::new(build_adir(&tree))))
+    Ok((Handle::Wz(archive), Arc::new(build_adir(&tree))))
 }
 
 /// `DirTree` 의 평탄 블록 목록을 이름 트리로. 하위 블록은 `DIRECTORY` 엔트리의 깊이 우선

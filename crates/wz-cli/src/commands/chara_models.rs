@@ -431,7 +431,8 @@ fn gear_upgrade_rows(
 
 /// WZ 경로에서 위로 올라가 `Mob`/`Npc`/`Skill`(또는 그 팩)이 있는 데이터 루트를 찾는다.
 pub(crate) fn find_chara_data_root(wz: &Path) -> Option<std::path::PathBuf> {
-    wz.parent().and_then(wz_app::ops::chara_data_root)
+    let engine = wz_app::Engine::default();
+    wz_app::ops::chara_data_root(&engine, wz.parent()?, &super::ops::local_context())
 }
 
 /// `wz mob-model`·`npc-model`·`map-model`·`skill-model`·`items-model`·`gear-model`
