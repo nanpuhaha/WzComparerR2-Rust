@@ -232,6 +232,8 @@ fn data_root_paths_scope_and_bounds() {
         json!({ "root": root, "props": ["info/price"] }),
         json!({ "root": root, "limit": 0 }),
         json!({ "root": root, "max_images": 6000 }),
+        // 전체 모드에서도 준 상한은 스키마의 범위 안이어야 한다.
+        json!({ "root": root, "max_images": 0, "all_images": true }),
     ] {
         let err = call(&engine, input.clone()).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput, "{input}");

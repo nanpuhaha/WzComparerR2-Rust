@@ -261,6 +261,17 @@ fn archive_diff_all_returns_more_than_one_page() {
     let paged = [&first, &rest].map(|page| page["items"].as_array().unwrap().clone());
     assert_eq!(&paged.concat(), items);
 
-    let err = diff(json!({ "all": true, "cursor": first["next_cursor"] })).unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidInput);
+    // 커서와는 함께 못 쓰고, 준 `limit` 은 `all` 이어도 스키마의 범위 안이어야 한다.
+    for bad in [
+        json!({ "cursor": first["next_cursor"] }),
+        json!({ "limit": 0 }),
+    ] {
+        let mut input = bad.clone();
+        input["all"] = true.into();
+        assert_eq!(
+            diff(input).unwrap_err().code,
+            ErrorCode::InvalidInput,
+            "{bad}"
+        );
+    }
 }

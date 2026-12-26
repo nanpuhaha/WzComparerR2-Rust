@@ -61,8 +61,8 @@ pub struct DiffInput {
     /// 이전 응답의 `next_cursor`.
     #[serde(default)]
     pub cursor: Option<String>,
-    /// 차이를 한 번에 모두 돌려준다(쪽마다 전체를 다시 비교하지 않는다). `limit` 은 보지 않고
-    /// `cursor` 와 함께 쓸 수 없다. 결과가 수십 MB 일 수 있다.
+    /// 차이를 한 번에 모두 돌려준다(쪽마다 전체를 다시 비교하지 않는다). `limit` 으로 자르지
+    /// 않지만 준 값은 이때도 범위 안이어야 한다. `cursor` 와 함께 쓸 수 없다. 결과가 수십 MB 일 수 있다.
     #[serde(default)]
     pub all: bool,
 }

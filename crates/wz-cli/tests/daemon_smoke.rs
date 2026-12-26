@@ -542,9 +542,24 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("archive.models", "gear-model Tip/Mob/Mob_000.wz"),
         ("archive.models", "gear-model Tip/Mob/Mob_000.wz --image nope.img"),
         ("archive.models", "gear-model Tip/Mob/Mob_000.wz --limit 0"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz --limit 0 --image nope.img"),
     ];
     let dir = tempfile::tempdir().unwrap();
     command_data(dir.path());
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut cases = CASES.to_vec();
+    // 이름이 다른 링크로 연 단독 `.img` 는 준 이름이 이미지 이름이다(#240 리뷰).
+    #[cfg(unix)]
+    {
+        write(dir.path().join("blob"), &corpus_builder::canvas_img_body());
+        std::os::unix::fs::symlink("blob", dir.path().join("100000000.img")).unwrap();
+        cases.push(("archive.models", "map-model 100000000.img"));
+        cases.push((
+            "archive.models",
+            "map-model 100000000.img --image 100000000.img",
+        ));
+        cases.push(("archive.models", "map-model 100000000.img --image blob"));
+    }
     let temp = dir.path().join("tmp");
     std::fs::create_dir_all(&temp).unwrap();
     let log = dir.path().join("wzd.log");
@@ -569,7 +584,7 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
             .unwrap();
         (output, files(&out))
     };
-    for (op, line) in CASES {
+    for (op, line) in &cases {
         let (off, off_files) = run("off", line);
         let before = calls(op);
         let (on, on_files) = run("require", line);

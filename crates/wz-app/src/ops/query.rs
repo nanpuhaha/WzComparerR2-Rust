@@ -249,8 +249,8 @@ pub struct NodeQueryInput {
     #[serde(default = "default_max_images")]
     #[schemars(range(min = 1, max = 5000))]
     pub max_images: usize,
-    /// 범위 안 이미지를 모두 읽는다(`wz query` 와 같다). `max_images` 는 보지 않는다. 데이터 루트
-    /// 전체면 아주 오래 걸린다.
+    /// 범위 안 이미지를 모두 읽는다(`wz query` 와 같다). `max_images` 로 멈추지 않지만 준 값은
+    /// 이때도 범위 안이어야 한다. 데이터 루트 전체면 아주 오래 걸린다.
     #[serde(default)]
     pub all_images: bool,
 }

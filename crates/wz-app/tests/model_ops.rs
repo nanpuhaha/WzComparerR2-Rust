@@ -291,6 +291,9 @@ fn archive_models_collects_every_image_of_the_kind() {
     assert_eq!(skills["rows"][0]["skills"].as_array().unwrap().len(), 1);
     assert_eq!(skills["truncated"], true);
 
+    // 0 개면 없는 이미지여도 빈 결과다.
+    let none = models(json!({ "kind": "mob", "image": "nope.img", "limit": 0 })).unwrap();
+    assert_eq!(none["rows"], json!([]));
     let err = models(json!({ "kind": "mob", "image": "nope.img" })).unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
     let err = call(

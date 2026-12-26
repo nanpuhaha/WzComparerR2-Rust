@@ -110,7 +110,7 @@ impl Operation for ArchiveModels {
 ///
 /// # Errors
 ///
-/// 파일을 열지 못하거나, `image` 가 없거나, 이미지를 읽지 못하거나, 취소되면 [`AppError`].
+/// 파일을 열지 못하거나, (`limit` 이 0 이 아닌데) `image` 가 없거나, 이미지를 읽지 못하거나, 취소되면 [`AppError`].
 pub fn archive_models(
     engine: &Engine,
     path: &Path,
@@ -128,6 +128,13 @@ pub fn archive_models(
     let archive = engine.archive(path, 0)?;
     let entries = image_entries(&archive)?;
     cx.check_cancelled()?;
+    if limit == 0 {
+        // 하나도 내지 않으므로 `image` 를 찾지 않는다(예전 `--limit 0` 과 같다).
+        return Ok(ArchiveModelsOutput {
+            rows: Vec::new(),
+            truncated: true,
+        });
+    }
     // 데이터 루트는 위 폴더에서 찾는다. 상대 경로면 작업 폴더에 따라 달라지므로 절대 경로로 본다.
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
