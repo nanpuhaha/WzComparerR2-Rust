@@ -1571,7 +1571,7 @@ enum Command {
         /// String_000.wz
         #[arg(long)]
         string: PathBuf,
-        /// Etc_000.wz (NpcLocation.img 포함)
+        /// Etc_002.wz (NpcLocation.img 포함)
         #[arg(long)]
         etc: PathBuf,
         /// JSON 출력
@@ -1595,7 +1595,7 @@ enum Command {
     WorldArchive {
         /// String_000.wz 경로
         string: PathBuf,
-        /// Etc_002.wz (worldArchive.img 포함) 경로
+        /// Etc_004.wz (worldArchive.img 포함) 경로
         etc: PathBuf,
         /// JSON 출력
         #[arg(long)]

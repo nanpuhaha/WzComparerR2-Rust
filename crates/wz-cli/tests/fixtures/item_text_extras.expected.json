@@ -1,10 +1,10 @@
 {
   "Cash": {
-    "rows": 91,
-    "sha256": "3307115096dc1489b06a167fff709cf838f03908466bb6bca56160f3c582e385"
+    "rows": 108,
+    "sha256": "fe334c6339f617fccaabcf0059712c4c69d91a03a1283db8c1f715b6796940f2"
   },
   "Consume": {
-    "rows": 1151,
-    "sha256": "ba60c49b4980c81967313e89d3e8a8aaf796a45f0696b65f0c99f1143eec475f"
+    "rows": 1264,
+    "sha256": "8681f73a1e7a89809aa118c5913d52e4bf251639a7be4890c96d3dce9f358643"
   }
 }

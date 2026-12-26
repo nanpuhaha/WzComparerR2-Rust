@@ -39,7 +39,7 @@ weather: 원본 C# 소스에 weather 구현 없음
 | ItemTooltip 사용기간 | `consumableFrom` 76, `endUseDate` 446 (유효 450필드/449행, 12자 미만 72필드) | 구현·C# 비교 완료 |
 | ItemTooltip desc_leftalign/pointCost/cant | desc_leftalign 1,359(`#t` 25), pointCost 20, cant 5 | 구현·C# 비교 완료 (1,242행) |
 | ItemTooltip `#cosmetic_EULO#` | `desc`에 1,133건 (desc_leftalign에는 0) | 구현·C# 비교 완료 |
-| WorldArchiveTooltip | `Etc_002.wz/worldArchive.img` 894KB, 1,845 항목 (NPC 대사 767) | 구현·검증 완료 (`wz world-archive`) |
+| WorldArchiveTooltip | `Etc_004.wz/worldArchive.img`, 1,846 항목 (NPC 대사 767) | 구현·검증 완료 (`wz world-archive`) |
 | AchievementTooltip | Achievement 파일 6개 | 구현·검증 완료 (1,579개, `wz achievements`) |
 
 이 항목들은 구현 누락이 아니라 검증 대상 데이터가 없는 경우이며, 데이터가

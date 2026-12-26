@@ -1,27 +1,27 @@
 {
   "Coat": {
-    "pairs": 228,
-    "sha256": "8e14abaf5dfb4b6d3b76a61f3c1c661e834e41898c7174c1505ca70e1de272e6"
+    "pairs": 229,
+    "sha256": "a6a81ccaca874634fce69ff33bb58d23fbd3f684240cb3405260e64ba0dc7ac8"
   },
   "Weapon": {
-    "pairs": 1262,
-    "sha256": "988cdd32114aa3af52641fa69c897fe2e1e4a0570690ef8fe99448f4567a7e40"
+    "pairs": 1267,
+    "sha256": "2b75c8ea13d110dba68cb346b5f23ee27d221f9aff4b553747fee4886b99b60a"
   },
   "Cap": {
-    "pairs": 965,
-    "sha256": "c989455596225ad4d8246212a1257b86acee29bef5122ac9b266d27971cd1158"
+    "pairs": 970,
+    "sha256": "49f419482e3710ea73aaa5fdc5c21cba80d880179578697f0c98c2bb94e653ff"
   },
   "Accessory": {
-    "pairs": 1576,
-    "sha256": "96bfe6e2ae82b5f70cc77521d7e234af568d1bab62111f907d3aa54e28bb4893"
+    "pairs": 1633,
+    "sha256": "9a7858e277dacf331497e494eaab53d9115f7b03069d941737220d3272d5d14e"
   },
   "Face": {
     "pairs": 4,
     "sha256": "cc712c2f6756cb498e72309bab79b4f7a0be5ab5b287a048883d2478f73d7d40"
   },
   "Ring": {
-    "pairs": 978,
-    "sha256": "d71ae94969745f61e834b62efb89a9e96a025e90a5593b72aa1cdded5d273e7f"
+    "pairs": 1030,
+    "sha256": "1e2949ef53c170d4fd81dde45e14a9a65b19b1ecc362ead88218a9e08cf9fbd2"
   },
   "TamingMob": {
     "pairs": 89,

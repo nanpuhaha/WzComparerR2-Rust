@@ -623,7 +623,7 @@ SHA-256), 테스트: `achievements_match_csharp`.
 
 C# `StringLinker.StringWorldArchiveMob/Npc` + `StringMonsterBook` +
 `NpcQuote.CreateFromNode`을 사용한 하네스와 비교:
-`String_000.wz` + `Etc_002.wz` **1,845개** 항목(NPC 대사 767개) 완전 일치.
+`String_000.wz` + `Etc_004.wz` **1,846개** 항목(NPC 대사 767개) 완전 일치.
 fixture: `crates/wz-cli/tests/fixtures/world_archive.expected.json`,
 테스트: `world_archive_matches_csharp`, CLI: `wz world-archive`.
 

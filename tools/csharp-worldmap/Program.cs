@@ -2551,88 +2551,24 @@ class Program
         foreach (Wz_Node n in st.WzNode.Nodes)
         {
             if (n.Value is not Wz_Image img) continue;
-            if (!int.TryParse(n.Text.Replace(".img", ""), out int id)) continue;
             if (!img.TryExtract()) continue;
-            var node = img.Node;
-            string name = null;
-            var desc = new string[] { null, null, null };
-            bool blocked = false;
-            string demandBase = null;
-            Wz_Node recommendNode = null;
-            var info = node.Nodes["QuestInfo"];
-            if (info != null)
-            {
-                name = info.Nodes["name"]?.Value?.ToString();
-                for (int i = 0; i < 3; i++) desc[i] = info.Nodes[i.ToString()]?.Value?.ToString();
-                blocked = Convert.ToInt32(info.Nodes["blocked"]?.Value ?? 0) == 1;
-                demandBase = info.Nodes["demand"]?.Nodes["base"]?.Value?.ToString();
-                recommendNode = info.Nodes["recommend"];
-            }
-            int lvmin = 0, lvmax = 0;
-            bool lvLimit = false;
-            int check1Npc = 0;
-            var check1Items = new List<object>();
-            var infoex = new List<object>();
-            var check = node.Nodes["Check"];
-            if (check?.Nodes["0"] is Wz_Node c0)
-            {
-                lvmin = Convert.ToInt32(c0.Nodes["lvmin"]?.Value ?? 0);
-                lvmax = Convert.ToInt32(c0.Nodes["lvmax"]?.Value ?? 0);
-            }
-            if (check?.Nodes["1"] is Wz_Node c1)
-            {
-                check1Npc = Convert.ToInt32(c1.Nodes["npc"]?.Value ?? 0);
-                foreach (var kind in new[] { "mob", "item" })
-                {
-                    var group = c1.Nodes[kind];
-                    if (group == null) continue;
-                    foreach (Wz_Node sub in group.Nodes)
-                    {
-                        check1Items.Add(new {
-                            key = kind + sub.Text,
-                            id = Convert.ToInt32(sub.Nodes["id"]?.Value ?? 0),
-                            count = Convert.ToInt32(sub.Nodes["count"]?.Value ?? 0),
-                        });
-                    }
-                }
-                var ie = c1.Nodes["infoex"];
-                if (ie != null)
-                {
-                    var seen = new HashSet<string>();
-                    foreach (Wz_Node sub in ie.Nodes)
-                    {
-                        var v = sub.Nodes["exVariable"]?.Value?.ToString() ?? "";
-                        if (!seen.Add(v)) continue;
-                        var cond = Convert.ToInt32(sub.Nodes["cond"]?.Value ?? 0);
-                        infoex.Add(new object[] { v, cond > 0 });
-                    }
-                }
-            }
-            if (recommendNode != null)
-            {
-                lvmin = Convert.ToInt32(recommendNode.Nodes["lvmin"]?.Value ?? 0);
-                var lvmaxNode = recommendNode.Nodes["lvmax"];
-                if (lvmaxNode != null)
-                {
-                    lvmax = Convert.ToInt32(lvmaxNode.Value);
-                    lvLimit = true;
-                }
-            }
-            bool recommendExcept = recommendNode?.Nodes["except"] != null;
-            var reward = WzComparerR2.CharaSim.QuestReward.CreateFromAct1Node(node.Nodes["Act"]?.Nodes["1"]);
+            // 원본 파서를 그대로 부른다. Npc 조회는 툴팁 값에 쓰지 않아 비운다.
+            var quest = WzComparerR2.CharaSim.Quest.CreateFromNode(img.Node, (_, _) => null);
+            if (quest == null) continue;
+            var reward = quest.Act1Reward;
             rows.Add(new {
-                id,
-                name,
-                desc,
-                blocked,
-                lvmin,
-                lvmax,
-                lv_limit = lvLimit,
-                recommend_except = recommendExcept,
-                demand_base = demandBase,
-                check1_npc = check1Npc,
-                check1_items = check1Items,
-                check1_infoex = infoex,
+                id = quest.ID,
+                name = quest.Name,
+                desc = quest.Desc.Take(3).ToArray(),
+                blocked = quest.Blocked,
+                lvmin = quest.Lvmin,
+                lvmax = quest.Lvmax,
+                lv_limit = quest.LvLimit,
+                recommend_except = quest.RecommendExcept,
+                demand_base = quest.DemandBase,
+                check1_npc = quest.Check1NpcID,
+                check1_items = quest.Check1Items.Select(kv => new { key = kv.Key, id = kv.Value.ID, count = kv.Value.Count }).ToList(),
+                check1_infoex = quest.Check1Infoex.Select(kv => new object[] { kv.Key, kv.Value }).ToList(),
                 act1_reward = new {
                     exp = reward.Exp,
                     meso = reward.Meso,

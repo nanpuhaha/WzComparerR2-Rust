@@ -306,6 +306,41 @@ dotnet run ... -- skillsummary ../../Data/String/String_000.wz 100000
 Rust `wz skill-summary ... --limit 100000 --json` matches all 20629 rows exactly.
 The fixture test keeps the first 2000 rows (`skill_summary_2000.expected.json`).
 
+### `{rows, sha256}` 기대값 다시 만들기
+
+`wz-cli` 의 `assert_fixture`(`crates/wz-cli/src/commands/db2.rs`)가 읽는 배열 기대값은 행 배열
+그대로이거나 `{rows, sha256}` 객체입니다. 객체의 `sha256` 은 C# 출력 파일 자체의 해시가 아니라,
+그 행 배열을 키 정렬·공백 없는 UTF-8 JSON 으로 다시 쓴 값의 해시입니다. 게임 문자열을 저장소에
+넣지 않기 위한 형식입니다.
+
+하네스의 C# 출력(행 배열 하나)을 파일로 저장하고 아래를 저장소 루트에서 실행하면 기대값이 나옵니다.
+
+```bash
+WZ_FIXTURE_CAPTURE="$PWD/rows.json" cargo test -p wz-cli --bin wz print_digest_of_capture -- --ignored --nocapture
+```
+
+```powershell
+$env:WZ_FIXTURE_CAPTURE = "$PWD\rows.json"
+cargo test -p wz-cli --bin wz print_digest_of_capture -- --ignored --nocapture
+```
+
+게임 데이터 없이 확인하려면 `rows.json` 에 합성 행을 넣습니다.
+
+```json
+[ {"name": "합성 \"행\"", "id": 1}, {"id": 2, "name": null} ]
+```
+
+```json
+{
+  "rows": 2,
+  "sha256": "11d54874c96d13ab6e3015b38638da5cf76a7fd209654e2deecfc7c34d1c8fc6"
+}
+```
+
+이 규칙은 `assert_fixture` 를 쓰는 배열 기대값에만 맞습니다. `rows`·`sha256` 필드가 있어도
+`world_archive.expected.json`·`chara_tooltips.expected.json` 처럼 다른 시험이 읽는 파일은 시험마다
+구분자로 이은 레코드 등 다른 바이트를 해시하므로, 그 시험의 코드를 따릅니다.
+
 Verified ItemTooltip output:
 ```
 dotnet run ... -- itemtooltip ../../Data/Item/Consume/Consume_000.wz 0200.img 02000012 ../../Data/String/String_000.wz
@@ -474,7 +509,7 @@ Verified AchievementTooltip (`achievements <AchievementData_000.wz>`):
 All name/desc/score/difficulty/uiForm/block/category/prior/missions/rewards
 and rendered text lines match Rust `wz achievements` exactly.
 
-Verified WorldArchive tooltip text (`worldarchive <String_000.wz> <Etc_002.wz>`):
+Verified WorldArchive tooltip text (`worldarchive <String_000.wz> <Etc_004.wz>`):
 ```
 1845 mob/npc entries (world archive desc + monster book + NPC quotes)
 ```
@@ -505,7 +540,7 @@ constructor cannot call `Assembly.GetCallingAssembly().GetTypes()` because
 `System.Windows.Forms` is unavailable, so the harness populates the binder's
 two dictionaries with the 17 contract types before running `JsonConvert`.
 
-Verified NPC/Reactor tooltip text (`charatooltips <npc.wz> <reactor.wz> <String_000.wz> <Etc_000.wz>`):
+Verified NPC/Reactor tooltip text (`charatooltips <npc.wz> <reactor.wz> <String_000.wz> <Etc_002.wz>`):
 ```
 12629 rows (12188 NPC + 441 reactor)
 ```

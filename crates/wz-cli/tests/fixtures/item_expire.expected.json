@@ -1,11 +1,11 @@
 {
   "Consume": {
-    "rows": 418,
-    "sha256": "16d7a6bb259e968b1bf50f0c3d84b4a3dd44bd175d5b8313062a8342fbd7d3f2"
+    "rows": 420,
+    "sha256": "8bb26f441c13cfcd948e16efbb296780ed7a043065307e77e49c7e8c0bb25257"
   },
   "Cash": {
-    "rows": 19,
-    "sha256": "7a5228d7d8938cc5f1ec49889a6d3ddee454b6c187b17315772887f569b1b9b1"
+    "rows": 32,
+    "sha256": "bc6d821af8369be36c42cfe2d1d450e707c9f95e311606849ef2ddf8d38dc0bc"
   },
   "Install": {
     "rows": 2,
