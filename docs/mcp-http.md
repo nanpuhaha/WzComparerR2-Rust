@@ -151,12 +151,14 @@ tailnet 으로 붙어 `tools/list` 와 `wz_node_list` 가 되는지는 데몬을
 
 1. `tailscale status` 에 Windows PC 가 보이는지 본다.
 2. 받은 토큰 파일을 확인한다. Mac 용 Tailscale 앱은 받은 파일을 `~/Downloads` 에 저장하고, CLI 만
-   쓴다면 `tailscale file get ~/Downloads` 로 꺼낸다. 실제로 받은 그 파일을 환경 변수로 읽고 그
-   파일만 지운다. 토큰을 명령줄에 직접 치면 셸 기록에 남는다.
+   쓴다면 `tailscale file get ~/Downloads` 로 꺼낸다. 실제로 받은 그 파일 경로를 변수 하나에 담아
+   (이름에 공백이 있어도 되게 따옴표로 쓴다) 읽고, 읽기가 성공하고 값이 비어 있지 않을 때만 토큰을
+   환경 변수로 내보낸 뒤 그 파일만 지운다. 토큰을 명령줄에 직접 치면 셸 기록에 남는다.
 
    ```sh
-   export WZ_MCP_TOKEN="$(cat ~/Downloads/<받은 토큰 파일>)"
-   rm ~/Downloads/<받은 토큰 파일>
+   token_file="$HOME/Downloads/<받은 토큰 파일>"
+   token="$(cat "$token_file")" && [ -n "$token" ] && export WZ_MCP_TOKEN="$token" && rm -- "$token_file"
+   unset token
    ```
 
 3. 길과 인증서를 본다. 데몬은 토큰을 Host 보다 먼저 보므로, 토큰 없이 `401` 이 나오면 연결과
