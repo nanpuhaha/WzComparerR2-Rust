@@ -152,12 +152,19 @@ tailnet 으로 붙어 `tools/list` 와 `wz_node_list` 가 되는지는 데몬을
 1. `tailscale status` 에 Windows PC 가 보이는지 본다.
 2. 받은 토큰 파일을 확인한다. Mac 용 Tailscale 앱은 받은 파일을 `~/Downloads` 에 저장하고, CLI 만
    쓴다면 `tailscale file get ~/Downloads` 로 꺼낸다. 실제로 받은 그 파일 경로를 변수 하나에 담아
-   (이름에 공백이 있어도 되게 따옴표로 쓴다) 읽고, 읽기가 성공하고 값이 비어 있지 않을 때만 토큰을
-   환경 변수로 내보낸 뒤 그 파일만 지운다. 토큰을 명령줄에 직접 치면 셸 기록에 남는다.
+   (이름에 공백이 있어도 되게 따옴표로 쓴다) 읽는다. 예전 토큰이 남아 있으면 새 파일을 확인한 것처럼
+   보이니 먼저 `WZ_MCP_TOKEN` 을 지운다. 읽기가 성공하고 값이 비어 있지 않을 때만 토큰을 내보낸 뒤 그
+   파일만 지운다. 오류가 나면 다음 단계로 가지 않고 받은 파일을 다시 확인한다. 토큰을 명령줄에 직접
+   치면 셸 기록에 남는다.
 
    ```sh
+   unset WZ_MCP_TOKEN
    token_file="$HOME/Downloads/<받은 토큰 파일>"
-   token="$(cat "$token_file")" && [ -n "$token" ] && export WZ_MCP_TOKEN="$token" && rm -- "$token_file"
+   if token="$(cat "$token_file")" && [ -n "$token" ]; then
+     export WZ_MCP_TOKEN="$token" && rm -- "$token_file"
+   else
+     echo "토큰 파일을 읽지 못했다: $token_file" >&2
+   fi
    unset token
    ```
 
