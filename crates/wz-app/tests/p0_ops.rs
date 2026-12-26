@@ -222,3 +222,45 @@ fn archive_diff_lists_changes_and_pages() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
 }
+
+/// `all` 은 한 쪽 상한(5000)을 넘는 차이도 한 번에 돌려주고, 쪽으로 나눠 받은 것과 같다(#235).
+#[test]
+fn archive_diff_all_returns_more_than_one_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, count: usize| {
+        let mut builder = corpus_builder::WzBuilder::new();
+        let root = builder.root_property_begin();
+        for i in 0..count {
+            builder.value_int(&format!("p{i}"), 1);
+        }
+        builder.root_property_end(root, count);
+        let path = dir.path().join(name);
+        let body = builder.into_vec();
+        let pack = corpus_builder::pkg1_with_images(&[("a.img", body.as_slice())]);
+        std::fs::write(&path, pack).unwrap();
+        path
+    };
+    let (old, new) = (write("old.wz", 1), write("new.wz", 6001));
+    let engine = Engine::default();
+    let diff = |extra: Value| {
+        let mut input = json!({ "old": old, "new": new });
+        for (key, value) in extra.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        call(&engine, "archive.diff", input)
+    };
+    let all = diff(json!({ "all": true, "limit": 1 })).unwrap();
+    let items = all["items"].as_array().unwrap();
+    assert!(items.len() >= 6000, "{}", items.len());
+    assert_eq!(all["total"], items.len());
+    assert_eq!(all["truncated"], false);
+    assert!(all.get("next_cursor").is_none());
+
+    let first = diff(json!({ "limit": 5000 })).unwrap();
+    let rest = diff(json!({ "limit": 5000, "cursor": first["next_cursor"] })).unwrap();
+    let paged = [&first, &rest].map(|page| page["items"].as_array().unwrap().clone());
+    assert_eq!(&paged.concat(), items);
+
+    let err = diff(json!({ "all": true, "cursor": first["next_cursor"] })).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+}

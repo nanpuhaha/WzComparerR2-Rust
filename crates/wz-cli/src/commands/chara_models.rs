@@ -322,72 +322,11 @@ pub fn cmd_morphs(
     Ok(())
 }
 
-/// `wz items-model <wz> [--image NAME] [--limit N]` — `Item` 모델 JSON.
-///
-/// 이름이 비슷한 `wz item-tooltip`(문자열/속성 태그)과 달리 이 명령은
-/// `Item.CreateFromNode` 의 **모델 필드 전부**를 낸다. 출력은 항상 JSON 이다.
-pub fn cmd_items_model(
-    wz: &Path,
-    image: Option<&str>,
-    limit: usize,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = open_archive(wz)?;
-    let mut remaining = limit;
-    let mut rows = Vec::new();
-    for name in image_names(&loaded, image) {
-        if remaining == 0 {
-            break;
-        }
-        let node = load_image(&loaded, &name)?;
-        // `item.model` 과 같은 함수.
-        let (items, _) = wz_app::ops::item_models(&node, None, remaining);
-        remaining -= items.len();
-        if !items.is_empty() {
-            rows.push(json!({ "image": name, "items": items }));
-        }
-    }
-    println!("{}", serde_json::to_string_pretty(&rows)?);
-    Ok(())
-}
-
 /// WZ 경로에서 위로 올라가 `Item`/`Etc` 가 있는 데이터 루트를 찾는다.
 fn find_data_root(wz: &Path) -> Option<std::path::PathBuf> {
     wz.ancestors().skip(1).find_map(|dir| {
         (dir.join("Item").is_dir() && dir.join("Etc").is_dir()).then(|| dir.to_path_buf())
     })
-}
-
-/// `wz gear-model <wz> [--image NAME] [--limit N]` — `Gear` 모델 JSON.
-///
-/// `Gear.CreateFromNode` 의 **모델 필드 전부**를 낸다. `findNode` 로 찾던
-/// `ItemOption.img`/`KarmaScissor_WZ2.img`/`0380.img` 는 WZ 경로의 데이터
-/// 루트에서 자동으로 읽는다 (없으면 그 분기를 건너뛴다).
-pub fn cmd_gear_model(
-    wz: &Path,
-    image: Option<&str>,
-    limit: usize,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = open_archive(wz)?;
-    // `gear.model` 과 같은 함수. 데이터 루트의 표는 한 번만 읽는다.
-    let gear_cx = wz_app::ops::GearContext::load(wz_app::ops::item_data_root(wz).as_deref());
-    let mut remaining = limit;
-    let mut rows = Vec::new();
-    for name in image_names(&loaded, image) {
-        if remaining == 0 {
-            break;
-        }
-        let node = load_image(&loaded, &name)?;
-        let Some(gear) = wz_app::ops::gear_model(&node, &gear_cx) else {
-            continue;
-        };
-        rows.push(json!({
-            "image": name,
-            "gear": gear,
-        }));
-        remaining -= 1;
-    }
-    println!("{}", serde_json::to_string_pretty(&rows)?);
-    Ok(())
 }
 
 /// `wz gear-upgrade <wz> <scroll-wz> <scroll-image> <scroll-id>` —
@@ -498,70 +437,39 @@ pub(crate) fn find_chara_data_root(wz: &Path) -> Option<std::path::PathBuf> {
     })
 }
 
-/// `wz mob-model <wz> [--image NAME] [--limit N]` — `Mob` 모델 JSON.
-pub fn cmd_mob_model(
+/// `wz mob-model`·`npc-model`·`map-model`·`skill-model`·`items-model`·`gear-model`
+/// `<wz> [--image NAME] [--limit N]` — `CreateFromNode` 의 모델 필드 전부(늘 JSON).
+///
+/// 이름이 비슷한 `wz item-tooltip` 등은 문자열·속성 태그를 낸다.
+pub fn cmd_models(
+    kind: wz_app::ops::ModelKind,
     wz: &Path,
     image: Option<&str>,
     limit: usize,
+    mode: super::daemon::DaemonMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = open_archive(wz)?;
-    // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
-    let lookup = wz_app::ops::chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
-    let mut remaining = limit;
-    let mut rows = Vec::new();
-    for name in image_names(&loaded, image) {
-        if remaining == 0 {
-            break;
+    // `archive.models` 와 같은 함수(#235).
+    let relayed = super::relay::relay(
+        mode,
+        "archive.models",
+        &[("path", wz)],
+        json!({ "kind": kind, "image": image, "limit": limit, "all": limit == usize::MAX }),
+        |mut output| super::relay::typed::<Vec<Value>>(output["rows"].take()),
+    )?;
+    let rows = match relayed {
+        Some(rows) => rows,
+        None => {
+            wz_app::ops::archive_models(
+                &wz_app::Engine::default(),
+                wz,
+                kind,
+                image,
+                limit,
+                &super::ops::local_context(),
+            )?
+            .rows
         }
-        let node = load_image(&loaded, &name)?;
-        // `mob.model` 과 같은 함수.
-        let Some(model) = wz_app::ops::image_model(
-            wz_app::ops::ImageModel::Mob,
-            &node,
-            lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup),
-        ) else {
-            continue;
-        };
-        rows.push(json!({
-            "image": name,
-            "mob": model,
-        }));
-        remaining -= 1;
-    }
-    println!("{}", serde_json::to_string_pretty(&rows)?);
-    Ok(())
-}
-
-/// `wz npc-model <wz> [--image NAME] [--limit N]` — `Npc` 모델 JSON.
-pub fn cmd_npc_model(
-    wz: &Path,
-    image: Option<&str>,
-    limit: usize,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = open_archive(wz)?;
-    // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
-    let lookup = wz_app::ops::chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
-    let mut remaining = limit;
-    let mut rows = Vec::new();
-    for name in image_names(&loaded, image) {
-        if remaining == 0 {
-            break;
-        }
-        let node = load_image(&loaded, &name)?;
-        // `npc.model` 과 같은 함수.
-        let Some(model) = wz_app::ops::image_model(
-            wz_app::ops::ImageModel::Npc,
-            &node,
-            lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup),
-        ) else {
-            continue;
-        };
-        rows.push(json!({
-            "image": name,
-            "npc": model,
-        }));
-        remaining -= 1;
-    }
+    };
     println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())
 }
@@ -597,67 +505,6 @@ pub fn cmd_quest_model(
             "quest": wz_avatar::quest_model_json(&quest),
         }));
         remaining -= 1;
-    }
-    println!("{}", serde_json::to_string_pretty(&rows)?);
-    Ok(())
-}
-
-/// `wz map-model <wz> [--image NAME] [--limit N]` — `Map` 모델 JSON.
-pub fn cmd_map_model(
-    wz: &Path,
-    image: Option<&str>,
-    limit: usize,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = open_archive(wz)?;
-    // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
-    let lookup = wz_app::ops::chara_data_root(wz).map(wz_avatar::DataRootLookup::new);
-    let mut remaining = limit;
-    let mut rows = Vec::new();
-    for name in image_names(&loaded, image) {
-        if remaining == 0 {
-            break;
-        }
-        let node = load_image(&loaded, &name)?;
-        // `map.model` 과 같은 함수.
-        let Some(model) = wz_app::ops::image_model(
-            wz_app::ops::ImageModel::Map,
-            &node,
-            lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup),
-        ) else {
-            continue;
-        };
-        rows.push(json!({
-            "image": name,
-            "map": model,
-        }));
-        remaining -= 1;
-    }
-    println!("{}", serde_json::to_string_pretty(&rows)?);
-    Ok(())
-}
-
-/// `wz skill-model <wz> [--image NAME] [--limit N]` — `Skill` 모델 JSON.
-///
-/// WZ 이미지(`100.img` 등)의 `skill/<id>` 노드를 모두 낸다.
-pub fn cmd_skill_model(
-    wz: &Path,
-    image: Option<&str>,
-    limit: usize,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded = open_archive(wz)?;
-    let mut remaining = limit;
-    let mut rows = Vec::new();
-    for name in image_names(&loaded, image) {
-        if remaining == 0 {
-            break;
-        }
-        let node = load_image(&loaded, &name)?;
-        // `skill.model` 과 같은 함수.
-        let (skills, _) = wz_app::ops::skill_models(&node, None, remaining);
-        remaining -= skills.len();
-        if !skills.is_empty() {
-            rows.push(json!({ "image": name, "skills": skills }));
-        }
     }
     println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())

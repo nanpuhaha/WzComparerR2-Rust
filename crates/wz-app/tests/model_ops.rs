@@ -215,3 +215,89 @@ fn item_and_gear_models_match_wz_avatar() {
     .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
 }
+
+/// `archive.models`(#235)는 파일의 이미지마다 `mob.model` 등과 같은 모델을 이미지 순서대로 모은다.
+#[test]
+fn archive_models_collects_every_image_of_the_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let wz = dir.path().join("Models.wz");
+    std::fs::write(&wz, corpus_builder::models_pkg1()).unwrap();
+    let engine = Engine::default();
+    let models = |extra: Value| {
+        let mut input = json!({ "path": wz });
+        for (key, value) in extra.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        call(&engine, "archive.models", input)
+    };
+    let one =
+        |op: &str, image: &str| call(&engine, op, json!({ "root": wz, "path": image })).unwrap();
+
+    let mob = models(json!({ "kind": "mob" })).unwrap();
+    assert_eq!(
+        mob["rows"],
+        json!([
+            { "image": "8800000.img", "mob": one("mob.model", "8800000.img")["model"] },
+            { "image": "1002000.img", "mob": one("mob.model", "1002000.img")["model"] },
+        ])
+    );
+    assert_eq!(mob["truncated"], false);
+    for (kind, image, key, expected) in [
+        (
+            "map",
+            "100000000.img",
+            "map",
+            &one("map.model", "100000000.img")["model"],
+        ),
+        (
+            "gear",
+            "01302000.img",
+            "gear",
+            &one("gear.model", "01302000.img")["model"],
+        ),
+        (
+            "skill",
+            "100.img",
+            "skills",
+            &one("skill.model", "100.img")["skills"],
+        ),
+        (
+            "item",
+            "0200.img",
+            "items",
+            &one("item.model", "0200.img")["items"],
+        ),
+    ] {
+        let out = models(json!({ "kind": kind, "image": image })).unwrap();
+        assert_eq!(
+            out["rows"],
+            json!([{ "image": image, key: expected }]),
+            "{kind}"
+        );
+        // 파일 전체에서도 같은 줄이 나온다.
+        let whole = models(json!({ "kind": kind, "all": true, "limit": 0 })).unwrap();
+        assert!(
+            whole["rows"].as_array().unwrap().contains(&out["rows"][0]),
+            "{kind}"
+        );
+        assert_eq!(whole["truncated"], false, "{kind}");
+    }
+
+    // 상한은 모델 수로 센다(스킬은 이미지 안에서도 자른다).
+    let first = models(json!({ "kind": "mob", "limit": 1 })).unwrap();
+    assert_eq!(first["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(first["truncated"], true);
+    let skills = models(json!({ "kind": "skill", "image": "100.img", "limit": 1 })).unwrap();
+    assert_eq!(skills["rows"][0]["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(skills["truncated"], true);
+
+    let err = models(json!({ "kind": "mob", "image": "nope.img" })).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    let err = call(
+        &engine,
+        "archive.models",
+        json!({ "path": dir.path(), "kind": "mob" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+}

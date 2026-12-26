@@ -528,6 +528,20 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("unity.sound", "unity-sound Classic Sound/Bgm00.img/GoPicnic --out {out}/u.ogg"),
         ("unity.compare", "unity-compare ClassicA ClassicB"),
         ("unity.compare", "unity-compare ClassicA ClassicB --pixels --json"),
+        ("archive.diff", "diff Tip/Mob/Mob_000.wz Overlay.wz"),
+        ("archive.diff", "diff Tip/Mob/Mob_000.wz Overlay.wz --json --png-comparison pixel"),
+        ("archive.diff", "diff Tip/Mob/Mob_000.wz Overlay.wz --old-offset 1"),
+        ("node.query", "query Tip"),
+        ("node.query", "query Tip/Mob/Mob_000.wz --name 0100 --prop info --prop info/reqLevel>=1 --json"),
+        ("node.query", "query 없음.wz"),
+        ("archive.models", "mob-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "npc-model Tip/Mob/Mob_000.wz --limit 1"),
+        ("archive.models", "map-model Tip/Mob/Mob_000.wz --image 100000000.img"),
+        ("archive.models", "skill-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "items-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz --image nope.img"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz --limit 0"),
     ];
     let dir = tempfile::tempdir().unwrap();
     command_data(dir.path());

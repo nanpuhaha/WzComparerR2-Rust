@@ -4,6 +4,7 @@
 //! 결정적이다(ADR-0007).
 
 mod archive;
+mod archive_models;
 mod balloon;
 mod canvas;
 mod character;
@@ -32,6 +33,9 @@ pub use archive::{
     detect_file, tree_file, ArchiveDetect, ArchiveTree, DetectInput, DetectOutput, EntryType,
     TreeEntry, TreeInput, TreeOutput,
 };
+pub use archive_models::{
+    archive_models, ArchiveModels, ArchiveModelsInput, ArchiveModelsOutput, ModelKind,
+};
 pub use balloon::{
     chat_balloon_ring, check_canvas as check_balloon_canvas, encode_frames, merge_ring,
     multi_frames, placements, ChatBalloonRing, ChatBalloonRingInput, ChatBalloonRingOutput,
@@ -45,7 +49,7 @@ pub use character::{
     character_stats_json, parse_formula_version, simulate_character, CharacterRequest,
     CharacterStats, CharacterStatsInput, CharacterStatsOutput, SimulatedCharacter, MAX_EQUIPS,
 };
-pub use diff::{diff_items, ArchiveDiff, DiffFiles};
+pub use diff::{diff_items, ArchiveDiff, DiffEntry, DiffFiles, PngMode};
 pub use easy::{
     easy_compare, tooltip_roots, ArchiveEasyCompare, AssetLimits, EasyAssetCounts, EasyAssetWriter,
     EasyCompareFile, EasyCompareInput, EasyCompareOutput, EasyComparePage, EasyImageOptions,
@@ -141,6 +145,7 @@ pub static ALL: &[OpEntry] = &[
     OpEntry::of::<SkillModel>(),
     OpEntry::of::<ItemModel>(),
     OpEntry::of::<GearModel>(),
+    OpEntry::of::<ArchiveModels>(),
     OpEntry::of::<ItemTooltip>(),
     OpEntry::of::<MobTooltip>(),
     OpEntry::of::<MapTooltip>(),
