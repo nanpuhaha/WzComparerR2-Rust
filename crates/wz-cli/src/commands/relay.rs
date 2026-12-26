@@ -44,7 +44,8 @@ impl From<AppError> for RelayError {
 /// 경로는 보내지 않는다(`auto` 는 프로세스 안에서 돈다).
 ///
 /// 큰 산출물은 데몬이 이 호출 전용 임시 폴더에 쓰고, `read` 가 끝나면 그 폴더를 지운다. 산출물 파일을
-/// 쓰거나 읽지 못하면 연산이 실패한 것이 아니므로 `auto` 는 프로세스 안에서 다시 한다.
+/// 쓰거나 읽지 못하면 연산이 실패한 것이 아니므로 `auto` 는 프로세스 안에서 다시 한다. 데몬의 크기
+/// 한도를 넘은 것도 같다.
 pub fn relay<T>(
     mode: DaemonMode,
     op: &str,
@@ -71,7 +72,10 @@ pub fn relay<T>(
     let dir = ScratchDir::new();
     let output = match relay_op(mode, op, &input, &dir.0, &AtomicBool::new(false)) {
         Relayed::Done(Ok(output)) => output,
-        Relayed::Done(Err(err)) if err.is_artifact_io() => return fall_back(mode, err.message),
+        // 산출물 파일을 쓰지 못했거나, 연산의 크기 한도가 이 명령의 한도보다 작다.
+        Relayed::Done(Err(err)) if err.is_artifact_io() || err.is_over_limit() => {
+            return fall_back(mode, err.message)
+        }
         Relayed::Done(Err(err)) => return Err(err.into()),
         Relayed::Required(why) => return Err(RelayError::DaemonRequired(why)),
         Relayed::Local => return Ok(None),

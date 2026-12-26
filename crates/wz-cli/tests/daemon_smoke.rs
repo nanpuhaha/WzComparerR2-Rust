@@ -426,6 +426,7 @@ fn command_data(dir: &Path) {
     let (map, tile, obj, back) = corpus_builder::map_scene_pkg1();
     let (body, cap) = corpus_builder::avatar_canvas_pkg1();
     let mini = corpus_builder::minimap_pkg1();
+    let (anim, anim_canvas) = corpus_builder::outlink_mob_pkg1();
     for (rel, bytes) in [
         (
             "Data/Character/Weapon/Weapon_000.wz",
@@ -458,6 +459,9 @@ fn command_data(dir: &Path) {
         ("Mini/Mob/Mob_000.wz", mini.mob),
         ("UI.wz", corpus_builder::chat_balloon_pkg1()),
         ("Overlay.wz", corpus_builder::overlay_pkg1()),
+        ("Sound.wz", corpus_builder::sounds_pkg1()),
+        ("Anim/Mob/Mob_000.wz", anim),
+        ("Anim/Mob/_Canvas/_Canvas_000.wz", anim_canvas),
         (
             "scene.json",
             br##"{ "layers": [{ "path": "Effect.img/anim" }], "background": "#ffffff" }"##.to_vec(),
@@ -490,8 +494,23 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("archive.detect", "detect 없음.wz"),
         ("archive.tree", "tree Data/Item/Item_000.wz --json"),
         ("archive.tree", "tree Data --json"),
+        ("archive.tree", "tree Data/Item/Item_000.wz"),
+        ("archive.tree", "tree Data/Item/Item_000.wz --shallow"),
+        ("archive.tree", "tree Data"),
         ("canvas.export_png", "export-png Data Item/canvas.img --out {out}/a.png"),
         ("node.export_xml", "export-xml Data Item/01000000.img --out {out}/sub/a.xml"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --out {out}/a.gif"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --format index-gif --out {out}/a.gif"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --format apng --out {out}/a.png"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --format frames --out {out}/f"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --format frames --start-ms 100 --clip=-18,-26,-16,-24 --size 4x4 --background mosaic --out {out}/f"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --capture-ms 190 --background #00ff00 --out {out}/c.png"),
+        ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --start-ms 900 --out {out}/a.gif"),
+        ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz 0100100 --node move --out {out}/a.gif"),
+        ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz nope --out {out}/a.gif"),
+        ("sound.export", "sound Sound.wz Bgm/pcm --out {out}/s"),
+        ("sound.export", "sound Sound.wz Bgm.img/pcm"),
+        ("sound.export", "sound Sound.wz Bgm.img/nope"),
         // `.img` 를 뺀 이름과, 끝내 없는 이름.
         ("node.export_xml", "export-xml Data/Item/Item_000.wz canvas --include-png --out {out}/b.xml"),
         ("node.export_xml", "export-xml Data/Item/Item_000.wz nope --out {out}/c.xml"),
@@ -656,6 +675,47 @@ fn large_artifacts_match_and_leave_no_temporary_files() {
     }
 }
 
+/// 데몬의 캔버스 한도(4096px)를 넘지만 이 명령의 한도(8192px) 안이면 `auto` 는 까닭을 알리고 프로세스
+/// 안에서 만들고, `require` 는 종료 코드 4. 잘못된 입력은 다시 돌리지 않는다.
+#[test]
+fn canvases_over_the_daemon_limit_run_in_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let (main, canvas) = corpus_builder::outlink_mob_pkg1();
+    write(dir.path().join("Mob/Mob_000.wz"), &main);
+    write(dir.path().join("Mob/_Canvas/_Canvas_000.wz"), &canvas);
+    let daemon = Daemon::start(dir.path());
+    let run = |mode: &str, size: &str| {
+        let out = dir.path().join(format!("{mode}.png"));
+        let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(["--daemon", mode, "export-anim", ".", "Mob/0100100.img/move"])
+            .args(["--format", "apng", "--size", size, "--out"])
+            .arg(&out)
+            .current_dir(dir.path())
+            .env("WZ_DAEMON_SOCKET", &daemon.socket)
+            .output()
+            .unwrap();
+        (output, std::fs::read(out).ok())
+    };
+    let (off, off_bytes) = run("off", "5000x4");
+    assert!(off.status.success(), "{off:?}");
+    let (auto, auto_bytes) = run("auto", "5000x4");
+    assert!(auto.status.success(), "{auto:?}");
+    assert!(
+        String::from_utf8_lossy(&auto.stderr).contains("4096px"),
+        "{auto:?}"
+    );
+    assert!(auto_bytes.is_some() && auto_bytes == off_bytes);
+    let (required, bytes) = run("require", "5000x4");
+    assert_eq!(required.status.code(), Some(4), "{required:?}");
+    assert!(bytes.is_none());
+    let (bad, _) = run("auto", "0x4");
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    assert!(
+        !String::from_utf8_lossy(&bad.stderr).contains("프로세스 안"),
+        "{bad:?}"
+    );
+}
+
 /// JSON 에 담지 못하는(UTF-8 이 아닌) 경로는 `auto` 가 까닭을 알리고 프로세스 안에서, `require` 는
 /// 종료 코드 4. macOS·Windows 는 이런 이름을 만들 수 없어 Linux 에서만 본다.
 #[cfg(target_os = "linux")]
@@ -733,10 +793,10 @@ fn require_refuses_commands_that_never_use_the_daemon() {
         }
         cmd.output().unwrap()
     };
-    let tree = ["tree", "Data/Item/Item_000.wz", "--shallow"];
+    let levels = ["gear-levels", "Data/Item/Item_000.wz"];
     for (flag, env) in [(Some("require"), None), (None, Some("require"))] {
         let mut args: Vec<&str> = flag.map_or(Vec::new(), |f| vec!["--daemon", f]);
-        args.extend(tree);
+        args.extend(levels);
         let out = run(&args, env);
         assert_eq!(out.status.code(), Some(4), "{args:?} {env:?}: {out:?}");
         assert!(out.stdout.is_empty());
@@ -762,7 +822,7 @@ fn require_refuses_commands_that_never_use_the_daemon() {
     }
     for mode in ["auto", "off"] {
         let mut args = vec!["--daemon", mode];
-        args.extend(tree);
+        args.extend(levels);
         assert!(run(&args, None).status.success(), "{mode}");
     }
     for args in [

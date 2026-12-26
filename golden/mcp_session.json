@@ -206,6 +206,11 @@
                 "default": false,
                 "description": "루트 블록만 읽는다.",
                 "type": "boolean"
+              },
+              "with_version": {
+                "default": false,
+                "description": "이 읽기에 쓴 버전(`hash_version` 으로 강제한 값 포함)과 헤더 길이도 돌려준다.",
+                "type": "boolean"
               }
             },
             "required": [
@@ -275,10 +280,50 @@
                   "cs32"
                 ],
                 "type": "object"
+              },
+              "Version": {
+                "description": "확정된 클라이언트 버전 정보.",
+                "properties": {
+                  "hash_version": {
+                    "description": "`hashVersion`(16진수).",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "이 프로파일을 고른 이유.",
+                    "type": "string"
+                  },
+                  "root_entry_count": {
+                    "description": "루트 블록 엔트리 수.",
+                    "format": "int32",
+                    "type": "integer"
+                  },
+                  "wz_version": {
+                    "description": "클라이언트 버전(KMST).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "wz_version",
+                  "hash_version",
+                  "root_entry_count",
+                  "reason"
+                ],
+                "type": "object"
               }
             },
-            "description": "`archive.tree` 출력(`wz tree --json` 과 같다).",
+            "description": "`archive.tree` 출력(`with_version` 이 없으면 `wz tree --json` 과 같다).",
             "properties": {
+              "header_size": {
+                "description": "`with_version` 을 줬을 때 헤더 길이.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "root": {
                 "description": "루트 블록.",
                 "items": {
@@ -295,6 +340,17 @@
                   "type": "array"
                 },
                 "type": "array"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Version"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "`with_version` 을 줬을 때 이 읽기에 쓴 버전."
               }
             },
             "required": [
@@ -1194,14 +1250,101 @@
             "readOnlyHint": true,
             "title": "canvas.export_anim"
           },
-          "description": "가상 경로의 번호 프레임을 origin 에 맞춘 애니메이션(APNG·GIF)으로",
+          "description": "가상 경로의 번호 프레임을 origin 에 맞춘 애니메이션(APNG·GIF)이나 프레임 PNG 로. 구간·사각형·크기·배경으로 자르거나 한 시점만 캡처",
           "inputSchema": {
+            "$defs": {
+              "AnimClipInput": {
+                "additionalProperties": false,
+                "description": "`canvas.export_anim` 의 잘라내기(원본 `FrmGifClipOptions`). 비운 값은 애니메이션 전체다.",
+                "properties": {
+                  "background": {
+                    "default": null,
+                    "description": "배경: `transparent`(기본) | `#RRGGBB` | `mosaic[:#RRGGBB,#RRGGBB,칸크기]`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "rect": {
+                    "default": null,
+                    "description": "잘라낼 사각형 `[왼쪽, 위, 오른쪽, 아래]`(원점 기준). 없으면 모든 프레임을 덮는 사각형.",
+                    "items": {
+                      "format": "int32",
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "size": {
+                    "default": null,
+                    "description": "출력 크기 `[너비, 높이]`. 사각형과 다르면 늘리거나 줄인다.",
+                    "items": {
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "start_ms": {
+                    "default": null,
+                    "description": "시작 시각(ms).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "stop_ms": {
+                    "default": null,
+                    "description": "끝 시각(ms, 포함하지 않는다).",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
             "additionalProperties": false,
             "description": "`canvas.export_anim` 입력.",
             "properties": {
+              "capture_ms": {
+                "default": null,
+                "description": "이 시각(ms)에 보이는 한 장만 PNG 로(`clip` 의 사각형·크기·배경을 쓴다). `format` 은 보지 않는다.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "clip": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/AnimClipInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "구간·사각형·크기·배경. 주면(빈 객체 포함) `wz export-anim` 처럼 지연이 0 인 프레임을 빼고\n한 캔버스에 배경과 함께 그린다. `frames` 는 이 값이 없으면 각 프레임을 제 크기로 준다."
+              },
               "format": {
                 "default": null,
-                "description": "`apng`(기본) 또는 `gif`.",
+                "description": "`apng`(기본), `gif`, `index_gif`(이 애니메이션 색으로 고른 팔레트), `frames`(프레임마다 PNG).",
                 "type": [
                   "string",
                   "null"
@@ -1301,11 +1444,27 @@
             "description": "`canvas.export_anim` 출력.",
             "properties": {
               "animation": {
-                "$ref": "#/$defs/Artifact",
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Artifact"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
                 "description": "애니메이션(APNG 또는 GIF). 작으면 응답 안에, 크면 산출물 디렉터리의 파일로."
               },
+              "captured_frame": {
+                "description": "캡처한 프레임 번호.",
+                "format": "uint",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "delays_ms": {
-                "description": "프레임별 delay(ms).",
+                "description": "프레임별 delay(ms). 한 장 캡처면 비어 있다.",
                 "items": {
                   "format": "uint32",
                   "minimum": 0,
@@ -1314,7 +1473,7 @@
                 "type": "array"
               },
               "frames": {
-                "description": "프레임 수.",
+                "description": "내보낸 프레임 수.",
                 "format": "uint",
                 "minimum": 0,
                 "type": "integer"
@@ -1324,12 +1483,19 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "images": {
+                "description": "`frames` 의 프레임 PNG(순서대로)나 캡처한 한 장.",
+                "items": {
+                  "$ref": "#/$defs/Artifact"
+                },
+                "type": "array"
+              },
               "path": {
                 "description": "정규화된 경로.",
                 "type": "string"
               },
               "width": {
-                "description": "캔버스 크기(origin 을 맞춰 모든 프레임을 덮는다).",
+                "description": "캔버스 크기(origin 을 맞춰 모든 프레임을 덮는다. `clip` 을 주면 그 출력 크기).",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
@@ -1341,7 +1507,7 @@
               "width",
               "height",
               "delays_ms",
-              "animation"
+              "images"
             ],
             "title": "ExportAnimOutput",
             "type": "object"
@@ -1584,6 +1750,68 @@
                     "type": "object"
                   }
                 ]
+              },
+              "SoundFormat": {
+                "description": "`WAVEFORMATEX` 의 고정 필드.",
+                "properties": {
+                  "avg_bytes_per_sec": {
+                    "description": "초당 평균 바이트 수.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "bits_per_sample": {
+                    "description": "표본당 비트 수.",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "block_align": {
+                    "description": "블록 정렬(바이트).",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "cb_size": {
+                    "description": "확장 필드 길이(`cbSize`).",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "channels": {
+                    "description": "채널 수.",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "format_tag": {
+                    "description": "형식 번호(1 PCM, 0x55 MP3).",
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "samples_per_sec": {
+                    "description": "초당 표본 수.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "format_tag",
+                  "channels",
+                  "samples_per_sec",
+                  "avg_bytes_per_sec",
+                  "block_align",
+                  "bits_per_sample",
+                  "cb_size"
+                ],
+                "type": "object"
               }
             },
             "description": "`sound.export` 출력.",
@@ -1591,6 +1819,12 @@
               "codec": {
                 "description": "코덱: `pcm`(WAV 로 감싼다), `mp3`, `binary`(알 수 없는 원본 바이트), `ogg`(Classic World).",
                 "type": "string"
+              },
+              "data_len": {
+                "description": "WZ 에 적힌 데이터 길이(바이트). WAV 는 머리를 붙이므로 파일 크기와 다르다.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
               },
               "duration_ms": {
                 "description": "길이(밀리초, WZ 에 적힌 값).",
@@ -1600,6 +1834,17 @@
               "extension": {
                 "description": "파일 확장자(`wav`, `mp3`, `bin`, `ogg`).",
                 "type": "string"
+              },
+              "format": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SoundFormat"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "`WAVEFORMATEX`(있을 때)."
               },
               "path": {
                 "description": "정규화된 경로.",
@@ -1615,6 +1860,7 @@
               "codec",
               "extension",
               "duration_ms",
+              "data_len",
               "sound"
             ],
             "title": "ExportSoundOutput",

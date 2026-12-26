@@ -256,6 +256,70 @@ fn canvas_export_anim_op_matches_encoding_the_parsed_frames() {
     }
 }
 
+/// `wz export-anim` 의 옵션(#235): 구간·사각형·크기·배경, 프레임 PNG, 한 시점 캡처.
+#[test]
+fn canvas_export_anim_clips_captures_and_returns_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let run = |extra: Value| {
+        let mut input = json!({ "root": root, "path": "Mob/0100100.img/move" });
+        for (key, value) in extra.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        Registry::builtin().dispatch(&Engine::default(), "canvas.export_anim", input, &context())
+    };
+    let sizes = |out: &Value| -> Vec<(u32, u32)> {
+        out["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|image| {
+                let png = wz_app::read_artifact(image).unwrap();
+                let (w, h, _) = wz_image::decode_png_rgba8(&png).unwrap();
+                (w, h)
+            })
+            .collect()
+    };
+    // `clip` 이 없으면 각 프레임을 제 크기로, 있으면 한 캔버스로 맞춘다.
+    let raw = run(json!({ "format": "frames" })).unwrap();
+    assert_eq!(sizes(&raw), [(3, 2), (2, 2)]);
+    assert!(raw.get("animation").is_none(), "{raw}");
+    let aligned = run(json!({ "format": "frames", "clip": {} })).unwrap();
+    assert_eq!(sizes(&aligned), [(3, 3), (3, 3)]);
+    assert_eq!(aligned["delays_ms"], json!([180, 180]));
+    // 200ms 부터면 둘째 프레임의 남은 160ms 만.
+    let clip = json!({ "start_ms": 200, "rect": [-18, -26, -16, -24], "size": [4, 5], "background": "#00ff00" });
+    let clipped = run(json!({ "format": "frames", "clip": clip })).unwrap();
+    assert_eq!(sizes(&clipped), [(4, 5)]);
+    assert_eq!(
+        (&clipped["frames"], &clipped["delays_ms"]),
+        (&json!(1), &json!([160]))
+    );
+    let gif = run(json!({ "format": "index_gif", "clip": clip })).unwrap();
+    assert_eq!(gif["animation"]["mime"], "image/gif");
+    assert_eq!((&gif["width"], &gif["height"]), (&json!(4), &json!(5)));
+    // 캡처는 그 시각의 한 장이고 잘라내지 않은 전체 범위다.
+    let still = run(json!({ "capture_ms": 190 })).unwrap();
+    assert_eq!(sizes(&still), [(3, 3)]);
+    assert_eq!(
+        (&still["captured_frame"], &still["frames"]),
+        (&json!(1), &json!(1))
+    );
+
+    // 한도를 넘는 캔버스는 잘못된 입력과 가를 수 있다.
+    let err = run(json!({ "clip": { "size": [5000, 4] } })).unwrap_err();
+    assert!(err.is_over_limit(), "{err:?}");
+    for bad in [
+        json!({ "clip": { "background": "blue" } }),
+        json!({ "clip": { "size": [0, 4] } }),
+        json!({ "clip": { "start_ms": 900 } }),
+    ] {
+        let err = run(bad.clone()).unwrap_err();
+        assert_eq!(err.code, wz_app::ErrorCode::InvalidInput, "{bad}");
+        assert!(!err.is_over_limit(), "{bad}");
+    }
+}
+
 #[test]
 fn canvas_export_anim_rejects_unknown_formats_and_empty_nodes() {
     let dir = tempfile::tempdir().unwrap();

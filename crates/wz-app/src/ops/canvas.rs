@@ -211,6 +211,97 @@ pub fn anim_frames(
     }
 }
 
+/// `canvas.export_anim` 의 잘라내기(원본 `FrmGifClipOptions`). 비운 값은 애니메이션 전체다.
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnimClipInput {
+    /// 시작 시각(ms).
+    #[serde(default)]
+    pub start_ms: Option<u32>,
+    /// 끝 시각(ms, 포함하지 않는다).
+    #[serde(default)]
+    pub stop_ms: Option<u32>,
+    /// 잘라낼 사각형 `[왼쪽, 위, 오른쪽, 아래]`(원점 기준). 없으면 모든 프레임을 덮는 사각형.
+    #[serde(default)]
+    pub rect: Option<[i32; 4]>,
+    /// 출력 크기 `[너비, 높이]`. 사각형과 다르면 늘리거나 줄인다.
+    #[serde(default)]
+    pub size: Option<[u32; 2]>,
+    /// 배경: `transparent`(기본) | `#RRGGBB` | `mosaic[:#RRGGBB,#RRGGBB,칸크기]`.
+    #[serde(default)]
+    pub background: Option<String>,
+}
+
+impl AnimClipInput {
+    fn parse(&self) -> Result<wz_image::AnimClip, AppError> {
+        Ok(wz_image::AnimClip {
+            start_ms: self.start_ms,
+            stop_ms: self.stop_ms,
+            rect: self
+                .rect
+                .map(|[left, top, right, bottom]| wz_image::AnimRect {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }),
+            output: self.size.map(|[w, h]| (w, h)),
+            background: self
+                .background
+                .as_deref()
+                .map(parse_anim_background)
+                .transpose()?
+                .unwrap_or_default(),
+        })
+    }
+}
+
+/// 배경 `transparent` | `#RRGGBB` | `mosaic[:#RRGGBB,#RRGGBB,칸크기]`(원본 `ImageBackgroundType`).
+///
+/// # Errors
+///
+/// 형식이 다르면 `invalid_input`.
+pub fn parse_anim_background(text: &str) -> Result<wz_image::AnimBackground, AppError> {
+    let color = |text: &str| {
+        let hex = text.trim().trim_start_matches('#');
+        let value = (hex.len() == 6)
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten()
+            .ok_or_else(|| AppError::invalid_input(format!("색은 `#RRGGBB` 다: {text}")))?;
+        Ok::<_, AppError>([(value >> 16) as u8, (value >> 8) as u8, value as u8])
+    };
+    let lower = text.trim().to_ascii_lowercase();
+    if lower == "transparent" {
+        return Ok(wz_image::AnimBackground::Transparent);
+    }
+    let Some(rest) = lower.strip_prefix("mosaic") else {
+        return Ok(wz_image::AnimBackground::Color(color(text)?));
+    };
+    // 원본 `MosaicInfo` 의 기본(빈 색·0)일 때 GUI 가 쓰는 밝은 회색·흰색 8칸과 비슷하게.
+    let (mut c0, mut c1, mut block) = ([204, 204, 204], [255, 255, 255], 8u32);
+    if let Some(args) = rest.strip_prefix(':') {
+        let parts: Vec<&str> = args.split(',').collect();
+        let [a, b, n] = parts[..] else {
+            return Err(AppError::invalid_input(format!(
+                "배경은 mosaic:#RRGGBB,#RRGGBB,칸크기 이다: {text}"
+            )));
+        };
+        c0 = color(a)?;
+        c1 = color(b)?;
+        block = n
+            .trim()
+            .parse()
+            .map_err(|_| AppError::invalid_input(format!("모자이크 칸 크기는 정수다: {n}")))?;
+    } else if !rest.is_empty() {
+        return Err(AppError::invalid_input(format!("알 수 없는 배경: {text}")));
+    }
+    Ok(wz_image::AnimBackground::Mosaic {
+        color0: [c0[0], c0[1], c0[2], 255],
+        color1: [c1[0], c1[1], c1[2], 255],
+        block: block.max(1),
+    })
+}
+
 /// `canvas.export_anim` 입력.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -220,9 +311,16 @@ pub struct ExportAnimInput {
     /// 번호 프레임(`0`, `1`, …)을 가진 노드나 이미지의 가상 경로(`Mob/0100100.img/stand`).
     /// 번호 프레임이 없으면 그 노드의 첫 캔버스 한 장이다(`wz export-anim` 과 같다).
     pub path: String,
-    /// `apng`(기본) 또는 `gif`.
+    /// `apng`(기본), `gif`, `index_gif`(이 애니메이션 색으로 고른 팔레트), `frames`(프레임마다 PNG).
     #[serde(default)]
     pub format: Option<String>,
+    /// 구간·사각형·크기·배경. 주면(빈 객체 포함) `wz export-anim` 처럼 지연이 0 인 프레임을 빼고
+    /// 한 캔버스에 배경과 함께 그린다. `frames` 는 이 값이 없으면 각 프레임을 제 크기로 준다.
+    #[serde(default)]
+    pub clip: Option<AnimClipInput>,
+    /// 이 시각(ms)에 보이는 한 장만 PNG 로(`clip` 의 사각형·크기·배경을 쓴다). `format` 은 보지 않는다.
+    #[serde(default)]
+    pub capture_ms: Option<u32>,
 }
 
 /// `canvas.export_anim` 출력.
@@ -230,15 +328,22 @@ pub struct ExportAnimInput {
 pub struct ExportAnimOutput {
     /// 정규화된 경로.
     pub path: String,
-    /// 프레임 수.
+    /// 내보낸 프레임 수.
     pub frames: usize,
-    /// 캔버스 크기(origin 을 맞춰 모든 프레임을 덮는다).
+    /// 캔버스 크기(origin 을 맞춰 모든 프레임을 덮는다. `clip` 을 주면 그 출력 크기).
     pub width: u32,
     pub height: u32,
-    /// 프레임별 delay(ms).
+    /// 프레임별 delay(ms). 한 장 캡처면 비어 있다.
     pub delays_ms: Vec<u32>,
     /// 애니메이션(APNG 또는 GIF). 작으면 응답 안에, 크면 산출물 디렉터리의 파일로.
-    pub animation: Artifact,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub animation: Option<Artifact>,
+    /// `frames` 의 프레임 PNG(순서대로)나 캡처한 한 장.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Artifact>,
+    /// 캡처한 프레임 번호.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captured_frame: Option<usize>,
 }
 
 /// `canvas.export_anim`: 번호 프레임을 origin 에 맞춰 한 애니메이션(APNG·GIF)으로. GUI 인스펙터의
@@ -253,7 +358,7 @@ impl Operation for CanvasExportAnim {
 
     fn meta() -> OpMeta {
         OpMeta {
-            summary: "가상 경로의 번호 프레임을 origin 에 맞춘 애니메이션(APNG·GIF)으로",
+            summary: "가상 경로의 번호 프레임을 origin 에 맞춘 애니메이션(APNG·GIF)이나 프레임 PNG 로. 구간·사각형·크기·배경으로 자르거나 한 시점만 캡처",
             effect: Effect::ReadOnly,
             cost: Cost::Seconds,
             surfaces: Surfaces::ALL,
@@ -266,35 +371,205 @@ impl Operation for CanvasExportAnim {
         input: ExportAnimInput,
         cx: &OpContext,
     ) -> Result<ExportAnimOutput, AppError> {
-        let gif = anim_format_is_gif(input.format.as_deref())?;
+        let format = AnimFormat::parse(input.format.as_deref())?;
+        let clip = input.clip.as_ref().map(AnimClipInput::parse).transpose()?;
         let frames = anim_frames(engine, input.root.as_ref(), &input.path, cx)?;
-        let anim = encode_anim(&frames, gif, &input.path)?;
         cx.check_cancelled()?;
-        let animation = if gif {
-            cx.artifacts().store(&anim.bytes, "image/gif", "gif")?
-        } else {
-            cx.artifacts().store(&anim.bytes, "image/apng", "png")?
+        let anim = match (format, clip, input.capture_ms) {
+            // GUI 의 저장과 같은 바이트.
+            (AnimFormat::Apng | AnimFormat::Gif, None, None) => {
+                let gif = format == AnimFormat::Gif;
+                let image = encode_anim(&frames, gif, &input.path)?;
+                AnimExport {
+                    width: image.width,
+                    height: image.height,
+                    delays_ms: frames.iter().map(|f| f.delay_ms).collect(),
+                    animation: Some(image.bytes),
+                    ..AnimExport::default()
+                }
+            }
+            (_, clip, capture) => {
+                // `clip` 없는 `frames` 만 합친 캔버스를 만들지 않는다.
+                if format != AnimFormat::Frames || clip.is_some() || capture.is_some() {
+                    check_clip_limit(&frames, &clip.unwrap_or_default())?;
+                }
+                export_anim(&frames, format, clip.as_ref(), capture, &input.path)?
+            }
+        };
+        cx.check_cancelled()?;
+        let store = |bytes: &[u8]| match format {
+            _ if anim.animation.is_none() => cx.artifacts().store(bytes, "image/png", "png"),
+            AnimFormat::Gif | AnimFormat::IndexGif => {
+                cx.artifacts().store(bytes, "image/gif", "gif")
+            }
+            _ => cx.artifacts().store(bytes, "image/apng", "png"),
         };
         Ok(ExportAnimOutput {
             path: workspace::split_path(&input.path)?.join("/"),
-            frames: frames.len(),
+            frames: anim.delays_ms.len().max(anim.images.len()),
             width: anim.width,
             height: anim.height,
-            delays_ms: frames.iter().map(|f| f.delay_ms).collect(),
-            animation,
+            animation: anim.animation.as_deref().map(store).transpose()?,
+            images: anim
+                .images
+                .iter()
+                .map(|png| store(png))
+                .collect::<Result<_, _>>()?,
+            captured_frame: anim.captured_frame,
+            delays_ms: anim.delays_ms,
         })
     }
 }
 
-/// `apng`(기본)·`gif` 를 GIF 인지로.
-fn anim_format_is_gif(format: Option<&str>) -> Result<bool, AppError> {
-    match format {
-        None | Some("apng") => Ok(false),
-        Some("gif") => Ok(true),
-        Some(other) => Err(AppError::invalid_input(format!(
-            "알 수 없는 형식이다: {other} (apng|gif)"
-        ))),
+/// 애니메이션 내보내기 형식.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimFormat {
+    /// APNG.
+    Apng,
+    /// 고정 팔레트 GIF.
+    Gif,
+    /// 이 애니메이션의 색으로 고른 팔레트 GIF.
+    IndexGif,
+    /// 프레임마다 PNG.
+    Frames,
+}
+
+impl AnimFormat {
+    fn parse(format: Option<&str>) -> Result<Self, AppError> {
+        match format {
+            None | Some("apng") => Ok(Self::Apng),
+            Some("gif") => Ok(Self::Gif),
+            Some("index_gif") => Ok(Self::IndexGif),
+            Some("frames") => Ok(Self::Frames),
+            Some(other) => Err(AppError::invalid_input(format!(
+                "알 수 없는 형식이다: {other} (apng|gif|index_gif|frames)"
+            ))),
+        }
     }
+}
+
+/// [`export_anim`] 결과.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnimExport {
+    /// 캔버스 크기.
+    pub width: u32,
+    pub height: u32,
+    /// 내보낸 프레임의 지연(ms). 캡처면 비어 있다.
+    pub delays_ms: Vec<u32>,
+    /// APNG 또는 GIF 파일.
+    pub animation: Option<Vec<u8>>,
+    /// 프레임 PNG 나 캡처한 한 장.
+    pub images: Vec<Vec<u8>>,
+    /// 캡처한 프레임 번호.
+    pub captured_frame: Option<usize>,
+}
+
+/// 프레임을 잘라 배경과 함께 그리고 `format` 으로 만든다(`canvas.export_anim` 과 `wz export-anim`).
+/// `clip` 없는 [`AnimFormat::Frames`] 는 합친 캔버스를 만들지 않고 각 프레임을 제 크기로 준다.
+/// `capture_ms` 를 주면 그 시각의 한 장만 PNG 로 만든다. `what` 은 오류 문장에 넣을 경로다.
+///
+/// # Errors
+///
+/// 프레임이 없거나 사각형·크기·구간이 맞지 않으면 `invalid_input`, 인코더가 실패하면 `internal`.
+pub fn export_anim(
+    frames: &[ExportFrame],
+    format: AnimFormat,
+    clip: Option<&wz_image::AnimClip>,
+    capture_ms: Option<u32>,
+    what: &str,
+) -> Result<AnimExport, AppError> {
+    if frames.is_empty() {
+        return Err(no_frames(what));
+    }
+    let bounds = wz_image::anim_bounds(frames);
+    let full = wz_image::AnimClip::default();
+    let clip_or_full = clip.unwrap_or(&full);
+    if let Some(at) = capture_ms {
+        // 그 시각에 보이는 프레임만 같은 사각형·배경·크기로 그린다.
+        let index = wz_image::frame_at(frames, u64::from(at)).ok_or_else(|| no_frames(what))?;
+        let mut one = frames[index].clone();
+        one.delay_ms = 1;
+        let still = wz_image::clip_anim(
+            &[one],
+            &wz_image::AnimClip {
+                start_ms: None,
+                stop_ms: None,
+                rect: Some(clip_or_full.rect.unwrap_or(bounds)),
+                ..*clip_or_full
+            },
+        )
+        .map_err(AppError::invalid_input)?;
+        return Ok(AnimExport {
+            width: still.width,
+            height: still.height,
+            images: still
+                .frames
+                .iter()
+                .map(|(rgba, _)| wz_image::encode_png_rgba8(still.width, still.height, rgba))
+                .collect(),
+            captured_frame: Some(index),
+            ..AnimExport::default()
+        });
+    }
+    if clip.is_none() && format == AnimFormat::Frames {
+        return Ok(AnimExport {
+            width: bounds.width(),
+            height: bounds.height(),
+            delays_ms: frames.iter().map(|f| f.delay_ms).collect(),
+            images: frames
+                .iter()
+                .map(|f| wz_image::encode_png_rgba8(f.width, f.height, &f.rgba))
+                .collect(),
+            ..AnimExport::default()
+        });
+    }
+    let clipped = wz_image::clip_anim(frames, clip_or_full).map_err(AppError::invalid_input)?;
+    let (width, height) = (clipped.width, clipped.height);
+    let anim = clipped.anim_frames();
+    let mut out = AnimExport {
+        width,
+        height,
+        delays_ms: anim.iter().map(|f| f.delay_ms).collect(),
+        ..AnimExport::default()
+    };
+    let bytes = match format {
+        AnimFormat::Frames => {
+            out.images = anim
+                .iter()
+                .map(|f| wz_image::encode_png_rgba8(width, height, f.rgba))
+                .collect();
+            return Ok(out);
+        }
+        AnimFormat::Gif => wz_image::encode_gif_rgba8(width, height, &anim, 0),
+        AnimFormat::IndexGif => wz_image::encode_index_gif_rgba8(width, height, &anim, 0),
+        AnimFormat::Apng => wz_image::encode_apng_rgba8(width, height, &anim, 0),
+    };
+    out.animation = Some(bytes.map_err(AppError::internal)?);
+    Ok(out)
+}
+
+fn no_frames(what: &str) -> AppError {
+    AppError::invalid_input(format!("애니메이션 프레임을 찾지 못했다: {what}"))
+}
+
+/// 연산이 그릴 캔버스(잘라낼 사각형과 출력)의 한도. 데몬은 여러 호출이 메모리를 나눠 쓰므로 CLI 의
+/// 한도(한 변 8192)보다 작다.
+fn check_clip_limit(frames: &[ExportFrame], clip: &wz_image::AnimClip) -> Result<(), AppError> {
+    let rect = clip.rect.unwrap_or_else(|| wz_image::anim_bounds(frames));
+    let rect = (rect.width(), rect.height());
+    for (width, height) in [rect, clip.output.unwrap_or(rect)] {
+        if width > super::balloon::MAX_SIDE
+            || height > super::balloon::MAX_SIDE
+            || u64::from(width) * u64::from(height) > super::balloon::MAX_PIXELS
+        {
+            return Err(AppError::over_limit(format!(
+                "캔버스 {width}x{height} 가 {}px·{}픽셀 한도를 넘는다",
+                super::balloon::MAX_SIDE,
+                super::balloon::MAX_PIXELS
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// [`encode_anim`] 결과.
@@ -316,9 +591,7 @@ pub struct AnimImage {
 /// 프레임이 없거나 합친 캔버스가 한도를 넘으면 `invalid_input`, 인코더가 실패하면 `internal`.
 pub fn encode_anim(frames: &[ExportFrame], gif: bool, what: &str) -> Result<AnimImage, AppError> {
     if frames.is_empty() {
-        return Err(AppError::invalid_input(format!(
-            "애니메이션 프레임을 찾지 못했다: {what}"
-        )));
+        return Err(no_frames(what));
     }
     super::balloon::check_canvas(frames).map_err(|_| {
         AppError::invalid_input(format!(
