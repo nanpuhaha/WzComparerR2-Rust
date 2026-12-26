@@ -576,6 +576,7 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
             .unwrap();
         (output, files(&out))
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut cases = CASES.to_vec();
     // 진짜 ffmpeg 대신 받은 픽셀을 그대로 저장하는 스크립트.
     #[cfg(unix)]
