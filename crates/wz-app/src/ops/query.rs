@@ -147,13 +147,18 @@ impl ArenaBuilder {
             }
         }
         // 같은 이름의 이미지가 여럿이어도 엔트리마다 자기 이미지를 넣는다(`Arena::from_archive` 와 같다).
-        for (name, located) in workspace::dir_entries(engine, at, cx)? {
+        for entry in workspace::dir_entries(at)? {
             cx.check_cancelled()?;
             if self.truncated {
                 return Ok(());
             }
-            let id = self.arena.add_node(parent, name.as_str(), None);
-            match located {
+            let id = self.arena.add_node(parent, entry.name.as_str(), None);
+            // 읽지 않을 이미지 때문에 아카이브(팩)를 열지 않는다.
+            if entry.is_image() && self.images >= self.max_images {
+                self.truncated = true;
+                return Ok(());
+            }
+            match entry.open(engine, cx)? {
                 Some(sub @ Located::Dir(_)) => self.dir(engine, id, &sub, cx)?,
                 Some(Located::Image(image)) => self.image(id, &image),
                 _ => {}

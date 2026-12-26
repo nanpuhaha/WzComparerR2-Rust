@@ -186,6 +186,31 @@ fn links_reach_a_folder_that_only_packs_have() {
 }
 
 #[test]
+fn a_query_opens_only_the_packs_it_reads_images_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    let body = corpus_builder::canvas_img_body();
+    for i in 0..4 {
+        let name = format!("{i}.img");
+        let images = corpus_builder::pkg1_with_images(&[(&name, &body)]);
+        pack(&root, &format!("Mob_0000{i}.ms"), "Mob", &images);
+    }
+    let engine = Engine::default();
+    // 트리만 데우고 핸들은 하나도 열지 않은 상태에서 본다.
+    call(&engine, "node.list", &root, json!({ "path": "Mob" })).unwrap();
+    assert_eq!(engine.stats().open_archives, 0);
+    for (max_images, truncated) in [(1, true), (3, true), (4, false)] {
+        let input = json!({ "path": "Mob", "props": ["caption=1"], "max_images": max_images });
+        let before = engine.stats().archive_misses;
+        let out = call(&engine, "node.query", &root, input).unwrap();
+        assert_eq!(out["truncated"], truncated, "{max_images}: {out}");
+        // 앞 바퀴에서 연 팩은 다시 열지 않는다.
+        assert_eq!(engine.stats().open_archives, max_images);
+        assert!(engine.stats().archive_misses - before <= max_images as u64);
+    }
+}
+
+#[test]
 fn packs_count_toward_the_open_archive_limit() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Data");

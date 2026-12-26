@@ -487,53 +487,75 @@ pub(crate) fn named_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     node_children(node).filter(|n| &*n.name == name).last()
 }
 
-/// 디렉터리의 자식을 [`children`] 순서대로 해석한다. [`child`] 와 달리 같은 이름의 이미지가
+/// [`dir_entries`] 의 한 항목. 이름만 정해졌고 아카이브나 하위 폴더는 [`Self::open`] 때 연다.
+pub(crate) struct DirEntry<'a> {
+    pub(crate) name: String,
+    dir: &'a VDir,
+    at: EntryAt<'a>,
+}
+
+enum EntryAt<'a> {
+    Dir,
+    Image(&'a Handle, u64),
+    /// 오프셋을 풀지 못한 이미지.
+    Unresolved,
+}
+
+impl DirEntry<'_> {
+    /// 읽을 수 있는 이미지인가. 이미지 상한을 [`Self::open`] 전에 볼 때 쓴다.
+    pub(crate) fn is_image(&self) -> bool {
+        matches!(self.at, EntryAt::Image(..))
+    }
+
+    /// 항목을 연다. 오프셋을 풀지 못한 이미지는 `None` 이다.
+    pub(crate) fn open(
+        &self,
+        engine: &Engine,
+        cx: &OpContext,
+    ) -> Result<Option<Located>, AppError> {
+        match self.at {
+            EntryAt::Dir => dir_child(engine, self.dir, &self.name, cx),
+            EntryAt::Image(handle, offset) => Ok(Some(Located::Image(ImageRef {
+                archive: handle.open(engine)?,
+                offset,
+            }))),
+            EntryAt::Unresolved => Ok(None),
+        }
+    }
+}
+
+/// 디렉터리의 자식을 [`children`] 순서대로 준다. [`child`] 와 달리 같은 이름의 이미지가
 /// 여럿이면 엔트리마다 자기 이미지를 준다(`Arena::from_archive` 처럼 하나도 빠뜨리지 않는다).
-/// 오프셋을 풀지 못한 이미지는 `None` 이다. 디렉터리가 아니면 빈 목록.
-pub(crate) fn dir_entries(
-    engine: &Engine,
-    at: &Located,
-    cx: &OpContext,
-) -> Result<Vec<(String, Option<Located>)>, AppError> {
+/// 이미 읽은 트리의 이름만 모으고 아카이브는 열지 않는다. 디렉터리가 아니면 빈 목록.
+pub(crate) fn dir_entries(at: &Located) -> Result<Vec<DirEntry<'_>>, AppError> {
     let Located::Dir(dir) = at else {
         return Ok(Vec::new());
     };
     // 이름별로 아직 내주지 않은 이미지 엔트리(블록 순서). `dir_children` 도 같은 순서로 이미지를 넣는다.
-    let mut images: std::collections::HashMap<&str, std::collections::VecDeque<Option<ImageRef>>> =
+    let mut images: std::collections::HashMap<&str, std::collections::VecDeque<EntryAt<'_>>> =
         std::collections::HashMap::new();
-    // 같은 블록의 엔트리는 이어서 나오므로 아카이브는 블록마다 한 번만 연다.
-    let mut last: Option<(&Handle, Arc<WzArchive>)> = None;
     for (handle, entry) in dir.entries() {
         if let AKind::Image { offset } = entry.kind {
-            let archive = match &last {
-                Some((opened, archive)) if std::ptr::eq(*opened, handle) => Arc::clone(archive),
-                _ => {
-                    cx.check_cancelled()?;
-                    let archive = handle.open(engine)?;
-                    last = Some((handle, Arc::clone(&archive)));
-                    archive
-                }
-            };
             images
                 .entry(entry.name.as_str())
                 .or_default()
-                .push_back(offset.map(|offset| ImageRef { archive, offset }));
+                .push_back(offset.map_or(EntryAt::Unresolved, |at| EntryAt::Image(handle, at)));
         }
     }
-    let mut out = Vec::new();
-    for (name, kind) in dir_children(dir)? {
-        let located = if kind == NodeKind::Image {
-            images
-                .get_mut(name.as_str())
-                .and_then(std::collections::VecDeque::pop_front)
-                .flatten()
-                .map(Located::Image)
-        } else {
-            dir_child(engine, dir, &name, cx)?
-        };
-        out.push((name, located));
-    }
-    Ok(out)
+    Ok(dir_children(dir)?
+        .into_iter()
+        .map(|(name, kind)| {
+            let at = if kind == NodeKind::Image {
+                images
+                    .get_mut(name.as_str())
+                    .and_then(std::collections::VecDeque::pop_front)
+                    .unwrap_or(EntryAt::Unresolved)
+            } else {
+                EntryAt::Dir
+            };
+            DirEntry { name, dir, at }
+        })
+        .collect())
 }
 
 /// 디렉터리의 자식 이름과 종류. 실제 폴더 → 예전 배치 `.wz` → WZ 블록 순서이고 같은 이름의
