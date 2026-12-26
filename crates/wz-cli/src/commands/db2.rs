@@ -122,19 +122,68 @@ fn assert_fixture(actual: serde_json::Value, expected: &serde_json::Value, conte
         assert_eq!(&actual, expected, "{context}");
         return;
     }
+    let actual = fixture_digest(&actual);
+    assert_eq!(actual["rows"], expected["rows"], "{context} row count");
+    assert_eq!(actual["sha256"], expected["sha256"], "{context} hash");
+}
+
+/// `{rows, sha256}` of a row array: compact UTF-8 JSON with sorted keys, so the capture's own layout does not matter.
+#[cfg(test)]
+fn fixture_digest(rows: &serde_json::Value) -> serde_json::Value {
     use sha2::{Digest, Sha256};
-    let rows = actual.as_array().map(Vec::len).unwrap() as u64;
-    assert_eq!(
-        rows,
-        expected["rows"].as_u64().unwrap(),
-        "{context} row count"
+    serde_json::json!({
+        "rows": rows.as_array().expect("row array").len(),
+        "sha256": format!("{:x}", Sha256::digest(rows.to_string().as_bytes())),
+    })
+}
+
+/// With `WZ_DATA_ROOT` set, a missing input is a failure, not a skipped comparison.
+#[cfg(test)]
+fn assert_data_files(paths: &[&Path]) {
+    let missing: Vec<_> = paths.iter().filter(|path| !path.is_file()).collect();
+    assert!(
+        missing.is_empty(),
+        "WZ_DATA_ROOT lacks required files: {missing:?}"
     );
-    let digest = format!("{:x}", Sha256::digest(actual.to_string().as_bytes()));
-    assert_eq!(
-        digest,
-        expected["sha256"].as_str().unwrap(),
-        "{context} hash"
-    );
+}
+
+#[cfg(test)]
+mod fixture_tests {
+    /// The synthetic example in `tools/csharp-worldmap/README.md`.
+    const EXAMPLE: &str = r#"[ {"name": "합성 \"행\"", "id": 1},
+        {"id": 2, "name": null} ]"#;
+    const EXAMPLE_SHA256: &str = "11d54874c96d13ab6e3015b38638da5cf76a7fd209654e2deecfc7c34d1c8fc6";
+
+    #[test]
+    fn digest_ignores_key_order_and_whitespace() {
+        let rows: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        let digest = super::fixture_digest(&rows);
+        assert_eq!(
+            digest,
+            serde_json::json!({ "rows": 2, "sha256": EXAMPLE_SHA256 })
+        );
+        super::assert_fixture(rows, &digest, "example");
+    }
+
+    #[test]
+    #[should_panic(expected = "Etc_999.wz")]
+    fn missing_data_files_are_named() {
+        super::assert_data_files(&[std::path::Path::new("no/such/Etc_999.wz")]);
+    }
+
+    /// Prints the fixture for a C# capture. See `tools/csharp-worldmap/README.md`.
+    #[test]
+    #[ignore = "needs WZ_FIXTURE_CAPTURE"]
+    fn print_digest_of_capture() {
+        let path = std::env::var_os("WZ_FIXTURE_CAPTURE").expect("WZ_FIXTURE_CAPTURE");
+        let text = std::fs::read_to_string(path).unwrap();
+        let rows: serde_json::Value =
+            serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&super::fixture_digest(&rows)).unwrap()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -2344,9 +2393,7 @@ mod world_archive_tests {
         };
         let string_wz = root.join("String/String_000.wz");
         let etc_wz = root.join("Etc/Etc_004.wz");
-        if !string_wz.exists() || !etc_wz.exists() {
-            return;
-        }
+        super::assert_data_files(&[&string_wz, &etc_wz]);
         use wz_db::{Arena, StringLinker};
         let string_archive = wz_core::WzArchive::open(&string_wz).unwrap();
         let (string_arena, string_root) = Arena::from_archive(&string_archive);
@@ -2628,11 +2675,7 @@ mod chara_tooltip_tests {
         let reactor = root.join("Reactor/_Canvas/_Canvas_000.wz");
         let string_wz = root.join("String/String_000.wz");
         let etc = root.join("Etc/Etc_002.wz");
-        for path in [&npc, &reactor, &string_wz, &etc] {
-            if !path.exists() {
-                return;
-            }
-        }
+        super::assert_data_files(&[&npc, &reactor, &string_wz, &etc]);
         use wz_db::{Arena, StringLinker};
         let string_archive = wz_core::WzArchive::open(&string_wz).unwrap();
         let (string_arena, string_root) = Arena::from_archive(&string_archive);
