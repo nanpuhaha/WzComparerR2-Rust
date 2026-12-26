@@ -228,6 +228,26 @@ fn an_unreadable_pack_blocks_only_its_own_folder() {
     assert!(err.message.contains("other.mn"), "{}", err.message);
 }
 
+/// 열 권한이 없는 팩도 그 폴더만 막는다. 관리자(root)는 권한을 무시하므로 건너뛴다.
+#[cfg(unix)]
+#[test]
+fn a_pack_without_read_permission_blocks_only_its_own_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, root) = both_layouts(dir.path());
+    let locked = root.join("Packs/Skill_00000.ms");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&locked).is_ok() {
+        return;
+    }
+    let engine = Engine::default();
+    let get = |path: &str| call(&engine, "node.get", &root, json!({ "path": path }));
+    get("String/Mob.img").unwrap();
+    get("Mob/8800000.img").unwrap();
+    let err = get("Skill/100.img").unwrap_err();
+    assert!(err.message.contains("Skill_00000.ms"), "{}", err.message);
+}
+
 #[test]
 fn packs_are_opened_once_and_again_after_a_patch() {
     let dir = tempfile::tempdir().unwrap();

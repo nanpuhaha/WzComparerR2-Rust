@@ -89,8 +89,8 @@ pub struct Engine {
 #[derive(Debug)]
 struct PackSlot {
     files: Vec<FileStamp>,
-    /// 아카이브 캐시와 같은 열쇠(파일 정체성·앞부분 해시 포함).
-    keys: Vec<ArchiveKey>,
+    /// 아카이브 캐시와 같은 열쇠(파일 정체성·앞부분 해시 포함). 읽지 못한 팩은 `None`.
+    keys: Vec<Option<ArchiveKey>>,
     /// `keys` 를 마지막으로 확인한 때.
     checked: Instant,
     set: Arc<PackSet>,
@@ -98,7 +98,7 @@ struct PackSlot {
 }
 
 /// 팩 파일 하나의 경로·크기·수정 시각. 경로를 풀 때마다 본다.
-type FileStamp = (PathBuf, u64, Option<SystemTime>);
+type FileStamp = (PathBuf, Option<(u64, Option<SystemTime>)>);
 
 /// `Packs` 를 데이터 루트 몇 개까지 들고 있을지(비교할 때 이전·새 루트).
 const MAX_PACK_SETS: usize = 2;
@@ -222,21 +222,20 @@ impl Engine {
         data_root: &Path,
         cx: &crate::OpContext,
     ) -> Result<Arc<PackSet>, AppError> {
-        let io_err = |path: &Path, err: std::io::Error| {
-            AppError::internal(format!("{}: {err}", path.display()))
-        };
-        let paths = wz_core::packs::files(data_root)
-            .map_err(|err| io_err(&data_root.join("Packs"), err))?;
+        let paths = wz_core::packs::files(data_root).map_err(|err| {
+            AppError::internal(format!("{}: {err}", data_root.join("Packs").display()))
+        })?;
         if paths.is_empty() {
             return Ok(Arc::default());
         }
-        let files = paths
+        // 팩 하나를 읽지 못해도 여기서 멈추지 않는다. 그 까닭은 여는 쪽이 `PackSet` 에 적는다.
+        let files: Vec<FileStamp> = paths
             .iter()
             .map(|path| {
-                let meta = std::fs::metadata(path).map_err(|err| io_err(path, err))?;
-                Ok((path.clone(), meta.len(), meta.modified().ok()))
+                let meta = std::fs::metadata(path).ok();
+                (path.clone(), meta.map(|m| (m.len(), m.modified().ok())))
             })
-            .collect::<Result<Vec<FileStamp>, AppError>>()?;
+            .collect();
         let tick = self.clock.fetch_add(1, Ordering::Relaxed);
         if let Some(slot) = self
             .lock_packs()
@@ -249,10 +248,7 @@ impl Engine {
         }
         let generation = self.generation.load(Ordering::Acquire);
         let checked = Instant::now();
-        let keys = paths
-            .iter()
-            .map(|path| archive_key(path, 0))
-            .collect::<Result<Vec<_>, AppError>>()?;
+        let keys: Vec<_> = paths.iter().map(|path| archive_key(path, 0).ok()).collect();
         if let Some(slot) = self.lock_packs().iter_mut().find(|s| s.keys == keys) {
             slot.files = files;
             slot.checked = checked;
