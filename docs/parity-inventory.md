@@ -1330,7 +1330,7 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   `올스탯  +{a}, 최대 HP  +{b}` / `올스탯  +{a}, 최대 HP / 최대 MP  +{b}` 로
   그린다.
 - 시험: `crates/wz-avatar/tests/gear_combine_v2.rs`. 원본 본문을 따라간 기대값과,
-  C# `gearcombinev2` 가 릴리스 `m26102401`(`a718a32` 와 같은 소스)로 낸
+  C# `gearcombinev2` 가 릴리스 `m26102401`·`m26111600` 에서 똑같이 낸
   `gear_combine_v2_expected.json` 24케이스가 일치한다.
 - 세트 툴팁 문구: 릴리스 `m26111600` 에 맞춘다. 일반 속성 줄은 `:` 를 지우고,
   스킬 줄은 `[{이름}] 스킬 사용 가능`(이름이 없으면 스킬 번호), `bonusByTime` 은
@@ -1339,9 +1339,8 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   데이터에 있는 순서다.
 - 시험: `crates/wz-avatar/tests/set_tooltip_v22.rs` 가 C# `settooltip` 출력
   `set_tooltip_v22_expected.json`(입력 `set_tooltip_v22_cases.json`, 17케이스 ×
-  합산 켬/끔, 릴리스 `m26102401`) 중 32건과 대조한다. 올스탯 합산 줄만
-  `m26111600` 소스의 형식으로 바꿔 비교하며, **그 릴리스로 실행한 확인은 아직
-  없다.** 나머지 2건은 `GetGearPropString` 이 null 인 속성
+  합산 켬/끔, 릴리스 `m26111600`) 중 32건과 일치한다. 나머지 2건은
+  `GetGearPropString` 이 null 인 속성
   (`incCriticaldamage`)에서 원본이 `NullReferenceException` 을 내는 케이스다
   (Rust 는 그 줄을 건너뜀). `Option`·파츠 목록은 대조하지 않았다.
 

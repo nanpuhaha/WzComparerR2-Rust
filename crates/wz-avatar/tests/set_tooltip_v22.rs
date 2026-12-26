@@ -1,22 +1,13 @@
 //! 세트 효과 문구를 원본 `SetItemTooltipRender22` 와 대조한다.
 //!
 //! 기준 `fixtures/set_tooltip_v22_expected.json` 은 C# `settooltip` 이 릴리스
-//! `m26102401` 에서 가로챈 출력이다.
+//! `m26111600` 에서 가로챈 출력이다.
 
 use serde_json::Value;
 use wz_avatar::{
     build_set_item_tooltip, SetItem, SetItemActiveSkill, SetItemBonusByTime, SetItemEffect,
     SetItemOptionToMob, SetProp,
 };
-
-/// 최신 릴리스 `m26111600` 은 올스탯 합산 줄의 형식만 바꿨다. 그 릴리스로 실행한
-/// 기준은 아직 없어 소스의 형식을 여기서 적용한다.
-fn as_latest(line: &str) -> String {
-    match line.strip_prefix("올스탯: ") {
-        Some(rest) => format!("올스탯  {}", rest.replace(" : +", "  +")),
-        None => line.to_string(),
-    }
-}
 
 fn int(value: &Value) -> i32 {
     value.as_i64().unwrap() as i32
@@ -121,7 +112,7 @@ fn set_tooltip_lines_match_csharp() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|line| as_latest(line.as_str().unwrap()))
+            .map(|line| line.as_str().unwrap().to_string())
             .collect();
         compared += 1;
         if actual != want {
