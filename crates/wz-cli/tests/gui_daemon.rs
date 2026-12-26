@@ -12,32 +12,10 @@
 mod common;
 
 use std::path::Path;
-use std::process::{Command, Output};
 use std::sync::atomic::AtomicBool;
 
+use common::{wz, StopOnDrop};
 use serde_json::json;
-
-fn wz(socket: &str, dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wz"))
-        .args(args)
-        .current_dir(dir)
-        .env("WZ_DAEMON_SOCKET", socket)
-        .env_remove("WZ_DAEMON")
-        .output()
-        .unwrap()
-}
-
-/// 시험이 끝나면(실패해도) 데몬을 멈춘다.
-struct StopOnDrop<'a> {
-    socket: &'a str,
-    dir: &'a Path,
-}
-
-impl Drop for StopOnDrop<'_> {
-    fn drop(&mut self) {
-        let _ = wz(self.socket, self.dir, &["daemon", "stop"]);
-    }
-}
 
 #[test]
 fn daemon_started_by_the_gui_outlives_it() {
@@ -117,7 +95,7 @@ fn daemon_started_by_the_gui_outlives_it() {
     assert_eq!(from_cli["total"], listed["total"]);
 
     // 에이전트(`wz mcp`)도 같은 데몬으로 답한다.
-    let mcp = mcp_list(&socket, dir.path());
+    let mcp = common::mcp_node_list(&socket, dir.path());
     assert_eq!(mcp["result"]["isError"], false, "{mcp}");
 
     // 같은 데몬이다(GUI 가 띄운 pid). GUI·CLI·MCP 가 같은 아카이브를 네 번 열었지만 데몬은
@@ -132,13 +110,4 @@ fn daemon_started_by_the_gui_outlives_it() {
     let human = wz(&socket, dir.path(), &["daemon", "status"]);
     let human = String::from_utf8(human.stdout).unwrap();
     assert!(human.contains("새로 연 횟수 1"), "{human}");
-}
-
-/// `wz --daemon require mcp` 로 `wz_node_list` 하나를 부른 응답.
-fn mcp_list(socket: &str, dir: &Path) -> serde_json::Value {
-    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": { "name": "wz_node_list", "arguments": { "root": "Data", "path": "Item" } } });
-    common::mcp_stdio_session(socket, "require", dir, &[call])
-        .pop()
-        .unwrap()
 }

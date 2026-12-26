@@ -79,6 +79,17 @@ jobs:
       - name: cargo xtask gate
         run: cargo xtask gate
 
+      # 실제 GUI 창을 닫아도 GUI 가 띄운 데몬이 남아 CLI·MCP 가 쓰는지 본다(#195). 화면과 소프트웨어
+      # 렌더러(WARP)가 있는 Windows 러너에서만 돈다. gate 가 만든 의존성 빌드를 다시 쓴다.
+      - name: gui window close (daemon outlives the GUI)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path crates/wz-gui/Cargo.toml
+          WZ_GUI="$PWD/crates/wz-gui/target/debug/wz-gui.exe" \
+            cargo test -p wz-cli --test gui_window_close -- --ignored
+
       # `spine` 기능(공식 Spine 런타임, 기본 꺼짐)을 켠 빌드도 시험한다(#111, docs/spine.md).
       - name: spine feature tests
         if: matrix.os == 'ubuntu-latest'

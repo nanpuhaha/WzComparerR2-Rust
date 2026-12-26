@@ -1,0 +1,248 @@
+//! 실제 `wz-gui` 창을 닫아도 GUI 가 띄운 데몬이 남아 CLI·MCP 가 쓴다(#195).
+//!
+//! `gui_daemon.rs` 는 GUI 와 같은 함수를 부를 뿐 창을 띄우지 않는다. 이 시험은 빌드한 `wz-gui` 를
+//! `wz gui` 로 띄우고, 창의 X 를 누른 것과 같은 닫기 요청을 운영체제로 보내 정상 종료시킨 뒤 같은
+//! pid 의 데몬이 답하는지 본다. 게임 데이터는 쓰지 않는다.
+//!
+//! 화면과 GUI 빌드가 필요해 보통은 건너뛴다. 돌리는 법(CI 는 `test (windows-latest)` 에서 돌린다):
+//!
+//! ```text
+//! cargo build --manifest-path crates/wz-gui/Cargo.toml
+//! WZ_GUI=<wz-gui 실행 파일> cargo test -p wz-cli --test gui_window_close -- --ignored
+//! ```
+//!
+//! Linux 는 창 관리자와 `wmctrl` 이 있어야 한다. macOS 는 다른 앱의 창을 닫는 데 손쉬운 사용 권한이
+//! 필요해 다루지 않는다.
+
+#![cfg(any(windows, target_os = "linux"))]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus};
+use std::time::{Duration, Instant};
+
+use common::{wz, StopOnDrop};
+use serde_json::{json, Value};
+
+/// 창이 뜨거나 닫히기를 기다리는 한도. 소프트웨어 렌더러를 쓰는 CI 의 첫 실행은 느리다.
+const PATIENCE: Duration = Duration::from_secs(90);
+
+#[test]
+#[ignore = "화면과 빌드한 wz-gui(WZ_GUI)가 필요하다"]
+fn closing_the_window_leaves_the_daemon_for_cli_and_mcp() {
+    let gui_exe = std::env::var_os("WZ_GUI").expect("WZ_GUI 로 wz-gui 실행 파일을 준다");
+    let gui_exe = std::fs::canonicalize(gui_exe).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Data").join("Item");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("Item_000.wz"), corpus_builder::props_pkg1()).unwrap();
+    // 이 컴퓨터의 `daemon.toml`(MCP HTTP 포트 등)을 따르지 않게 빈 설정을 준다.
+    let config = dir.path().join("daemon.toml");
+    std::fs::write(&config, "").unwrap();
+    let socket = if cfg!(windows) {
+        format!("wz-gui-window-{}", std::process::id())
+    } else {
+        dir.path().join("sock").join("d.sock").display().to_string()
+    };
+    let _stop = StopOnDrop {
+        socket: &socket,
+        dir: dir.path(),
+    };
+    assert_eq!(daemon_pid(&socket, dir.path()), None);
+
+    // 사용자가 GUI 를 켠다: 데몬이 없으므로 GUI 가 띄운다.
+    let mut gui = Gui::open(&gui_exe, &socket, &config, dir.path());
+    let pid = wait_for("GUI 가 데몬을 띄우기", || {
+        gui.assert_running();
+        daemon_pid(&socket, dir.path())
+    });
+
+    // 창을 닫는다.
+    let status = gui.close();
+    assert!(
+        status.success(),
+        "GUI 가 정상으로 끝나지 않았다: {status:?}"
+    );
+
+    // 데몬을 다시 띄우지 않고 그대로 CLI 와 에이전트(MCP)가 쓴다.
+    assert_eq!(daemon_pid(&socket, dir.path()), Some(pid));
+    let input = json!({ "root": "Data", "path": "Item" }).to_string();
+    let call = wz(
+        &socket,
+        dir.path(),
+        &[
+            "--daemon",
+            "require",
+            "call",
+            "node.list",
+            "--input",
+            &input,
+        ],
+    );
+    assert!(
+        call.status.success(),
+        "{}",
+        String::from_utf8_lossy(&call.stderr)
+    );
+    let listed: Value = serde_json::from_slice(&call.stdout).unwrap();
+    assert!(listed["total"].as_u64().unwrap() > 0, "{listed}");
+    let mcp = common::mcp_node_list(&socket, dir.path());
+    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    assert_eq!(daemon_pid(&socket, dir.path()), Some(pid));
+}
+
+/// 떠 있는 데몬의 pid.
+fn daemon_pid(socket: &str, dir: &Path) -> Option<u64> {
+    let out = wz(socket, dir, &["daemon", "status", "--json"]);
+    if !out.status.success() {
+        return None;
+    }
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    status["hello"]["pid"].as_u64()
+}
+
+fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(found) = check() {
+            return found;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{what}: {PATIENCE:?} 안에 되지 않았다"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// `wz gui --wait` 와 그 자식 `wz-gui`. `--wait` 라 종료 코드가 GUI 의 것이다.
+struct Gui {
+    launcher: Child,
+    pid: u32,
+}
+
+impl Gui {
+    fn open(exe: &Path, socket: &str, config: &Path, dir: &Path) -> Self {
+        let launcher = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .args(["gui", "--wait"])
+            .current_dir(dir)
+            .env("WZ_GUI", exe)
+            .env("WZ_DAEMON_SOCKET", socket)
+            .env("WZ_DAEMON_CONFIG", config)
+            .env_remove("WZ_DAEMON")
+            .spawn()
+            .unwrap();
+        let mut gui = Self { launcher, pid: 0 };
+        gui.pid = wait_for("wz gui 가 wz-gui 를 띄우기", || {
+            gui.assert_running();
+            desktop::gui_child_of(gui.launcher.id())
+        });
+        gui
+    }
+
+    fn assert_running(&mut self) {
+        if let Some(status) = self.launcher.try_wait().unwrap() {
+            panic!("창을 닫기 전에 GUI 가 끝났다: {status:?}");
+        }
+    }
+
+    /// 창이 뜨기를 기다려 닫기를 요청하고 GUI 가 끝나기를 기다린다.
+    fn close(mut self) -> ExitStatus {
+        wait_for("GUI 창에 닫기 요청", || {
+            self.assert_running();
+            desktop::request_close(self.pid).then_some(())
+        });
+        wait_for("창을 닫은 GUI 가 끝나기", || {
+            self.launcher.try_wait().unwrap()
+        })
+    }
+}
+
+impl Drop for Gui {
+    /// 시험이 도중에 실패해도 창을 남기지 않는다.
+    fn drop(&mut self) {
+        if matches!(self.launcher.try_wait(), Ok(None)) {
+            if self.pid != 0 {
+                desktop::kill(self.pid);
+            }
+            let _ = self.launcher.kill();
+            let _ = self.launcher.wait();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod desktop {
+    use std::process::Command;
+
+    /// `parent` 가 띄운 프로세스(`wz gui --wait` 의 자식은 GUI 하나다). `wz` 는 명령을 주 스레드가
+    /// 아닌 스레드에서 돌리므로 모든 스레드의 자식을 본다.
+    pub fn gui_child_of(parent: u32) -> Option<u32> {
+        let tasks = std::fs::read_dir(format!("/proc/{parent}/task")).ok()?;
+        tasks.flatten().find_map(|task| {
+            let children = std::fs::read_to_string(task.path().join("children")).ok()?;
+            children.split_whitespace().next()?.parse().ok()
+        })
+    }
+
+    /// `pid` 의 창을 찾아 창 관리자에 닫기를 부탁한다(`WM_DELETE_WINDOW`). 창이 아직 없으면 거짓.
+    pub fn request_close(pid: u32) -> bool {
+        let listed = Command::new("wmctrl")
+            .args(["-l", "-p"])
+            .output()
+            .expect("wmctrl 이 필요하다");
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        // `<창 id> <데스크톱> <pid> <호스트> <제목>`
+        let window = listed.lines().find_map(|line| {
+            let mut columns = line.split_whitespace();
+            let id = columns.next()?;
+            (columns.nth(1)? == pid.to_string()).then_some(id)
+        });
+        window.is_some_and(|id| {
+            Command::new("wmctrl")
+                .args(["-i", "-c", id])
+                .status()
+                .unwrap()
+                .success()
+        })
+    }
+
+    pub fn kill(pid: u32) {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+}
+
+#[cfg(windows)]
+mod desktop {
+    use std::process::Command;
+
+    fn powershell(script: &str) -> String {
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// `parent` 가 띄운 `wz-gui`.
+    pub fn gui_child_of(parent: u32) -> Option<u32> {
+        powershell(&format!(
+            "(Get-CimInstance Win32_Process -Filter \"ParentProcessId={parent} AND Name='wz-gui.exe'\").ProcessId"
+        ))
+        .parse()
+        .ok()
+    }
+
+    /// `pid` 의 주 창에 `WM_CLOSE`(X 단추와 같다)를 보낸다. 창이 아직 없으면 거짓.
+    pub fn request_close(pid: u32) -> bool {
+        powershell(&format!("(Get-Process -Id {pid}).CloseMainWindow()")) == "True"
+    }
+
+    pub fn kill(pid: u32) {
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output();
+    }
+}
