@@ -63,6 +63,14 @@ pub fn open_all(files: &[PathBuf]) -> Vec<WzResult<(WzArchive, DirTree)>> {
         .collect()
 }
 
+/// 데이터 루트가 `folder` 를 실제 폴더로든 그 이름의 팩으로든 가졌는가. 팩은 열지 않고 파일 이름만 본다.
+#[must_use]
+pub fn has_folder(data_root: &Path, folder: &str) -> bool {
+    data_root.join(folder).is_dir()
+        || files(data_root)
+            .is_ok_and(|files| files.iter().any(|file| folder_of(file) == Some(folder)))
+}
+
 /// `Mob_00003.ms` 는 `Mob` 폴더의 팩이다. 번호가 없는 이름이면 `None`.
 #[must_use]
 pub fn folder_of(file: &Path) -> Option<&str> {

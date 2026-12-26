@@ -163,6 +163,18 @@ fn links_reach_a_folder_that_only_packs_have() {
         let got = call(&engine, "canvas.export_png", root, input.clone()).unwrap();
         assert_eq!(got, want, "{}", root.display());
     }
+
+    // 모델도 폴더 대신 팩으로 데이터 루트를 알아보고 `_outlink` 를 따라간다.
+    let models = corpus_builder::models_pkg1();
+    for root in [&wz, &root] {
+        write(root, "Npc/Npc_000.wz", &models);
+    }
+    pack(&root, "Skill_00000.ms", "Skill", &models);
+    let model = |root| {
+        let input = json!({ "path": "Mob/0100100.img" });
+        call(&engine, "mob.model", root, input).unwrap()
+    };
+    assert_eq!(model(&root), model(&wz));
 }
 
 #[test]
@@ -170,20 +182,30 @@ fn a_pack_image_wins_over_the_wz_one() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Data");
     let body = corpus_builder::canvas_img_body();
-    write(
-        &root,
-        "Mob/Mob_000.wz",
-        &corpus_builder::pkg1_with_images(&[("8800000.img", &body)]),
-    );
-    pack(&root, "Mob_00000.ms", "Mob", &corpus_builder::models_pkg1());
-    let out = call(
-        &Engine::default(),
-        "node.get",
-        &root,
-        json!({ "path": "Mob/8800000.img/info/level", "depth": 0 }),
-    )
-    .unwrap();
-    assert_eq!(out["node"]["value"], 10);
+    let old = |name| corpus_builder::pkg1_with_images(&[(name, &body)]);
+    write(&root, "Mob/Mob_000.wz", &old("8800000.img"));
+    // 뒤의 팩이 앞의 팩을 덮는다.
+    pack(&root, "Mob_00000.ms", "Mob", &old("1002000.img"));
+    let models = corpus_builder::models_pkg1();
+    pack(&root, "Mob_00001.ms", "Mob", &models);
+    let engine = Engine::default();
+    let run = |op: &str, input: Value| call(&engine, op, &root, input).unwrap();
+    for (path, want) in [
+        ("Mob/8800000.img/info/level", 10),
+        ("Mob/1002000.img/info/shop", 1),
+    ] {
+        let out = run("node.get", json!({ "path": path, "depth": 0 }));
+        assert_eq!(out["node"]["value"], want, "{path}");
+    }
+    // 목록·검색·질의에도 덮인 이미지(`caption` 이 있다)가 나오지 않는다.
+    let list = run("node.list", json!({ "path": "Mob" }));
+    assert_eq!(list["total"], 6, "{list}");
+    let found = run("node.search", json!({ "path": "Mob", "name": "caption" }));
+    assert_eq!(found["hits"], json!([]));
+    assert_eq!(found["images_scanned"], 6);
+    let query = |prop: &str| run("node.query", json!({ "path": "Mob", "props": [prop] }));
+    assert_eq!(query("caption=1")["results"], json!([]));
+    assert_ne!(query("info/maxHP=150")["results"], json!([]));
 }
 
 #[test]
@@ -225,6 +247,35 @@ fn packs_are_opened_once_and_again_after_a_patch() {
     assert_eq!(engine.stats().open_archives, 2);
     engine.close_all();
     assert_eq!(engine.stats().open_archives, 0);
+}
+
+/// Windows 는 열어 둔(매핑한) 팩을 덮어쓰지 못하게 막으므로 이 상황이 생기지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_pack_rewritten_with_the_same_size_and_time_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    let image = |level: i32| {
+        let mut b = corpus_builder::WzBuilder::new();
+        let at = b.root_property_begin();
+        b.value_int("level", level);
+        b.root_property_end(at, 1);
+        let name = format!("{level}.img");
+        corpus_builder::pkg1_with_images(&[(&name, &b.into_vec())])
+    };
+    let file = pack(&root, "Mob_00000.ms", "Mob", &image(1));
+    let before = std::fs::metadata(&file).unwrap();
+    let engine = Engine::default();
+    let get = |path: &str| call(&engine, "node.get", &root, json!({ "path": path }));
+    get("Mob/1.img/level").unwrap();
+
+    pack(&root, "Mob_00000.ms", "Mob", &image(2));
+    let handle = std::fs::File::options().write(true).open(&file).unwrap();
+    handle.set_modified(before.modified().unwrap()).unwrap();
+    assert_eq!(handle.metadata().unwrap().len(), before.len());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    get("Mob/2.img/level").unwrap();
+    get("Mob/1.img/level").unwrap_err();
 }
 
 #[test]

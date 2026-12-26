@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use std::io::Read as _;
 
@@ -89,15 +89,22 @@ pub struct Engine {
 #[derive(Debug)]
 struct PackSlot {
     files: Vec<FileStamp>,
+    /// 아카이브 캐시와 같은 열쇠(파일 정체성·앞부분 해시 포함).
+    keys: Vec<ArchiveKey>,
+    /// `keys` 를 마지막으로 확인한 때.
+    checked: Instant,
     set: Arc<PackSet>,
     last_used: u64,
 }
 
-/// 팩 파일 하나의 경로·크기·수정 시각. 제자리 덮어쓰기(패치)를 알아챈다.
+/// 팩 파일 하나의 경로·크기·수정 시각. 경로를 풀 때마다 본다.
 type FileStamp = (PathBuf, u64, Option<SystemTime>);
 
 /// `Packs` 를 데이터 루트 몇 개까지 들고 있을지(비교할 때 이전·새 루트).
 const MAX_PACK_SETS: usize = 2;
+
+/// 팩의 앞부분까지 다시 읽어 확인하는 간격. 경로를 풀 때마다 모든 팩을 읽으면 연산 하나가 수백 번 읽는다.
+const PACK_RECHECK: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 struct UnitySlot {
@@ -204,7 +211,8 @@ impl Engine {
         self.lock_packs().clear();
     }
 
-    /// 데이터 루트의 `Packs` 를 연다. 팩 파일들의 이름·크기·수정 시각이 그대로면 연 것을 재사용한다.
+    /// 데이터 루트의 `Packs` 를 연다. 팩 파일들의 이름·크기·수정 시각이 그대로면 연 것을 재사용하되,
+    /// [`PACK_RECHECK`] 가 지났으면 [`Self::archive`] 와 같은 열쇠로 다시 확인한다.
     ///
     /// # Errors
     ///
@@ -230,12 +238,28 @@ impl Engine {
             })
             .collect::<Result<Vec<FileStamp>, AppError>>()?;
         let tick = self.clock.fetch_add(1, Ordering::Relaxed);
-        if let Some(slot) = self.lock_packs().iter_mut().find(|s| s.files == files) {
+        if let Some(slot) = self
+            .lock_packs()
+            .iter_mut()
+            .find(|s| s.files == files && s.checked.elapsed() < PACK_RECHECK)
+        {
             slot.last_used = tick;
             self.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(Arc::clone(&slot.set));
         }
         let generation = self.generation.load(Ordering::Acquire);
+        let checked = Instant::now();
+        let keys = paths
+            .iter()
+            .map(|path| archive_key(path, 0))
+            .collect::<Result<Vec<_>, AppError>>()?;
+        if let Some(slot) = self.lock_packs().iter_mut().find(|s| s.keys == keys) {
+            slot.files = files;
+            slot.checked = checked;
+            slot.last_used = tick;
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(Arc::clone(&slot.set));
+        }
         cx.check_cancelled()?;
         let set = Arc::new(PackSet::open(&paths));
         cx.check_cancelled()?;
@@ -257,6 +281,8 @@ impl Engine {
             }
             slots.push(PackSlot {
                 files,
+                keys,
+                checked,
                 set: Arc::clone(&set),
                 last_used: tick,
             });

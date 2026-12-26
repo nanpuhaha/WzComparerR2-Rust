@@ -84,6 +84,9 @@ pub(crate) struct ImageRef {
     pub offset: u64,
 }
 
+/// 아카이브 하나의 디렉터리 블록.
+type Part = (Arc<WzArchive>, Arc<ADir>);
+
 /// 여러 출처를 합친 디렉터리.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct VDir {
@@ -92,7 +95,9 @@ pub(crate) struct VDir {
     /// 실제 폴더의 가상 이름. 자기 분할 팩(`<이름>_NNN.wz`)을 알아보는 데 쓴다. 루트는 없다.
     own_name: Option<String>,
     /// 이 디렉터리 내용을 가진 WZ 디렉터리 블록들.
-    parts: Vec<(Arc<WzArchive>, Arc<ADir>)>,
+    parts: Vec<Part>,
+    /// 이 디렉터리 내용을 가진 `Packs` 의 블록들. 같은 이름의 이미지는 이쪽이, 여럿이면 뒤의 것이 덮는다.
+    packs: Vec<Part>,
     /// 데이터 루트의 읽지 못한 팩. 루트가 아니면 비어 있다.
     unreadable: Vec<(PathBuf, AppError)>,
 }
@@ -100,7 +105,7 @@ pub(crate) struct VDir {
 /// 데이터 루트의 `Packs` 를 연 것.
 #[derive(Debug, Default)]
 pub(crate) struct PackSet {
-    parts: Vec<(Arc<WzArchive>, Arc<ADir>)>,
+    parts: Vec<Part>,
     unreadable: Vec<(PathBuf, AppError)>,
 }
 
@@ -151,8 +156,37 @@ impl VDir {
             fs_dir: None,
             own_name: None,
             parts: self.parts.clone(),
+            packs: self.packs.clone(),
             unreadable: self.unreadable.clone(),
         }
+    }
+
+    fn all_parts(&self) -> impl DoubleEndedIterator<Item = &Part> {
+        self.parts.iter().chain(&self.packs)
+    }
+
+    /// 블록 순서의 엔트리. 팩의 이미지가 덮은 이미지는 뺀다. 팩이 아닌 WZ 안의 같은 이름은 모두 남긴다.
+    fn entries(&self) -> Vec<(&Arc<WzArchive>, &AEntry)> {
+        let is_image = |entry: &AEntry| matches!(entry.kind, AKind::Image { .. });
+        // 이미지 이름 → 그것을 가진 마지막 팩의 블록 번호.
+        let mut winner: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (index, (_, adir)) in self.all_parts().enumerate().skip(self.parts.len()) {
+            for entry in adir.entries.iter().filter(|e| is_image(e)) {
+                winner.insert(&entry.name, index);
+            }
+        }
+        self.all_parts()
+            .enumerate()
+            .flat_map(|(index, (archive, adir))| {
+                adir.entries
+                    .iter()
+                    .map(move |entry| (index, archive, entry))
+            })
+            .filter(|(index, _, entry)| {
+                !is_image(entry) || winner.get(entry.name.as_str()).is_none_or(|w| w == index)
+            })
+            .map(|(_, archive, entry)| (archive, entry))
+            .collect()
     }
 }
 
@@ -284,12 +318,12 @@ impl Workspace {
                 fs_dir: None,
                 own_name: None,
                 parts: vec![(archive, adir)],
-                unreadable: Vec::new(),
+                ..VDir::default()
             })
         } else {
             let mut root = vdir_from_fs(engine, &self.root, None, cx)?;
             let packs = engine.packs(&self.root, cx)?;
-            root.parts.extend(packs.parts.iter().cloned());
+            root.packs.clone_from(&packs.parts);
             root.unreadable.clone_from(&packs.unreadable);
             Ok(root)
         }
@@ -437,17 +471,15 @@ pub(crate) fn dir_entries(
     // 이름별로 아직 내주지 않은 이미지 엔트리(블록 순서). `dir_children` 도 같은 순서로 이미지를 넣는다.
     let mut images: std::collections::HashMap<&str, std::collections::VecDeque<Option<ImageRef>>> =
         std::collections::HashMap::new();
-    for (archive, adir) in &dir.parts {
-        for entry in &adir.entries {
-            if let AKind::Image { offset } = entry.kind {
-                images
-                    .entry(entry.name.as_str())
-                    .or_default()
-                    .push_back(offset.map(|offset| ImageRef {
-                        archive: Arc::clone(archive),
-                        offset,
-                    }));
-            }
+    for (archive, entry) in dir.entries() {
+        if let AKind::Image { offset } = entry.kind {
+            images
+                .entry(entry.name.as_str())
+                .or_default()
+                .push_back(offset.map(|offset| ImageRef {
+                    archive: Arc::clone(archive),
+                    offset,
+                }));
         }
     }
     let mut out = Vec::new();
@@ -489,14 +521,12 @@ fn dir_children(dir: &VDir) -> Result<Vec<(String, NodeKind)>, AppError> {
             push(stem.clone(), NodeKind::Directory);
         }
     }
-    for (_, adir) in &dir.parts {
-        for entry in &adir.entries {
-            let kind = match entry.kind {
-                AKind::Dir(_) => NodeKind::Directory,
-                AKind::Image { .. } => NodeKind::Image,
-            };
-            push(entry.name.clone(), kind);
-        }
+    for (_, entry) in dir.entries() {
+        let kind = match entry.kind {
+            AKind::Dir(_) => NodeKind::Directory,
+            AKind::Image { .. } => NodeKind::Image,
+        };
+        push(entry.name.clone(), kind);
     }
     Ok(out)
 }
@@ -518,7 +548,7 @@ fn dir_child(
 
     // 이미지가 먼저다: 같은 이름의 디렉터리와 이미지는 실제로 함께 나오지 않는다.
     // 같은 이름의 이미지가 여럿이면 마지막 것이다(속성 노드와 같은 규칙).
-    for (archive, adir) in dir.parts.iter().rev() {
+    for (archive, adir) in dir.all_parts().rev() {
         for entry in adir.entries.iter().rev() {
             if entry.name != name {
                 continue;
@@ -555,14 +585,16 @@ fn dir_child(
             found = true;
         }
     }
-    for (archive, adir) in &dir.parts {
-        for entry in &adir.entries {
-            if entry.name != name {
-                continue;
-            }
-            if let AKind::Dir(sub) = &entry.kind {
-                merged.parts.push((Arc::clone(archive), Arc::clone(sub)));
-                found = true;
+    for (from, into) in [
+        (&dir.parts, &mut merged.parts),
+        (&dir.packs, &mut merged.packs),
+    ] {
+        for (archive, adir) in from {
+            for entry in adir.entries.iter().filter(|e| e.name == name) {
+                if let AKind::Dir(sub) = &entry.kind {
+                    into.push((Arc::clone(archive), Arc::clone(sub)));
+                    found = true;
+                }
             }
         }
     }
@@ -690,7 +722,7 @@ fn vdir_from_fs(
         fs_dir: Some(dir.to_path_buf()),
         own_name: own_name.map(str::to_owned),
         parts,
-        unreadable: Vec::new(),
+        ..VDir::default()
     })
 }
 

@@ -36,12 +36,14 @@ impl ImageModel {
     }
 }
 
-/// `Mob`·`Npc`·`Skill` 폴더가 함께 있는 데이터 루트. 링크(`info/link`)를 다른 이미지에서 찾을 때 쓴다.
+/// `Mob`·`Npc`·`Skill` 폴더(또는 그 팩)가 함께 있는 데이터 루트. 링크(`info/link`)를 다른 이미지에서 찾을 때 쓴다.
 /// `path` 가 그런 폴더면 그것, 아니면 위로 올라가며 찾는다(`wz mob-model` 과 같다).
 #[must_use]
 pub fn chara_data_root(path: &Path) -> Option<PathBuf> {
     path.ancestors().find_map(|dir| {
-        (dir.join("Mob").is_dir() && dir.join("Npc").is_dir() && dir.join("Skill").is_dir())
+        ["Mob", "Npc", "Skill"]
+            .iter()
+            .all(|folder| wz_core::packs::has_folder(dir, folder))
             .then(|| dir.to_path_buf())
     })
 }
@@ -99,7 +101,10 @@ pub fn skill_models(image: &Node, only: Option<&str>, limit: usize) -> (Vec<Valu
 #[must_use]
 pub fn item_data_root(path: &Path) -> Option<PathBuf> {
     path.ancestors().find_map(|dir| {
-        (dir.join("Item").is_dir() && dir.join("Etc").is_dir()).then(|| dir.to_path_buf())
+        ["Item", "Etc"]
+            .iter()
+            .all(|folder| wz_core::packs::has_folder(dir, folder))
+            .then(|| dir.to_path_buf())
     })
 }
 
