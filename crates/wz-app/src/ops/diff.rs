@@ -13,7 +13,9 @@ fn default_limit() -> usize {
 }
 
 /// 캔버스를 같다고 볼 기준(원본 `WzFileComparer.PngComparison`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PngMode {
     /// 너비·높이.
@@ -59,10 +61,14 @@ pub struct DiffInput {
     /// 이전 응답의 `next_cursor`.
     #[serde(default)]
     pub cursor: Option<String>,
+    /// 차이를 한 번에 모두 돌려준다(쪽마다 전체를 다시 비교하지 않는다). `limit` 으로 자르지
+    /// 않지만 준 값은 이때도 범위 안이어야 한다. `cursor` 와 함께 쓸 수 없다. 결과가 수십 MB 일 수 있다.
+    #[serde(default)]
+    pub all: bool,
 }
 
 /// 차이 종류.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     /// 새 파일에만 있다.
@@ -74,7 +80,8 @@ pub enum ChangeKind {
 }
 
 /// 차이 하나.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#235).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DiffEntry {
     /// 노드 경로(`root/…`).
     pub path: String,
@@ -102,6 +109,22 @@ impl From<DiffItem> for DiffEntry {
             description: item.description,
             old_value: item.old_value,
             new_value: item.new_value,
+        }
+    }
+}
+
+impl From<DiffEntry> for DiffItem {
+    fn from(entry: DiffEntry) -> Self {
+        Self {
+            path: entry.path,
+            diff_type: match entry.kind {
+                ChangeKind::Append => DiffType::Append,
+                ChangeKind::Delete => DiffType::Delete,
+                ChangeKind::Changed => DiffType::Changed,
+            },
+            description: entry.description,
+            old_value: entry.old_value,
+            new_value: entry.new_value,
         }
     }
 }
@@ -147,6 +170,9 @@ impl Operation for ArchiveDiff {
                 input.limit
             )));
         }
+        if input.all && input.cursor.is_some() {
+            return Err(AppError::invalid_input("all 은 cursor 와 함께 쓸 수 없다"));
+        }
         let items = diff_items(
             engine,
             &DiffFiles {
@@ -164,7 +190,8 @@ impl Operation for ArchiveDiff {
             Some(cursor) => cursor_start(cursor, &items)?,
         };
         let total = items.len();
-        let end = start.saturating_add(input.limit).min(total);
+        let limit = if input.all { total } else { input.limit };
+        let end = start.saturating_add(limit).min(total);
         let next_cursor = (end < total).then(|| format!("{end}:{}", items[end - 1].path));
         Ok(DiffOutput {
             total,

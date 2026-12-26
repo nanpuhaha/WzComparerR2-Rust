@@ -1,6 +1,7 @@
 //! 연산들이 공유하는 상태. 데몬에서는 오래 살아 캐시를 공유하고, CLI 에서는 호출 하나만 산다.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -36,6 +37,8 @@ impl Default for EngineConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ArchiveKey {
     path: PathBuf,
+    /// 부른 쪽이 준 파일 이름. [`logical_name`] 을 보라.
+    name: Option<OsString>,
     len: u64,
     modified: Option<SystemTime>,
     identity: Option<(u64, u64)>,
@@ -136,6 +139,7 @@ impl Engine {
     }
 
     /// 아카이브를 연다. 같은 파일(경로·크기·수정 시각·hashVersion)이면 열린 것을 재사용한다.
+    /// 링크로 열면 단독 `.img` 의 이미지 이름은 실제 파일이 아니라 준 경로의 이름이다.
     ///
     /// `hash_version` 이 0 이면 자동 검출한다(`WzArchive::open_with_hash_version` 과 같다).
     ///
@@ -154,7 +158,7 @@ impl Engine {
 
         // 여는 동안 락을 쥐지 않는다. 같은 파일을 동시에 처음 열면 둘 다 열고 하나만 남는다.
         let generation = self.generation.load(Ordering::Acquire);
-        let archive = Arc::new(WzArchive::open_with_hash_version(&key.path, hash_version)?);
+        let archive = Arc::new(open_keyed(path, &key)?);
         self.misses.fetch_add(1, Ordering::Relaxed);
 
         let mut archives = self.lock();
@@ -345,13 +349,36 @@ impl Engine {
     }
 }
 
-fn archive_key(path: &Path, hash_version: u64) -> Result<ArchiveKey, AppError> {
-    let path = std::fs::canonicalize(path).map_err(|err| match err.kind() {
+/// 단독 `.img` 는 파일 이름이 이미지 이름이자 포맷을 정하고, `.ms` 는 파일 이름으로 암호를 푼다. 그래서
+/// 링크 이름이 실제 파일 이름과 다르면 부른 쪽의 이름을 따로 기억한다. 둘 다 `.wz` 면 이름이 결과에
+/// 영향을 주지 않으므로 `None` 이고 한 벌만 연다.
+fn logical_name(given: &Path, real: &Path) -> Option<OsString> {
+    let is_wz = |path: &Path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wz"))
+    };
+    let name = given.file_name()?;
+    (Some(name) != real.file_name() && !(is_wz(given) && is_wz(real))).then(|| name.to_owned())
+}
+
+/// 이름이 결과를 바꾸는 링크면 준 경로로 연다. 그 이름으로 열리지 않으면 실제 이름으로 본다.
+fn open_keyed(given: &Path, key: &ArchiveKey) -> Result<WzArchive, AppError> {
+    let real = || WzArchive::open_with_hash_version(&key.path, key.hash_version);
+    if key.name.is_none() {
+        return Ok(real()?);
+    }
+    WzArchive::open_with_hash_version(given, key.hash_version)
+        .or_else(|err| real().map_err(|_| err))
+        .map_err(AppError::from)
+}
+
+fn archive_key(given: &Path, hash_version: u64) -> Result<ArchiveKey, AppError> {
+    let path = std::fs::canonicalize(given).map_err(|err| match err.kind() {
         // 부모 경로에 파일이 끼어 있어도(NotADirectory) 호출자에게는 "없다"와 같다.
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
-            AppError::not_found(format!("파일이 없다: {}", path.display()))
+            AppError::not_found(format!("파일이 없다: {}", given.display()))
         }
-        _ => AppError::internal(format!("경로를 확인할 수 없다: {}: {err}", path.display())),
+        _ => AppError::internal(format!("경로를 확인할 수 없다: {}: {err}", given.display())),
     })?;
     let mut file = std::fs::File::open(&path)
         .map_err(|err| AppError::internal(format!("{}: {err}", path.display())))?;
@@ -366,6 +393,7 @@ fn archive_key(path: &Path, hash_version: u64) -> Result<ArchiveKey, AppError> {
         modified: metadata.modified().ok(),
         identity: file_identity(&metadata),
         header_sha256: hasher.finalize().into(),
+        name: logical_name(given, &path),
         path,
         hash_version,
     })
@@ -464,6 +492,34 @@ mod tests {
         assert_eq!(before.len, after.len);
         assert_eq!(before.modified, after.modified);
         assert_ne!(before, after);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_keep_the_given_img_name_and_share_wz_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("blob"), corpus_builder::canvas_img_body()).unwrap();
+        std::fs::write(at("Real.wz"), corpus_builder::props_pkg1()).unwrap();
+        for (target, link) in [
+            ("blob", "One.img"),
+            ("blob", "Two.img"),
+            ("One.img", "NoExtension"),
+            ("Real.wz", "Link.wz"),
+        ] {
+            std::os::unix::fs::symlink(at(target), at(link)).unwrap();
+        }
+        let engine = Engine::default();
+        let open = |name: &str| engine.archive(&at(name), 0).unwrap();
+        for name in ["One.img", "Two.img", "One.img"] {
+            let tree = open(name).read_tree().unwrap();
+            assert_eq!(tree.root.entries[0].name.as_deref(), Some(name));
+        }
+        assert_eq!(engine.stats().open_archives, 2);
+        // 이름이 결과에 영향을 주지 않는 WZ 는 링크와 실제 파일이 한 벌을 나눈다.
+        assert!(Arc::ptr_eq(&open("Link.wz"), &open("Real.wz")));
+        // 준 이름으로도 실제 이름으로도 이미지가 아니다.
+        assert!(engine.archive(&at("NoExtension"), 0).is_err());
     }
 
     #[test]

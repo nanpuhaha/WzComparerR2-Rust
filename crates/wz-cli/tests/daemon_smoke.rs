@@ -549,9 +549,38 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("unity.sound", "unity-sound Classic Sound/Bgm00.img/GoPicnic --out {out}/u.ogg"),
         ("unity.compare", "unity-compare ClassicA ClassicB"),
         ("unity.compare", "unity-compare ClassicA ClassicB --pixels --json"),
+        ("archive.diff", "diff Tip/Mob/Mob_000.wz Overlay.wz"),
+        ("archive.diff", "diff Tip/Mob/Mob_000.wz Overlay.wz --json --png-comparison pixel"),
+        ("archive.diff", "diff Tip/Mob/Mob_000.wz Overlay.wz --old-offset 1"),
+        ("node.query", "query Tip"),
+        ("node.query", "query Tip/Mob/Mob_000.wz --name 0100 --prop info --prop info/reqLevel>=1 --json"),
+        ("node.query", "query 없음.wz"),
+        ("archive.models", "mob-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "npc-model Tip/Mob/Mob_000.wz --limit 1"),
+        ("archive.models", "map-model Tip/Mob/Mob_000.wz --image 100000000.img"),
+        ("archive.models", "skill-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "items-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz --image nope.img"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz --limit 0"),
+        ("archive.models", "gear-model Tip/Mob/Mob_000.wz --limit 0 --image nope.img"),
     ];
     let dir = tempfile::tempdir().unwrap();
     command_data(dir.path());
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut cases = CASES.to_vec();
+    // 이름이 다른 링크로 연 단독 `.img` 는 준 이름이 이미지 이름이다(#240 리뷰).
+    #[cfg(unix)]
+    {
+        write(dir.path().join("blob"), &corpus_builder::canvas_img_body());
+        std::os::unix::fs::symlink("blob", dir.path().join("100000000.img")).unwrap();
+        cases.push(("archive.models", "map-model 100000000.img"));
+        cases.push((
+            "archive.models",
+            "map-model 100000000.img --image 100000000.img",
+        ));
+        cases.push(("archive.models", "map-model 100000000.img --image blob"));
+    }
     let temp = dir.path().join("tmp");
     std::fs::create_dir_all(&temp).unwrap();
     let log = dir.path().join("wzd.log");
@@ -576,8 +605,6 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
             .unwrap();
         (output, files(&out))
     };
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut cases = CASES.to_vec();
     // 진짜 ffmpeg 대신 받은 픽셀을 그대로 저장하는 스크립트.
     #[cfg(unix)]
     {

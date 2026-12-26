@@ -802,6 +802,11 @@
             "additionalProperties": false,
             "description": "`node.query` 입력.",
             "properties": {
+              "all_images": {
+                "default": false,
+                "description": "범위 안 이미지를 모두 읽는다(`wz query` 와 같다). `max_images` 로 멈추지 않지만 준 값은\n이때도 범위 안이어야 한다. 데이터 루트 전체면 아주 오래 걸린다.",
+                "type": "boolean"
+              },
               "limit": {
                 "default": 100,
                 "description": "최대 결과 수(1~5000, 기본 100).",
@@ -2204,6 +2209,114 @@
               "model"
             ],
             "title": "ImageModelOutput",
+            "type": "object"
+          }
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": true,
+            "title": "archive.models"
+          },
+          "description": "WZ 파일 하나의 모든 이미지에서 몬스터·NPC·맵·스킬·아이템·장비 모델을 모은다. 이미지 하나면 mob.model 등",
+          "inputSchema": {
+            "$defs": {
+              "ModelKind": {
+                "description": "모델 종류.",
+                "oneOf": [
+                  {
+                    "const": "mob",
+                    "description": "몬스터(`mob.model`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "npc",
+                    "description": "NPC(`npc.model`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "map",
+                    "description": "맵(`map.model`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "skill",
+                    "description": "스킬북의 스킬들(`skill.model`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "item",
+                    "description": "아이템들(`item.model`).",
+                    "type": "string"
+                  },
+                  {
+                    "const": "gear",
+                    "description": "장비(`gear.model`).",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "`archive.models` 입력.",
+            "properties": {
+              "all": {
+                "default": false,
+                "description": "끝까지 모두. `limit` 은 보지 않는다. 결과가 수십 MB 일 수 있다.",
+                "type": "boolean"
+              },
+              "image": {
+                "default": null,
+                "description": "이 이미지만(`8800000.img` 또는 파일 안 경로 `Sub/8800000.img`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "$ref": "#/$defs/ModelKind",
+                "description": "모델 종류."
+              },
+              "limit": {
+                "default": 200,
+                "description": "최대 모델 수(기본 200).",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "WZ 파일 경로(`Data/Mob/_Canvas/_Canvas_000.wz`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "kind"
+            ],
+            "title": "ArchiveModelsInput",
+            "type": "object"
+          },
+          "name": "wz_archive_models",
+          "outputSchema": {
+            "description": "`archive.models` 출력.",
+            "properties": {
+              "rows": {
+                "description": "이미지 순서대로 `{ \"image\": 이름, \"<종류>\": 모델 }`. 종류 이름은 `mob`·`npc`·`map`·`gear` 이고,\n스킬·아이템은 이미지마다 `skills`·`items` 배열이다. 그 종류가 아닌 이미지는 없다.",
+                "items": true,
+                "type": "array"
+              },
+              "truncated": {
+                "description": "`limit` 에 닿아 더 있을 수 있으면 true.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "rows",
+              "truncated"
+            ],
+            "title": "ArchiveModelsOutput",
             "type": "object"
           }
         },
@@ -5025,6 +5138,11 @@
             "additionalProperties": false,
             "description": "`archive.diff` 입력.",
             "properties": {
+              "all": {
+                "default": false,
+                "description": "차이를 한 번에 모두 돌려준다(쪽마다 전체를 다시 비교하지 않는다). `limit` 으로 자르지\n않지만 준 값은 이때도 범위 안이어야 한다. `cursor` 와 함께 쓸 수 없다. 결과가 수십 MB 일 수 있다.",
+                "type": "boolean"
+              },
               "cursor": {
                 "default": null,
                 "description": "이전 응답의 `next_cursor`.",
@@ -5071,6 +5189,7 @@
               },
               "png_comparison": {
                 "$ref": "#/$defs/PngMode",
+                "default": "size_and_data",
                 "description": "캔버스 비교 기준(기본 `size_and_data`)."
               }
             },

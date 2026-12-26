@@ -249,6 +249,10 @@ pub struct NodeQueryInput {
     #[serde(default = "default_max_images")]
     #[schemars(range(min = 1, max = 5000))]
     pub max_images: usize,
+    /// 범위 안 이미지를 모두 읽는다(`wz query` 와 같다). `max_images` 로 멈추지 않지만 준 값은
+    /// 이때도 범위 안이어야 한다. 데이터 루트 전체면 아주 오래 걸린다.
+    #[serde(default)]
+    pub all_images: bool,
 }
 
 fn default_max_images() -> usize {
@@ -256,12 +260,22 @@ fn default_max_images() -> usize {
 }
 
 /// 찾은 노드 하나.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+// CLI 가 데몬 응답을 다시 읽으므로 역직렬화도 한다(#235).
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct QueryMatch {
     /// 범위 기준 경로.
     pub path: String,
     /// 노드 값(문자열로). 값이 없으면 빈 문자열.
     pub value: String,
+}
+
+impl From<wz_db::QueryResult> for QueryMatch {
+    fn from(result: wz_db::QueryResult) -> Self {
+        Self {
+            path: result.path,
+            value: result.value,
+        }
+    }
 }
 
 /// `node.query` 출력.
@@ -320,18 +334,15 @@ impl Operation for NodeQuery {
             &input.name,
             values,
             input.limit,
-            input.max_images,
+            if input.all_images {
+                usize::MAX
+            } else {
+                input.max_images
+            },
             cx,
         )?;
         Ok(NodeQueryOutput {
-            results: outcome
-                .results
-                .into_iter()
-                .map(|r| QueryMatch {
-                    path: r.path,
-                    value: r.value,
-                })
-                .collect(),
+            results: outcome.results.into_iter().map(QueryMatch::from).collect(),
             truncated: outcome.truncated,
         })
     }

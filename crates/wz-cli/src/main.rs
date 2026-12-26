@@ -1751,7 +1751,15 @@ impl Command {
             | Self::UnityLs { .. }
             | Self::UnityImage { .. }
             | Self::UnitySound { .. }
-            | Self::UnityCompare { .. } => true,
+            | Self::UnityCompare { .. }
+            | Self::Diff { .. }
+            | Self::Query { .. }
+            | Self::MobModel { .. }
+            | Self::NpcModel { .. }
+            | Self::MapModel { .. }
+            | Self::SkillModel { .. }
+            | Self::ItemsModel { .. }
+            | Self::GearModel { .. } => true,
             Self::ChatBalloonRing { format, .. } | Self::Overlay { format, .. } => {
                 format != "frames"
             }
@@ -2178,14 +2186,17 @@ fn run_cli() {
             new_offset,
             json,
             png_comparison,
-        } => cmd_diff(
-            &old_wz,
-            &new_wz,
-            old_offset,
-            new_offset,
-            json,
-            png_comparison.as_deref(),
-        ),
+        } => mode().and_then(|mode| {
+            cmd_diff(
+                &old_wz,
+                &new_wz,
+                old_offset,
+                new_offset,
+                json,
+                png_comparison.as_deref(),
+                mode,
+            )
+        }),
         Command::EasyCompare {
             old_wz,
             new_wz,
@@ -2224,7 +2235,7 @@ fn run_cli() {
             name,
             props,
             json,
-        } => cmd_query(&wz, &name, &props, json),
+        } => mode().and_then(|mode| cmd_query(&wz, &name, &props, json, mode)),
         Command::Sound {
             wz,
             path,
@@ -2609,8 +2620,24 @@ fn run_cli() {
             path,
             json,
         } => cmd_help_tooltip(&string_wz, path.as_deref(), json),
-        Command::ItemsModel { wz, image, limit } => cmd_items_model(&wz, image.as_deref(), limit),
-        Command::GearModel { wz, image, limit } => cmd_gear_model(&wz, image.as_deref(), limit),
+        Command::ItemsModel { wz, image, limit } => mode().and_then(|mode| {
+            cmd_models(
+                wz_app::ops::ModelKind::Item,
+                &wz,
+                image.as_deref(),
+                limit,
+                mode,
+            )
+        }),
+        Command::GearModel { wz, image, limit } => mode().and_then(|mode| {
+            cmd_models(
+                wz_app::ops::ModelKind::Gear,
+                &wz,
+                image.as_deref(),
+                limit,
+                mode,
+            )
+        }),
         Command::Character {
             data,
             job,
@@ -2652,9 +2679,33 @@ fn run_cli() {
             combine,
             limit,
         ),
-        Command::MobModel { wz, image, limit } => cmd_mob_model(&wz, image.as_deref(), limit),
-        Command::NpcModel { wz, image, limit } => cmd_npc_model(&wz, image.as_deref(), limit),
-        Command::SkillModel { wz, image, limit } => cmd_skill_model(&wz, image.as_deref(), limit),
+        Command::MobModel { wz, image, limit } => mode().and_then(|mode| {
+            cmd_models(
+                wz_app::ops::ModelKind::Mob,
+                &wz,
+                image.as_deref(),
+                limit,
+                mode,
+            )
+        }),
+        Command::NpcModel { wz, image, limit } => mode().and_then(|mode| {
+            cmd_models(
+                wz_app::ops::ModelKind::Npc,
+                &wz,
+                image.as_deref(),
+                limit,
+                mode,
+            )
+        }),
+        Command::SkillModel { wz, image, limit } => mode().and_then(|mode| {
+            cmd_models(
+                wz_app::ops::ModelKind::Skill,
+                &wz,
+                image.as_deref(),
+                limit,
+                mode,
+            )
+        }),
         Command::RecipeModel { wz, image, limit } => cmd_recipe_model(&wz, image.as_deref(), limit),
         Command::SkillForce {
             wz,
@@ -2664,7 +2715,15 @@ fn run_cli() {
         } => commands::cmd_skill_force(&wz, image.as_deref(), limit, data.as_deref()),
         Command::MobTooltip { wz, id, data } => commands::cmd_mob_tooltip(&wz, id, data.as_deref()),
         Command::QuestModel { wz, image, limit } => cmd_quest_model(&wz, image.as_deref(), limit),
-        Command::MapModel { wz, image, limit } => cmd_map_model(&wz, image.as_deref(), limit),
+        Command::MapModel { wz, image, limit } => mode().and_then(|mode| {
+            cmd_models(
+                wz_app::ops::ModelKind::Map,
+                &wz,
+                image.as_deref(),
+                limit,
+                mode,
+            )
+        }),
         Command::GearLevels {
             wz,
             image,

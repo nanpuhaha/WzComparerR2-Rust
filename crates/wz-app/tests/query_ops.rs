@@ -215,11 +215,25 @@ fn data_root_paths_scope_and_bounds() {
     .unwrap();
     assert_eq!(out["truncated"], true);
 
+    // `all_images` 는 그 상한을 보지 않는다.
+    let query = |extra: Value| {
+        let mut input = json!({ "root": root, "props": ["info/price>=1"], "limit": 5000 });
+        for (key, value) in extra.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        call(&engine, input).unwrap()
+    };
+    let all = query(json!({ "max_images": 1, "all_images": true }));
+    assert_eq!(all["truncated"], false);
+    assert_eq!(all, query(json!({ "max_images": 5000 })));
+
     // 비교 기호가 없는 조건, 범위 밖 limit 은 invalid_input. 없는 경로는 not_found.
     for input in [
         json!({ "root": root, "props": ["info/price"] }),
         json!({ "root": root, "limit": 0 }),
         json!({ "root": root, "max_images": 6000 }),
+        // 전체 모드에서도 준 상한은 스키마의 범위 안이어야 한다.
+        json!({ "root": root, "max_images": 0, "all_images": true }),
     ] {
         let err = call(&engine, input.clone()).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput, "{input}");
