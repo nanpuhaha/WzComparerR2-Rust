@@ -57,15 +57,25 @@
     "result": {
       "content": [
         {
-          "text": "{\"codec\":\"pcm\",\"duration_ms\":2,\"extension\":\"wav\",\"path\":\"Bgm.img/pcm\",\"sound\":{\"bytes_len\":76,\"location\":{\"base64\":\"UklGRkQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSAAAADA4KjkkOh47GDwSPQw+Bj8AADoA9AHuAugD4gTcBdYGw==\",\"kind\":\"inline\"},\"mime\":\"audio/wav\",\"sha256\":\"40bcf34e997fad31f6afdbd0414f363fa91ace0b2f5b0de7e7d2acf06210e971\"}}",
+          "text": "{\"codec\":\"pcm\",\"data_len\":32,\"duration_ms\":2,\"extension\":\"wav\",\"format\":{\"avg_bytes_per_sec\":16000,\"bits_per_sample\":16,\"block_align\":2,\"cb_size\":0,\"channels\":1,\"format_tag\":1,\"samples_per_sec\":8000},\"path\":\"Bgm.img/pcm\",\"sound\":{\"bytes_len\":76,\"location\":{\"base64\":\"UklGRkQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSAAAADA4KjkkOh47GDwSPQw+Bj8AADoA9AHuAugD4gTcBdYGw==\",\"kind\":\"inline\"},\"mime\":\"audio/wav\",\"sha256\":\"40bcf34e997fad31f6afdbd0414f363fa91ace0b2f5b0de7e7d2acf06210e971\"}}",
           "type": "text"
         }
       ],
       "isError": false,
       "structuredContent": {
         "codec": "pcm",
+        "data_len": 32,
         "duration_ms": 2,
         "extension": "wav",
+        "format": {
+          "avg_bytes_per_sec": 16000,
+          "bits_per_sample": 16,
+          "block_align": 2,
+          "cb_size": 0,
+          "channels": 1,
+          "format_tag": 1,
+          "samples_per_sec": 8000
+        },
         "path": "Bgm.img/pcm",
         "sound": {
           "bytes_len": 76,
