@@ -67,6 +67,7 @@ gate 가 다 보지 않는 것이 있어, 해당하면 따로 돌립니다.
 |---|---|
 | 의존성, `deny.toml`, `crates/wz-gui/deny.toml`, `xtask/src/arch.rs` | `cargo xtask verify-deny-cases` ([cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 필요) |
 | Linux 에서 고친 `wz-gui` | `cargo clippy --manifest-path crates/wz-gui/Cargo.toml --no-default-features --all-targets -- -D warnings` |
+| GUI 의 시작·종료, 데몬 띄우기 | 실제 창을 닫아 보는 시험(CI 는 Windows 에서 돌립니다). 명령은 [`gui_window_close.rs`](crates/wz-cli/tests/gui_window_close.rs) 머리말 |
 | Spine 관련 코드(`spine` 기능) | 아래 [Spine 기능](#spine-기능) |
 
 - cargo-deny 가 없으면 gate 는 의존성 금지 검사를 알리고 건너뜁니다. CI 의 `crate-boundaries` 가 이 검사와
