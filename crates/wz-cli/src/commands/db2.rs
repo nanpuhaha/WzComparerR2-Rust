@@ -115,6 +115,28 @@ pub fn cmd_db2_icons(
     Ok(())
 }
 
+/// An object fixture holds the row count and the SHA-256 of the C# rows, so game text stays out of the repository.
+#[cfg(test)]
+fn assert_fixture(actual: serde_json::Value, expected: &serde_json::Value, context: &str) {
+    if expected.is_array() {
+        assert_eq!(&actual, expected, "{context}");
+        return;
+    }
+    use sha2::{Digest, Sha256};
+    let rows = actual.as_array().map(Vec::len).unwrap() as u64;
+    assert_eq!(
+        rows,
+        expected["rows"].as_u64().unwrap(),
+        "{context} row count"
+    );
+    let digest = format!("{:x}", Sha256::digest(actual.to_string().as_bytes()));
+    assert_eq!(
+        digest,
+        expected["sha256"].as_str().unwrap(),
+        "{context} hash"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,7 +170,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::Value::Array(rows), expected);
+        super::assert_fixture(serde_json::Value::Array(rows), &expected, "rows");
     }
 }
 
@@ -239,8 +261,7 @@ mod item_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 530);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -310,8 +331,7 @@ mod map_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 87);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -388,8 +408,7 @@ mod mob_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 55);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -459,8 +478,7 @@ mod skill_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 165);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -530,8 +548,7 @@ mod npc_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 943);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -583,8 +600,7 @@ mod reactor_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 441);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -640,8 +656,7 @@ mod music_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 40);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -711,8 +726,7 @@ mod damage_skin_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 952);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -790,8 +804,7 @@ mod morph_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 234);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -861,8 +874,7 @@ mod taming_mob_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 1265);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -947,8 +959,7 @@ mod character_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 682);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -983,8 +994,7 @@ mod cap_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 3166);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1090,7 +1100,7 @@ mod skill_summary_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::Value::Array(rows), expected);
+        super::assert_fixture(serde_json::Value::Array(rows), &expected, "rows");
     }
 }
 
@@ -1221,8 +1231,7 @@ mod shoes_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 1703);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1257,8 +1266,7 @@ mod accessory_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 2369);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1293,8 +1301,7 @@ mod longcoat_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 2493);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1329,8 +1336,7 @@ mod glove_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 661);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1365,8 +1371,7 @@ mod pants_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 579);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1401,8 +1406,7 @@ mod shield_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 142);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1437,8 +1441,7 @@ mod cape_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 1139);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1473,8 +1476,7 @@ mod petequip_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 511);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1509,8 +1511,7 @@ mod weapon_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 5655);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1545,8 +1546,7 @@ mod hair_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 9004);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1581,8 +1581,7 @@ mod face_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 7424);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1617,8 +1616,7 @@ mod mechanic_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 23);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1653,8 +1651,7 @@ mod dragon_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 16);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1689,8 +1686,7 @@ mod ring_tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(serde_json::to_value(&rows).unwrap(), expected);
-        assert_eq!(rows.len(), 1127);
+        super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, "rows");
     }
 }
 
@@ -1713,12 +1709,12 @@ mod extra_character_tests {
         let mut linker = StringLinker::new();
         assert!(linker.load_string_wz(&arena, root_id));
 
-        for (category, expected_rows) in [
-            ("Android", 215),
-            ("ArcaneForce", 7),
-            ("AuthenticForce", 8),
-            ("Bits", 79),
-            ("EquipBag", 2),
+        for category in [
+            "Android",
+            "ArcaneForce",
+            "AuthenticForce",
+            "Bits",
+            "EquipBag",
         ] {
             let wz = root
                 .join("Character")
@@ -1742,8 +1738,7 @@ mod extra_character_tests {
                 .unwrap(),
             )
             .unwrap();
-            assert_eq!(serde_json::to_value(&rows).unwrap(), expected, "{category}");
-            assert_eq!(rows.len(), expected_rows, "{category}");
+            super::assert_fixture(serde_json::to_value(&rows).unwrap(), &expected, category);
         }
     }
 }
@@ -2348,7 +2343,7 @@ mod world_archive_tests {
             return;
         };
         let string_wz = root.join("String/String_000.wz");
-        let etc_wz = root.join("Etc/Etc_002.wz");
+        let etc_wz = root.join("Etc/Etc_004.wz");
         if !string_wz.exists() || !etc_wz.exists() {
             return;
         }
@@ -2632,7 +2627,7 @@ mod chara_tooltip_tests {
         let npc = root.join("Npc/Npc_000.wz");
         let reactor = root.join("Reactor/_Canvas/_Canvas_000.wz");
         let string_wz = root.join("String/String_000.wz");
-        let etc = root.join("Etc/Etc_000.wz");
+        let etc = root.join("Etc/Etc_002.wz");
         for path in [&npc, &reactor, &string_wz, &etc] {
             if !path.exists() {
                 return;

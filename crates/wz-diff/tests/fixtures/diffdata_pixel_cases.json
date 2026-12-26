@@ -7,7 +7,7 @@
       "name": "real_pixel_self",
       "old": {
         "image": "AllianceUI.img",
-        "image_offset": 7671,
+        "image_offset": 8230,
         "index_path": "0/0",
         "width": 1,
         "height": 1,
@@ -18,7 +18,7 @@
       },
       "new": {
         "image": "AllianceUI.img",
-        "image_offset": 7671,
+        "image_offset": 8230,
         "index_path": "0/0",
         "width": 1,
         "height": 1,
@@ -37,7 +37,7 @@
       "name": "real_pixel_size_diff",
       "old": {
         "image": "AllianceUI.img",
-        "image_offset": 7671,
+        "image_offset": 8230,
         "index_path": "0/0",
         "width": 1,
         "height": 1,
@@ -48,7 +48,7 @@
       },
       "new": {
         "image": "AllianceUI.img",
-        "image_offset": 7671,
+        "image_offset": 8230,
         "index_path": "0/7/0/0",
         "width": 8,
         "height": 4,
@@ -66,56 +66,56 @@
     {
       "name": "real_pixel_diff",
       "old": {
-        "image": "AllianceUI.img",
-        "image_offset": 7671,
-        "index_path": "0/0",
+        "image": "AutoPvP.img",
+        "image_offset": 89563,
+        "index_path": "5/2/0/0",
         "width": 1,
-        "height": 1,
+        "height": 10,
         "format": 1,
         "scale": 0,
         "pages": 0,
-        "data_len": 11
+        "data_len": 16
       },
       "new": {
-        "image": "CashShop.img",
-        "image_offset": 9550237,
-        "index_path": "3/1/7/0",
+        "image": "AutoPvP.img",
+        "image_offset": 89563,
+        "index_path": "5/2/1/0",
         "width": 1,
-        "height": 1,
+        "height": 10,
         "format": 1,
         "scale": 0,
         "pages": 0,
-        "data_len": 11
+        "data_len": 19
       },
       "results": {
         "SizeOnly": true,
-        "SizeAndDataLength": true,
+        "SizeAndDataLength": false,
         "Pixel": false
       }
     },
     {
       "name": "real_pixel_data_len_same",
       "old": {
-        "image": "AllianceUI.img",
-        "image_offset": 7671,
-        "index_path": "0/0",
+        "image": "AutoPvP.img",
+        "image_offset": 89563,
+        "index_path": "6/2",
         "width": 1,
-        "height": 1,
+        "height": 6,
         "format": 1,
         "scale": 0,
         "pages": 0,
-        "data_len": 11
+        "data_len": 14
       },
       "new": {
-        "image": "CashShop.img",
-        "image_offset": 9550237,
-        "index_path": "3/1/7/0",
+        "image": "AutoPvP.img",
+        "image_offset": 89563,
+        "index_path": "6/3",
         "width": 1,
-        "height": 1,
+        "height": 6,
         "format": 1,
         "scale": 0,
         "pages": 0,
-        "data_len": 11
+        "data_len": 14
       },
       "results": {
         "SizeOnly": true,
@@ -127,7 +127,7 @@
       "name": "real_pixel_duplicate_equal",
       "old": {
         "image": "AllianceUI.img",
-        "image_offset": 7671,
+        "image_offset": 8230,
         "index_path": "0/0",
         "width": 1,
         "height": 1,
@@ -138,7 +138,7 @@
       },
       "new": {
         "image": "AllianceUI.img",
-        "image_offset": 7671,
+        "image_offset": 8230,
         "index_path": "0/4",
         "width": 1,
         "height": 1,

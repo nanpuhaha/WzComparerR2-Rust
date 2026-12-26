@@ -308,7 +308,7 @@ C# 하네스 `behavior`(실제 `WzComparerR2.MapRender.dll` 인스턴스화)와
     없으므로, 하네스에 **문자열 구간 본문 이식 참조 구현**을 두었다
     (`tools/csharp-worldmap/TooltipTextReference.cs` 머리말에 명시).
   - CLI `wz skill-force` / `wz mob-tooltip`.
-- `WorldArchiveTooltipRender` 텍스트: `worldArchive.img`(Etc_002) +
+- `WorldArchiveTooltipRender` 텍스트: `worldArchive.img`(Etc_004) +
   `StringLinker.StringWorldArchiveMob/Npc` + `StringMonsterBook`로 몹/NPC
   설명, `[몬스터북]`, `NPC 대사` 라인을 구성해 **1,845개 항목**
   (NPC 대사 767개)이 C#과 완전 일치.

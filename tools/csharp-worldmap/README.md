@@ -306,6 +306,9 @@ dotnet run ... -- skillsummary ../../Data/String/String_000.wz 100000
 Rust `wz skill-summary ... --limit 100000 --json` matches all 20629 rows exactly.
 The fixture test keeps the first 2000 rows (`skill_summary_2000.expected.json`).
 
+`wz-cli` db2 기대값이 `{rows, sha256}` 객체면, `sha256` 은 C# 행 배열을 키 정렬·공백 없는
+UTF-8 JSON 으로 쓴 값의 해시입니다. 게임 문자열을 저장소에 넣지 않기 위한 형식입니다.
+
 Verified ItemTooltip output:
 ```
 dotnet run ... -- itemtooltip ../../Data/Item/Consume/Consume_000.wz 0200.img 02000012 ../../Data/String/String_000.wz
@@ -474,7 +477,7 @@ Verified AchievementTooltip (`achievements <AchievementData_000.wz>`):
 All name/desc/score/difficulty/uiForm/block/category/prior/missions/rewards
 and rendered text lines match Rust `wz achievements` exactly.
 
-Verified WorldArchive tooltip text (`worldarchive <String_000.wz> <Etc_002.wz>`):
+Verified WorldArchive tooltip text (`worldarchive <String_000.wz> <Etc_004.wz>`):
 ```
 1845 mob/npc entries (world archive desc + monster book + NPC quotes)
 ```
@@ -505,7 +508,7 @@ constructor cannot call `Assembly.GetCallingAssembly().GetTypes()` because
 `System.Windows.Forms` is unavailable, so the harness populates the binder's
 two dictionaries with the 17 contract types before running `JsonConvert`.
 
-Verified NPC/Reactor tooltip text (`charatooltips <npc.wz> <reactor.wz> <String_000.wz> <Etc_000.wz>`):
+Verified NPC/Reactor tooltip text (`charatooltips <npc.wz> <reactor.wz> <String_000.wz> <Etc_002.wz>`):
 ```
 12629 rows (12188 NPC + 441 reactor)
 ```
