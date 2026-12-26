@@ -131,9 +131,9 @@ impl PackSet {
     /// `packs` 는 `files` 순서이고, 열쇠를 만들지 못한 팩은 `None` 이다.
     pub(crate) fn open(files: &[PathBuf], packs: impl Iterator<Item = Option<PackFile>>) -> Self {
         let mut set = Self::default();
-        let opened = wz_core::packs::open_all(files);
-        for ((file, pack), opened) in files.iter().zip(packs).zip(opened) {
-            let tree = opened.map_err(AppError::from).and_then(|(_, tree)| {
+        let trees = wz_core::packs::read_trees(files);
+        for ((file, pack), tree) in files.iter().zip(packs).zip(trees) {
+            let tree = tree.map_err(AppError::from).and_then(|tree| {
                 let pack = pack.ok_or_else(|| AppError::internal("파일을 확인할 수 없다"))?;
                 Ok((pack, tree))
             });

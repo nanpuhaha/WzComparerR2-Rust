@@ -360,7 +360,7 @@ pub struct DataRootLookup {
     archives: RefCell<HashMap<PathBuf, std::rc::Rc<WzArchive>>>,
     images: RefCell<HashMap<ImageKey, CachedImage>>,
     clock: std::cell::Cell<u64>,
-    /// `Packs` 의 팩과 그 디렉터리 트리. 처음 인덱스를 만들 때 한 번 연다.
+    /// `Packs` 의 팩과 그 디렉터리 트리. 처음 인덱스를 만들 때 한 번 읽고, 팩은 이미지를 읽을 때 연다.
     packs: std::cell::OnceCell<Vec<(PathBuf, DirTree)>>,
 }
 
@@ -380,16 +380,11 @@ impl DataRootLookup {
     fn packs(&self) -> &[(PathBuf, DirTree)] {
         self.packs.get_or_init(|| {
             let files = wz_core::packs::files(&self.root).unwrap_or_default();
-            let opened = wz_core::packs::open_all(&files);
-            let mut archives = self.archives.borrow_mut();
+            let trees = wz_core::packs::read_trees(&files);
             files
                 .into_iter()
-                .zip(opened)
-                .filter_map(|(file, opened)| {
-                    let (archive, tree) = opened.ok()?;
-                    archives.insert(file.clone(), std::rc::Rc::new(archive));
-                    Some((file, tree))
-                })
+                .zip(trees)
+                .filter_map(|(file, tree)| Some((file, tree.ok()?)))
                 .collect()
         })
     }

@@ -50,16 +50,12 @@ pub fn files(data_root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found.into_iter().map(|(_, path)| path).collect())
 }
 
-/// 팩들을 열어 디렉터리 트리까지 읽는다. 엔트리 테이블을 모두 풀어야 해서 여러 스레드로 나눈다.
-/// 결과는 `files` 순서다.
-pub fn open_all(files: &[PathBuf]) -> Vec<WzResult<(WzArchive, DirTree)>> {
+/// 팩들의 디렉터리 트리를 읽는다. 엔트리 테이블을 모두 풀어야 해서 여러 스레드로 나눈다. 팩은 트리를
+/// 읽는 대로 닫으므로 팩이 많아도 함께 열린 파일은 스레드 수만큼이다. 결과는 `files` 순서다.
+pub fn read_trees(files: &[PathBuf]) -> Vec<WzResult<DirTree>> {
     files
         .par_iter()
-        .map(|path| {
-            let archive = WzArchive::open(path)?;
-            let tree = archive.read_tree()?;
-            Ok((archive, tree))
-        })
+        .map(|path| WzArchive::open(path)?.read_tree())
         .collect()
 }
 
