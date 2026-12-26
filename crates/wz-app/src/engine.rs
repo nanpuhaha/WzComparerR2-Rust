@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use std::io::Read as _;
 
@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use wz_core::WzArchive;
 use wz_db::linker::StringLinker;
 
+use crate::workspace::PackSet;
 use crate::AppError;
 
 /// Engine 설정.
@@ -49,6 +50,13 @@ struct ArchiveKey {
 /// 키에 넣는 앞부분 해시 범위.
 const HEADER_HASH_LEN: u64 = 64 * 1024;
 
+/// 연 `Packs` 의 팩 하나. 트리만 [`PackSet`] 이 들고, 핸들은 이것으로 [`Engine::pack_archive`] 에서 얻는다.
+#[derive(Debug)]
+pub(crate) struct PackFile {
+    path: PathBuf,
+    key: ArchiveKey,
+}
+
 #[derive(Debug)]
 struct Slot {
     archive: Arc<WzArchive>,
@@ -81,7 +89,30 @@ pub struct Engine {
     misses: AtomicU64,
     /// 연 Unity Classic World 폴더(#151). 번들 색인을 만드는 데 오래 걸려 몇 개만 들고 있는다.
     unity: Mutex<Vec<UnitySlot>>,
+    /// 데이터 루트마다 읽은 `Packs` 의 트리. 팩이 많으면 엔트리 테이블을 푸는 데 오래 걸려 묶음으로
+    /// 들고 있는다. 열린 핸들은 `archives` 에만 있어 `max_open_archives` 를 함께 따른다.
+    packs: Mutex<Vec<PackSlot>>,
 }
+
+#[derive(Debug)]
+struct PackSlot {
+    files: Vec<FileStamp>,
+    /// 아카이브 캐시와 같은 열쇠(파일 정체성·앞부분 해시 포함). 읽지 못한 팩은 `None`.
+    keys: Vec<Option<ArchiveKey>>,
+    /// `keys` 를 마지막으로 확인한 때.
+    checked: Instant,
+    set: Arc<PackSet>,
+    last_used: u64,
+}
+
+/// 팩 파일 하나의 경로·크기·수정 시각. 경로를 풀 때마다 본다.
+type FileStamp = (PathBuf, Option<(u64, Option<SystemTime>)>);
+
+/// `Packs` 를 데이터 루트 몇 개까지 들고 있을지(비교할 때 이전·새 루트).
+const MAX_PACK_SETS: usize = 2;
+
+/// 팩의 앞부분까지 다시 읽어 확인하는 간격. 경로를 풀 때마다 모든 팩을 읽으면 연산 하나가 수백 번 읽는다.
+const PACK_RECHECK: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 struct UnitySlot {
@@ -150,12 +181,48 @@ impl Engine {
         let key = archive_key(path, hash_version)?;
         let tick = self.clock.fetch_add(1, Ordering::Relaxed);
 
-        if let Some(slot) = self.lock().get_mut(&key) {
-            slot.last_used = tick;
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Ok(Arc::clone(&slot.archive));
+        if let Some(archive) = self.cached(&key, tick) {
+            return Ok(archive);
         }
+        self.open_and_cache(path, key, tick)
+    }
 
+    /// `Packs` 의 팩을 연다. 열린 것이 있으면 [`Self::packs`] 가 조금 전에 확인했으므로 그대로 쓴다.
+    ///
+    /// # Errors
+    ///
+    /// 트리를 읽은 뒤 파일이 바뀌었거나 읽지 못하면 [`AppError`].
+    pub(crate) fn pack_archive(&self, file: &PackFile) -> Result<Arc<WzArchive>, AppError> {
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        if let Some(archive) = self.cached(&file.key, tick) {
+            return Ok(archive);
+        }
+        // 트리의 오프셋은 읽을 때의 파일에만 맞다. 바뀌었으면 묶음을 버려 다음 호출이 새로 읽게 한다.
+        if archive_key(&file.path, 0).ok().as_ref() != Some(&file.key) {
+            self.lock_packs()
+                .retain(|s| !s.keys.iter().flatten().any(|key| *key == file.key));
+            return Err(AppError::internal(format!(
+                "{}: 읽는 동안 팩이 바뀌었다. 다시 실행하라",
+                file.path.display()
+            )));
+        }
+        self.open_and_cache(&file.path, file.key.clone(), tick)
+    }
+
+    fn cached(&self, key: &ArchiveKey, tick: u64) -> Option<Arc<WzArchive>> {
+        let mut archives = self.lock();
+        let slot = archives.get_mut(key)?;
+        slot.last_used = tick;
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        Some(Arc::clone(&slot.archive))
+    }
+
+    fn open_and_cache(
+        &self,
+        path: &Path,
+        key: ArchiveKey,
+        tick: u64,
+    ) -> Result<Arc<WzArchive>, AppError> {
         // 여는 동안 락을 쥐지 않는다. 같은 파일을 동시에 처음 열면 둘 다 열고 하나만 남는다.
         let generation = self.generation.load(Ordering::Acquire);
         let archive = Arc::new(open_keyed(path, &key)?);
@@ -185,6 +252,99 @@ impl Engine {
         archives.clear();
         self.lock_strings().clear();
         self.lock_unity().clear();
+        self.lock_packs().clear();
+    }
+
+    /// 데이터 루트의 `Packs` 트리를 읽는다. 팩 파일들의 이름·크기·수정 시각이 그대로면 읽은 것을 재사용하되,
+    /// [`PACK_RECHECK`] 가 지났으면 [`Self::archive`] 와 같은 열쇠로 다시 확인한다.
+    ///
+    /// # Errors
+    ///
+    /// 폴더를 읽지 못하거나 취소되면 [`AppError`]. 팩 하나를 읽지 못한 것은 [`PackSet`] 에 적는다.
+    pub(crate) fn packs(
+        &self,
+        data_root: &Path,
+        cx: &crate::OpContext,
+    ) -> Result<Arc<PackSet>, AppError> {
+        let paths = wz_core::packs::files(data_root).map_err(|err| {
+            AppError::internal(format!("{}: {err}", data_root.join("Packs").display()))
+        })?;
+        if paths.is_empty() {
+            return Ok(Arc::default());
+        }
+        // 팩 하나를 읽지 못해도 여기서 멈추지 않는다. 그 까닭은 여는 쪽이 `PackSet` 에 적는다.
+        let files: Vec<FileStamp> = paths
+            .iter()
+            .map(|path| {
+                let meta = std::fs::metadata(path).ok();
+                (path.clone(), meta.map(|m| (m.len(), m.modified().ok())))
+            })
+            .collect();
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = self
+            .lock_packs()
+            .iter_mut()
+            .find(|s| s.files == files && s.checked.elapsed() < PACK_RECHECK)
+        {
+            slot.last_used = tick;
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(Arc::clone(&slot.set));
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        let checked = Instant::now();
+        let keys: Vec<_> = paths.iter().map(|path| archive_key(path, 0).ok()).collect();
+        // 읽지 못한 팩의 열쇠는 모두 같으므로(`None`) 경로도 함께 본다. 다른 데이터 루트의 묶음을 쓰지 않는다.
+        if let Some(slot) = self
+            .lock_packs()
+            .iter_mut()
+            .find(|s| s.keys == keys && s.files.iter().map(|(path, _)| path).eq(&paths))
+        {
+            slot.files = files;
+            slot.checked = checked;
+            slot.last_used = tick;
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(Arc::clone(&slot.set));
+        }
+        cx.check_cancelled()?;
+        let pack_files = paths.iter().zip(&keys).map(|(path, key)| {
+            key.clone().map(|key| PackFile {
+                path: path.clone(),
+                key,
+            })
+        });
+        let set = Arc::new(PackSet::open(&paths, pack_files));
+        cx.check_cancelled()?;
+        self.misses.fetch_add(set.len() as u64, Ordering::Relaxed);
+        let mut slots = self.lock_packs();
+        if self.generation.load(Ordering::Acquire) == generation {
+            // 같은 폴더의 예전 묶음(패치 전)이나 동시에 연 묶음은 버린다.
+            let folder = paths[0].parent();
+            slots.retain(|s| s.files[0].0.parent() != folder);
+            if slots.len() >= MAX_PACK_SETS {
+                if let Some(oldest) = slots
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, s)| s.last_used)
+                    .map(|(i, _)| i)
+                {
+                    slots.remove(oldest);
+                }
+            }
+            slots.push(PackSlot {
+                files,
+                keys,
+                checked,
+                set: Arc::clone(&set),
+                last_used: tick,
+            });
+        }
+        Ok(set)
+    }
+
+    fn lock_packs(&self) -> MutexGuard<'_, Vec<PackSlot>> {
+        self.packs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Unity Classic World 폴더를 연다(#151). 클라이언트 폴더·`_Data`·번들 폴더 어느 것이든

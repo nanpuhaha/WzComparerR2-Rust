@@ -139,12 +139,12 @@ pub fn archive_models(
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     // 이미지마다 새로 만들지 않고 하나를 살려 캐시를 나눈다.
     let lookup = matches!(kind, ModelKind::Mob | ModelKind::Npc | ModelKind::Map)
-        .then(|| chara_data_root(&path).map(wz_avatar::DataRootLookup::new))
+        .then(|| chara_data_root(engine, &path, cx).map(wz_avatar::DataRootLookup::new))
         .flatten();
     let lookup = lookup.as_ref().map(|l| l as &dyn wz_avatar::WzLookup);
     // 장비 표도 한 번만 읽는다.
     let gear_cx = if kind == ModelKind::Gear {
-        GearContext::load(item_data_root(&path).as_deref())
+        GearContext::load(item_data_root(engine, &path, cx).as_deref())
     } else {
         GearContext::default()
     };

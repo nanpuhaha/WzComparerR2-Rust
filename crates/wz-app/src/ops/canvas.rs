@@ -892,7 +892,7 @@ impl<'a> CanvasPixels<'a> {
         Ok(image)
     }
 
-    /// 첫 조각(`Mob`)을 폴더나 `<조각>.wz` 로 가진 가장 가까운 폴더.
+    /// 첫 조각(`Mob`)을 폴더나 `<조각>.wz`, `Packs` 의 팩으로 가진 가장 가까운 폴더.
     fn root_for(&self, first: &str) -> Option<Workspace> {
         if !workspace::is_plain_component(first) {
             return None;
@@ -903,7 +903,14 @@ impl<'a> CanvasPixels<'a> {
         let found = self.start.as_deref().and_then(|start| {
             start
                 .ancestors()
-                .find(|dir| dir.join(first).is_dir() || dir.join(format!("{first}.wz")).is_file())
+                .find(|dir| {
+                    dir.join(first).is_dir()
+                        || dir.join(format!("{first}.wz")).is_file()
+                        || self
+                            .engine
+                            .packs(dir, self.cx)
+                            .is_ok_and(|packs| packs.has_dir(first))
+                })
                 .and_then(|dir| Workspace::open(dir).ok())
         });
         self.roots

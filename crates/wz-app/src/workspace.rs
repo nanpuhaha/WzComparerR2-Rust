@@ -11,7 +11,10 @@
 //! * 단독 이미지: 폴더 안 `<이름>.img` 파일(이미지 본문만 있는 파일, 원본 `Wz_Structure.LoadImg`)은
 //!   그 폴더의 이미지 `<이름>.img` 다. 데이터 루트가 `.img` 파일 하나여도 된다.
 //!
-//! 두 배치가 섞여 있어도 같은 이름은 하나의 디렉터리로 합친다. 경로 대소문자는 구분한다
+//! * 팩: `Data/Packs/*.ms`·`*.mn` 은 엔트리 이름이 루트부터의 전체 경로(`Mob/0100100.img`)라 루트에
+//!   합친다. 원본이 `Base.wz` 와 함께 여는 것과 같고, 같은 이미지가 있으면 팩의 것이 이긴다.
+//!
+//! 배치가 섞여 있어도 같은 이름은 하나의 디렉터리로 합친다. 경로 대소문자는 구분한다
 //! (원본 `Wz_Node.FindNodeByPath` 와 같다).
 //!
 //! 디렉터리 트리만 읽고, 이미지는 경로가 그 안으로 들어갈 때 그 이미지 하나만 파싱한다.
@@ -24,6 +27,7 @@ use wz_core::dirtree::{node_type, DirBlock, DirTree};
 use wz_core::image::{ImageValue, Node};
 use wz_core::WzArchive;
 
+use crate::engine::PackFile;
 use crate::{AppError, Engine, OpContext};
 
 /// 노드 종류.
@@ -81,6 +85,26 @@ pub(crate) struct ImageRef {
     pub offset: u64,
 }
 
+/// 디렉터리 블록이 든 아카이브.
+#[derive(Debug, Clone)]
+enum Handle {
+    Wz(Arc<WzArchive>),
+    /// `Packs` 의 팩. 이미지를 읽을 때 연다. 팩이 많아도 `max_open_archives` 를 넘겨 들고 있지 않는다.
+    Pack(Arc<PackFile>),
+}
+
+impl Handle {
+    fn open(&self, engine: &Engine) -> Result<Arc<WzArchive>, AppError> {
+        match self {
+            Self::Wz(archive) => Ok(Arc::clone(archive)),
+            Self::Pack(file) => engine.pack_archive(file),
+        }
+    }
+}
+
+/// 아카이브 하나의 디렉터리 블록.
+type Part = (Handle, Arc<ADir>);
+
 /// 여러 출처를 합친 디렉터리.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct VDir {
@@ -89,7 +113,66 @@ pub(crate) struct VDir {
     /// 실제 폴더의 가상 이름. 자기 분할 팩(`<이름>_NNN.wz`)을 알아보는 데 쓴다. 루트는 없다.
     own_name: Option<String>,
     /// 이 디렉터리 내용을 가진 WZ 디렉터리 블록들.
-    parts: Vec<(Arc<WzArchive>, Arc<ADir>)>,
+    parts: Vec<Part>,
+    /// 이 디렉터리 내용을 가진 `Packs` 의 블록들. 같은 이름의 이미지는 이쪽이, 여럿이면 뒤의 것이 덮는다.
+    packs: Vec<Part>,
+    /// 데이터 루트의 읽지 못한 팩. 루트가 아니면 비어 있다.
+    unreadable: Vec<(PathBuf, AppError)>,
+}
+
+/// 데이터 루트의 `Packs` 를 읽은 트리들.
+#[derive(Debug, Default)]
+pub(crate) struct PackSet {
+    parts: Vec<Part>,
+    unreadable: Vec<(PathBuf, AppError)>,
+}
+
+impl PackSet {
+    /// `packs` 는 `files` 순서이고, 열쇠를 만들지 못한 팩은 `None` 이다.
+    pub(crate) fn open(files: &[PathBuf], packs: impl Iterator<Item = Option<PackFile>>) -> Self {
+        let mut set = Self::default();
+        let trees = wz_core::packs::read_trees(files);
+        for ((file, pack), tree) in files.iter().zip(packs).zip(trees) {
+            let tree = tree.map_err(AppError::from).and_then(|tree| {
+                let pack = pack.ok_or_else(|| AppError::internal("파일을 확인할 수 없다"))?;
+                Ok((pack, tree))
+            });
+            match tree {
+                Ok((pack, tree)) => set
+                    .parts
+                    .push((Handle::Pack(Arc::new(pack)), Arc::new(build_adir(&tree)))),
+                Err(err) => {
+                    let message = format!("{}: {}", file.display(), err.message);
+                    set.unreadable
+                        .push((file.clone(), AppError::new(err.code, message)));
+                }
+            }
+        }
+        set
+    }
+
+    /// 읽은 팩 수.
+    pub(crate) fn len(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// 루트 바로 아래에 `name` 디렉터리를 가진 팩이 있는가.
+    pub(crate) fn has_dir(&self, name: &str) -> bool {
+        self.parts.iter().any(|(_, adir)| {
+            adir.entries
+                .iter()
+                .any(|e| e.name == name && matches!(e.kind, AKind::Dir(_)))
+        })
+    }
+
+    /// [`Self::has_dir`] 이거나, 읽지 못해 트리를 볼 수 없는 팩의 파일 이름이 `name` 폴더의 것인가.
+    pub(crate) fn may_have_dir(&self, name: &str) -> bool {
+        self.has_dir(name)
+            || self
+                .unreadable
+                .iter()
+                .any(|(file, _)| wz_core::packs::folder_of(file) == Some(name))
+    }
 }
 
 impl VDir {
@@ -105,7 +188,35 @@ impl VDir {
             fs_dir: None,
             own_name: None,
             parts: self.parts.clone(),
+            packs: self.packs.clone(),
+            unreadable: self.unreadable.clone(),
         }
+    }
+
+    fn all_parts(&self) -> impl DoubleEndedIterator<Item = &Part> {
+        self.parts.iter().chain(&self.packs)
+    }
+
+    /// 블록 순서의 엔트리. 팩의 이미지가 덮은 이미지는 뺀다. 팩이 아닌 WZ 안의 같은 이름은 모두 남긴다.
+    fn entries(&self) -> Vec<(&Handle, &AEntry)> {
+        let is_image = |entry: &AEntry| matches!(entry.kind, AKind::Image { .. });
+        // 이미지 이름 → 그것을 가진 마지막 팩의 블록 번호.
+        let mut winner: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (index, (_, adir)) in self.all_parts().enumerate().skip(self.parts.len()) {
+            for entry in adir.entries.iter().filter(|e| is_image(e)) {
+                winner.insert(&entry.name, index);
+            }
+        }
+        self.all_parts()
+            .enumerate()
+            .flat_map(|(index, (handle, adir))| {
+                adir.entries.iter().map(move |entry| (index, handle, entry))
+            })
+            .filter(|(index, _, entry)| {
+                !is_image(entry) || winner.get(entry.name.as_str()).is_none_or(|w| w == index)
+            })
+            .map(|(_, handle, entry)| (handle, entry))
+            .collect()
     }
 }
 
@@ -209,12 +320,18 @@ impl Workspace {
             return crate::ops::unity_ws::resolve(source, &segments.join("/"))
                 .map(|at| Located::Unity(Box::new(at)));
         }
-        let mut cur = Located::Dir(self.root_dir(engine, cx)?);
+        let root = self.root_dir(engine, cx)?;
+        let unreadable: String = root
+            .unreadable
+            .iter()
+            .map(|(_, err)| format!("; 읽지 못한 팩 {}", err.message))
+            .collect();
+        let mut cur = Located::Dir(root);
         for (index, segment) in segments.iter().enumerate() {
             cx.check_cancelled()?;
             cur = child(engine, &cur, segment, cx)?.ok_or_else(|| {
                 AppError::not_found(format!(
-                    "경로가 없다: {} (`{}` 에서 멈춤)",
+                    "경로가 없다: {} (`{}` 에서 멈춤){unreadable}",
                     segments.join("/"),
                     segments[..=index].join("/")
                 ))
@@ -226,14 +343,19 @@ impl Workspace {
 
     fn root_dir(&self, engine: &Engine, cx: &OpContext) -> Result<VDir, AppError> {
         if self.root.is_file() {
-            let (archive, adir) = open_part(engine, &self.root, cx)?;
+            let part = open_part(engine, &self.root, cx)?;
             Ok(VDir {
                 fs_dir: None,
                 own_name: None,
-                parts: vec![(archive, adir)],
+                parts: vec![part],
+                ..VDir::default()
             })
         } else {
-            vdir_from_fs(engine, &self.root, None, cx)
+            let mut root = vdir_from_fs(engine, &self.root, None, cx)?;
+            let packs = engine.packs(&self.root, cx)?;
+            root.packs.clone_from(&packs.parts);
+            root.unreadable.clone_from(&packs.unreadable);
+            Ok(root)
         }
     }
 }
@@ -365,47 +487,75 @@ pub(crate) fn named_child<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     node_children(node).filter(|n| &*n.name == name).last()
 }
 
-/// 디렉터리의 자식을 [`children`] 순서대로 해석한다. [`child`] 와 달리 같은 이름의 이미지가
+/// [`dir_entries`] 의 한 항목. 이름만 정해졌고 아카이브나 하위 폴더는 [`Self::open`] 때 연다.
+pub(crate) struct DirEntry<'a> {
+    pub(crate) name: String,
+    dir: &'a VDir,
+    at: EntryAt<'a>,
+}
+
+enum EntryAt<'a> {
+    Dir,
+    Image(&'a Handle, u64),
+    /// 오프셋을 풀지 못한 이미지.
+    Unresolved,
+}
+
+impl DirEntry<'_> {
+    /// 읽을 수 있는 이미지인가. 이미지 상한을 [`Self::open`] 전에 볼 때 쓴다.
+    pub(crate) fn is_image(&self) -> bool {
+        matches!(self.at, EntryAt::Image(..))
+    }
+
+    /// 항목을 연다. 오프셋을 풀지 못한 이미지는 `None` 이다.
+    pub(crate) fn open(
+        &self,
+        engine: &Engine,
+        cx: &OpContext,
+    ) -> Result<Option<Located>, AppError> {
+        match self.at {
+            EntryAt::Dir => dir_child(engine, self.dir, &self.name, cx),
+            EntryAt::Image(handle, offset) => Ok(Some(Located::Image(ImageRef {
+                archive: handle.open(engine)?,
+                offset,
+            }))),
+            EntryAt::Unresolved => Ok(None),
+        }
+    }
+}
+
+/// 디렉터리의 자식을 [`children`] 순서대로 준다. [`child`] 와 달리 같은 이름의 이미지가
 /// 여럿이면 엔트리마다 자기 이미지를 준다(`Arena::from_archive` 처럼 하나도 빠뜨리지 않는다).
-/// 오프셋을 풀지 못한 이미지는 `None` 이다. 디렉터리가 아니면 빈 목록.
-pub(crate) fn dir_entries(
-    engine: &Engine,
-    at: &Located,
-    cx: &OpContext,
-) -> Result<Vec<(String, Option<Located>)>, AppError> {
+/// 이미 읽은 트리의 이름만 모으고 아카이브는 열지 않는다. 디렉터리가 아니면 빈 목록.
+pub(crate) fn dir_entries(at: &Located) -> Result<Vec<DirEntry<'_>>, AppError> {
     let Located::Dir(dir) = at else {
         return Ok(Vec::new());
     };
     // 이름별로 아직 내주지 않은 이미지 엔트리(블록 순서). `dir_children` 도 같은 순서로 이미지를 넣는다.
-    let mut images: std::collections::HashMap<&str, std::collections::VecDeque<Option<ImageRef>>> =
+    let mut images: std::collections::HashMap<&str, std::collections::VecDeque<EntryAt<'_>>> =
         std::collections::HashMap::new();
-    for (archive, adir) in &dir.parts {
-        for entry in &adir.entries {
-            if let AKind::Image { offset } = entry.kind {
-                images
-                    .entry(entry.name.as_str())
-                    .or_default()
-                    .push_back(offset.map(|offset| ImageRef {
-                        archive: Arc::clone(archive),
-                        offset,
-                    }));
-            }
+    for (handle, entry) in dir.entries() {
+        if let AKind::Image { offset } = entry.kind {
+            images
+                .entry(entry.name.as_str())
+                .or_default()
+                .push_back(offset.map_or(EntryAt::Unresolved, |at| EntryAt::Image(handle, at)));
         }
     }
-    let mut out = Vec::new();
-    for (name, kind) in dir_children(dir)? {
-        let located = if kind == NodeKind::Image {
-            images
-                .get_mut(name.as_str())
-                .and_then(std::collections::VecDeque::pop_front)
-                .flatten()
-                .map(Located::Image)
-        } else {
-            dir_child(engine, dir, &name, cx)?
-        };
-        out.push((name, located));
-    }
-    Ok(out)
+    Ok(dir_children(dir)?
+        .into_iter()
+        .map(|(name, kind)| {
+            let at = if kind == NodeKind::Image {
+                images
+                    .get_mut(name.as_str())
+                    .and_then(std::collections::VecDeque::pop_front)
+                    .unwrap_or(EntryAt::Unresolved)
+            } else {
+                EntryAt::Dir
+            };
+            DirEntry { name, dir, at }
+        })
+        .collect())
 }
 
 /// 디렉터리의 자식 이름과 종류. 실제 폴더 → 예전 배치 `.wz` → WZ 블록 순서이고 같은 이름의
@@ -431,13 +581,18 @@ fn dir_children(dir: &VDir) -> Result<Vec<(String, NodeKind)>, AppError> {
             push(stem.clone(), NodeKind::Directory);
         }
     }
-    for (_, adir) in &dir.parts {
-        for entry in &adir.entries {
-            let kind = match entry.kind {
-                AKind::Dir(_) => NodeKind::Directory,
-                AKind::Image { .. } => NodeKind::Image,
-            };
-            push(entry.name.clone(), kind);
+    for (_, entry) in dir.entries() {
+        let kind = match entry.kind {
+            AKind::Dir(_) => NodeKind::Directory,
+            AKind::Image { .. } => NodeKind::Image,
+        };
+        push(entry.name.clone(), kind);
+    }
+    // 읽지 못한 팩에만 있는 폴더도 목록에 둔다. 빼면 루트를 훑는 연산이 그 폴더를 모르고 지나간다.
+    // 들어가면 [`dir_child`] 가 그 팩의 오류를 낸다.
+    for (file, _) in &dir.unreadable {
+        if let Some(folder) = wz_core::packs::folder_of(file) {
+            push(folder.to_owned(), NodeKind::Directory);
         }
     }
     Ok(out)
@@ -449,9 +604,18 @@ fn dir_child(
     name: &str,
     cx: &OpContext,
 ) -> Result<Option<Located>, AppError> {
+    // 읽지 못한 팩의 폴더면 이미지가 조용히 빠지지 않게 알린다. 다른 폴더까지 막지는 않는다.
+    if let Some((_, err)) = dir
+        .unreadable
+        .iter()
+        .find(|(file, _)| wz_core::packs::folder_of(file) == Some(name))
+    {
+        return Err(err.clone());
+    }
+
     // 이미지가 먼저다: 같은 이름의 디렉터리와 이미지는 실제로 함께 나오지 않는다.
     // 같은 이름의 이미지가 여럿이면 마지막 것이다(속성 노드와 같은 규칙).
-    for (archive, adir) in dir.parts.iter().rev() {
+    for (handle, adir) in dir.all_parts().rev() {
         for entry in adir.entries.iter().rev() {
             if entry.name != name {
                 continue;
@@ -464,7 +628,7 @@ fn dir_child(
                     )
                 })?;
                 return Ok(Some(Located::Image(ImageRef {
-                    archive: Arc::clone(archive),
+                    archive: handle.open(engine)?,
                     offset,
                 })));
             }
@@ -488,14 +652,16 @@ fn dir_child(
             found = true;
         }
     }
-    for (archive, adir) in &dir.parts {
-        for entry in &adir.entries {
-            if entry.name != name {
-                continue;
-            }
-            if let AKind::Dir(sub) = &entry.kind {
-                merged.parts.push((Arc::clone(archive), Arc::clone(sub)));
-                found = true;
+    for (from, into) in [
+        (&dir.parts, &mut merged.parts),
+        (&dir.packs, &mut merged.packs),
+    ] {
+        for (handle, adir) in from {
+            for entry in adir.entries.iter().filter(|e| e.name == name) {
+                if let AKind::Dir(sub) = &entry.kind {
+                    into.push((handle.clone(), Arc::clone(sub)));
+                    found = true;
+                }
             }
         }
     }
@@ -623,22 +789,19 @@ fn vdir_from_fs(
         fs_dir: Some(dir.to_path_buf()),
         own_name: own_name.map(str::to_owned),
         parts,
+        ..VDir::default()
     })
 }
 
 /// WZ 파일 하나를 열어 디렉터리 트리를 읽는다. 파일 하나의 트리 읽기는 중간에 멈출 수 없으니
 /// 파일마다 앞뒤로 취소를 본다.
-fn open_part(
-    engine: &Engine,
-    file: &Path,
-    cx: &OpContext,
-) -> Result<(Arc<WzArchive>, Arc<ADir>), AppError> {
+fn open_part(engine: &Engine, file: &Path, cx: &OpContext) -> Result<Part, AppError> {
     cx.check_cancelled()?;
     let archive = engine.archive(file, 0)?;
     cx.check_cancelled()?;
     let tree = archive.read_tree().map_err(AppError::from)?;
     cx.check_cancelled()?;
-    Ok((archive, Arc::new(build_adir(&tree))))
+    Ok((Handle::Wz(archive), Arc::new(build_adir(&tree))))
 }
 
 /// `DirTree` 의 평탄 블록 목록을 이름 트리로. 하위 블록은 `DIRECTORY` 엔트리의 깊이 우선

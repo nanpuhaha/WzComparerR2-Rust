@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use wz_core::dirtree::{node_type, DirTree};
 use wz_core::image::{ImageValue, Node, PngRef};
 use wz_core::WzArchive;
 
@@ -333,7 +334,7 @@ pub fn bitmap_origin_with(
 /// 데이터 루트에서 임의 WZ 경로를 찾는 [`WzLookup`] 구현.
 ///
 /// `Npc` 처럼 프레임이 `_outlink` 로 다른 분할 WZ 를 가리키는 클라이언트에서
-/// 필요하다. 이미지 이름 → (WZ 파일, 오프셋) 인덱스는 그룹 디렉터리 단위로
+/// 필요하다. 데이터 루트의 `Packs/*.ms` 도 본다. 이미지 이름 → (WZ 파일, 오프셋) 인덱스는 그룹 디렉터리 단위로
 /// 한 번만 만들고, 이미지 본문은 매번 mmap 위에서 파싱한다.
 type ImageIndex = HashMap<String, (PathBuf, u64)>;
 type GroupIndex = HashMap<String, ImageIndex>;
@@ -359,6 +360,8 @@ pub struct DataRootLookup {
     archives: RefCell<HashMap<PathBuf, std::rc::Rc<WzArchive>>>,
     images: RefCell<HashMap<ImageKey, CachedImage>>,
     clock: std::cell::Cell<u64>,
+    /// `Packs` 의 팩과 그 디렉터리 트리. 처음 인덱스를 만들 때 한 번 읽고, 팩은 이미지를 읽을 때 연다.
+    packs: std::cell::OnceCell<Vec<(PathBuf, DirTree)>>,
 }
 
 impl DataRootLookup {
@@ -369,7 +372,21 @@ impl DataRootLookup {
             archives: RefCell::new(HashMap::new()),
             images: RefCell::new(HashMap::new()),
             clock: std::cell::Cell::new(0),
+            packs: std::cell::OnceCell::new(),
         }
+    }
+
+    /// 읽지 못한 팩은 읽지 못한 WZ 파일처럼 건너뛴다.
+    fn packs(&self) -> &[(PathBuf, DirTree)] {
+        self.packs.get_or_init(|| {
+            let files = wz_core::packs::files(&self.root).unwrap_or_default();
+            let trees = wz_core::packs::read_trees(&files);
+            files
+                .into_iter()
+                .zip(trees)
+                .filter_map(|(file, tree)| Some((file, tree.ok()?)))
+                .collect()
+        })
     }
 
     fn archive(&self, path: &Path) -> Option<std::rc::Rc<WzArchive>> {
@@ -442,6 +459,21 @@ impl DataRootLookup {
                         .or_insert_with(|| (path.to_path_buf(), offset));
                 }
             });
+            // 하위 폴더(`Mob/_Canvas`)에도 같은 이름의 이미지가 있으므로, 이 경로에 있는 팩의 것이 이긴다.
+            for (file, tree) in self.packs() {
+                for entry in tree
+                    .find_dir(group)
+                    .into_iter()
+                    .flat_map(|dir| &dir.entries)
+                {
+                    if entry.node_type == node_type::DIRECTORY {
+                        continue;
+                    }
+                    if let (Some(name), Some(offset)) = (entry.name.as_deref(), entry.offset) {
+                        index.insert(name.to_string(), (file.clone(), offset));
+                    }
+                }
+            }
             self.indexes.borrow_mut().insert(group.to_string(), index);
         }
         std::cell::Ref::map(self.indexes.borrow(), |indexes| {
