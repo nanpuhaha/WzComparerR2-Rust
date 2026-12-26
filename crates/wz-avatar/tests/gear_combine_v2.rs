@@ -205,8 +205,8 @@ fn set_tooltip_combines_when_asked() {
     assert_eq!(
         lines,
         &vec![
-            "올스탯: +20, 최대 HP : +1000".to_string(),
-            "공격력 / 마력 : +30".to_string(),
+            "올스탯  +20, 최대 HP  +1000".to_string(),
+            "공격력 / 마력  +30".to_string(),
         ]
     );
 
@@ -214,7 +214,7 @@ fn set_tooltip_combines_when_asked() {
     let lines = &build_set_item_tooltip(&set, None, true).effects[0].lines;
     assert_eq!(
         lines,
-        &vec!["올스탯: +10, 최대 HP / 최대 MP : +500".to_string()]
+        &vec!["올스탯  +10, 최대 HP / 최대 MP  +500".to_string()]
     );
 }
 
@@ -231,9 +231,9 @@ fn set_tooltip_without_combine_keeps_lines_in_prop_order() {
     assert_eq!(
         lines,
         &vec![
-            "올스탯 : +20".to_string(),
-            "최대 HP : +1000".to_string(),
-            "공격력 : +30".to_string(),
+            "올스탯  +20".to_string(),
+            "최대 HP  +1000".to_string(),
+            "공격력  +30".to_string(),
         ]
     );
 }
@@ -248,9 +248,9 @@ fn set_tooltip_keeps_out_of_range_values() {
         assert_eq!(
             lines,
             &vec![
-                format!("STR : +{wide}"),
-                format!("공격력 : +{wide}"),
-                "마력 : +30".to_string(),
+                format!("STR  +{wide}"),
+                format!("공격력  +{wide}"),
+                "마력  +30".to_string(),
             ],
             "combine={combine}"
         );
@@ -260,7 +260,7 @@ fn set_tooltip_keeps_out_of_range_values() {
     let lines = &build_set_item_tooltip(&set, None, true).effects[0].lines;
     assert_eq!(
         lines,
-        &vec!["올스탯 : +10".to_string(), format!("최대 HP : +{wide}")]
+        &vec!["올스탯  +10".to_string(), format!("최대 HP  +{wide}")]
     );
 }
 

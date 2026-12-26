@@ -45,7 +45,8 @@ pub type PotentialRef = wz_db::potential::PotentialOption;
 pub struct SetItemOptionToMob {
     pub mobs: Vec<i32>,
     pub mob_name: Option<String>,
-    pub props: BTreeMap<String, i64>,
+    /// 원본 `Dictionary` 처럼 데이터에 있는 순서다.
+    pub props: Vec<(String, i64)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,7 +58,8 @@ pub struct SetItemActiveSkill {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SetItemBonusByTime {
     pub term_start: i32,
-    pub props: BTreeMap<String, i64>,
+    /// 원본 `Dictionary` 처럼 데이터에 있는 순서다.
+    pub props: Vec<(String, i64)>,
 }
 
 /// `SetItemEffect.Props`의 값.
@@ -242,7 +244,7 @@ pub fn create_from_node(set_node: &Node, option_root: Option<&Node>) -> Option<S
                                                 if let Some((key, value)) =
                                                     parse_gear_prop_int(p_node)
                                                 {
-                                                    option.props.insert(key, value);
+                                                    option.props.push((key, value));
                                                 }
                                             }
                                         }
@@ -293,7 +295,7 @@ pub fn create_from_node(set_node: &Node, option_root: Option<&Node>) -> Option<S
                                                 if let Some((key, value)) =
                                                     parse_gear_prop_int(p_node)
                                                 {
-                                                    bonus.props.insert(key, value);
+                                                    bonus.props.push((key, value));
                                                 }
                                             }
                                         }
@@ -448,7 +450,7 @@ pub fn set_item_json(set: &SetItem) -> serde_json::Value {
                                 serde_json::json!({
                                     "mobs": o.mobs,
                                     "mob_name": o.mob_name,
-                                    "props": o.props,
+                                    "props": props_json(&o.props),
                                 })
                             })
                             .collect(),
@@ -465,7 +467,7 @@ pub fn set_item_json(set: &SetItem) -> serde_json::Value {
                             .map(|b| {
                                 serde_json::json!({
                                     "term_start": b.term_start,
-                                    "props": b.props,
+                                    "props": props_json(&b.props),
                                 })
                             })
                             .collect(),
@@ -489,6 +491,15 @@ pub fn set_item_json(set: &SetItem) -> serde_json::Value {
         "item_ids": item_ids,
         "effects": effects,
     })
+}
+
+/// JSON 덤프는 순서 없는 객체다.
+fn props_json(props: &[(String, i64)]) -> serde_json::Value {
+    props
+        .iter()
+        .map(|(k, v)| (k.clone(), serde_json::json!(v)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 #[cfg(test)]

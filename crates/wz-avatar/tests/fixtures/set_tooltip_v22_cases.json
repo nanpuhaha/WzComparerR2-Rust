@@ -11,5 +11,9 @@
  {"id":"two_counts","set_item_id":1,"complete_count":3,"effects":[{"count":2,"props":{"incAllStat":5,"incMHP":250}},{"count":3,"props":{"incPAD":10}}]},
  {"id":"world_effect","set_item_id":-1,"complete_count":3,"effects":[{"count":2,"props":{"incAllStat":5,"incMHP":250}}]},
  {"id":"active_skill","set_item_id":1,"complete_count":2,"effects":[{"count":2,"active_skill":[{"skill_id":12345,"level":2}]}]},
- {"id":"bonus_by_time","set_item_id":1,"complete_count":2,"effects":[{"count":2,"bonus_by_time":[{"term_start":1,"props":{"incPAD":5}}]}]}
+ {"id":"bonus_by_time","set_item_id":1,"complete_count":2,"effects":[{"count":2,"bonus_by_time":[{"term_start":1,"props":[["incPAD",5]]}]}]},
+ {"id":"bonus_by_time_ordered","set_item_id":1,"complete_count":2,"effects":[{"count":2,"bonus_by_time":[{"term_start":24,"props":[["incPAD",5],["incSTR",3],["incMHP",100]]}]}]},
+ {"id":"option_to_mob","set_item_id":1,"complete_count":2,"effects":[{"count":2,"option_to_mob":[{"mob_name":"보스 몬스터","mobs":[100100],"props":[["incPAD",10],["damR",15],["incSTR",3]]}]}]},
+ {"id":"option_to_mob_no_name","set_item_id":1,"complete_count":2,"effects":[{"count":2,"option_to_mob":[{"mobs":[100100],"props":[["damR",5]]},{"mobs":[],"props":[["incMAD",2]]}]}]},
+ {"id":"option_to_mob_no_props","set_item_id":1,"complete_count":2,"effects":[{"count":2,"option_to_mob":[{"mob_name":"슬라임","mobs":[],"props":[]}]}]}
 ]}

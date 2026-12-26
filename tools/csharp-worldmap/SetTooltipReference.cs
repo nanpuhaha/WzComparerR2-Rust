@@ -8,7 +8,7 @@ using CharaSim = WzComparerR2.CharaSim;
 // - `settooltip <cases.json>`: 원본 `SetItemTooltipRender22.RenderEffect` 를 그대로 돌리고,
 //   제목(`TextRenderer.DrawText`)과 효과 줄(`GearGraphics.DrawPlainText`)에 넘어가는
 //   문자열을 Harmony 로 가로채 덤프한다. 데이터가 필요 없다. `StringLinker` 는 null 이라
-//   스킬 이름은 번호가 된다. `Option`·`OptionToMob`·파츠 목록은 다루지 않는다.
+//   스킬 이름은 번호가 된다. `Option`·파츠 목록은 다루지 않는다.
 static class SetTooltipReference
 {
     static readonly List<string> Lines = new();
@@ -75,9 +75,23 @@ static class SetTooltipReference
                             {
                                 TermStart = b.GetProperty("term_start").GetInt32(),
                             };
-                            foreach (var p in b.GetProperty("props").EnumerateObject())
-                                bonus.Props.Add(P(p.Name), p.Value.GetInt32());
+                            // 원본은 넣은 순서로 그리므로 입력도 [이름, 값] 배열이다.
+                            foreach (var p in b.GetProperty("props").EnumerateArray())
+                                bonus.Props.Add(P(p[0].GetString()), p[1].GetInt32());
                             return bonus;
+                        }).ToList());
+                if (e.TryGetProperty("option_to_mob", out var mobOptions))
+                    effect.Props.Add(CharaSim.GearPropType.OptionToMob, mobOptions.EnumerateArray()
+                        .Select(o =>
+                        {
+                            var option = new CharaSim.SetItemOptionToMob();
+                            if (o.TryGetProperty("mob_name", out var mobName))
+                                option.MobName = mobName.GetString();
+                            foreach (var m in o.GetProperty("mobs").EnumerateArray())
+                                option.Mobs.Add(m.GetInt32());
+                            foreach (var p in o.GetProperty("props").EnumerateArray())
+                                option.Props.Add(P(p[0].GetString()), p[1].GetInt32());
+                            return option;
                         }).ToList());
                 set.Effects.Add(e.GetProperty("count").GetInt32(), effect);
             }

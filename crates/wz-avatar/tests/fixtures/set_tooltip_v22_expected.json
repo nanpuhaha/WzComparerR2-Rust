@@ -282,6 +282,86 @@
         "공격력 : +5"
       ],
       "error": null
+    },
+    {
+      "id": "bonus_by_time_ordered",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "24小时后",
+        "공격력 : +5",
+        "STR : +3",
+        "최대 HP : +100"
+      ],
+      "error": null
+    },
+    {
+      "id": "bonus_by_time_ordered",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "24小时后",
+        "공격력 : +5",
+        "STR : +3",
+        "최대 HP : +100"
+      ],
+      "error": null
+    },
+    {
+      "id": "option_to_mob",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "보스 몬스터 공격시 공격력 : +10, 데미지 15% 증가, STR : +3"
+      ],
+      "error": null
+    },
+    {
+      "id": "option_to_mob",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "보스 몬스터 공격시 공격력 : +10, 데미지 15% 증가, STR : +3"
+      ],
+      "error": null
+    },
+    {
+      "id": "option_to_mob_no_name",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "100100 공격시 데미지 5% 증가",
+        " 공격시 마력 : +2"
+      ],
+      "error": null
+    },
+    {
+      "id": "option_to_mob_no_name",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "100100 공격시 데미지 5% 증가",
+        " 공격시 마력 : +2"
+      ],
+      "error": null
+    },
+    {
+      "id": "option_to_mob_no_props",
+      "combine": true,
+      "lines": [
+        "2세트 효과",
+        "슬라임 공격"
+      ],
+      "error": null
+    },
+    {
+      "id": "option_to_mob_no_props",
+      "combine": false,
+      "lines": [
+        "2세트 효과",
+        "슬라임 공격"
+      ],
+      "error": null
     }
   ]
 }
