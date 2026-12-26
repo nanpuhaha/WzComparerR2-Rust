@@ -25,7 +25,7 @@ Rust 로 재구현하는 것을 목표로 합니다.
 
 ## 요구 사항
 
-- Rust **1.90+** (`rust-toolchain.toml` 참고)
+- Rust **1.90+**, `wz-gui` 는 **1.95+** (`rust-toolchain.toml` 참고)
 - Linux/macOS/Windows. GUI는 wgpu 백엔드(Vulkan/Metal/DX12)를 사용합니다.
 
 ## 빌드 및 테스트
@@ -138,6 +138,10 @@ wz gui --wait -- --smoke Data/Map.wz   # `--` 뒤는 GUI 인자, --wait 은 GUI 
 - [`docs/architecture-audit.md`](docs/architecture-audit.md) — 모듈 구조 감사
 - [`docs/avatar-parity.md`](docs/avatar-parity.md) — 아바타 앵커/프리즘/zmap 현황
 - [`docs/release-checklist.md`](docs/release-checklist.md) — 공개 릴리스 체크리스트
+
+## 기여하기
+
+이슈와 PR 을 올리는 방법, 빌드·검증 규칙은 [`CONTRIBUTING.md`](CONTRIBUTING.md)를 참고하세요.
 
 ## 보안
 

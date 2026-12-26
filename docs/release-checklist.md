@@ -36,5 +36,5 @@
 ## 공개 후
 
 - [x] `cargo install --path crates/wz-cli --debug --locked` 스모크 테스트: `wz 0.1.0`, `oracle expr 1+1 → 2`, `tree` 동작 확인
-- [ ] 외부 기여 가이드(이슈/PR 템플릿) 필요 여부 결정
+- [x] 외부 기여 가이드: `CONTRIBUTING.md` 와 PR 템플릿. 이슈에 적을 내용은 가이드에 두고 이슈 템플릿은 만들지 않음
 - [ ] wayfinder 맵을 GitHub 이슈로 옮길지 결정
