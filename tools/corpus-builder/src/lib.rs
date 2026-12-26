@@ -20,11 +20,15 @@
 //!
 //! 컨테이너(PKG1/PKG2/MS) writer 는 Phase 1.3 에서 추가한다.
 
+mod ms_pack;
+
 use std::io::Write;
 
 use wz_core::crypto::aes::AesKeyStream;
 use wz_core::crypto::Decryptor;
 use wz_core::read::{encode_compressed_i32, encode_compressed_u32, encode_utf16_wz_string};
+
+pub use ms_pack::{ms_v2_pack, ms_v2_pack_from_pkg1};
 
 /// WZ 이미지 값 플래그 바이트 (원본 `Wz_Image.ExtractValue`).
 pub mod flags {

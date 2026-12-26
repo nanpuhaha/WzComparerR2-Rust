@@ -460,8 +460,18 @@ fn command_data(dir: &Path) {
         ("UI.wz", corpus_builder::chat_balloon_pkg1()),
         ("Overlay.wz", corpus_builder::overlay_pkg1()),
         ("Sound.wz", corpus_builder::sounds_pkg1()),
+        // 같은 몬스터를 `Packs` 에 둔 데이터 루트.
+        (
+            "Packed/Packs/Mob_00000.ms",
+            corpus_builder::ms_v2_pack_from_pkg1("Mob_00000.ms", "Mob", &anim).unwrap(),
+        ),
+        ("Packed/Mob/_Canvas/_Canvas_000.wz", anim_canvas.clone()),
         ("Anim/Mob/Mob_000.wz", anim),
         ("Anim/Mob/_Canvas/_Canvas_000.wz", anim_canvas),
+        (
+            "mob_scene.json",
+            br##"{ "layers": [{ "path": "Mob/0100100.img/move" }] }"##.to_vec(),
+        ),
         (
             "scene.json",
             br##"{ "layers": [{ "path": "Effect.img/anim" }], "background": "#ffffff" }"##.to_vec(),
@@ -510,6 +520,11 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
         ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz nope --out {out}/a.gif"),
         ("canvas.export_anim", "export-anim Anim/Mob/Mob_000.wz 0100100 --node move --start-ms 900 --out {out}/a.gif"),
         ("canvas.export_anim", "export-anim Anim Mob/0100100.img/move --size 8193x4 --out {out}/a.gif"),
+        ("node.export_xml", "export-xml Packed Mob/0100100.img --out {out}/m.xml"),
+        ("canvas.export_png", "export-png Packed Mob/0100100.img/move/0 --out {out}/m.png"),
+        ("canvas.export_anim", "export-anim Packed Mob/0100100.img/move --out {out}/m.gif"),
+        ("anim.overlay", "overlay Packed mob_scene.json --out {out}/m.png"),
+        ("node.query", "query Packed --name Mob --json"),
         ("sound.export", "sound Sound.wz Bgm/pcm --out {out}/s"),
         ("sound.export", "sound Sound.wz Bgm.img/pcm"),
         ("sound.export", "sound Sound.wz Bgm.img/nope"),
@@ -663,6 +678,22 @@ fn commands_relayed_to_the_daemon_match_in_process_runs() {
                 files
             });
             assert!(object == array, "{mode} {format}: 저장한 파일이 다르다");
+        }
+    }
+    // `Packs` 의 이미지도 두 길에서 똑같이 실패하는 것이 아니라 `Mob/Mob_000.wz` 와 같은 파일이 된다.
+    for line in [
+        "export-xml {root} Mob/0100100.img --out {out}/m.xml",
+        "export-png {root} Mob/0100100.img/move/0 --out {out}/m.png",
+        "export-anim {root} Mob/0100100.img/move --out {out}/m.gif",
+        "overlay {root} mob_scene.json --out {out}/m.png",
+    ] {
+        for mode in ["off", "require"] {
+            let [wz, packs] = ["Anim", "Packed"].map(|root| {
+                let (output, files) = run(mode, &line.replace("{root}", root));
+                assert!(output.status.success(), "{mode} {root}: {line}: {output:?}");
+                files
+            });
+            assert!(!wz.is_empty() && wz == packs, "{mode}: {line}");
         }
     }
     let left: Vec<_> = std::fs::read_dir(&temp).unwrap().flatten().collect();

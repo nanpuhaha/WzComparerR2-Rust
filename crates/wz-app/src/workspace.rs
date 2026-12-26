@@ -11,7 +11,10 @@
 //! * 단독 이미지: 폴더 안 `<이름>.img` 파일(이미지 본문만 있는 파일, 원본 `Wz_Structure.LoadImg`)은
 //!   그 폴더의 이미지 `<이름>.img` 다. 데이터 루트가 `.img` 파일 하나여도 된다.
 //!
-//! 두 배치가 섞여 있어도 같은 이름은 하나의 디렉터리로 합친다. 경로 대소문자는 구분한다
+//! * 팩: `Data/Packs/*.ms`·`*.mn` 은 엔트리 이름이 루트부터의 전체 경로(`Mob/0100100.img`)라 루트에
+//!   합친다. 원본이 `Base.wz` 와 함께 여는 것과 같고, 같은 이미지가 있으면 팩의 것이 이긴다.
+//!
+//! 배치가 섞여 있어도 같은 이름은 하나의 디렉터리로 합친다. 경로 대소문자는 구분한다
 //! (원본 `Wz_Node.FindNodeByPath` 와 같다).
 //!
 //! 디렉터리 트리만 읽고, 이미지는 경로가 그 안으로 들어갈 때 그 이미지 하나만 파싱한다.
@@ -90,6 +93,49 @@ pub(crate) struct VDir {
     own_name: Option<String>,
     /// 이 디렉터리 내용을 가진 WZ 디렉터리 블록들.
     parts: Vec<(Arc<WzArchive>, Arc<ADir>)>,
+    /// 데이터 루트의 읽지 못한 팩. 루트가 아니면 비어 있다.
+    unreadable: Vec<(PathBuf, AppError)>,
+}
+
+/// 데이터 루트의 `Packs` 를 연 것.
+#[derive(Debug, Default)]
+pub(crate) struct PackSet {
+    parts: Vec<(Arc<WzArchive>, Arc<ADir>)>,
+    unreadable: Vec<(PathBuf, AppError)>,
+}
+
+impl PackSet {
+    pub(crate) fn open(files: &[PathBuf]) -> Self {
+        let mut set = Self::default();
+        for (file, opened) in files.iter().zip(wz_core::packs::open_all(files)) {
+            match opened {
+                Ok((archive, tree)) => set
+                    .parts
+                    .push((Arc::new(archive), Arc::new(build_adir(&tree)))),
+                Err(err) => {
+                    let err = AppError::from(err);
+                    let message = format!("{}: {}", file.display(), err.message);
+                    set.unreadable
+                        .push((file.clone(), AppError::new(err.code, message)));
+                }
+            }
+        }
+        set
+    }
+
+    /// 열린 팩 수.
+    pub(crate) fn len(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// 루트 바로 아래에 `name` 디렉터리를 가진 팩이 있는가.
+    pub(crate) fn has_dir(&self, name: &str) -> bool {
+        self.parts.iter().any(|(_, adir)| {
+            adir.entries
+                .iter()
+                .any(|e| e.name == name && matches!(e.kind, AKind::Dir(_)))
+        })
+    }
 }
 
 impl VDir {
@@ -105,6 +151,7 @@ impl VDir {
             fs_dir: None,
             own_name: None,
             parts: self.parts.clone(),
+            unreadable: self.unreadable.clone(),
         }
     }
 }
@@ -209,12 +256,18 @@ impl Workspace {
             return crate::ops::unity_ws::resolve(source, &segments.join("/"))
                 .map(|at| Located::Unity(Box::new(at)));
         }
-        let mut cur = Located::Dir(self.root_dir(engine, cx)?);
+        let root = self.root_dir(engine, cx)?;
+        let unreadable: String = root
+            .unreadable
+            .iter()
+            .map(|(_, err)| format!("; 읽지 못한 팩 {}", err.message))
+            .collect();
+        let mut cur = Located::Dir(root);
         for (index, segment) in segments.iter().enumerate() {
             cx.check_cancelled()?;
             cur = child(engine, &cur, segment, cx)?.ok_or_else(|| {
                 AppError::not_found(format!(
-                    "경로가 없다: {} (`{}` 에서 멈춤)",
+                    "경로가 없다: {} (`{}` 에서 멈춤){unreadable}",
                     segments.join("/"),
                     segments[..=index].join("/")
                 ))
@@ -231,9 +284,14 @@ impl Workspace {
                 fs_dir: None,
                 own_name: None,
                 parts: vec![(archive, adir)],
+                unreadable: Vec::new(),
             })
         } else {
-            vdir_from_fs(engine, &self.root, None, cx)
+            let mut root = vdir_from_fs(engine, &self.root, None, cx)?;
+            let packs = engine.packs(&self.root, cx)?;
+            root.parts.extend(packs.parts.iter().cloned());
+            root.unreadable.clone_from(&packs.unreadable);
+            Ok(root)
         }
     }
 }
@@ -449,6 +507,15 @@ fn dir_child(
     name: &str,
     cx: &OpContext,
 ) -> Result<Option<Located>, AppError> {
+    // 읽지 못한 팩의 폴더면 이미지가 조용히 빠지지 않게 알린다. 다른 폴더까지 막지는 않는다.
+    if let Some((_, err)) = dir
+        .unreadable
+        .iter()
+        .find(|(file, _)| wz_core::packs::folder_of(file) == Some(name))
+    {
+        return Err(err.clone());
+    }
+
     // 이미지가 먼저다: 같은 이름의 디렉터리와 이미지는 실제로 함께 나오지 않는다.
     // 같은 이름의 이미지가 여럿이면 마지막 것이다(속성 노드와 같은 규칙).
     for (archive, adir) in dir.parts.iter().rev() {
@@ -623,6 +690,7 @@ fn vdir_from_fs(
         fs_dir: Some(dir.to_path_buf()),
         own_name: own_name.map(str::to_owned),
         parts,
+        unreadable: Vec::new(),
     })
 }
 

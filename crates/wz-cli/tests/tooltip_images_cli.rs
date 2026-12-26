@@ -67,6 +67,46 @@ fn tooltip_images_writes_each_png_and_reports_failures() {
     assert!(stderr.contains("1개 경로"), "{stderr}");
 }
 
+/// 게임 패치 뒤처럼 `Mob` 이미지가 `Packs/*.ms` 에만 있어도 같은 그림을 그린다.
+#[test]
+fn tooltip_images_reads_mobs_from_packs() {
+    let Some(font) = system_font() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mob = corpus_builder::models_pkg1();
+    let packed = corpus_builder::ms_v2_pack_from_pkg1("Mob_00000.ms", "Mob", &mob).unwrap();
+    let draw = |name: &str, rel: &str, bytes: &[u8]| {
+        let data = dir.path().join(name);
+        for (rel, bytes) in [
+            (rel, bytes),
+            (
+                "String/String_000.wz",
+                &corpus_builder::world_strings_pkg1(),
+            ),
+            ("Etc/Etc_000.wz", &corpus_builder::mob_location_pkg1()),
+            ("Etc/Etc_001.wz", &corpus_builder::font_etc_pkg1(&font)),
+        ] {
+            let path = data.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let out = dir.path().join(format!("{name}-out"));
+        let output = Command::new(env!("CARGO_BIN_EXE_wz"))
+            .env("WZ_DAEMON", "off")
+            .args(["tooltip-images", "--kind", "mob"])
+            .arg(&data)
+            .args(["Mob/8800000.img", "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{name}: {output:?}");
+        std::fs::read(out.join("Mob_8800000.img.png")).unwrap()
+    };
+    let wz = draw("wz", "Mob/Mob_000.wz", &mob);
+    assert!(wz == draw("packs", "Packs/Mob_00000.ms", &packed));
+}
+
 /// `wz easy-compare --tooltips … --old-root … --new-root …`(#174): 모은 ID 의 툴팁을
 /// `<out>/<종류> 툴팁/` 에 쓴다.
 #[test]

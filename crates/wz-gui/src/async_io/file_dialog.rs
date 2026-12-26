@@ -66,36 +66,10 @@ pub fn packs_for(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     if !is_base || !path.with_extension("ini").is_file() {
         return Vec::new();
     }
-    let Some(packs) = path
-        .parent()
+    path.parent()
         .and_then(std::path::Path::parent)
-        .map(|data| data.join("Packs"))
-    else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(&packs) else {
-        return Vec::new();
-    };
-    let files: Vec<std::path::PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|p| p.is_file())
-        .collect();
-    let mut out = Vec::new();
-    for ext in ["ms", "mn"] {
-        let mut group: Vec<std::path::PathBuf> = files
-            .iter()
-            .filter(|p| {
-                p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-            })
-            .cloned()
-            .collect();
-        group.sort();
-        out.extend(group);
-    }
-    out
+        .and_then(|data| wz_core::packs::files(data).ok())
+        .unwrap_or_default()
 }
 
 /// 보이던 파일을 옆으로 두고 `path` 를 워커에서 읽는다.

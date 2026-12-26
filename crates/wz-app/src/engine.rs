@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use wz_core::WzArchive;
 use wz_db::linker::StringLinker;
 
+use crate::workspace::PackSet;
 use crate::AppError;
 
 /// Engine 설정.
@@ -81,7 +82,22 @@ pub struct Engine {
     misses: AtomicU64,
     /// 연 Unity Classic World 폴더(#151). 번들 색인을 만드는 데 오래 걸려 몇 개만 들고 있는다.
     unity: Mutex<Vec<UnitySlot>>,
+    /// 데이터 루트마다 연 `Packs`. 팩이 많으면 엔트리 테이블을 푸는 데 오래 걸려 묶음으로 들고 있는다.
+    packs: Mutex<Vec<PackSlot>>,
 }
+
+#[derive(Debug)]
+struct PackSlot {
+    files: Vec<FileStamp>,
+    set: Arc<PackSet>,
+    last_used: u64,
+}
+
+/// 팩 파일 하나의 경로·크기·수정 시각. 제자리 덮어쓰기(패치)를 알아챈다.
+type FileStamp = (PathBuf, u64, Option<SystemTime>);
+
+/// `Packs` 를 데이터 루트 몇 개까지 들고 있을지(비교할 때 이전·새 루트).
+const MAX_PACK_SETS: usize = 2;
 
 #[derive(Debug)]
 struct UnitySlot {
@@ -185,6 +201,73 @@ impl Engine {
         archives.clear();
         self.lock_strings().clear();
         self.lock_unity().clear();
+        self.lock_packs().clear();
+    }
+
+    /// 데이터 루트의 `Packs` 를 연다. 팩 파일들의 이름·크기·수정 시각이 그대로면 연 것을 재사용한다.
+    ///
+    /// # Errors
+    ///
+    /// 폴더를 읽지 못하거나 취소되면 [`AppError`]. 팩 하나를 읽지 못한 것은 [`PackSet`] 에 적는다.
+    pub(crate) fn packs(
+        &self,
+        data_root: &Path,
+        cx: &crate::OpContext,
+    ) -> Result<Arc<PackSet>, AppError> {
+        let io_err = |path: &Path, err: std::io::Error| {
+            AppError::internal(format!("{}: {err}", path.display()))
+        };
+        let paths = wz_core::packs::files(data_root)
+            .map_err(|err| io_err(&data_root.join("Packs"), err))?;
+        if paths.is_empty() {
+            return Ok(Arc::default());
+        }
+        let files = paths
+            .iter()
+            .map(|path| {
+                let meta = std::fs::metadata(path).map_err(|err| io_err(path, err))?;
+                Ok((path.clone(), meta.len(), meta.modified().ok()))
+            })
+            .collect::<Result<Vec<FileStamp>, AppError>>()?;
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = self.lock_packs().iter_mut().find(|s| s.files == files) {
+            slot.last_used = tick;
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(Arc::clone(&slot.set));
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        cx.check_cancelled()?;
+        let set = Arc::new(PackSet::open(&paths));
+        cx.check_cancelled()?;
+        self.misses.fetch_add(set.len() as u64, Ordering::Relaxed);
+        let mut slots = self.lock_packs();
+        if self.generation.load(Ordering::Acquire) == generation {
+            // 같은 폴더의 예전 묶음(패치 전)이나 동시에 연 묶음은 버린다.
+            let folder = paths[0].parent();
+            slots.retain(|s| s.files[0].0.parent() != folder);
+            if slots.len() >= MAX_PACK_SETS {
+                if let Some(oldest) = slots
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, s)| s.last_used)
+                    .map(|(i, _)| i)
+                {
+                    slots.remove(oldest);
+                }
+            }
+            slots.push(PackSlot {
+                files,
+                set: Arc::clone(&set),
+                last_used: tick,
+            });
+        }
+        Ok(set)
+    }
+
+    fn lock_packs(&self) -> MutexGuard<'_, Vec<PackSlot>> {
+        self.packs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Unity Classic World 폴더를 연다(#151). 클라이언트 폴더·`_Data`·번들 폴더 어느 것이든
@@ -334,7 +417,8 @@ impl Engine {
     #[must_use]
     pub fn stats(&self) -> EngineStats {
         EngineStats {
-            open_archives: self.lock().len(),
+            open_archives: self.lock().len()
+                + self.lock_packs().iter().map(|s| s.set.len()).sum::<usize>(),
             archive_hits: self.hits.load(Ordering::Relaxed),
             archive_misses: self.misses.load(Ordering::Relaxed),
         }

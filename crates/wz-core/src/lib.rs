@@ -31,6 +31,7 @@ pub mod detect;
 pub mod detect_version;
 pub mod image;
 pub mod offset;
+pub mod packs;
 pub mod patch;
 pub mod profile;
 pub mod read;

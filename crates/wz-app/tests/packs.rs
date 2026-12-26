@@ -1,0 +1,261 @@
+//! 데이터 루트의 `Packs/*.ms` 를 `Mob/Mob_000.wz` 처럼 읽는지 합성 데이터로 확인한다.
+//!
+//! 같은 이미지를 WZ 배치와 팩 배치로 만들어 연산 결과가 같은지 본다.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use wz_app::{AppError, ArtifactPolicy, Engine, ErrorCode, OpContext, Registry};
+
+fn cx() -> OpContext {
+    OpContext::new(
+        Arc::new(AtomicBool::new(false)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    )
+}
+
+fn call(engine: &Engine, op: &str, root: &Path, input: Value) -> Result<Value, AppError> {
+    let mut input = input;
+    input["root"] = json!(root);
+    Registry::builtin().dispatch(engine, op, input, &cx())
+}
+
+fn write(root: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn pack(root: &Path, file: &str, dir: &str, pkg1: &[u8]) -> PathBuf {
+    let bytes = corpus_builder::ms_v2_pack_from_pkg1(file, dir, pkg1).unwrap();
+    write(root, &format!("Packs/{file}"), &bytes)
+}
+
+/// 두 배치가 함께 쓰는 나머지 데이터.
+fn shared(root: &Path) {
+    write(
+        root,
+        "String/String_000.wz",
+        &corpus_builder::world_strings_pkg1(),
+    );
+    write(root, "Etc/Etc_000.wz", &corpus_builder::mob_location_pkg1());
+    let font = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]
+    .into_iter()
+    .find_map(|path| std::fs::read(path).ok());
+    if let Some(font) = font {
+        write(
+            root,
+            "Etc/Etc_001.wz",
+            &corpus_builder::font_etc_pkg1(&font),
+        );
+    }
+}
+
+/// `(WZ 배치, 팩 배치)`. 게임 패치 뒤처럼 픽셀은 `Mob/_Canvas` 에 남고 `Mob`·`Skill` 이미지만 옮긴다.
+fn both_layouts(dir: &Path) -> (PathBuf, PathBuf) {
+    let (mob, canvas) = corpus_builder::outlink_mob_pkg1();
+    let models = corpus_builder::models_pkg1();
+    let (wz, packs) = (dir.join("Wz"), dir.join("Pack"));
+    for root in [&wz, &packs] {
+        shared(root);
+        write(root, "Mob/_Canvas/_Canvas_000.wz", &canvas);
+    }
+    write(&wz, "Mob/Mob_000.wz", &mob);
+    write(&wz, "Mob/Mob_001.wz", &models);
+    write(&wz, "Skill/Skill_000.wz", &models);
+    pack(&packs, "Mob_00000.ms", "Mob", &mob);
+    pack(&packs, "Mob_00001.ms", "Mob", &models);
+    pack(&packs, "Skill_00000.ms", "Skill", &models);
+    (wz, packs)
+}
+
+#[test]
+fn ops_give_the_same_result_for_packs_as_for_split_wz() {
+    let dir = tempfile::tempdir().unwrap();
+    let (wz, packs) = both_layouts(dir.path());
+    let engine = Engine::default();
+    let cases = [
+        ("node.list", json!({ "path": "Mob" })),
+        ("node.list", json!({ "path": "Skill/100.img/skill" })),
+        ("node.get", json!({ "path": "Mob/8800000.img", "depth": 3 })),
+        (
+            "node.search",
+            json!({ "path": "Mob", "name": "maxHP", "max_images": 50 }),
+        ),
+        (
+            "node.query",
+            json!({ "path": "Mob", "props": ["info/level>=10"] }),
+        ),
+        ("node.export_xml", json!({ "path": "Mob/0100100.img" })),
+        (
+            "canvas.export_png",
+            json!({ "path": "Mob/0100100.img/move/0" }),
+        ),
+        (
+            "canvas.export_anim",
+            json!({ "path": "Mob/0100100.img/move" }),
+        ),
+        (
+            "anim.overlay",
+            json!({ "layers": [{ "path": "Mob/0100100.img/move" }] }),
+        ),
+        ("mob.model", json!({ "path": "Mob/8800000.img" })),
+        ("mob.tooltip", json!({ "path": "Mob/8800000.img" })),
+        ("skill.model", json!({ "path": "Skill/100.img" })),
+        (
+            "skill.tooltip",
+            json!({ "path": "Skill/100.img/skill/1001003" }),
+        ),
+    ];
+    let tooltips = [
+        (
+            "tooltip.image",
+            json!({ "kind": "mob", "paths": ["Mob/8800000.img"] }),
+        ),
+        (
+            "tooltip.image",
+            json!({ "kind": "skill", "paths": ["Skill/100.img/skill/1001003"] }),
+        ),
+    ];
+    let font = wz.join("Etc/Etc_001.wz").is_file();
+    for (op, input) in cases
+        .into_iter()
+        .chain(tooltips.into_iter().filter(|_| font))
+    {
+        let run = |root: &Path| {
+            let mut out = call(&engine, op, root, input.clone())
+                .unwrap_or_else(|err| panic!("{op} {input} {}: {err:?}", root.display()));
+            // 팩의 목록은 이름순이라 순서만 다르다.
+            if let Some(children) = out["children"].as_array_mut() {
+                children.sort_by_key(|c| c["name"].to_string());
+            }
+            out
+        };
+        let (want, got) = (run(&wz), run(&packs));
+        assert_eq!(got, want, "{op} {input}");
+        assert!(!got.to_string().contains("\"error\""), "{op}: {got}");
+    }
+}
+
+#[test]
+fn links_reach_a_folder_that_only_packs_have() {
+    // `Mob` 폴더가 아예 없고 픽셀 팩도 `Packs` 에 있다. 팩 파일 하나를 루트로 열어도 찾는다.
+    let dir = tempfile::tempdir().unwrap();
+    let (wz, _) = both_layouts(dir.path());
+    let (mob, canvas) = corpus_builder::outlink_mob_pkg1();
+    let root = dir.path().join("Only");
+    let main = pack(&root, "Mob_00000.ms", "Mob", &mob);
+    pack(&root, "Mob_00001.ms", "Mob/_Canvas", &canvas);
+    let engine = Engine::default();
+    let input = json!({ "path": "Mob/0100100.img/move/0" });
+    let want = call(&engine, "canvas.export_png", &wz, input.clone()).unwrap();
+    assert_eq!(want["width"], 3);
+    for root in [&root, &main] {
+        let got = call(&engine, "canvas.export_png", root, input.clone()).unwrap();
+        assert_eq!(got, want, "{}", root.display());
+    }
+}
+
+#[test]
+fn a_pack_image_wins_over_the_wz_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    let body = corpus_builder::canvas_img_body();
+    write(
+        &root,
+        "Mob/Mob_000.wz",
+        &corpus_builder::pkg1_with_images(&[("8800000.img", &body)]),
+    );
+    pack(&root, "Mob_00000.ms", "Mob", &corpus_builder::models_pkg1());
+    let out = call(
+        &Engine::default(),
+        "node.get",
+        &root,
+        json!({ "path": "Mob/8800000.img/info/level", "depth": 0 }),
+    )
+    .unwrap();
+    assert_eq!(out["node"]["value"], 10);
+}
+
+#[test]
+fn an_unreadable_pack_blocks_only_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, root) = both_layouts(dir.path());
+    write(&root, "Packs/Skill_00001.ms", b"not a pack");
+    write(&root, "Packs/other.mn", b"not a pack");
+    let engine = Engine::default();
+    let get = |path: &str| call(&engine, "node.get", &root, json!({ "path": path }));
+    get("Mob/8800000.img").unwrap();
+    get("String/Mob.img").unwrap();
+    // `Skill` 은 이미지가 빠졌을 수 있으니 없는 척하지 않고 알린다.
+    let err = get("Skill/100.img").unwrap_err();
+    assert_ne!(err.code, ErrorCode::NotFound);
+    assert!(err.message.contains("Skill_00001.ms"), "{}", err.message);
+    // 어느 폴더의 것인지 모르는 팩은 경로를 찾지 못했을 때 함께 적는다.
+    let err = get("Nope/1.img").unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    assert!(err.message.contains("other.mn"), "{}", err.message);
+}
+
+#[test]
+fn packs_are_opened_once_and_again_after_a_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Data");
+    let models = corpus_builder::models_pkg1();
+    pack(&root, "Mob_00000.ms", "Mob", &models);
+    let engine = Engine::default();
+    let get = |path: &str| call(&engine, "node.get", &root, json!({ "path": path }));
+    get("Mob/8800000.img").unwrap();
+    get("Mob/8800000.img").unwrap();
+    let stats = engine.stats();
+    assert_eq!((stats.open_archives, stats.archive_misses), (1, 1));
+
+    get("Skill/100.img").unwrap_err();
+    pack(&root, "Skill_00000.ms", "Skill", &models);
+    get("Skill/100.img").unwrap();
+    assert_eq!(engine.stats().open_archives, 2);
+    engine.close_all();
+    assert_eq!(engine.stats().open_archives, 0);
+}
+
+#[test]
+fn cancelled_while_opening_packs_is_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, root) = both_layouts(dir.path());
+    let engine = Engine::default();
+    let cancelled = OpContext::new(
+        Arc::new(AtomicBool::new(true)),
+        ArtifactPolicy::new(std::env::temp_dir()),
+    );
+    let err = Registry::builtin()
+        .dispatch(
+            &engine,
+            "node.get",
+            json!({ "root": root, "path": "Mob" }),
+            &cancelled,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Cancelled);
+    assert_eq!(engine.stats().open_archives, 0);
+}
+
+#[test]
+fn data_root_lookup_prefers_the_pack_image_to_the_canvas_one() {
+    use wz_avatar::WzLookup as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, root) = both_layouts(dir.path());
+    let lookup = wz_avatar::DataRootLookup::new(&root);
+    // `stand` 는 본 이미지에만 있고, 픽셀은 `_outlink` 를 따라 같은 이름의 `_Canvas` 이미지에서 온다.
+    assert!(lookup.find_node("Mob/0100100.img/stand").is_some());
+    let png = lookup.find_png("Mob/0100100.img/move/0").unwrap();
+    assert_eq!((png.width, png.height), (3, 2));
+}

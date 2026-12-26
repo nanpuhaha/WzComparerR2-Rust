@@ -147,6 +147,25 @@ impl DirTree {
         None
     }
 
+    /// `/A/B` 같은 디렉터리 경로의 블록. 빈 경로는 루트다. 커서 규칙은 [`Self::find_offset`] 과 같다.
+    pub fn find_dir(&self, path: &str) -> Option<&DirBlock> {
+        let mut cursor = 0usize;
+        let mut block = &self.root;
+        for seg in path.split('/').filter(|s| !s.is_empty()) {
+            let idx = block.entries.iter().position(|e| {
+                e.node_type == node_type::DIRECTORY && e.name.as_deref() == Some(seg)
+            })?;
+            for e in &block.entries[..idx] {
+                if e.node_type == node_type::DIRECTORY {
+                    self.skip_subtree(&mut cursor, 0);
+                }
+            }
+            block = self.blocks.get(cursor)?;
+            cursor += 1;
+        }
+        Some(block)
+    }
+
     /// 경로의 조각마다 그 블록에서 맞는 엔트리가 하나뿐인지([`Self::find_offset`] 이 고른 엔트리가 이름만으로
     /// 정해지는지). 같은 이름의 이미지·디렉터리가 둘 이상이면 false 다. 경로가 없어도 false.
     ///
