@@ -125,3 +125,26 @@ fn set_tooltip_lines_match_csharp() {
     assert_eq!(compared, 32);
     assert!(different.is_empty(), "{}", different.join("\n"));
 }
+
+/// 원본이 `NullReferenceException` 으로 멈추는 `no_prop_string`(`GetGearPropString` 이 null 인
+/// `incCriticaldamage`)에서 Rust 는 그 줄만 건너뛰고 제목과 `STR` 줄은 남긴다.
+#[test]
+fn no_prop_string_skips_only_the_unknown_line() {
+    let cases: Value =
+        serde_json::from_str(include_str!("fixtures/set_tooltip_v22_cases.json")).unwrap();
+    let case = cases["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "no_prop_string")
+        .unwrap();
+    for combine in [true, false] {
+        let tooltip = build_set_item_tooltip(&set_from(case), None, combine);
+        let lines: Vec<String> = tooltip
+            .effects
+            .into_iter()
+            .flat_map(|e| std::iter::once(e.title).chain(e.lines))
+            .collect();
+        assert_eq!(lines, ["2세트 효과", "STR  +1"], "combine={combine}");
+    }
+}

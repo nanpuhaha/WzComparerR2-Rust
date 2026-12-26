@@ -1342,7 +1342,7 @@ C#: `-- itemcosmetic <Data> <String_000.wz>`.
   합산 켬/끔, 릴리스 `m26111600`) 중 32건과 일치한다. 나머지 2건은
   `GetGearPropString` 이 null 인 속성
   (`incCriticaldamage`)에서 원본이 `NullReferenceException` 을 내는 케이스다
-  (Rust 는 그 줄을 건너뜀). `Option`·파츠 목록은 대조하지 않았다.
+  (Rust 는 그 줄만 건너뛰고 제목과 `STR` 줄을 낸다. `no_prop_string_skips_only_the_unknown_line` 이 확인). `Option`·파츠 목록은 대조하지 않았다.
 
 ### `Clone`
 
