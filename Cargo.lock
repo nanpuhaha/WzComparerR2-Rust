@@ -1838,9 +1838,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty_spine"
-version = "0.7.2"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4463ab8fce5d929924947496366fd1e8e1eaf4e5e317233a0d1022ae897561d6"
+checksum = "5e4cbd4b95cd48d91f36f7384b1361a12c668275cf004cc20c3014042b73cf70"
 
 [[package]]
 name = "schemars"

@@ -20,7 +20,7 @@ runtime = ["dep:rusty_spine"]
 
 [dependencies]
 serde_json.workspace = true
-rusty_spine = { version = "0.7", optional = true, default-features = false, features = ["draw_functions"] }
+rusty_spine = { version = "0.8", optional = true, default-features = false, features = ["draw_functions"] }
 
 [lints.rust]
 # unsafe 는 `runtime.rs` 의 아틀라스 페이지 표지 읽기, 메시 정점·클리핑 배열 읽기, 시퀀스 영역
