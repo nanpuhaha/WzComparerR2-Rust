@@ -29,11 +29,12 @@ use serde_json::{json, Value};
 /// 창이 뜨거나 닫히기를 기다리는 한도. 소프트웨어 렌더러를 쓰는 CI 의 첫 실행은 느리다.
 const PATIENCE: Duration = Duration::from_secs(90);
 
+/// 실패한 시험의 GUI 를 끝내는 명령의 한도.
+const KILL_LIMIT: Duration = Duration::from_secs(20);
+
 #[test]
 #[ignore = "화면과 빌드한 wz-gui(WZ_GUI)가 필요하다"]
 fn closing_the_window_leaves_the_daemon_for_cli_and_mcp() {
-    let gui_exe = std::env::var_os("WZ_GUI").expect("WZ_GUI 로 wz-gui 실행 파일을 준다");
-    let gui_exe = std::fs::canonicalize(gui_exe).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("Data").join("Item");
     std::fs::create_dir_all(&data).unwrap();
@@ -49,7 +50,12 @@ fn closing_the_window_leaves_the_daemon_for_cli_and_mcp() {
     assert_eq!(daemon_pid(&socket, dir.path()), None);
 
     // 사용자가 GUI 를 켠다: 데몬이 없으므로 GUI 가 띄운다.
-    let mut gui = Gui::open(&gui_exe, &socket, &config, dir.path());
+    let mut launch = gui_command(dir.path());
+    launch
+        .env("WZ_DAEMON_SOCKET", &socket)
+        .env("WZ_DAEMON_CONFIG", &config)
+        .env_remove("WZ_DAEMON");
+    let mut gui = Gui::open(&mut launch);
     let pid = wait_for("GUI 가 데몬을 띄우기", || {
         gui.assert_running();
         daemon_pid(&socket, dir.path())
@@ -87,6 +93,22 @@ fn closing_the_window_leaves_the_daemon_for_cli_and_mcp() {
     let mcp = common::mcp_node_list(&socket, dir.path());
     assert_eq!(mcp["result"]["isError"], false, "{mcp}");
     assert_eq!(daemon_pid(&socket, dir.path()), Some(pid));
+}
+
+/// 시험이 GUI 의 pid 를 찾기 전에 실패해도 `wz-gui` 가 남지 않는다.
+#[test]
+#[ignore = "화면과 빌드한 wz-gui(WZ_GUI)가 필요하다"]
+fn a_failed_test_leaves_no_gui_even_before_its_pid_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut launch = gui_command(dir.path());
+    launch.env("WZ_DAEMON", "off");
+    let mut gui = Gui::open(&mut launch);
+    let pid = std::mem::take(&mut gui.pid);
+    assert!(desktop::is_running(pid));
+    drop(gui);
+    wait_for("남은 GUI 가 끝나기", || {
+        (!desktop::is_running(pid)).then_some(())
+    });
 }
 
 /// 끝나지 않는 단계는 마감에 이름을 남기고 멈춘다. 끝나지 않는 프로세스로 앞에서 도는 데몬을 쓴다.
@@ -140,6 +162,19 @@ fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// `WZ_GUI` 의 `wz-gui` 를 띄우는 `wz gui --wait`. 정리할 때 자식까지 함께 끝낼 수 있게 띄운다.
+fn gui_command(dir: &Path) -> Command {
+    let exe = std::env::var_os("WZ_GUI").expect("WZ_GUI 로 wz-gui 실행 파일을 준다");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wz"));
+    command
+        .args(["gui", "--wait"])
+        .current_dir(dir)
+        .env("WZ_GUI", std::fs::canonicalize(exe).unwrap());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
+}
+
 /// `wz gui --wait` 와 그 자식 `wz-gui`. `--wait` 라 종료 코드가 GUI 의 것이다.
 struct Gui {
     launcher: Child,
@@ -147,17 +182,12 @@ struct Gui {
 }
 
 impl Gui {
-    fn open(exe: &Path, socket: &str, config: &Path, dir: &Path) -> Self {
-        let launcher = Command::new(env!("CARGO_BIN_EXE_wz"))
-            .args(["gui", "--wait"])
-            .current_dir(dir)
-            .env("WZ_GUI", exe)
-            .env("WZ_DAEMON_SOCKET", socket)
-            .env("WZ_DAEMON_CONFIG", config)
-            .env_remove("WZ_DAEMON")
-            .spawn()
-            .unwrap();
-        let mut gui = Self { launcher, pid: 0 };
+    fn open(command: &mut Command) -> Self {
+        // 여기서부터 실패하면 `Drop` 이 정리한다. 그때 `pid` 는 아직 모를 수 있다.
+        let mut gui = Self {
+            launcher: command.spawn().unwrap(),
+            pid: 0,
+        };
         gui.pid = wait_for("wz gui 가 wz-gui 를 띄우기", || {
             gui.assert_running();
             desktop::gui_child_of(gui.launcher.id())
@@ -184,11 +214,13 @@ impl Gui {
 }
 
 impl Drop for Gui {
-    /// 시험이 도중에 실패해도 창을 남기지 않는다.
+    /// 시험이 도중에 실패해도 창을 남기지 않는다. GUI 의 pid 를 찾기 전일 수 있고 실행기만 죽이면
+    /// GUI 는 살아남으므로, 실행기가 살아 있을 때 자식까지 한꺼번에 끝낸다. 패닉 중에도 불리니
+    /// 여기서는 패닉하지 않는다.
     fn drop(&mut self) {
         if matches!(self.launcher.try_wait(), Ok(None)) {
-            if self.pid != 0 {
-                desktop::kill(self.pid);
+            if let Err(err) = desktop::kill_tree(self.launcher.id()) {
+                eprintln!("{err}");
             }
             let _ = self.launcher.kill();
             let _ = self.launcher.wait();
@@ -206,7 +238,7 @@ fn run(command: &mut Command) -> Output {
 mod desktop {
     use std::process::Command;
 
-    use super::run;
+    use super::{common, run, KILL_LIMIT};
 
     /// `parent` 가 띄운 프로세스(`wz gui --wait` 의 자식은 GUI 하나다). `wz` 는 명령을 주 스레드가
     /// 아닌 스레드에서 돌리므로 모든 스레드의 자식을 본다.
@@ -235,8 +267,17 @@ mod desktop {
         })
     }
 
-    pub fn kill(pid: u32) {
-        let _ = Command::new("kill").arg(pid.to_string()).status();
+    /// `gui_command` 가 만든 프로세스 그룹을 모두 끝낸다.
+    pub fn kill_tree(launcher: u32) -> Result<(), String> {
+        let mut kill = Command::new("kill");
+        kill.args(["-KILL", "--", &format!("-{launcher}")]);
+        common::output_within("GUI 정리", &mut kill, KILL_LIMIT).map(drop)
+    }
+
+    pub fn is_running(pid: u32) -> bool {
+        // 부모가 회수하지 않은 좀비는 끝난 것으로 본다.
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|stat| !stat.contains(") Z "))
     }
 }
 
@@ -244,7 +285,7 @@ mod desktop {
 mod desktop {
     use std::process::Command;
 
-    use super::run;
+    use super::{common, run, KILL_LIMIT};
 
     fn powershell(script: &str) -> String {
         let out = run(Command::new("powershell").args([
@@ -270,9 +311,16 @@ mod desktop {
         powershell(&format!("(Get-Process -Id {pid}).CloseMainWindow()")) == "True"
     }
 
-    pub fn kill(pid: u32) {
-        let _ = Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output();
+    /// 실행기와 그 자손을 모두 끝낸다.
+    pub fn kill_tree(launcher: u32) -> Result<(), String> {
+        let mut kill = Command::new("taskkill");
+        kill.args(["/F", "/T", "/PID", &launcher.to_string()]);
+        common::output_within("GUI 정리", &mut kill, KILL_LIMIT).map(drop)
+    }
+
+    pub fn is_running(pid: u32) -> bool {
+        powershell(&format!(
+            "[bool](Get-Process -Id {pid} -ErrorAction SilentlyContinue)"
+        )) == "True"
     }
 }
