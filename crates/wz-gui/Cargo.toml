@@ -37,7 +37,7 @@ wz-openapi = { path = "../../crates/wz-openapi" }
 eframe = { version = "0.37", features = ["wgpu"] }
 egui = "0.37"
 glam = "0.34"
-rfd = "0.15"
+rfd = "0.18"
 wgpu = "30"
 pollster = "1.0"
 sha2 = "0.10"
