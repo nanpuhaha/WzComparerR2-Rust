@@ -42,7 +42,7 @@ tracing-subscriber.workspace = true
 
 # `wz daemon start`·`wz gui` 가 표준 핸들 상속을 끈다(#89). 이미 트리에 있는 버전과 같다.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation"] }
 
 [dev-dependencies]
 tempfile.workspace = true
