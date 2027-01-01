@@ -466,6 +466,11 @@ pub struct AppState {
     pub chair_guild: String,
     pub camera: Camera2D,
     pub viewport_texture: Option<TextureHandle>,
+    /// 이 상태를 가리키는 번호. 프로세스에 하나뿐인 맵 렌더 장치(`render_bridge`)에 지금 올라 있는
+    /// 그림이 이 상태의 것인지 가릴 때 쓴다.
+    pub viewport_owner: u64,
+    /// 맵 그림이 바뀔 때마다 하나씩 올린다. 올려 둔 그림을 다시 올리게 한다.
+    pub viewport_assets_generation: u64,
     pub viewport_dirty: bool,
     /// 맵 데이터가 바뀌었을 때만 true. 카메라만 바뀔 때는 false.
     pub viewport_map_dirty: bool,
@@ -680,6 +685,11 @@ impl Default for AppState {
             chair_guild: String::new(),
             camera: Camera2D::new(512.0, 512.0),
             viewport_texture: None,
+            viewport_owner: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
+            viewport_assets_generation: 0,
             viewport_dirty: true,
             viewport_map_dirty: true,
             viewport_cached_layers: Vec::new(),

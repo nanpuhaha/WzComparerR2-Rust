@@ -395,6 +395,312 @@ fn apply_water_shaders(
     rgba.copy_from_slice(&composed);
 }
 
+/// 맵을 그리는 렌더 장치와, 지금 올라 있는 그림의 바뀜 확인 값.
+struct ViewportGpu {
+    rc: wz_render::RenderContext,
+    assets: Option<u64>,
+}
+
+static VIEWPORT_GPU: std::sync::Mutex<Option<ViewportGpu>> = std::sync::Mutex::new(None);
+
+/// 맵을 그릴 때 올리는 그림(텍스처)을 하나씩 `visit` 에 넘긴다. 올리기와 바뀜 확인이 같은 목록을
+/// 보도록 한곳에 둔다.
+fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32, u32, &[u8])) {
+    if let Some((bw, bh, bpx)) = &state.map_back_image {
+        visit(GpuKey(2), *bw, *bh, bpx);
+    }
+    for (i, layer) in state.map_layer_images.iter().enumerate() {
+        visit(layer_key(i), layer.width, layer.height, &layer.rgba);
+    }
+    for (i, view) in state.map_reactor_images.iter().enumerate() {
+        for (si, (_, animation)) in view.stages.iter().enumerate() {
+            for (f, frame) in animation.frames.iter().enumerate() {
+                visit(
+                    reactor_key(i, si, false, f),
+                    frame.width,
+                    frame.height,
+                    &frame.rgba,
+                );
+            }
+        }
+        for (si, (_, animation)) in view.hits.iter().enumerate() {
+            for (f, frame) in animation.frames.iter().enumerate() {
+                visit(
+                    reactor_key(i, si, true, f),
+                    frame.width,
+                    frame.height,
+                    &frame.rgba,
+                );
+            }
+        }
+    }
+    for (i, layer) in state.map_background_images.iter().enumerate() {
+        for (f, (fw, fh, fpx)) in layer.frames.iter().enumerate() {
+            visit(GpuKey(10_000 + i as u32 * 64 + f as u32), *fw, *fh, fpx);
+        }
+    }
+    for (i, water) in state.map_waters.iter().enumerate() {
+        for (f, frame) in water.frames.iter().enumerate() {
+            for (t, (w, h, rgba)) in frame.textures.iter().enumerate() {
+                visit(water_key(i, f, t), *w, *h, rgba);
+            }
+        }
+    }
+    for (i, life) in state.map_lifes.iter().enumerate() {
+        for (f, frame) in life.animation.frames.iter().enumerate() {
+            visit(life_key(i, f), frame.width, frame.height, &frame.rgba);
+        }
+    }
+    for (i, portal) in state.map_portals.iter().enumerate() {
+        for (f, frame) in portal.animation.frames.iter().enumerate() {
+            visit(portal_key(i, f), frame.width, frame.height, &frame.rgba);
+        }
+    }
+    for (i, view) in state.map_illuminants.iter().enumerate() {
+        for (f, frame) in view.start_anim.frames.iter().enumerate() {
+            visit(
+                illuminant_key(i, 0, f),
+                frame.width,
+                frame.height,
+                &frame.rgba,
+            );
+        }
+        for (f, frame) in view.end_anim.frames.iter().enumerate() {
+            visit(
+                illuminant_key(i, 1, f),
+                frame.width,
+                frame.height,
+                &frame.rgba,
+            );
+        }
+    }
+    if let Some(skill) = &state.skill_view {
+        for (f, frame) in skill.frames.iter().enumerate() {
+            visit(
+                GpuKey(50_000 + f as u32),
+                frame.width,
+                frame.height,
+                &frame.rgba,
+            );
+        }
+    }
+    for (i, layer) in state.map_particle_layers.iter().enumerate() {
+        let (pw, ph, ppx) = &layer.texture;
+        visit(GpuKey(600 + i as u32), *pw, *ph, ppx);
+    }
+}
+
+/// 올린 그림이 지금 상태와 같은지 가리는 값. 픽셀은 읽지 않고, 그림마다 열쇠·크기와 픽셀 버퍼의
+/// 자리를 섞는다. 맵을 새로 열거나 닫으면 버퍼가 새로 생기므로 값이 바뀐다.
+fn viewport_assets_fingerprint(state: &AppState) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    state.viewport_owner.hash(&mut hasher);
+    state.viewport_assets_generation.hash(&mut hasher);
+    for_each_viewport_texture(state, |key, width, height, pixels| {
+        key.0.hash(&mut hasher);
+        width.hash(&mut hasher);
+        height.hash(&mut hasher);
+        pixels.len().hash(&mut hasher);
+        (pixels.as_ptr() as usize).hash(&mut hasher);
+    });
+    hasher.finish()
+}
+
+/// 지금 상태의 맵을 `viewport_size` 크기로 그려 RGBA 픽셀을 돌려준다. 렌더 장치를 만들 수 없거나
+/// 그리기에 실패하면 `None`.
+fn render_viewport_pixels(state: &mut AppState) -> Option<Vec<u8>> {
+    let (w, h) = state.viewport_size;
+    // 렌더 장치는 프로세스에 하나만 만들어 계속 쓰고, 맵 그림은 바뀌었을 때만 다시 올린다. 예전에는
+    // 그릴 때마다 장치를 새로 만들고 맵의 그림을 모두 다시 올려서, 오브젝트가 많은 맵은 한 프레임에
+    // 1~2초씩 걸렸다(Windows 확인). 장치를 잠가 두고 쓰므로 여러 스레드(병렬 시험)가 동시에 소프트웨어
+    // 렌더 장치를 만들거나 쓰지 않는다.
+    let mut gpu = VIEWPORT_GPU
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if gpu.is_none() {
+        let rc = wz_render::RenderContext::new_headless().ok()?;
+        *gpu = Some(ViewportGpu { rc, assets: None });
+    }
+    let gpu = gpu.as_mut().expect("위에서 만들었다");
+    let mut packer = AtlasShelfPacker::new(64, 64);
+    let slot = packer
+        .allocate_and_write(1, 1, &[255, 255, 255, 255])
+        .unwrap();
+    let atlas_key = slot.key;
+    let atlas_w = 64u32;
+    let atlas_h = 64u32;
+    let assets = viewport_assets_fingerprint(state);
+    if gpu.assets != Some(assets) {
+        gpu.rc.clear_textures();
+        for page in packer.pages() {
+            let _ = gpu
+                .rc
+                .create_texture(page.key, page.width, page.height, &page.pixels);
+        }
+        for_each_viewport_texture(state, |key, width, height, pixels| {
+            let _ = gpu.rc.create_texture(key, width, height, pixels);
+        });
+        gpu.assets = Some(assets);
+        // 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
+        state.viewport_map_dirty = true;
+    }
+    let rc = &mut gpu.rc;
+
+    // 맵 데이터가 바뀌었을 때만 레이어 쿼드를 재구축한다 (캐시).
+    if state.viewport_map_dirty {
+        state.viewport_map_dirty = false;
+        state.viewport_cached_layers.clear();
+        state.viewport_cached_has_back = false;
+        if state.map_back_image.is_some()
+            || !state.map_layer_images.is_empty()
+            || !state.map_background_images.is_empty()
+        {
+            state.viewport_cached_has_back = state.map_back_image.is_some();
+            // back (non-front): z = -1000
+            if state.map_back_image.is_some() && state.map_background_images.is_empty() {
+                state
+                    .viewport_cached_layers
+                    .push((GpuKey(2), [0.0, 0.0, 0.0, 0.0], -1000.0));
+            }
+            // 오브젝트·타일: 이미 `layer_order` 순서다. z 는 -500 부터 그 순서대로 조금씩 올린다.
+            for (i, layer) in state.map_layer_images.iter().enumerate() {
+                state.viewport_cached_layers.push((
+                    layer_key(i),
+                    [
+                        layer.x as f32,
+                        layer.y as f32,
+                        layer.width as f32,
+                        layer.height as f32,
+                    ],
+                    -500.0 + i as f32 * 1e-3,
+                ));
+            }
+        }
+    }
+
+    let mut batch = SpriteBatch::new();
+    if !state.viewport_cached_layers.is_empty()
+        || state.viewport_cached_has_back
+        || !state.map_background_images.is_empty()
+        || !state.map_waters.is_empty()
+        || !state.map_reactor_images.is_empty()
+        || !state.map_lifes.is_empty()
+        || !state.map_portals.is_empty()
+        || state.skill_view.is_some()
+        || !state.map_illuminants.is_empty()
+    {
+        draw_water_layers(&mut batch, state, false);
+        draw_background_layers(&mut batch, state, false);
+        // 캐시된 레이어를 z 순서로 정렬해 push
+        let mut sorted: Vec<&(GpuKey, [f32; 4], f32)> =
+            state.viewport_cached_layers.iter().collect();
+        sorted.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        for (key, rect, z) in sorted {
+            if key.0 == 2 {
+                if let Some((bw, bh, _)) = &state.map_back_image {
+                    batch.push_quad(
+                        *key,
+                        [0.0, 0.0, *bw as f32, *bh as f32],
+                        *z,
+                        [0.0, 0.0, 1.0, 1.0],
+                        [1.0, 1.0, 1.0, 1.0],
+                    );
+                }
+            } else {
+                batch.push_quad(*key, *rect, *z, [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]);
+            }
+        }
+    } else if state.map_back_image.is_none()
+        && state.map_layer_images.is_empty()
+        && state.map_reactor_images.is_empty()
+        && state.map_background_images.is_empty()
+        && state.map_waters.is_empty()
+    {
+        // 그리드 폴백
+        for gx in -2..=2i32 {
+            for gy in -2..=2i32 {
+                let color = [
+                    0.3 + (gx as f32 + 2.0) * 0.12,
+                    0.3 + (gy as f32 + 2.0) * 0.12,
+                    0.6,
+                    1.0,
+                ];
+                let x = gx as f32 * 40.0 - 20.0;
+                let y = gy as f32 * 40.0 - 20.0;
+                batch.push_quad(
+                    atlas_key,
+                    [x, y, 36.0, 36.0],
+                    0.0,
+                    slot.rect.uv(atlas_w, atlas_h),
+                    color,
+                );
+            }
+        }
+        draw_background_layers(&mut batch, state, true);
+        draw_water_layers(&mut batch, state, true);
+    }
+    draw_lifes(&mut batch, state);
+    draw_portals(&mut batch, state);
+    draw_illuminants(&mut batch, state);
+    draw_skill(&mut batch, state);
+    draw_reactors(&mut batch, state);
+    // map particles: 원본 ParticleSystem.Draw 와 같은 계산.
+    // 시뮬레이션 상태가 준비되면 실제 적분 결과를, 아니면 기존 정적
+    // 샘플링으로 폴백한다.
+    if !state.map_particle_layers.is_empty() {
+        let center = [state.camera.center.x, state.camera.center.y];
+        let time = state.map_particle_time;
+        let use_sim = state.map_particle_sims.len() == state.map_particle_layers.len();
+        for (i, layer) in state.map_particle_layers.iter().enumerate() {
+            let blend = crate::particles::blend_mode(&layer.desc);
+            let z = 100.0 + layer.z as f32;
+            let sprites = if use_sim {
+                state.map_particle_sims[i].sprites(layer, center)
+            } else {
+                crate::particles::sample_layer(layer, time, center)
+            };
+            for sprite in sprites {
+                crate::particles::append_sprite(
+                    &mut batch,
+                    GpuKey(600 + i as u32),
+                    &sprite,
+                    z,
+                    blend,
+                );
+            }
+        }
+    }
+    // map light: 원본 LightRenderer.DrawSpotLight 와 동일한 가산 메시.
+    if let Some(light) = state.current_map.as_ref().and_then(|m| m.light.as_ref()) {
+        for l in &light.lights {
+            SpotLight {
+                pos: [l.x as f32, l.y as f32],
+                inner_radius: l.inner_radius as f32,
+                outer_radius: l.outer_radius as f32,
+                inner_angle: l.inner_angle as f32,
+                outer_angle: l.outer_angle as f32,
+                color: argb_components(l.color),
+            }
+            .append(&mut batch, atlas_key, 2000.0);
+        }
+    }
+    batch.finish();
+
+    let uniforms = state.camera.build_uniforms(0.0, 0.0);
+    let clear = if state.map_waters.is_empty() {
+        [0.08, 0.08, 0.12, 1.0]
+    } else {
+        [0.08, 0.08, 0.12, 0.0]
+    };
+    rc.render_to_rgba(w, h, &batch, &uniforms, clear)
+        .ok()
+        .map(|mut rgba| {
+            apply_water_shaders(rc, &mut rgba, w, h, state, &uniforms);
+            rgba
+        })
+}
+
 pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     let animated_background = state
         .map_background_images
@@ -450,18 +756,15 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         };
         state.map_life_time += dt;
         state.map_life_last = now;
+        // 발판 표는 빌려 쓴다. 무거운 맵에서 프레임마다 표 전체를 복제하면 그만큼 느려진다.
+        let no_footholds = std::collections::HashMap::new();
         let footholds = state
             .current_map
             .as_ref()
-            .map(|m| m.footholds_by_id.clone())
-            .unwrap_or_default();
+            .map_or(&no_footholds, |m| &m.footholds_by_id);
+        let target = [state.camera.center.x, state.camera.center.y];
         for life in &mut state.map_lifes {
-            life.tick(
-                dt,
-                state.map_life_time,
-                &footholds,
-                [state.camera.center.x, state.camera.center.y],
-            );
+            life.tick(dt, state.map_life_time, footholds, target);
         }
         state.viewport_dirty = true;
         ui.ctx().request_repaint();
@@ -541,16 +844,28 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     // - 다른 위젯(Tab 으로 고른 슬라이더·버튼 등)에 포커스가 있으면 방향키만 양보한다. WASD 를 쓰는
     //   위젯은 글자 입력칸뿐이다.
     // - Alt+←/→ 는 트리 기록 이동이라 쓰지 않는다. Alt+↑/↓ 와 Alt+WASD 는 그대로 움직인다.
-    // - 다른 위젯이 쓰는 동안 눌린 키는 그 키를 뗄 때까지 쓰지 않는다. Alt+→ 에서 Alt 를 먼저 떼거나,
-    //   키를 누른 채 입력칸 밖을 클릭해도 같은 누름으로 맵이 움직이지 않는다.
+    // - 다른 위젯이 쓰는 동안 눌려 있던 키는 그 누름이 끝날 때까지 쓰지 않는다. 누르기 시작한 때가
+    //   아니라 한 번이라도 겹치면 그렇다. Alt+→ 에서 Alt 를 먼저 떼거나, 키를 누른 채 입력칸 밖을
+    //   클릭하거나, → 로 움직이는 중에 Alt 를 톡 쳐도 같은 누름으로는 맵이 움직이지 않는다.
+    // - 새로 누르면(반복 입력이 아닌 누름) 다시 쓴다. 한 프레임 안에 떼고 다시 누르면 프레임 끝의
+    //   `key_down` 만으로는 뗀 것이 보이지 않으므로, 그 프레임의 누름 이벤트로 가린다(Windows 확인).
     // 포커스는 입력칸·DragValue 클릭과 Tab 으로 생기고, 그 위젯 밖을 클릭하면 풀린다. 뷰포트 자신은
     // 포커스를 받지 않는다(아래 `allocate_response`). 이미 생긴 관성은 막지 않고 그대로 줄어든다.
     {
         let typing = ui.ctx().text_edit_focused();
         let widget_focused = ui.ctx().egui_wants_keyboard_input();
-        let (down, alt, boost) = ui.input(|i| {
+        let (down, fresh, alt, boost) = ui.input(|i| {
             (
                 PAN_KEYS.map(|key| i.key_down(key)),
+                PAN_KEYS.map(|key| {
+                    i.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::Key { key: k, pressed: true, repeat: false, .. }
+                                if *k == key
+                        )
+                    })
+                }),
                 i.modifiers.alt,
                 i.modifiers.ctrl,
             )
@@ -567,6 +882,8 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 held[k] = false;
             } else if taken {
                 held[k] = true;
+            } else if fresh[k] {
+                held[k] = false;
             }
             pressed[k] = down[k] && !held[k];
         }
@@ -684,256 +1001,8 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if state.viewport_dirty {
         state.viewport_dirty = false;
-        let (w, h) = state.viewport_size;
-        let mut rc = match wz_render::RenderContext::new_headless() {
-            Ok(r) => r,
-            Err(_) => return,
-        };
-        let mut packer = AtlasShelfPacker::new(64, 64);
-        let slot = packer
-            .allocate_and_write(1, 1, &[255, 255, 255, 255])
-            .unwrap();
-        let atlas_key = slot.key;
-        let atlas_w = 64u32;
-        let atlas_h = 64u32;
-        for page in packer.pages() {
-            let _ = rc.create_texture(page.key, page.width, page.height, &page.pixels);
-        }
-
-        // 맵 데이터가 바뀌었을 때만 레이어 쿼드를 재구축한다 (캐시).
-        if state.viewport_map_dirty {
-            state.viewport_map_dirty = false;
-            state.viewport_cached_layers.clear();
-            state.viewport_cached_has_back = false;
-            if state.map_back_image.is_some()
-                || !state.map_layer_images.is_empty()
-                || !state.map_background_images.is_empty()
-            {
-                state.viewport_cached_has_back = state.map_back_image.is_some();
-                // back (non-front): z = -1000
-                if state.map_back_image.is_some() && state.map_background_images.is_empty() {
-                    state
-                        .viewport_cached_layers
-                        .push((GpuKey(2), [0.0, 0.0, 0.0, 0.0], -1000.0));
-                }
-                // 오브젝트·타일: 이미 `layer_order` 순서다. z 는 -500 부터 그 순서대로 조금씩 올린다.
-                for (i, layer) in state.map_layer_images.iter().enumerate() {
-                    state.viewport_cached_layers.push((
-                        layer_key(i),
-                        [
-                            layer.x as f32,
-                            layer.y as f32,
-                            layer.width as f32,
-                            layer.height as f32,
-                        ],
-                        -500.0 + i as f32 * 1e-3,
-                    ));
-                }
-            }
-        }
-
-        let mut batch = SpriteBatch::new();
-        if !state.viewport_cached_layers.is_empty()
-            || state.viewport_cached_has_back
-            || !state.map_background_images.is_empty()
-            || !state.map_waters.is_empty()
-            || !state.map_reactor_images.is_empty()
-            || !state.map_lifes.is_empty()
-            || !state.map_portals.is_empty()
-            || state.skill_view.is_some()
-            || !state.map_illuminants.is_empty()
-        {
-            // 텍스처 업로드 (새 RenderContext 이므로 매 렌더 필요)
-            if let Some((bw, bh, bpx)) = &state.map_back_image {
-                let _ = rc.create_texture(GpuKey(2), *bw, *bh, bpx);
-            }
-            for (i, layer) in state.map_layer_images.iter().enumerate() {
-                let _ = rc.create_texture(layer_key(i), layer.width, layer.height, &layer.rgba);
-            }
-            for (i, view) in state.map_reactor_images.iter().enumerate() {
-                for (si, (_, animation)) in view.stages.iter().enumerate() {
-                    for (f, frame) in animation.frames.iter().enumerate() {
-                        let _ = rc.create_texture(
-                            reactor_key(i, si, false, f),
-                            frame.width,
-                            frame.height,
-                            &frame.rgba,
-                        );
-                    }
-                }
-                for (si, (_, animation)) in view.hits.iter().enumerate() {
-                    for (f, frame) in animation.frames.iter().enumerate() {
-                        let _ = rc.create_texture(
-                            reactor_key(i, si, true, f),
-                            frame.width,
-                            frame.height,
-                            &frame.rgba,
-                        );
-                    }
-                }
-            }
-            for (i, layer) in state.map_background_images.iter().enumerate() {
-                for (f, (fw, fh, fpx)) in layer.frames.iter().enumerate() {
-                    let _ =
-                        rc.create_texture(GpuKey(10_000 + i as u32 * 64 + f as u32), *fw, *fh, fpx);
-                }
-            }
-            for (i, water) in state.map_waters.iter().enumerate() {
-                for (f, frame) in water.frames.iter().enumerate() {
-                    for (t, (w, h, rgba)) in frame.textures.iter().enumerate() {
-                        let _ = rc.create_texture(water_key(i, f, t), *w, *h, rgba);
-                    }
-                }
-            }
-            for (i, life) in state.map_lifes.iter().enumerate() {
-                for (f, frame) in life.animation.frames.iter().enumerate() {
-                    let _ =
-                        rc.create_texture(life_key(i, f), frame.width, frame.height, &frame.rgba);
-                }
-            }
-            for (i, portal) in state.map_portals.iter().enumerate() {
-                for (f, frame) in portal.animation.frames.iter().enumerate() {
-                    let _ =
-                        rc.create_texture(portal_key(i, f), frame.width, frame.height, &frame.rgba);
-                }
-            }
-            for (i, view) in state.map_illuminants.iter().enumerate() {
-                for (f, frame) in view.start_anim.frames.iter().enumerate() {
-                    let _ = rc.create_texture(
-                        illuminant_key(i, 0, f),
-                        frame.width,
-                        frame.height,
-                        &frame.rgba,
-                    );
-                }
-                for (f, frame) in view.end_anim.frames.iter().enumerate() {
-                    let _ = rc.create_texture(
-                        illuminant_key(i, 1, f),
-                        frame.width,
-                        frame.height,
-                        &frame.rgba,
-                    );
-                }
-            }
-            if let Some(skill) = &state.skill_view {
-                for (f, frame) in skill.frames.iter().enumerate() {
-                    let _ = rc.create_texture(
-                        GpuKey(50_000 + f as u32),
-                        frame.width,
-                        frame.height,
-                        &frame.rgba,
-                    );
-                }
-            }
-            for (i, layer) in state.map_particle_layers.iter().enumerate() {
-                let (pw, ph, ppx) = &layer.texture;
-                let _ = rc.create_texture(GpuKey(600 + i as u32), *pw, *ph, ppx);
-            }
-            draw_water_layers(&mut batch, state, false);
-            draw_background_layers(&mut batch, state, false);
-            // 캐시된 레이어를 z 순서로 정렬해 push
-            let mut sorted: Vec<&(GpuKey, [f32; 4], f32)> =
-                state.viewport_cached_layers.iter().collect();
-            sorted.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
-            for (key, rect, z) in sorted {
-                if key.0 == 2 {
-                    if let Some((bw, bh, _)) = &state.map_back_image {
-                        batch.push_quad(
-                            *key,
-                            [0.0, 0.0, *bw as f32, *bh as f32],
-                            *z,
-                            [0.0, 0.0, 1.0, 1.0],
-                            [1.0, 1.0, 1.0, 1.0],
-                        );
-                    }
-                } else {
-                    batch.push_quad(*key, *rect, *z, [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]);
-                }
-            }
-        } else if state.map_back_image.is_none()
-            && state.map_layer_images.is_empty()
-            && state.map_reactor_images.is_empty()
-            && state.map_background_images.is_empty()
-            && state.map_waters.is_empty()
-        {
-            // 그리드 폴백
-            for gx in -2..=2i32 {
-                for gy in -2..=2i32 {
-                    let color = [
-                        0.3 + (gx as f32 + 2.0) * 0.12,
-                        0.3 + (gy as f32 + 2.0) * 0.12,
-                        0.6,
-                        1.0,
-                    ];
-                    let x = gx as f32 * 40.0 - 20.0;
-                    let y = gy as f32 * 40.0 - 20.0;
-                    batch.push_quad(
-                        atlas_key,
-                        [x, y, 36.0, 36.0],
-                        0.0,
-                        slot.rect.uv(atlas_w, atlas_h),
-                        color,
-                    );
-                }
-            }
-            draw_background_layers(&mut batch, state, true);
-            draw_water_layers(&mut batch, state, true);
-        }
-        draw_lifes(&mut batch, state);
-        draw_portals(&mut batch, state);
-        draw_illuminants(&mut batch, state);
-        draw_skill(&mut batch, state);
-        draw_reactors(&mut batch, state);
-        // map particles: 원본 ParticleSystem.Draw 와 같은 계산.
-        // 시뮬레이션 상태가 준비되면 실제 적분 결과를, 아니면 기존 정적
-        // 샘플링으로 폴백한다.
-        if !state.map_particle_layers.is_empty() {
-            let center = [state.camera.center.x, state.camera.center.y];
-            let time = state.map_particle_time;
-            let use_sim = state.map_particle_sims.len() == state.map_particle_layers.len();
-            for (i, layer) in state.map_particle_layers.iter().enumerate() {
-                let blend = crate::particles::blend_mode(&layer.desc);
-                let z = 100.0 + layer.z as f32;
-                let sprites = if use_sim {
-                    state.map_particle_sims[i].sprites(layer, center)
-                } else {
-                    crate::particles::sample_layer(layer, time, center)
-                };
-                for sprite in sprites {
-                    crate::particles::append_sprite(
-                        &mut batch,
-                        GpuKey(600 + i as u32),
-                        &sprite,
-                        z,
-                        blend,
-                    );
-                }
-            }
-        }
-        // map light: 원본 LightRenderer.DrawSpotLight 와 동일한 가산 메시.
-        if let Some(light) = state.current_map.as_ref().and_then(|m| m.light.as_ref()) {
-            for l in &light.lights {
-                SpotLight {
-                    pos: [l.x as f32, l.y as f32],
-                    inner_radius: l.inner_radius as f32,
-                    outer_radius: l.outer_radius as f32,
-                    inner_angle: l.inner_angle as f32,
-                    outer_angle: l.outer_angle as f32,
-                    color: argb_components(l.color),
-                }
-                .append(&mut batch, atlas_key, 2000.0);
-            }
-        }
-        batch.finish();
-
-        let uniforms = state.camera.build_uniforms(0.0, 0.0);
-        let clear = if state.map_waters.is_empty() {
-            [0.08, 0.08, 0.12, 1.0]
-        } else {
-            [0.08, 0.08, 0.12, 0.0]
-        };
-        if let Ok(mut rgba) = rc.render_to_rgba(w, h, &batch, &uniforms, clear) {
-            apply_water_shaders(&mut rc, &mut rgba, w, h, state, &uniforms);
+        if let Some(rgba) = render_viewport_pixels(state) {
+            let (w, h) = state.viewport_size;
             let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
             state.viewport_texture = Some(ui.ctx().load_texture(
                 "viewport",
@@ -1793,6 +1862,10 @@ mod viewport_input_tests {
         ReleaseModifiers,
         /// 키는 그대로 누른 채 맵 그림 가운데를 한 번 클릭한다.
         ClickMap,
+        /// 수정자를 떼고, 다음 프레임에 키를 떼고, 그다음 프레임에 다시 누른다.
+        ReleaseModifiersThenRepress,
+        /// 수정자를 떼고, 다음 프레임 안에서 키를 떼자마자 다시 누른다(실제 창의 0~5ms 재입력).
+        ReleaseModifiersThenRepressInOneFrame,
     }
 
     struct Pan {
@@ -1860,8 +1933,31 @@ mod viewport_input_tests {
         };
         for frame in 0..frames {
             let events = match (frame, before, key, after) {
-                (AFTER_FRAME, _, Some(_), After::ReleaseModifiers) => {
-                    vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]
+                (
+                    AFTER_FRAME,
+                    _,
+                    Some(_),
+                    After::ReleaseModifiers
+                    | After::ReleaseModifiersThenRepress
+                    | After::ReleaseModifiersThenRepressInOneFrame,
+                ) => vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+                (f, _, Some((key, _)), After::ReleaseModifiersThenRepress)
+                    if f == AFTER_FRAME + 1 =>
+                {
+                    vec![key_event(key, false, egui::Modifiers::NONE)]
+                }
+                (f, _, Some((key, _)), After::ReleaseModifiersThenRepress)
+                    if f == AFTER_FRAME + 2 =>
+                {
+                    vec![key_event(key, true, egui::Modifiers::NONE)]
+                }
+                (f, _, Some((key, _)), After::ReleaseModifiersThenRepressInOneFrame)
+                    if f == AFTER_FRAME + 1 =>
+                {
+                    vec![
+                        key_event(key, false, egui::Modifiers::NONE),
+                        key_event(key, true, egui::Modifiers::NONE),
+                    ]
                 }
                 (AFTER_FRAME, _, Some(_), After::ClickMap) => vec![
                     egui::Event::PointerMoved(map_center),
@@ -2109,6 +2205,28 @@ mod viewport_input_tests {
         assert_eq!(pan.moved, 0.0, "Alt 를 먼저 뗐더니 → 로 카메라가 움직였다");
     }
 
+    /// Alt+→ 뒤에 Alt 를 떼고 → 를 뗐다가 다시 누르면, 새 누름이라 맵이 움직인다. 떼고 다시 누르는
+    /// 사이가 한 프레임 안이어도 그렇다(Windows 에서 0~5ms 재입력이 무시됐다).
+    #[test]
+    fn pressing_the_key_again_after_alt_pans_the_map() {
+        for after in [
+            After::ReleaseModifiersThenRepress,
+            After::ReleaseModifiersThenRepressInOneFrame,
+        ] {
+            let pan = pan_then(
+                Focus::None,
+                Before::Nothing,
+                egui::Key::ArrowRight,
+                egui::Modifiers::ALT,
+                after,
+            );
+            assert!(
+                pan.delta.x > 0.0,
+                "Alt 를 떼고 → 를 다시 눌렀는데 움직이지 않았다"
+            );
+        }
+    }
+
     /// 입력칸에서 D 를 누른 채 맵을 클릭해 포커스가 풀려도, 같은 누름으로는 움직이지 않는다.
     #[test]
     fn a_key_held_while_typing_does_not_pan_after_the_click() {
@@ -2282,5 +2400,168 @@ mod viewport_input_tests {
         assert_eq!((a, b), (egui::pos2(0.0, 5.0), egui::pos2(10.0, 5.0)));
         assert!(clip_segment(egui::pos2(-5.0, -5.0), egui::pos2(-1.0, 20.0), rect).is_none());
         assert!(clip_segment(egui::pos2(20.0, 5.0), egui::pos2(30.0, 5.0), rect).is_none());
+    }
+}
+
+#[cfg(test)]
+mod viewport_render_tests {
+    use super::*;
+
+    fn layer(rgba: [u8; 4]) -> crate::state::MapLayerImage {
+        crate::state::MapLayerImage {
+            tile: false,
+            x: -200,
+            y: -200,
+            width: 400,
+            height: 400,
+            rgba: rgba.repeat(400 * 400),
+        }
+    }
+
+    fn back() -> Option<(u32, u32, Vec<u8>)> {
+        Some((64, 64, [20, 120, 40, 255].repeat(64 * 64)))
+    }
+
+    /// 렌더 장치가 없는 곳(그래픽 드라이버 없는 Linux CI)에서는 `None`.
+    fn pixels(state: &mut AppState) -> Option<Vec<u8>> {
+        let rgba = render_viewport_pixels(state);
+        if rgba.is_none() {
+            eprintln!("렌더 장치가 없어 그림 비교를 건너뛴다");
+        }
+        rgba
+    }
+
+    fn fresh(setup: impl Fn(&mut AppState)) -> Option<Vec<u8>> {
+        let mut state = AppState::default();
+        setup(&mut state);
+        pixels(&mut state)
+    }
+
+    #[test]
+    fn the_kept_device_draws_what_a_fresh_one_draws() {
+        let setup = |state: &mut AppState| {
+            state.map_back_image = back();
+            state.map_layer_images = vec![layer([200, 30, 30, 255])];
+        };
+        let mut state = AppState::default();
+        setup(&mut state);
+        let Some(first) = pixels(&mut state) else {
+            return;
+        };
+        state.camera.center.x += 120.0;
+        let moved = pixels(&mut state).unwrap();
+        assert_ne!(first, moved, "카메라를 옮겼는데 그림이 같다");
+        let expected = fresh(|s| {
+            setup(s);
+            s.camera.center.x += 120.0;
+        })
+        .unwrap();
+        assert!(
+            moved == expected,
+            "계속 쓴 장치의 그림이 새로 그린 그림과 다르다"
+        );
+    }
+
+    #[test]
+    fn new_pictures_replace_the_old_ones() {
+        let mut state = AppState {
+            map_layer_images: vec![layer([200, 30, 30, 255])],
+            ..Default::default()
+        };
+        let Some(red) = pixels(&mut state) else {
+            return;
+        };
+        // 세대 번호를 올리지 않고 바꿔도 버퍼 자리로 알아챈다.
+        state.map_layer_images = vec![layer([30, 30, 200, 255])];
+        let blue = pixels(&mut state).unwrap();
+        assert_ne!(red, blue, "그림을 바꿨는데 예전 그림이 그대로다");
+        let expected = fresh(|s| s.map_layer_images = vec![layer([30, 30, 200, 255])]).unwrap();
+        assert!(blue == expected, "바꾼 그림이 새로 그린 그림과 다르다");
+    }
+
+    #[test]
+    fn tiles_that_arrive_after_the_first_frame_are_drawn() {
+        // 맵을 열면 배경이 먼저 오고, 타일·오브젝트는 워커에서 늦게 온다(`poll_map_images`).
+        let mut state = AppState {
+            map_back_image: back(),
+            ..Default::default()
+        };
+        let Some(back_only) = pixels(&mut state) else {
+            return;
+        };
+        state.map_layer_images = vec![layer([200, 30, 30, 255])];
+        state.viewport_assets_generation += 1;
+        let with_tiles = pixels(&mut state).unwrap();
+        assert_ne!(back_only, with_tiles, "늦게 온 타일이 그려지지 않았다");
+        let expected = fresh(|s| {
+            s.map_back_image = back();
+            s.map_layer_images = vec![layer([200, 30, 30, 255])];
+        })
+        .unwrap();
+        assert!(
+            with_tiles == expected,
+            "늦게 온 타일 그림이 새로 그린 그림과 다르다"
+        );
+    }
+
+    /// 무거운 맵을 흉내 낸 합성 상태.
+    fn heavy_state() -> AppState {
+        let mut state = AppState::default();
+        state.map_back_image = Some((1024, 768, vec![90; 1024 * 768 * 4]));
+        state.map_layer_images = (0..1500)
+            .map(|i| crate::state::MapLayerImage {
+                tile: i % 2 == 0,
+                x: (i % 50) * 60 - 1500,
+                y: (i / 50) * 40 - 600,
+                width: 64,
+                height: 64,
+                rgba: vec![(i % 251) as u8; 64 * 64 * 4],
+            })
+            .collect();
+        state.map_lifes = (0..40)
+            .map(|i| crate::life::LifeView {
+                hp: 100,
+                position_x: (i * 40) as f32 - 800.0,
+                position_y: 0.0,
+                animation: crate::life::LifeAnimation {
+                    frames: (0..6)
+                        .map(|_| crate::life::LifeFrame {
+                            width: 100,
+                            height: 100,
+                            rgba: vec![200; 100 * 100 * 4],
+                            origin: (50, 50),
+                        })
+                        .collect(),
+                    delays: vec![100; 6],
+                },
+                ..Default::default()
+            })
+            .collect();
+        state.viewport_map_dirty = true;
+        state.viewport_dirty = true;
+        state
+    }
+
+    #[test]
+    #[ignore = "측정용: cargo test --release ... heavy_map_frame_time -- --ignored --nocapture"]
+    fn heavy_map_frame_time() {
+        let ctx = egui::Context::default();
+        let mut state = heavy_state();
+        for frame in 0..6 {
+            let start = std::time::Instant::now();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                time: Some(frame as f64 * 0.016),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| render_viewport(ui, &mut state));
+            });
+            drop(out);
+            eprintln!("frame {frame}: {:?}", start.elapsed());
+        }
     }
 }

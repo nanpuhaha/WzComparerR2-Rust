@@ -380,6 +380,11 @@ impl RenderContext {
     }
 
     /// RGBA8 텍스처 업로드 및 GpuKey 등록.
+    /// 올린 텍스처를 모두 버린다. 장치와 파이프라인은 그대로 둔다.
+    pub fn clear_textures(&mut self) {
+        self.textures.clear();
+    }
+
     pub fn create_texture(
         &mut self,
         key: GpuKey,
