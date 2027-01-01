@@ -109,32 +109,64 @@ pub enum LifeState {
 }
 
 impl LifeView {
-    /// 현재 상태(`stand`/`move`)에 맞는 프레임.
-    pub fn draw_frame(&self, millis: f64) -> Option<&LifeFrame> {
+    /// 그리는 애니메이션의 번호. 0 서기(`animation`), 1 `walk`, 2 `hit`, 3 `die`, 4 `chase`,
+    /// 5 `fly`, 6 부터 `attacks[n]`. 렌더러는 이 번호로 텍스처 열쇠를 만든다.
+    pub const SLOT_STAND: usize = 0;
+    pub const SLOT_WALK: usize = 1;
+    pub const SLOT_HIT: usize = 2;
+    pub const SLOT_DIE: usize = 3;
+    pub const SLOT_CHASE: usize = 4;
+    pub const SLOT_FLY: usize = 5;
+    pub const SLOT_ATTACK: usize = 6;
+
+    /// `slot` 번호의 애니메이션.
+    pub fn animation_at(&self, slot: usize) -> Option<&LifeAnimation> {
+        match slot {
+            Self::SLOT_STAND => Some(&self.animation),
+            Self::SLOT_WALK => Some(&self.walk),
+            Self::SLOT_HIT => Some(&self.hit),
+            Self::SLOT_DIE => Some(&self.die),
+            Self::SLOT_CHASE => Some(&self.chase),
+            Self::SLOT_FLY => Some(&self.fly),
+            n => self.attacks.get(n - Self::SLOT_ATTACK),
+        }
+    }
+
+    /// 모든 애니메이션과 그 번호.
+    pub fn animations(&self) -> impl Iterator<Item = (usize, &LifeAnimation)> {
+        (0..Self::SLOT_ATTACK + self.attacks.len())
+            .filter_map(move |slot| self.animation_at(slot).map(|a| (slot, a)))
+    }
+
+    /// 현재 상태(`stand`/`move`)에 맞는 애니메이션 번호와 프레임 번호.
+    pub fn draw_slot(&self, millis: f64) -> Option<(usize, usize)> {
         let elapsed = (millis - self.state_started).max(0.0);
-        match self.state {
-            LifeState::Attack => self
-                .attacks
-                .get(self.attack_index)
-                .and_then(|a| a.frames.get(a.frame_at(elapsed))),
+        let (slot, index) = match self.state {
+            LifeState::Attack => {
+                let attack = self.attacks.get(self.attack_index)?;
+                (
+                    Self::SLOT_ATTACK + self.attack_index,
+                    attack.frame_at(elapsed),
+                )
+            }
             LifeState::Chase => {
-                let animation = if !self.chase.frames.is_empty() {
-                    &self.chase
+                let slot = if !self.chase.frames.is_empty() {
+                    Self::SLOT_CHASE
                 } else {
-                    &self.walk
+                    Self::SLOT_WALK
                 };
-                animation.frames.get(animation.frame_at(millis))
+                (slot, self.animation_at(slot)?.frame_at(millis))
             }
             LifeState::Fly => {
-                let animation = if !self.fly.frames.is_empty() {
-                    &self.fly
+                let slot = if !self.fly.frames.is_empty() {
+                    Self::SLOT_FLY
                 } else {
-                    &self.walk
+                    Self::SLOT_WALK
                 };
-                animation.frames.get(animation.frame_at(millis))
+                (slot, self.animation_at(slot)?.frame_at(millis))
             }
             LifeState::Hit if !self.hit.frames.is_empty() => {
-                self.hit.frames.get(self.hit.frame_at(elapsed))
+                (Self::SLOT_HIT, self.hit.frame_at(elapsed))
             }
             LifeState::Dying | LifeState::Dead if !self.die.frames.is_empty() => {
                 let index = if self.state == LifeState::Dead {
@@ -142,17 +174,25 @@ impl LifeView {
                 } else {
                     self.die.frame_at(elapsed)
                 };
-                self.die.frames.get(index)
+                (Self::SLOT_DIE, index)
             }
             _ => {
-                let animation = if self.moving && !self.walk.frames.is_empty() {
-                    &self.walk
+                let slot = if self.moving && !self.walk.frames.is_empty() {
+                    Self::SLOT_WALK
                 } else {
-                    &self.animation
+                    Self::SLOT_STAND
                 };
-                animation.frames.get(animation.frame_at(millis))
+                (slot, self.animation_at(slot)?.frame_at(millis))
             }
-        }
+        };
+        self.animation_at(slot)?.frames.get(index)?;
+        Some((slot, index))
+    }
+
+    /// 현재 상태(`stand`/`move`)에 맞는 프레임.
+    pub fn draw_frame(&self, millis: f64) -> Option<&LifeFrame> {
+        let (slot, index) = self.draw_slot(millis)?;
+        self.animation_at(slot)?.frames.get(index)
     }
 
     /// 몹 클릭 피격 (`SceneRendering.cs:392-405`).

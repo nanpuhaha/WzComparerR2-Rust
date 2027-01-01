@@ -379,9 +379,9 @@ impl RenderContext {
         })
     }
 
-    /// 올린 텍스처를 모두 버린다. 장치와 파이프라인은 그대로 둔다.
-    pub fn clear_textures(&mut self) {
-        self.textures.clear();
+    /// 올린 텍스처 하나를 버린다. 없는 열쇠면 아무것도 하지 않는다.
+    pub fn remove_texture(&mut self, key: GpuKey) {
+        self.textures.remove(&key);
     }
 
     /// RGBA8 텍스처 업로드 및 GpuKey 등록.

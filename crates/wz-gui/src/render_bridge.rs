@@ -3,6 +3,7 @@
 // `docs/gui-architecture.md` §7: wgpu 타입이 panels/ 로 새지 않게 이 파일에 격리한다.
 
 use crate::state::AppState;
+use std::collections::HashMap;
 use wz_render::atlas::AtlasShelfPacker;
 use wz_render::batch::SpriteBatch;
 use wz_render::{GpuKey, SpotLight};
@@ -15,8 +16,34 @@ fn argb_components(packed: u32) -> [f32; 4] {
     [r, g, b, a]
 }
 
+// 텍스처 열쇠 대역. 종류마다 1억씩 떼어 두어, 한 맵에 몹·리액터·포탈이 많아도 서로 겹치지 않는다.
+// 아틀라스 페이지는 0, 배경(back)은 2 다. 한 애니메이션의 프레임은 1024 장을 넘지 않는다고 본다.
+const BACKGROUND_BAND: u32 = 100_000_000;
+const REACTOR_BAND: u32 = 200_000_000;
+const LIFE_BAND: u32 = 300_000_000;
+const PORTAL_BAND: u32 = 400_000_000;
+const SKILL_BAND: u32 = 500_000_000;
+const ILLUMINANT_BAND: u32 = 600_000_000;
+const WATER_BAND: u32 = 700_000_000;
+/// 앞면 물이 쓰는 장면 캡처. 프레임마다 덮어쓴다.
+const WATER_SCENE_KEY: GpuKey = GpuKey(800_000_000);
+const PARTICLE_BAND: u32 = 900_000_000;
+const LAYER_BAND: u32 = 1_000_000_000;
+
 fn illuminant_key(view: usize, side: usize, frame: usize) -> GpuKey {
-    GpuKey(60_000 + view as u32 * 128 + side as u32 * 64 + frame as u32)
+    GpuKey(ILLUMINANT_BAND + view as u32 * 4096 + side as u32 * 2048 + frame as u32)
+}
+
+fn skill_key(frame: usize) -> GpuKey {
+    GpuKey(SKILL_BAND + frame as u32)
+}
+
+fn background_key(view: usize, frame: usize) -> GpuKey {
+    GpuKey(BACKGROUND_BAND + view as u32 * 1024 + frame as u32)
+}
+
+fn particle_key(view: usize) -> GpuKey {
+    GpuKey(PARTICLE_BAND + view as u32)
 }
 
 fn draw_illuminants(batch: &mut SpriteBatch, state: &AppState) {
@@ -76,7 +103,7 @@ fn draw_skill(batch: &mut SpriteBatch, state: &AppState) {
         [0.0, 0.0, 1.0, 1.0]
     };
     batch.push_quad(
-        GpuKey(50_000 + index as u32),
+        skill_key(index),
         [x, y, frame.width as f32, frame.height as f32],
         200.0 + skill.id as f32 * 0.000001,
         uv,
@@ -85,7 +112,7 @@ fn draw_skill(batch: &mut SpriteBatch, state: &AppState) {
 }
 
 fn portal_key(view: usize, frame: usize) -> GpuKey {
-    GpuKey(40_000 + view as u32 * 64 + frame as u32)
+    GpuKey(PORTAL_BAND + view as u32 * 1024 + frame as u32)
 }
 
 fn draw_portals(batch: &mut SpriteBatch, state: &AppState) {
@@ -109,8 +136,9 @@ fn draw_portals(batch: &mut SpriteBatch, state: &AppState) {
     }
 }
 
-fn life_key(view: usize, frame: usize) -> GpuKey {
-    GpuKey(30_000 + view as u32 * 64 + frame as u32)
+/// 몹·NPC 텍스처 열쇠. `slot` 은 `LifeView::draw_slot` 의 애니메이션 번호다(서기·걷기·맞기 등).
+fn life_key(view: usize, slot: usize, frame: usize) -> GpuKey {
+    GpuKey(LIFE_BAND + view as u32 * 65_536 + slot as u32 * 1024 + frame as u32)
 }
 
 fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
@@ -118,13 +146,16 @@ fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
         if life.hidden {
             continue;
         }
-        let Some(frame) = life.draw_frame(state.map_life_time) else {
+        // 그리는 애니메이션(서기·걷기·맞기·죽기·쫓기·날기·공격)의 열쇠로 그린다. 예전에는 서기 그림만
+        // 올리고 걷기 프레임 번호로 열쇠를 만들어, 다른 상태에서는 그림이 틀리거나 사라졌다.
+        let Some((slot, frame_index)) = life.draw_slot(state.map_life_time) else {
             continue;
         };
-        let frame_index = if life.moving && !life.walk.frames.is_empty() {
-            life.walk.frame_at(state.map_life_time)
-        } else {
-            life.animation.frame_at(state.map_life_time)
+        let Some(frame) = life
+            .animation_at(slot)
+            .and_then(|a| a.frames.get(frame_index))
+        else {
+            continue;
         };
         let x = life.position_x - frame.origin.0 as f32;
         let y = life.position_y - frame.origin.1 as f32;
@@ -134,7 +165,7 @@ fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
             [0.0, 0.0, 1.0, 1.0]
         };
         batch.push_quad(
-            life_key(i, frame_index),
+            life_key(i, slot, frame_index),
             [x, y, frame.width as f32, frame.height as f32],
             10.0 + life.index as f32 * 0.001,
             uv,
@@ -143,15 +174,18 @@ fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
     }
 }
 
-/// 맵 타일·오브젝트 레이어 텍스처 키. 다른 키 대역(배경 2, 파티클 600+, 10_000..90_000)과
-/// 겹치지 않게 1_000_000 부터 쓴다.
+/// 맵 타일·오브젝트 레이어 텍스처 키.
 fn layer_key(i: usize) -> GpuKey {
-    GpuKey(1_000_000 + i as u32)
+    GpuKey(LAYER_BAND + i as u32)
 }
 
 fn reactor_key(view: usize, stage: usize, hit: bool, frame: usize) -> GpuKey {
     GpuKey(
-        20_000 + view as u32 * 1024 + (if hit { 32 } else { 0 }) + stage as u32 * 64 + frame as u32,
+        REACTOR_BAND
+            + view as u32 * 65_536
+            + (if hit { 32_768 } else { 0 })
+            + stage as u32 * 1024
+            + frame as u32,
     )
 }
 
@@ -196,7 +230,7 @@ fn draw_reactors(batch: &mut SpriteBatch, state: &AppState) {
 }
 
 fn water_key(view: usize, frame: usize, texture: usize) -> GpuKey {
-    GpuKey(70_000 + view as u32 * 128 + frame as u32 * 16 + texture as u32)
+    GpuKey(WATER_BAND + view as u32 * 65_536 + frame as u32 * 64 + texture as u32)
 }
 
 fn draw_water_layers(batch: &mut SpriteBatch, state: &AppState, front: bool) {
@@ -275,7 +309,7 @@ fn draw_background_layers(batch: &mut SpriteBatch, state: &AppState, front: bool
             [0.0, 0.0, 1.0, 1.0]
         };
         let color = [1.0, 1.0, 1.0, layer.alpha as f32 / 255.0];
-        let key = GpuKey(10_000 + i as u32 * 64 + frame as u32);
+        let key = background_key(i, frame);
         let z = if front { 1000.0 } else { -1000.0 + i as f32 };
         for ty in t..b {
             for tx in l..r {
@@ -357,7 +391,7 @@ fn apply_water_shaders(
             crate::water::WaterKind::Front => {
                 // 원본 waterFront 의 bg_tex 는 현재 장면 캡처를 사용한다.
                 // 앞면 물은 모두 같은 장면 캡처를 쓰므로 열쇠 하나를 프레임마다 덮어쓴다.
-                let scene_key = wz_render::GpuKey(80_000);
+                let scene_key = WATER_SCENE_KEY;
                 if !scene_uploaded {
                     let _ = rc.create_texture(scene_key, width, height, rgba);
                     scene_uploaded = true;
@@ -405,6 +439,41 @@ struct ViewportGpu {
     rc: wz_render::RenderContext,
     /// 올려 둔 그림이 어느 상태의 몇 번째 그림인지(`viewport_owner`, `viewport_assets_generation`).
     assets: Option<(u64, u64)>,
+    /// 올려 둔 텍스처마다 크기와 픽셀로 만든 값(`texture_signature`).
+    uploaded: HashMap<GpuKey, u64>,
+}
+
+/// 크기와 픽셀로 만든 텍스처 값. 같으면 다시 올리지 않는다.
+fn texture_signature(width: u32, height: u32, pixels: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
+    pixels.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 올려 둔 텍스처(`uploaded`)와 지금 상태의 그림을 견줘, 새로 올릴 열쇠와 버릴 열쇠, 그 뒤의 목록을
+/// 돌려준다. 그림이 바뀐 것만 올리므로, 스킬 미리보기 하나만 바뀌면 맵 그림은 다시 올리지 않는다.
+fn texture_changes(
+    uploaded: &HashMap<GpuKey, u64>,
+    state: &AppState,
+) -> (Vec<GpuKey>, Vec<GpuKey>, HashMap<GpuKey, u64>) {
+    let mut next = HashMap::new();
+    let mut upload = Vec::new();
+    for_each_viewport_texture(state, |key, width, height, pixels| {
+        let signature = texture_signature(width, height, pixels);
+        if uploaded.get(&key) != Some(&signature) {
+            upload.push(key);
+        }
+        next.insert(key, signature);
+    });
+    let removed = uploaded
+        .keys()
+        .filter(|key| !next.contains_key(key))
+        .copied()
+        .collect();
+    (upload, removed, next)
 }
 
 /// `render_viewport_pixels` 의 결과.
@@ -452,7 +521,7 @@ fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32
     }
     for (i, layer) in state.map_background_images.iter().enumerate() {
         for (f, (fw, fh, fpx)) in layer.frames.iter().enumerate() {
-            visit(GpuKey(10_000 + i as u32 * 64 + f as u32), *fw, *fh, fpx);
+            visit(background_key(i, f), *fw, *fh, fpx);
         }
     }
     for (i, water) in state.map_waters.iter().enumerate() {
@@ -463,8 +532,10 @@ fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32
         }
     }
     for (i, life) in state.map_lifes.iter().enumerate() {
-        for (f, frame) in life.animation.frames.iter().enumerate() {
-            visit(life_key(i, f), frame.width, frame.height, &frame.rgba);
+        for (slot, animation) in life.animations() {
+            for (f, frame) in animation.frames.iter().enumerate() {
+                visit(life_key(i, slot, f), frame.width, frame.height, &frame.rgba);
+            }
         }
     }
     for (i, portal) in state.map_portals.iter().enumerate() {
@@ -492,64 +563,17 @@ fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32
     }
     if let Some(skill) = &state.skill_view {
         for (f, frame) in skill.frames.iter().enumerate() {
-            visit(
-                GpuKey(50_000 + f as u32),
-                frame.width,
-                frame.height,
-                &frame.rgba,
-            );
+            visit(skill_key(f), frame.width, frame.height, &frame.rgba);
         }
     }
     for (i, layer) in state.map_particle_layers.iter().enumerate() {
         let (pw, ph, ppx) = &layer.texture;
-        visit(GpuKey(600 + i as u32), *pw, *ph, ppx);
+        visit(particle_key(i), *pw, *ph, ppx);
     }
 }
 
-/// 지금 상태의 맵을 `viewport_size` 크기로 그려 RGBA 픽셀을 돌려준다.
-fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
-    let (w, h) = state.viewport_size;
-    // 렌더 장치는 프로세스에 하나만 만들어 계속 쓰고, 맵 그림은 바뀌었을 때만 다시 올린다. 예전에는
-    // 그릴 때마다 장치를 새로 만들고 맵의 그림을 모두 다시 올려서, 오브젝트가 많은 맵은 한 프레임에
-    // 1~2초씩 걸렸다(Windows 확인). 장치를 잠가 두고 쓰므로 여러 스레드(병렬 시험)가 동시에 소프트웨어
-    // 렌더 장치를 만들거나 쓰지 않는다.
-    let mut device = VIEWPORT_GPU
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if device.is_none() {
-        let Ok(rc) = wz_render::RenderContext::new_headless() else {
-            return ViewportPixels::NoDevice;
-        };
-        *device = Some(ViewportGpu { rc, assets: None });
-    }
-    let Some(gpu) = device.as_mut() else {
-        return ViewportPixels::NoDevice;
-    };
-    let mut packer = AtlasShelfPacker::new(64, 64);
-    let slot = packer
-        .allocate_and_write(1, 1, &[255, 255, 255, 255])
-        .unwrap();
-    let atlas_key = slot.key;
-    let atlas_w = 64u32;
-    let atlas_h = 64u32;
-    let assets = (state.viewport_owner, state.viewport_assets_generation);
-    if gpu.assets != Some(assets) {
-        gpu.rc.clear_textures();
-        for page in packer.pages() {
-            let _ = gpu
-                .rc
-                .create_texture(page.key, page.width, page.height, &page.pixels);
-        }
-        for_each_viewport_texture(state, |key, width, height, pixels| {
-            let _ = gpu.rc.create_texture(key, width, height, pixels);
-        });
-        gpu.assets = Some(assets);
-        // 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
-        state.viewport_map_dirty = true;
-    }
-    let rc = &mut gpu.rc;
-
-    // 맵 데이터가 바뀌었을 때만 레이어 쿼드를 재구축한다 (캐시).
+/// 맵 데이터가 바뀌었을 때만 레이어 쿼드를 재구축한다 (캐시).
+fn refresh_cached_layers(state: &mut AppState) {
     if state.viewport_map_dirty {
         state.viewport_map_dirty = false;
         state.viewport_cached_layers.clear();
@@ -580,7 +604,11 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
             }
         }
     }
+}
 
+/// 지금 상태의 맵을 그릴 스프라이트 묶음. `viewport_cached_layers` 는 미리 만들어 둔다. 텍스처는
+/// `for_each_viewport_texture` 가 올린 것과 아틀라스(`atlas_key`)만 쓴다.
+fn viewport_batch(state: &AppState, atlas_key: GpuKey, atlas_uv: [f32; 4]) -> SpriteBatch {
     let mut batch = SpriteBatch::new();
     if !state.viewport_cached_layers.is_empty()
         || state.viewport_cached_has_back
@@ -630,13 +658,7 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
                 ];
                 let x = gx as f32 * 40.0 - 20.0;
                 let y = gy as f32 * 40.0 - 20.0;
-                batch.push_quad(
-                    atlas_key,
-                    [x, y, 36.0, 36.0],
-                    0.0,
-                    slot.rect.uv(atlas_w, atlas_h),
-                    color,
-                );
+                batch.push_quad(atlas_key, [x, y, 36.0, 36.0], 0.0, atlas_uv, color);
             }
         }
         draw_background_layers(&mut batch, state, true);
@@ -663,13 +685,7 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
                 crate::particles::sample_layer(layer, time, center)
             };
             for sprite in sprites {
-                crate::particles::append_sprite(
-                    &mut batch,
-                    GpuKey(600 + i as u32),
-                    &sprite,
-                    z,
-                    blend,
-                );
+                crate::particles::append_sprite(&mut batch, particle_key(i), &sprite, z, blend);
             }
         }
     }
@@ -688,6 +704,71 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
         }
     }
     batch.finish();
+    batch
+}
+
+/// 지금 상태의 맵을 `viewport_size` 크기로 그려 RGBA 픽셀을 돌려준다.
+fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
+    let (w, h) = state.viewport_size;
+    // 렌더 장치는 프로세스에 하나만 만들어 계속 쓰고, 맵 그림은 바뀌었을 때만 다시 올린다. 예전에는
+    // 그릴 때마다 장치를 새로 만들고 맵의 그림을 모두 다시 올려서, 오브젝트가 많은 맵은 한 프레임에
+    // 1~2초씩 걸렸다(Windows 확인). 장치를 잠가 두고 쓰므로 여러 스레드(병렬 시험)가 동시에 소프트웨어
+    // 렌더 장치를 만들거나 쓰지 않는다.
+    let mut device = VIEWPORT_GPU
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if device.is_none() {
+        let Ok(rc) = wz_render::RenderContext::new_headless() else {
+            return ViewportPixels::NoDevice;
+        };
+        *device = Some(ViewportGpu {
+            rc,
+            assets: None,
+            uploaded: HashMap::new(),
+        });
+    }
+    let Some(gpu) = device.as_mut() else {
+        return ViewportPixels::NoDevice;
+    };
+    let mut packer = AtlasShelfPacker::new(64, 64);
+    let slot = packer
+        .allocate_and_write(1, 1, &[255, 255, 255, 255])
+        .unwrap();
+    let atlas_key = slot.key;
+    let atlas_w = 64u32;
+    let atlas_h = 64u32;
+    let assets = (state.viewport_owner, state.viewport_assets_generation);
+    if gpu.assets.is_none() {
+        // 아틀라스 페이지(흰 점 하나)는 장치를 만들 때 한 번만 올린다.
+        for page in packer.pages() {
+            let _ = gpu
+                .rc
+                .create_texture(page.key, page.width, page.height, &page.pixels);
+        }
+    }
+    if gpu.assets != Some(assets) {
+        let (upload, removed, next) = texture_changes(&gpu.uploaded, state);
+        for key in removed {
+            gpu.rc.remove_texture(key);
+        }
+        if !upload.is_empty() {
+            let upload: std::collections::HashSet<GpuKey> = upload.into_iter().collect();
+            for_each_viewport_texture(state, |key, width, height, pixels| {
+                if upload.contains(&key) {
+                    let _ = gpu.rc.create_texture(key, width, height, pixels);
+                }
+            });
+        }
+        gpu.uploaded = next;
+        gpu.assets = Some(assets);
+        // 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
+        state.viewport_map_dirty = true;
+    }
+    let rc = &mut gpu.rc;
+
+    refresh_cached_layers(state);
+
+    let batch = viewport_batch(state, atlas_key, slot.rect.uv(atlas_w, atlas_h));
 
     let uniforms = state.camera.build_uniforms(0.0, 0.0);
     let clear = if state.map_waters.is_empty() {
@@ -2605,6 +2686,140 @@ mod viewport_render_tests {
             "새 장치로 다시 그리지 않았다"
         );
         assert!(!state.viewport_recovering);
+    }
+
+    fn life_frames(count: usize, shade: u8) -> crate::life::LifeAnimation {
+        crate::life::LifeAnimation {
+            frames: (0..count)
+                .map(|f| crate::life::LifeFrame {
+                    width: 10,
+                    height: 10,
+                    rgba: vec![shade.wrapping_add(f as u8); 10 * 10 * 4],
+                    origin: (5, 5),
+                })
+                .collect(),
+            delays: vec![100; count],
+        }
+    }
+
+    /// 그림 종류마다 하나씩 둔 상태. 몹은 상태마다 하나씩, 걷기·맞기 등 프레임 수가 서기와 다르다.
+    fn every_kind_state() -> AppState {
+        use crate::life::{LifeState, LifeView};
+        let mob = |state: LifeState, moving: bool| LifeView {
+            hp: 100,
+            state,
+            moving,
+            animation: life_frames(1, 10),
+            walk: life_frames(3, 40),
+            hit: life_frames(2, 80),
+            die: life_frames(4, 120),
+            chase: life_frames(2, 160),
+            fly: life_frames(2, 200),
+            attacks: vec![life_frames(5, 220)],
+            ..Default::default()
+        };
+        let mut state = AppState {
+            map_back_image: back(),
+            map_layer_images: vec![layer([200, 30, 30, 255])],
+            map_lifes: vec![
+                mob(LifeState::Alive, false),
+                mob(LifeState::Alive, true),
+                mob(LifeState::Hit, false),
+                mob(LifeState::Dying, false),
+                mob(LifeState::Dead, false),
+                mob(LifeState::Chase, false),
+                mob(LifeState::Fly, false),
+                mob(LifeState::Attack, false),
+            ],
+            map_portals: vec![crate::portal::PortalView {
+                portal_type: 2,
+                animation: crate::portal::PortalAnimation {
+                    frames: (0..3)
+                        .map(|_| crate::portal::PortalFrame {
+                            width: 8,
+                            height: 8,
+                            rgba: vec![90; 8 * 8 * 4],
+                            origin: (4, 4),
+                        })
+                        .collect(),
+                    delays: vec![100; 3],
+                },
+                ..Default::default()
+            }],
+            skill_view: Some(crate::skill::SkillView {
+                frames: (0..2)
+                    .map(|_| crate::skill::SkillFrame {
+                        width: 8,
+                        height: 8,
+                        rgba: vec![60; 8 * 8 * 4],
+                        origin: (4, 4),
+                    })
+                    .collect(),
+                delays: vec![100; 2],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state.viewport_map_dirty = true;
+        state
+    }
+
+    /// 그리는 텍스처 열쇠는 모두 올리는 목록(`for_each_viewport_texture`)에 있다. 없는 열쇠는 오류
+    /// 없이 안 그려지므로, 그리기만 더하고 올리기를 잊으면 여기서 걸린다. 렌더 장치 없이 돈다.
+    #[test]
+    fn every_drawn_picture_is_uploaded() {
+        let mut state = every_kind_state();
+        let atlas = GpuKey(0);
+        // 여러 시각에서 본다. 몹 애니메이션은 시각마다 다른 프레임을 그린다.
+        for millis in [0.0, 150.0, 250.0, 350.0, 450.0] {
+            state.map_life_time = millis;
+            state.map_portal_time = millis;
+            state.skill_time = millis;
+            refresh_cached_layers(&mut state);
+            let batch = viewport_batch(&state, atlas, [0.0, 0.0, 1.0, 1.0]);
+            let mut uploaded = std::collections::HashSet::new();
+            for_each_viewport_texture(&state, |key, _, _, _| {
+                uploaded.insert(key);
+            });
+            uploaded.insert(atlas);
+            assert!(
+                batch.commands.len() > 8,
+                "그린 것이 너무 적다: {}",
+                batch.commands.len()
+            );
+            for command in &batch.commands {
+                assert!(
+                    uploaded.contains(&command.texture_key),
+                    "{millis}ms 에 그린 열쇠 {:?} 를 올리지 않았다",
+                    command.texture_key
+                );
+            }
+        }
+    }
+
+    /// 스킬 미리보기만 바뀌면 스킬 그림만 다시 올린다.
+    #[test]
+    fn a_new_skill_uploads_only_the_skill() {
+        let mut state = every_kind_state();
+        let (_, _, uploaded) = texture_changes(&HashMap::new(), &state);
+        if let Some(skill) = &mut state.skill_view {
+            skill.frames.push(crate::skill::SkillFrame {
+                width: 8,
+                height: 8,
+                rgba: vec![70; 8 * 8 * 4],
+                origin: (4, 4),
+            });
+        }
+        let (upload, removed, _) = texture_changes(&uploaded, &state);
+        assert_eq!(upload, vec![skill_key(2)]);
+        assert!(removed.is_empty());
+        state.skill_view = None;
+        let (upload, removed, _) = texture_changes(&uploaded, &state);
+        assert!(upload.is_empty());
+        assert_eq!(removed.len(), 2, "스킬 그림 둘을 버려야 한다");
+        assert!(removed
+            .iter()
+            .all(|key| key.0 >= SKILL_BAND && key.0 < ILLUMINANT_BAND));
     }
 
     /// 무거운 맵을 흉내 낸 합성 상태.
