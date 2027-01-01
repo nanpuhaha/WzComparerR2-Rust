@@ -16,8 +16,10 @@ fn argb_components(packed: u32) -> [f32; 4] {
     [r, g, b, a]
 }
 
-// 텍스처 열쇠 대역. 종류마다 1억씩 떼어 두어, 한 맵에 몹·리액터·포탈이 많아도 서로 겹치지 않는다.
-// 아틀라스 페이지는 0, 배경(back)은 2 다. 한 애니메이션의 프레임은 1024 장을 넘지 않는다고 본다.
+// 텍스처 열쇠 대역. 종류마다 1억(`BAND_SIZE`)씩 떼어 두어, 한 맵에 몹·리액터·포탈이 많아도 서로 겹치지
+// 않는다. 아틀라스 페이지는 0, 배경(back)은 2 다. 대역 안 자리의 한도(프레임 1024 장 등)는 열쇠를 만드는
+// 함수마다 적어 두고 디버그 빌드에서 확인한다. 한도를 넘으면 두 그림이 한 열쇠를 나눠 써 다른 그림이
+// 그려진다.
 /// 배경 이미지(`map_back_image`) 한 장.
 const BACK_KEY: GpuKey = GpuKey(2);
 const BACKGROUND_BAND: u32 = 100_000_000;
@@ -31,21 +33,40 @@ const WATER_BAND: u32 = 700_000_000;
 const WATER_SCENE_KEY: GpuKey = GpuKey(800_000_000);
 const PARTICLE_BAND: u32 = 900_000_000;
 const LAYER_BAND: u32 = 1_000_000_000;
+const BAND_SIZE: usize = 100_000_000;
+/// 한 애니메이션의 프레임 수 한도.
+const MAX_FRAMES: usize = 1024;
 
+/// `band` 대역의 `offset` 자리. 자리가 대역을 넘으면 다음 종류의 열쇠와 겹친다.
+fn band_key(band: u32, offset: usize) -> GpuKey {
+    debug_assert!(
+        offset < BAND_SIZE,
+        "텍스처 열쇠가 대역을 넘는다: {band} + {offset}"
+    );
+    GpuKey(band + offset as u32)
+}
+
+/// 빛(`side` 0·1)마다 프레임 2048 장까지.
 fn illuminant_key(view: usize, side: usize, frame: usize) -> GpuKey {
-    GpuKey(ILLUMINANT_BAND + view as u32 * 4096 + side as u32 * 2048 + frame as u32)
+    debug_assert!(
+        side < 2 && frame < 2048,
+        "빛 열쇠 한도: side {side}, frame {frame}"
+    );
+    band_key(ILLUMINANT_BAND, view * 4096 + side * 2048 + frame)
 }
 
 fn skill_key(frame: usize) -> GpuKey {
-    GpuKey(SKILL_BAND + frame as u32)
+    band_key(SKILL_BAND, frame)
 }
 
+/// 배경마다 프레임 `MAX_FRAMES` 장까지.
 fn background_key(view: usize, frame: usize) -> GpuKey {
-    GpuKey(BACKGROUND_BAND + view as u32 * 1024 + frame as u32)
+    debug_assert!(frame < MAX_FRAMES, "배경 프레임 한도: {frame}");
+    band_key(BACKGROUND_BAND, view * MAX_FRAMES + frame)
 }
 
 fn particle_key(view: usize) -> GpuKey {
-    GpuKey(PARTICLE_BAND + view as u32)
+    band_key(PARTICLE_BAND, view)
 }
 
 fn draw_illuminants(batch: &mut SpriteBatch, state: &AppState) {
@@ -113,8 +134,10 @@ fn draw_skill(batch: &mut SpriteBatch, state: &AppState) {
     );
 }
 
+/// 포탈마다 프레임 `MAX_FRAMES` 장까지.
 fn portal_key(view: usize, frame: usize) -> GpuKey {
-    GpuKey(PORTAL_BAND + view as u32 * 1024 + frame as u32)
+    debug_assert!(frame < MAX_FRAMES, "포탈 프레임 한도: {frame}");
+    band_key(PORTAL_BAND, view * MAX_FRAMES + frame)
 }
 
 fn draw_portals(batch: &mut SpriteBatch, state: &AppState) {
@@ -139,15 +162,33 @@ fn draw_portals(batch: &mut SpriteBatch, state: &AppState) {
 }
 
 /// 몹·NPC 텍스처 열쇠. `slot` 은 `LifeView::draw_slot` 의 애니메이션 번호다(서기·걷기·맞기 등).
+/// 몹·NPC 마다 동작(`slot`) 64 개, 동작마다 프레임 `MAX_FRAMES` 장까지. 한 맵에 1525 마리까지.
 fn life_key(view: usize, slot: usize, frame: usize) -> GpuKey {
-    GpuKey(LIFE_BAND + view as u32 * 65_536 + slot as u32 * 1024 + frame as u32)
+    debug_assert!(
+        slot < 64 && frame < MAX_FRAMES,
+        "몹 열쇠 한도: slot {slot}, frame {frame}"
+    );
+    band_key(LIFE_BAND, view * 65_536 + slot * MAX_FRAMES + frame)
+}
+
+/// 몹·NPC 마다, 그림을 올려 둔 몹의 번호. 같은 몹(같은 `npc`·`id`)은 그림이 같으므로 숨지 않은 첫
+/// 마리의 그림을 함께 쓴다. 숨은 몹은 `None`.
+fn life_texture_owners(state: &AppState) -> Vec<Option<usize>> {
+    let mut first = HashMap::new();
+    state
+        .map_lifes
+        .iter()
+        .enumerate()
+        .map(|(i, life)| (!life.hidden).then(|| *first.entry((life.npc, life.id)).or_insert(i)))
+        .collect()
 }
 
 fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
+    let owners = life_texture_owners(state);
     for (i, life) in state.map_lifes.iter().enumerate() {
-        if life.hidden {
+        let Some(owner) = owners[i] else {
             continue;
-        }
+        };
         // 그리는 애니메이션(서기·걷기·맞기·죽기·쫓기·날기·공격)의 열쇠로 그린다. 예전에는 서기 그림만
         // 올리고 걷기 프레임 번호로 열쇠를 만들어, 다른 상태에서는 그림이 틀리거나 사라졌다.
         let Some((slot, frame_index)) = life.draw_slot(state.map_life_time) else {
@@ -167,7 +208,7 @@ fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
             [0.0, 0.0, 1.0, 1.0]
         };
         batch.push_quad(
-            life_key(i, slot, frame_index),
+            life_key(owner, slot, frame_index),
             [x, y, frame.width as f32, frame.height as f32],
             10.0 + life.index as f32 * 0.001,
             uv,
@@ -178,16 +219,19 @@ fn draw_lifes(batch: &mut SpriteBatch, state: &AppState) {
 
 /// 맵 타일·오브젝트 레이어 텍스처 키.
 fn layer_key(i: usize) -> GpuKey {
-    GpuKey(LAYER_BAND + i as u32)
+    band_key(LAYER_BAND, i)
 }
 
+/// 리액터마다 단계(`stage`) 32 개, 단계마다 프레임 `MAX_FRAMES` 장까지(맞았을 때 그림은 뒤쪽 절반).
 fn reactor_key(view: usize, stage: usize, hit: bool, frame: usize) -> GpuKey {
-    GpuKey(
-        REACTOR_BAND
-            + view as u32 * 65_536
-            + (if hit { 32_768 } else { 0 })
-            + stage as u32 * 1024
-            + frame as u32,
+    debug_assert!(
+        stage < 32 && frame < MAX_FRAMES,
+        "리액터 열쇠 한도: stage {stage}, frame {frame}"
+    );
+    let hit = if hit { 32_768 } else { 0 };
+    band_key(
+        REACTOR_BAND,
+        view * 65_536 + hit + stage * MAX_FRAMES + frame,
     )
 }
 
@@ -231,8 +275,13 @@ fn draw_reactors(batch: &mut SpriteBatch, state: &AppState) {
     }
 }
 
+/// 물마다 프레임 1024 장, 프레임마다 그림 64 장까지. 대역 끝(`WATER_SCENE_KEY` 앞)까지 1525 개.
 fn water_key(view: usize, frame: usize, texture: usize) -> GpuKey {
-    GpuKey(WATER_BAND + view as u32 * 65_536 + frame as u32 * 64 + texture as u32)
+    debug_assert!(
+        frame < MAX_FRAMES && texture < 64,
+        "물 열쇠 한도: frame {frame}, texture {texture}"
+    );
+    band_key(WATER_BAND, view * 65_536 + frame * 64 + texture)
 }
 
 fn draw_water_layers(batch: &mut SpriteBatch, state: &AppState, front: bool) {
@@ -438,6 +487,10 @@ fn apply_water_shaders(
             }
         }
     }
+    // 앞면 물이 없으면 장면 캡처(화면 크기 텍스처 한 장)를 들고 있지 않는다.
+    if !scene_uploaded {
+        rc.remove_texture(WATER_SCENE_KEY);
+    }
     let composed = crate::compose::compose(rgba, back.as_deref(), front.as_deref());
     rgba.copy_from_slice(&composed);
     Ok(())
@@ -446,10 +499,11 @@ fn apply_water_shaders(
 /// 맵을 그리는 렌더 장치와, 지금 올라 있는 그림의 바뀜 확인 값.
 struct ViewportGpu {
     rc: wz_render::RenderContext,
-    /// 올려 둔 그림이 어느 상태의 몇 번째 그림인지(`viewport_owner`, `viewport_assets_generation`).
-    assets: Option<(u64, u64)>,
-    /// 올려 둔 텍스처마다 크기와 픽셀로 만든 값(`texture_signature`).
-    uploaded: HashMap<GpuKey, u64>,
+    /// 묶음(`TextureGroup`)마다, 올려 둔 그림이 어느 상태의 몇 번째 그림인지(`viewport_owner`,
+    /// 그 묶음의 세대 번호).
+    assets: [Option<(u64, u64)>; 2],
+    /// 묶음마다, 올려 둔 텍스처의 크기와 픽셀로 만든 값(`texture_signature`).
+    uploaded: [HashMap<GpuKey, u64>; 2],
     /// 흰 점 하나만 든 아틀라스 페이지. 장치를 만들 때 한 번 올린다.
     atlas_key: GpuKey,
     atlas_uv: [f32; 4],
@@ -466,8 +520,8 @@ impl ViewportGpu {
         }
         Some(Self {
             rc,
-            assets: None,
-            uploaded: HashMap::new(),
+            assets: [None, None],
+            uploaded: [HashMap::new(), HashMap::new()],
             atlas_key: slot.key,
             atlas_uv: slot.rect.uv(64, 64),
         })
@@ -489,15 +543,18 @@ fn texture_signature(width: u32, height: u32, pixels: &[u8]) -> u64 {
 fn texture_changes(
     uploaded: &HashMap<GpuKey, u64>,
     state: &AppState,
+    group: TextureGroup,
 ) -> (Vec<GpuKey>, Vec<GpuKey>, HashMap<GpuKey, u64>) {
     let mut next = HashMap::new();
     let mut upload = Vec::new();
-    for_each_viewport_texture(state, |key, width, height, pixels| {
+    for_each_group_texture(state, group, |key, width, height, pixels| {
         let signature = texture_signature(width, height, pixels);
         if uploaded.get(&key) != Some(&signature) {
             upload.push(key);
         }
-        next.insert(key, signature);
+        let earlier = next.insert(key, signature);
+        // 한 열쇠에 그림이 둘이면 나중 것만 남아 다른 그림이 그려진다(열쇠 대역을 넘친 경우).
+        debug_assert!(earlier.is_none(), "텍스처 열쇠가 겹친다: {key:?}");
     });
     let removed = uploaded
         .keys()
@@ -523,10 +580,57 @@ enum ViewportPixels {
 
 static VIEWPORT_GPU: std::sync::Mutex<Option<ViewportGpu>> = std::sync::Mutex::new(None);
 
-/// 맵을 그릴 때 올리는 그림(텍스처)을 하나씩 `visit` 에 넘긴다. 그림은 맵을 열거나 바꿀 때 한꺼번에
-/// 올리므로, 그림 버퍼는 제자리에서 고치지 않고 갈아 끼운 뒤 `AppState::invalidate_viewport_assets`
-/// 를 부른다. 새 그림 종류를 그리기에 더하면 여기에도 더한다(없는 열쇠는 오류 없이 안 그려진다).
+/// 맵을 그릴 때 올리는 그림(텍스처)을 묶음 모두에서 하나씩 `visit` 에 넘긴다(시험용). 올리는 쪽은
+/// 묶음마다 `for_each_group_texture` 를 쓴다.
+#[cfg(test)]
 fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32, u32, &[u8])) {
+    for group in TextureGroup::ALL {
+        for_each_group_texture(state, group, &mut visit);
+    }
+}
+
+/// 그림 묶음. 묶음마다 따로 바뀜을 살펴, 스킬 미리보기가 바뀌어도 맵 그림은 다시 보지 않는다.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TextureGroup {
+    /// 맵을 열 때 함께 바뀌는 그림(`AppState::invalidate_viewport_assets`).
+    Map,
+    /// 인스펙터의 스킬 미리보기(`AppState::invalidate_viewport_skill`).
+    Skill,
+}
+
+impl TextureGroup {
+    const ALL: [TextureGroup; 2] = [TextureGroup::Map, TextureGroup::Skill];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// 이 묶음을 마지막으로 바꾼 세대 번호.
+    fn generation(self, state: &AppState) -> u64 {
+        match self {
+            TextureGroup::Map => state.viewport_assets_generation,
+            TextureGroup::Skill => state.viewport_skill_generation,
+        }
+    }
+}
+
+/// `group` 묶음의 그림(텍스처)을 하나씩 `visit` 에 넘긴다. 그림은 묶음의 세대 번호가 바뀔 때만 살펴
+/// 올리므로, 그림 버퍼는 제자리에서 고치지 않고 갈아 끼운 뒤 `AppState::invalidate_viewport_assets`
+/// (스킬은 `invalidate_viewport_skill`)를 부른다. 새 그림 종류를 그리기에 더하면 여기에도 더한다(없는
+/// 열쇠는 오류 없이 안 그려진다).
+fn for_each_group_texture(
+    state: &AppState,
+    group: TextureGroup,
+    mut visit: impl FnMut(GpuKey, u32, u32, &[u8]),
+) {
+    if group == TextureGroup::Skill {
+        if let Some(skill) = &state.skill_view {
+            for (f, frame) in skill.frames.iter().enumerate() {
+                visit(skill_key(f), frame.width, frame.height, &frame.rgba);
+            }
+        }
+        return;
+    }
     if let Some((bw, bh, bpx)) = &state.map_back_image {
         visit(BACK_KEY, *bw, *bh, bpx);
     }
@@ -567,7 +671,15 @@ fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32
             }
         }
     }
-    for (i, life) in state.map_lifes.iter().enumerate() {
+    // 숨은 몹·NPC 는 그리지 않으므로 올리지 않고(`hidden` 은 맵을 읽을 때 정해진다), 같은 몹 여러
+    // 마리는 첫 마리의 그림만 올린다(`life_texture_owners`).
+    let owners = life_texture_owners(state);
+    for (i, life) in state
+        .map_lifes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| owners[*i] == Some(*i))
+    {
         for (slot, animation) in life.animations() {
             for (f, frame) in animation.frames.iter().enumerate() {
                 visit(life_key(i, slot, f), frame.width, frame.height, &frame.rgba);
@@ -595,11 +707,6 @@ fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32
                 frame.height,
                 &frame.rgba,
             );
-        }
-    }
-    if let Some(skill) = &state.skill_view {
-        for (f, frame) in skill.frames.iter().enumerate() {
-            visit(skill_key(f), frame.width, frame.height, &frame.rgba);
         }
     }
     for (i, layer) in state.map_particle_layers.iter().enumerate() {
@@ -768,16 +875,20 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
         return ViewportPixels::NoDevice;
     };
     let mut uploads = 0;
-    let assets = (state.viewport_owner, state.viewport_assets_generation);
-    if gpu.assets != Some(assets) {
-        let (upload, removed, mut next) = texture_changes(&gpu.uploaded, state);
+    for group in TextureGroup::ALL {
+        let g = group.index();
+        let assets = (state.viewport_owner, group.generation(state));
+        if gpu.assets[g] == Some(assets) {
+            continue;
+        }
+        let (upload, removed, mut next) = texture_changes(&gpu.uploaded[g], state, group);
         for key in removed {
             gpu.rc.remove_texture(key);
         }
         let mut failed = Vec::new();
         if !upload.is_empty() {
             let upload: std::collections::HashSet<GpuKey> = upload.into_iter().collect();
-            for_each_viewport_texture(state, |key, width, height, pixels| {
+            for_each_group_texture(state, group, |key, width, height, pixels| {
                 if upload.contains(&key) {
                     match gpu.rc.create_texture(key, width, height, pixels) {
                         Ok(()) => uploads += 1,
@@ -792,8 +903,8 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
             next.remove(&key);
             gpu.rc.remove_texture(key);
         }
-        gpu.uploaded = next;
-        gpu.assets = Some(assets);
+        gpu.uploaded[g] = next;
+        gpu.assets[g] = Some(assets);
         // 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
         state.viewport_map_dirty = true;
     }
@@ -2927,7 +3038,8 @@ mod viewport_render_tests {
     /// 그림 종류마다 하나씩 둔 상태. 몹은 상태마다 하나씩, 걷기·맞기 등 프레임 수가 서기와 다르다.
     fn every_kind_state() -> AppState {
         use crate::life::{LifeState, LifeView};
-        let mob = |state: LifeState, moving: bool| LifeView {
+        let mob = |id: i32, state: LifeState, moving: bool| LifeView {
+            id,
             hp: 100,
             state,
             moving,
@@ -2944,14 +3056,14 @@ mod viewport_render_tests {
             map_back_image: back(),
             map_layer_images: vec![layer([200, 30, 30, 255])],
             map_lifes: vec![
-                mob(LifeState::Alive, false),
-                mob(LifeState::Alive, true),
-                mob(LifeState::Hit, false),
-                mob(LifeState::Dying, false),
-                mob(LifeState::Dead, false),
-                mob(LifeState::Chase, false),
-                mob(LifeState::Fly, false),
-                mob(LifeState::Attack, false),
+                mob(0, LifeState::Alive, false),
+                mob(1, LifeState::Alive, true),
+                mob(2, LifeState::Hit, false),
+                mob(3, LifeState::Dying, false),
+                mob(4, LifeState::Dead, false),
+                mob(5, LifeState::Chase, false),
+                mob(6, LifeState::Fly, false),
+                mob(7, LifeState::Attack, false),
             ],
             map_portals: vec![crate::portal::PortalView {
                 portal_type: 2,
@@ -2980,23 +3092,97 @@ mod viewport_render_tests {
                 delays: vec![100; 2],
                 ..Default::default()
             }),
+            map_background_images: vec![crate::background::BackgroundLayer {
+                frames: vec![(8, 8, vec![110; 8 * 8 * 4]), (8, 8, vec![111; 8 * 8 * 4])],
+                delays: vec![100, 100],
+                alpha: 255,
+                ..Default::default()
+            }],
+            map_waters: vec![crate::water::WaterLayer {
+                background: crate::background::BackgroundLayer {
+                    alpha: 255,
+                    ..Default::default()
+                },
+                frames: (0..2)
+                    .map(|_| crate::water::WaterFrame {
+                        textures: vec![(8, 8, vec![120; 8 * 8 * 4])],
+                    })
+                    .collect(),
+                delays: vec![100, 100],
+                ..Default::default()
+            }],
+            map_reactor_images: vec![
+                // 두 번째 단계를 그리는 리액터.
+                crate::reactor::ReactorView {
+                    stages: [(0, reactor_frames(2, 130)), (1, reactor_frames(2, 131))].into(),
+                    stage: 1,
+                    ..Default::default()
+                },
+                // 맞는 중인 리액터.
+                crate::reactor::ReactorView {
+                    stages: [(0, reactor_frames(2, 132))].into(),
+                    hits: [(0, reactor_frames(3, 133))].into(),
+                    hit_stage: Some(0),
+                    ..Default::default()
+                },
+            ],
+            map_illuminants: vec![crate::illuminant::IlluminantView {
+                start_anim: illuminant_frames(140),
+                end_anim: illuminant_frames(141),
+                size: 8,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         state.viewport_map_dirty = true;
         state
     }
 
+    fn reactor_frames(count: usize, shade: u8) -> crate::reactor::ReactorAnimation {
+        crate::reactor::ReactorAnimation {
+            frames: (0..count)
+                .map(|_| crate::reactor::ReactorFrame {
+                    width: 8,
+                    height: 8,
+                    rgba: vec![shade; 8 * 8 * 4],
+                    origin: (4, 4),
+                })
+                .collect(),
+            delays: vec![100; count],
+        }
+    }
+
+    fn illuminant_frames(shade: u8) -> crate::illuminant::IlluminantAnimation {
+        crate::illuminant::IlluminantAnimation {
+            frames: (0..2)
+                .map(|_| crate::illuminant::IlluminantFrame {
+                    width: 8,
+                    height: 8,
+                    rgba: vec![shade; 8 * 8 * 4],
+                    origin: (4, 4),
+                })
+                .collect(),
+            delays: vec![100, 100],
+        }
+    }
+
     /// 그리는 텍스처 열쇠는 모두 올리는 목록(`for_each_viewport_texture`)에 있다. 없는 열쇠는 오류
-    /// 없이 안 그려지므로, 그리기만 더하고 올리기를 잊으면 여기서 걸린다. 렌더 장치 없이 돈다.
+    /// 없이 안 그려지므로, 그리기만 더하고 올리기를 잊으면 여기서 걸린다. 렌더 장치 없이 돈다. 입자는
+    /// 시뮬레이션이 있어야 그려져 여기서는 빠진다(입자 열쇠는 `particle_key` 하나뿐이다).
     #[test]
     fn every_drawn_picture_is_uploaded() {
         let mut state = every_kind_state();
         let atlas = GpuKey(0);
+        let mut drawn = std::collections::HashSet::new();
         // 여러 시각에서 본다. 몹 애니메이션은 시각마다 다른 프레임을 그린다.
         for millis in [0.0, 150.0, 250.0, 350.0, 450.0] {
             state.map_life_time = millis;
             state.map_portal_time = millis;
             state.skill_time = millis;
+            state.map_background_time = millis;
+            state.map_water_time = millis;
+            state.map_illuminant_time = millis;
+            state.map_reactor_time = millis / 1000.0;
             refresh_cached_layers(&mut state);
             let batch = viewport_batch(&state, atlas, [0.0, 0.0, 1.0, 1.0]);
             let mut uploaded = std::collections::HashSet::new();
@@ -3015,16 +3201,74 @@ mod viewport_render_tests {
                     "{millis}ms 에 그린 열쇠 {:?} 를 올리지 않았다",
                     command.texture_key
                 );
+                drawn.insert(command.texture_key.0 / BAND_SIZE as u32);
             }
         }
+        // 종류마다 한 번은 그렸다(대역 번호: 1 배경, 2 리액터, … 10 타일·오브젝트). back 은 배경이
+        // 없을 때만 그리므로 여기서는 안 그린다.
+        for band in [1, 2, 3, 4, 5, 6, 7, 10] {
+            assert!(
+                drawn.contains(&band),
+                "{band} 번 대역을 한 번도 그리지 않았다: {drawn:?}"
+            );
+        }
+        // 그린 몹 그림은 상태마다 맞는 동작의 것이다.
+        let slots: Vec<usize> = (0..state.map_lifes.len())
+            .map(|view| {
+                let key = batch_life_key(&mut state, view);
+                (key.0 as usize - LIFE_BAND as usize - view * 65_536) / MAX_FRAMES
+            })
+            .collect();
+        type L = crate::life::LifeView;
+        assert_eq!(
+            slots,
+            vec![
+                L::SLOT_STAND,
+                L::SLOT_WALK,
+                L::SLOT_HIT,
+                L::SLOT_DIE,
+                L::SLOT_DIE,
+                L::SLOT_CHASE,
+                L::SLOT_FLY,
+                L::SLOT_ATTACK,
+            ]
+        );
     }
 
-    /// 스킬 미리보기만 바뀌면 스킬 그림만 다시 올린다.
+    /// `view` 번째 몹을 그릴 때 쓰는 열쇠.
+    fn batch_life_key(state: &mut AppState, view: usize) -> GpuKey {
+        state.map_life_time = 0.0;
+        refresh_cached_layers(state);
+        let batch = viewport_batch(state, GpuKey(0), [0.0, 0.0, 1.0, 1.0]);
+        let low = life_key(view, 0, 0).0;
+        batch
+            .commands
+            .iter()
+            .map(|command| command.texture_key)
+            .find(|key| key.0 >= low && key.0 < low + 65_536)
+            .expect("몹을 그리지 않았다")
+    }
+
+    /// 스킬 미리보기는 따로 살핀다. 스킬 그림이 바뀌면(같은 열쇠의 픽셀이 바뀐 것 포함) 그것만 다시
+    /// 올리고, 맵 그림 묶음에는 스킬 그림이 없다.
     #[test]
     fn a_new_skill_uploads_only_the_skill() {
         let mut state = every_kind_state();
-        let (_, _, uploaded) = texture_changes(&HashMap::new(), &state);
+        let (_, _, map) = texture_changes(&HashMap::new(), &state, TextureGroup::Map);
+        assert!(!map.is_empty());
+        assert!(map
+            .keys()
+            .all(|key| key.0 < SKILL_BAND || key.0 >= ILLUMINANT_BAND));
+        let (_, _, uploaded) = texture_changes(&HashMap::new(), &state, TextureGroup::Skill);
+        assert_eq!(uploaded.len(), 2);
+        let (upload, removed, _) = texture_changes(&uploaded, &state, TextureGroup::Skill);
+        assert!(
+            upload.is_empty() && removed.is_empty(),
+            "그대로면 올릴 것이 없다"
+        );
         if let Some(skill) = &mut state.skill_view {
+            let first = &mut skill.frames[0];
+            first.rgba = vec![71; first.rgba.len()];
             skill.frames.push(crate::skill::SkillFrame {
                 width: 8,
                 height: 8,
@@ -3032,16 +3276,71 @@ mod viewport_render_tests {
                 origin: (4, 4),
             });
         }
-        let (upload, removed, _) = texture_changes(&uploaded, &state);
-        assert_eq!(upload, vec![skill_key(2)]);
+        let (mut upload, removed, _) = texture_changes(&uploaded, &state, TextureGroup::Skill);
+        upload.sort_by_key(|key| key.0);
+        assert_eq!(upload, vec![skill_key(0), skill_key(2)]);
         assert!(removed.is_empty());
         state.skill_view = None;
-        let (upload, removed, _) = texture_changes(&uploaded, &state);
+        let (upload, removed, _) = texture_changes(&uploaded, &state, TextureGroup::Skill);
         assert!(upload.is_empty());
         assert_eq!(removed.len(), 2, "스킬 그림 둘을 버려야 한다");
-        assert!(removed
+    }
+
+    /// 대역 안 한도를 넘는 열쇠는 디버그 빌드에서 멈춘다(다른 그림의 열쇠와 겹치므로).
+    #[test]
+    #[should_panic(expected = "몹 열쇠 한도")]
+    fn a_key_past_its_limit_stops_debug_builds() {
+        life_key(0, 64, 0);
+    }
+
+    /// 같은 몹 여러 마리는 그림을 한 벌만 올리고 함께 쓴다. 숨은 첫 마리 대신 숨지 않은 마리가 올린다.
+    #[test]
+    fn the_same_mob_shares_one_set_of_pictures() {
+        let mut state = every_kind_state();
+        state.map_lifes.truncate(1);
+        let twin = state.map_lifes[0].clone();
+        state.map_lifes.push(twin.clone());
+        state
+            .map_lifes
+            .push(crate::life::LifeView { id: 99, ..twin });
+        state.map_lifes[0].hidden = true;
+        assert_eq!(life_texture_owners(&state), vec![None, Some(1), Some(2)]);
+        let mut owners = std::collections::HashSet::new();
+        for_each_viewport_texture(&state, |key, _, _, _| {
+            if key.0 >= LIFE_BAND && key.0 < PORTAL_BAND {
+                owners.insert((key.0 - LIFE_BAND) / 65_536);
+            }
+        });
+        assert_eq!(owners, [1, 2].into());
+        refresh_cached_layers(&mut state);
+        let batch = viewport_batch(&state, GpuKey(0), [0.0, 0.0, 1.0, 1.0]);
+        let drawn = batch
+            .commands
             .iter()
-            .all(|key| key.0 >= SKILL_BAND && key.0 < ILLUMINANT_BAND));
+            .filter(|c| c.texture_key.0 >= LIFE_BAND && c.texture_key.0 < PORTAL_BAND)
+            .count();
+        assert_eq!(drawn, 2, "숨지 않은 두 마리를 그린다");
+    }
+
+    /// 숨은 몹·NPC 는 그리지 않으므로 그림을 올리지 않는다.
+    #[test]
+    fn hidden_lifes_are_not_uploaded() {
+        let mut state = every_kind_state();
+        let count = |state: &AppState| {
+            let mut n = 0;
+            for_each_viewport_texture(state, |key, _, _, _| {
+                if key.0 >= LIFE_BAND && key.0 < PORTAL_BAND {
+                    n += 1;
+                }
+            });
+            n
+        };
+        let shown = count(&state);
+        assert!(shown > 0);
+        for life in &mut state.map_lifes {
+            life.hidden = true;
+        }
+        assert_eq!(count(&state), 0);
     }
 
     /// 무거운 맵을 흉내 낸 합성 상태.
@@ -3058,22 +3357,30 @@ mod viewport_render_tests {
                 rgba: vec![(i % 251) as u8; 64 * 64 * 4],
             })
             .collect();
+        // 같은 몹 40 마리, 동작마다 6 프레임(서 있기·걷기·맞기·죽기·쫓기·날기·공격 둘).
+        let animation = || crate::life::LifeAnimation {
+            frames: (0..6)
+                .map(|_| crate::life::LifeFrame {
+                    width: 100,
+                    height: 100,
+                    rgba: vec![200; 100 * 100 * 4],
+                    origin: (50, 50),
+                })
+                .collect(),
+            delays: vec![100; 6],
+        };
         state.map_lifes = (0..40)
             .map(|i| crate::life::LifeView {
                 hp: 100,
                 position_x: (i * 40) as f32 - 800.0,
                 position_y: 0.0,
-                animation: crate::life::LifeAnimation {
-                    frames: (0..6)
-                        .map(|_| crate::life::LifeFrame {
-                            width: 100,
-                            height: 100,
-                            rgba: vec![200; 100 * 100 * 4],
-                            origin: (50, 50),
-                        })
-                        .collect(),
-                    delays: vec![100; 6],
-                },
+                animation: animation(),
+                walk: animation(),
+                hit: animation(),
+                die: animation(),
+                chase: animation(),
+                fly: animation(),
+                attacks: vec![animation(), animation()],
                 ..Default::default()
             })
             .collect();
@@ -3103,5 +3410,32 @@ mod viewport_render_tests {
             drop(out);
             eprintln!("frame {frame}: {:?}", start.elapsed());
         }
+        let timed = |label: &str, state: &mut AppState| {
+            state.viewport_dirty = true;
+            let start = std::time::Instant::now();
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| render_viewport(ui, state));
+            });
+            drop(out);
+            eprintln!("{label}: {:?}", start.elapsed());
+        };
+        // 스킬을 고르면 스킬 그림만 살핀다.
+        state.skill_view = Some(crate::skill::SkillView {
+            frames: (0..10)
+                .map(|_| crate::skill::SkillFrame {
+                    width: 200,
+                    height: 200,
+                    rgba: vec![70; 200 * 200 * 4],
+                    origin: (100, 100),
+                })
+                .collect(),
+            delays: vec![100; 10],
+            ..Default::default()
+        });
+        state.invalidate_viewport_skill();
+        timed("skill pick", &mut state);
+        // 맵 그림이 늦게 오면 맵 그림 전체를 다시 살핀다(바뀐 것이 없어도).
+        state.invalidate_viewport_assets();
+        timed("map generation, nothing changed", &mut state);
     }
 }

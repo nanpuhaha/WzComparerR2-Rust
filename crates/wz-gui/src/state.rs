@@ -472,6 +472,8 @@ pub struct AppState {
     /// 맵 그림을 갈아 끼울 때마다 하나씩 올린다(`invalidate_viewport_assets`). 올려 둔 그림을 다시
     /// 올리게 하는 유일한 신호다.
     pub viewport_assets_generation: u64,
+    /// 스킬 미리보기를 갈아 끼울 때마다 하나씩 올린다(`invalidate_viewport_skill`).
+    pub viewport_skill_generation: u64,
     /// 렌더 장치를 잃어 한 번 다시 그리기를 요청했다. 다시 그리기가 성공하면 내린다. 장치를 계속 만들
     /// 수 없을 때 프레임마다 다시 시도하지 않게 한다.
     pub viewport_recovering: bool,
@@ -697,6 +699,7 @@ impl Default for AppState {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             viewport_assets_generation: 0,
+            viewport_skill_generation: 0,
             viewport_recovering: false,
             #[cfg(test)]
             viewport_fail_next_readback: false,
@@ -718,11 +721,17 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// 맵 그림(타일·오브젝트·배경·몹 등)을 갈아 끼운 뒤 부른다. 맵 렌더 장치가 그림을 모두 다시
-    /// 올린다. 그림 버퍼를 제자리에서 고치지 말고 갈아 끼운 뒤 이것을 부른다.
+    /// 맵 그림(타일·오브젝트·배경·몹 등)을 갈아 끼운 뒤 부른다. 맵 렌더 장치가 맵 그림을 다시 살펴
+    /// 크기나 픽셀이 바뀐 것만 올린다. 그림 버퍼를 제자리에서 고치지 말고 갈아 끼운 뒤 이것을 부른다.
     pub fn invalidate_viewport_assets(&mut self) {
         self.viewport_assets_generation += 1;
         // 새 그림이면 렌더 장치 복구도 다시 한 번 시도한다.
+        self.viewport_recovering = false;
+    }
+
+    /// 스킬 미리보기(`skill_view`)를 갈아 끼운 뒤 부른다. 스킬 그림만 다시 살핀다.
+    pub fn invalidate_viewport_skill(&mut self) {
+        self.viewport_skill_generation += 1;
         self.viewport_recovering = false;
     }
 
