@@ -482,6 +482,9 @@ pub struct AppState {
     /// 복구하려고 다시 그렸는데도 실패했으면, 이 시각(`egui` 의 입력 시각, 초)까지 렌더 장치를 다시
     /// 만들지 않는다. 움직이는 맵이 실패한 장치를 프레임마다 다시 만들고 그림을 다시 올리지 않게 한다.
     pub viewport_retry_at: Option<f64>,
+    /// 복구 뒤 시간을 두고 다시 시도한 횟수. `VIEWPORT_RETRIES` 번 실패하면 맵 그림이 바뀔 때까지 더
+    /// 시도하지 않는다.
+    pub viewport_retries: u32,
     /// 시험에서 다음 한 번의 읽어 오기를 실패시킨다(장치를 잃은 경우 흉내).
     #[cfg(test)]
     pub viewport_fail_next_readback: bool,
@@ -708,6 +711,7 @@ impl Default for AppState {
             viewport_skill_generation: 0,
             viewport_recovering: false,
             viewport_retry_at: None,
+            viewport_retries: 0,
             #[cfg(test)]
             viewport_fail_next_readback: false,
             viewport_dirty: true,
@@ -735,6 +739,7 @@ impl AppState {
         // 새 그림이면 렌더 장치 복구도 다시 한 번 시도한다.
         self.viewport_recovering = false;
         self.viewport_retry_at = None;
+        self.viewport_retries = 0;
     }
 
     /// 스킬 미리보기(`skill_view`)를 갈아 끼운 뒤 부른다. 스킬 그림만 다시 살핀다.
@@ -742,6 +747,7 @@ impl AppState {
         self.viewport_skill_generation += 1;
         self.viewport_recovering = false;
         self.viewport_retry_at = None;
+        self.viewport_retries = 0;
     }
 
     /// 다른 파일을 열거나 닫을 때 트리 보기 상태를 비운다.

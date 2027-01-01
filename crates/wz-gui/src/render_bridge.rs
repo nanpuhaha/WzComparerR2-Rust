@@ -927,8 +927,10 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
         }
         gpu.uploaded[g] = next;
         gpu.assets[g] = Some(assets);
-        // 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
-        state.viewport_map_dirty = true;
+        // 맵 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
+        if group == TextureGroup::Map {
+            state.viewport_map_dirty = true;
+        }
     }
     let (atlas_key, atlas_uv) = (gpu.atlas_key, gpu.atlas_uv);
     let rc = &mut gpu.rc;
@@ -1136,7 +1138,9 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 let index = k;
                 k += 1;
                 if alt_owns(key) {
-                    replay_alt_key(&i.events, key, held_before[index], last_down[index])
+                    let (held, fresh) =
+                        replay_alt_key(&i.events, key, held_before[index], last_down[index]);
+                    (Some(held), fresh)
                 } else {
                     let fresh = i.events.iter().any(|event| {
                         matches!(
@@ -1296,6 +1300,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         match render_viewport_pixels(state) {
             ViewportPixels::Rendered { rgba, .. } => {
                 state.viewport_recovering = false;
+                state.viewport_retries = 0;
                 let (w, h) = state.viewport_size;
                 let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                 state.viewport_texture = Some(ui.ctx().load_texture(
@@ -1313,16 +1318,22 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 state.viewport_dirty = true;
                 ui.ctx().request_repaint();
             }
-            // 다시 그렸는데도 실패하면 `VIEWPORT_RETRY_SECONDS` 동안 장치를 다시 만들지 않는다. 움직이는
-            // 맵도 그동안은 마지막 그림을 그대로 보인다. 맵 그림이 바뀌면(`invalidate_viewport_assets`)
-            // 바로 다시 시도한다.
-            ViewportPixels::DeviceDropped | ViewportPixels::NoDevice => {
+            // 장치를 만들었는데 다시 그리기가 또 실패하면 `VIEWPORT_RETRY_SECONDS` 동안 장치를 다시
+            // 만들지 않는다(움직이는 맵도 그동안은 마지막 그림을 보인다). `VIEWPORT_RETRIES` 번까지만
+            // 그렇게 다시 해 보고, 그 뒤와 장치를 만들 수 없는 경우(`NoDevice`)에는 맵 그림이 바뀔
+            // 때까지(`invalidate_viewport_assets`) 기다린다.
+            ViewportPixels::DeviceDropped if state.viewport_retries < VIEWPORT_RETRIES => {
+                state.viewport_retries += 1;
                 state.viewport_retry_at = Some(now + VIEWPORT_RETRY_SECONDS);
                 state.viewport_dirty = true;
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs_f64(
                         VIEWPORT_RETRY_SECONDS,
                     ));
+            }
+            ViewportPixels::DeviceDropped | ViewportPixels::NoDevice => {
+                // 움직이는 맵이 다음 프레임에 또 그리려 해도 기다린다.
+                state.viewport_retry_at = Some(f64::INFINITY);
             }
         }
     }
@@ -1532,7 +1543,7 @@ fn replay_alt_key(
     key: egui::Key,
     mut held: bool,
     mut down: bool,
-) -> (Option<bool>, bool) {
+) -> (bool, bool) {
     let mut fresh = false;
     let mut alt;
     for event in events {
@@ -1565,7 +1576,7 @@ fn replay_alt_key(
             held = true;
         }
     }
-    (Some(held), fresh)
+    (held, fresh)
 }
 
 /// 키보드 팬 키. 순서대로 A·D·W·S·←·→·↑·↓ 이고 `camera_key_held_elsewhere` 가 같은 순서를 쓴다.
@@ -1582,6 +1593,8 @@ const PAN_KEYS: [egui::Key; 8] = [
 
 /// 렌더 장치 복구가 실패한 뒤 다시 시도하기까지 기다리는 시간(초).
 const VIEWPORT_RETRY_SECONDS: f64 = 2.0;
+/// 복구가 실패한 뒤 시간을 두고 다시 시도하는 횟수.
+const VIEWPORT_RETRIES: u32 = 3;
 
 /// 렌더 결과가 아직 없을 때 뷰포트 가운데에 그리는 글자.
 const VIEWPORT_WAITING: &str = "(뷰포트 렌더링 대기)";
@@ -3154,6 +3167,40 @@ mod viewport_render_tests {
         assert!(!state.viewport_recovering);
     }
 
+    /// 다시 그리기가 계속 실패하면 `VIEWPORT_RETRIES` 번만 시간을 두고 다시 해 보고, 그 뒤에는 시간이
+    /// 지나도 장치를 다시 만들지 않는다. 그림이 바뀌면 다시 시도한다.
+    #[test]
+    fn failed_retries_stop_until_new_pictures() {
+        let _serial = render_lock();
+        if !device_available() {
+            eprintln!("렌더 장치가 없어 복구 시험을 건너뛴다");
+            return;
+        }
+        let ctx = egui::Context::default();
+        let mut state = AppState {
+            map_layer_images: vec![layer([200, 30, 30, 255])],
+            ..Default::default()
+        };
+        let mut time = 0.0;
+        let mut attempts = 0;
+        for _ in 0..10 {
+            state.viewport_fail_next_readback = true;
+            state.viewport_dirty = true;
+            viewport_frame_at(&ctx, &mut state, time);
+            if !state.viewport_fail_next_readback {
+                attempts += 1;
+            }
+            time += VIEWPORT_RETRY_SECONDS + 0.1;
+        }
+        // 처음 한 번, 바로 다시 한 번, 시간을 둔 다시 시도 `VIEWPORT_RETRIES` 번.
+        assert_eq!(attempts, 2 + VIEWPORT_RETRIES);
+        state.viewport_fail_next_readback = false;
+        state.invalidate_viewport_assets();
+        state.viewport_dirty = true;
+        viewport_frame_at(&ctx, &mut state, time);
+        assert!(state.viewport_texture.is_some());
+    }
+
     /// 바꾼 그림을 올리지 못하면(크기가 틀린 그림) 같은 열쇠의 예전 그림도 버린다.
     #[test]
     fn a_rejected_picture_does_not_leave_the_old_one() {
@@ -3243,6 +3290,17 @@ mod viewport_render_tests {
         let front = draw(water(crate::water::WaterKind::Front, vec![good(), bad()])).unwrap();
         let same = draw(water(crate::water::WaterKind::Front, vec![good(), good()])).unwrap();
         assert!(front == same, "둘째 그림이 없다고 앞면 물을 건너뛰었다");
+        // 앞면 물이 없어지면 장면 캡처도 버린다.
+        let scene = || {
+            VIEWPORT_GPU
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|gpu| gpu.rc.has_texture(WATER_SCENE_KEY))
+        };
+        assert!(scene());
+        pixels(&mut base()).unwrap();
+        assert!(!scene(), "앞면 물이 없는데 장면 캡처가 남았다");
     }
 
     /// 바뀌지 않은 그림은 다시 올리지 않는다. 같은 그림으로 갈아 끼워도 그렇고, 하나만 바꾸면
@@ -3547,6 +3605,7 @@ mod viewport_render_tests {
 
     /// 대역 안 한도를 넘는 열쇠는 디버그 빌드에서 멈춘다(다른 그림의 열쇠와 겹치므로).
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "몹 열쇠 한도")]
     fn a_key_past_its_limit_stops_debug_builds() {
         life_key(0, 64, 0);

@@ -139,6 +139,15 @@ impl LifeView {
     }
 
     /// 현재 상태(`stand`/`move`)에 맞는 애니메이션 번호와 프레임 번호.
+    /// 걷기 그림이 있으면 걷기, 없으면 서기. 쫓기·날기 그림이 없을 때 대신 쓴다.
+    fn walk_or_stand(&self) -> usize {
+        if self.walk.frames.is_empty() {
+            Self::SLOT_STAND
+        } else {
+            Self::SLOT_WALK
+        }
+    }
+
     pub fn draw_slot(&self, millis: f64) -> Option<(usize, usize)> {
         let elapsed = (millis - self.state_started).max(0.0);
         let (slot, index) = match self.state {
@@ -153,7 +162,7 @@ impl LifeView {
                 let slot = if !self.chase.frames.is_empty() {
                     Self::SLOT_CHASE
                 } else {
-                    Self::SLOT_WALK
+                    self.walk_or_stand()
                 };
                 (slot, self.animation_at(slot)?.frame_at(millis))
             }
@@ -161,7 +170,7 @@ impl LifeView {
                 let slot = if !self.fly.frames.is_empty() {
                     Self::SLOT_FLY
                 } else {
-                    Self::SLOT_WALK
+                    self.walk_or_stand()
                 };
                 (slot, self.animation_at(slot)?.frame_at(millis))
             }
@@ -422,6 +431,19 @@ mod tests {
             ..bare
         };
         assert_eq!(slot(&still, LifeState::Hit), Some(LifeView::SLOT_STAND));
+        // 걷기 그림도 없으면 쫓기·날기는 서기로 그린다(사라지지 않는다).
+        let stand_only = LifeView {
+            walk: LifeAnimation::default(),
+            ..still
+        };
+        assert_eq!(
+            slot(&stand_only, LifeState::Chase),
+            Some(LifeView::SLOT_STAND)
+        );
+        assert_eq!(
+            slot(&stand_only, LifeState::Fly),
+            Some(LifeView::SLOT_STAND)
+        );
     }
 
     #[test]
