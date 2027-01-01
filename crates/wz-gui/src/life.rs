@@ -138,7 +138,6 @@ impl LifeView {
             .filter_map(move |slot| self.animation_at(slot).map(|a| (slot, a)))
     }
 
-    /// 현재 상태(`stand`/`move`)에 맞는 애니메이션 번호와 프레임 번호.
     /// 걷기 그림이 있으면 걷기, 없으면 서기. 쫓기·날기 그림이 없을 때 대신 쓴다.
     fn walk_or_stand(&self) -> usize {
         if self.walk.frames.is_empty() {
@@ -148,6 +147,7 @@ impl LifeView {
         }
     }
 
+    /// 현재 상태에 맞는 애니메이션 번호와 프레임 번호.
     pub fn draw_slot(&self, millis: f64) -> Option<(usize, usize)> {
         let elapsed = (millis - self.state_started).max(0.0);
         let (slot, index) = match self.state {

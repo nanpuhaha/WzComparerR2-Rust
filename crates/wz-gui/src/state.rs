@@ -471,8 +471,8 @@ pub struct AppState {
     /// 이 상태를 가리키는 번호. 프로세스에 하나뿐인 맵 렌더 장치(`render_bridge`)에 지금 올라 있는
     /// 그림이 이 상태의 것인지 가릴 때 쓴다.
     pub viewport_owner: u64,
-    /// 맵 그림을 갈아 끼울 때마다 하나씩 올린다(`invalidate_viewport_assets`). 올려 둔 그림을 다시
-    /// 올리게 하는 유일한 신호다.
+    /// 맵 그림을 갈아 끼울 때마다 하나씩 올린다(`invalidate_viewport_assets`). 맵 그림을 다시
+    /// 살피게 하는 신호다(스킬 그림은 `viewport_skill_generation`).
     pub viewport_assets_generation: u64,
     /// 스킬 미리보기를 갈아 끼울 때마다 하나씩 올린다(`invalidate_viewport_skill`).
     pub viewport_skill_generation: u64,
@@ -481,9 +481,10 @@ pub struct AppState {
     pub viewport_recovering: bool,
     /// 복구하려고 다시 그렸는데도 실패했으면, 이 시각(`egui` 의 입력 시각, 초)까지 렌더 장치를 다시
     /// 만들지 않는다. 움직이는 맵이 실패한 장치를 프레임마다 다시 만들고 그림을 다시 올리지 않게 한다.
+    /// 맵이나 스킬 그림이 바뀌면 지운다.
     pub viewport_retry_at: Option<f64>,
-    /// 복구 뒤 시간을 두고 다시 시도한 횟수. `VIEWPORT_RETRIES` 번 실패하면 맵 그림이 바뀔 때까지 더
-    /// 시도하지 않는다.
+    /// 복구 뒤 짧게 기다려 다시 시도한 횟수. `VIEWPORT_RETRIES` 번 실패하면 그 뒤로는 길게
+    /// (`VIEWPORT_PARK_SECONDS`) 기다린다. 그리기에 성공하거나 맵·스킬 그림이 바뀌면 0 으로 돌아간다.
     pub viewport_retries: u32,
     /// 시험에서 다음 한 번의 읽어 오기를 실패시킨다(장치를 잃은 경우 흉내).
     #[cfg(test)]
@@ -736,7 +737,11 @@ impl AppState {
     /// 크기나 픽셀이 바뀐 것만 올린다. 그림 버퍼를 제자리에서 고치지 말고 갈아 끼운 뒤 이것을 부른다.
     pub fn invalidate_viewport_assets(&mut self) {
         self.viewport_assets_generation += 1;
-        // 새 그림이면 렌더 장치 복구도 다시 한 번 시도한다.
+        self.reset_viewport_recovery();
+    }
+
+    /// 새 그림이 왔으니 렌더 장치 복구를 처음부터 다시 시도하게 한다.
+    fn reset_viewport_recovery(&mut self) {
         self.viewport_recovering = false;
         self.viewport_retry_at = None;
         self.viewport_retries = 0;
@@ -745,9 +750,7 @@ impl AppState {
     /// 스킬 미리보기(`skill_view`)를 갈아 끼운 뒤 부른다. 스킬 그림만 다시 살핀다.
     pub fn invalidate_viewport_skill(&mut self) {
         self.viewport_skill_generation += 1;
-        self.viewport_recovering = false;
-        self.viewport_retry_at = None;
-        self.viewport_retries = 0;
+        self.reset_viewport_recovery();
     }
 
     /// 다른 파일을 열거나 닫을 때 트리 보기 상태를 비운다.

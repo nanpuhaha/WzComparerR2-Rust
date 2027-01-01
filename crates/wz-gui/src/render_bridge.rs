@@ -772,7 +772,7 @@ fn refresh_cached_layers(state: &mut AppState) {
 }
 
 /// 지금 상태의 맵을 그릴 스프라이트 묶음. `viewport_cached_layers` 는 미리 만들어 둔다. 텍스처는
-/// `for_each_viewport_texture` 가 올린 것과 아틀라스(`atlas_key`)만 쓴다.
+/// `for_each_group_texture` 가 묶음마다 올린 것과 아틀라스(`atlas_key`)만 쓴다.
 fn viewport_batch(state: &AppState, atlas_key: GpuKey, atlas_uv: [f32; 4]) -> SpriteBatch {
     let mut batch = SpriteBatch::new();
     if !state.viewport_cached_layers.is_empty()
@@ -970,6 +970,17 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
 }
 
 pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
+    // 렌더 장치 복구를 기다리는 동안에는 애니메이션이 다음 프레임을 부르지 않는다. 그려도 그림이
+    // 바뀌지 않으므로, 기다림이 끝날 때의 다시 그리기(`request_repaint_after`)만 둔다.
+    let parked = {
+        let now = ui.input(|i| i.time);
+        state.viewport_retry_at.is_some_and(|at| now < at)
+    };
+    let repaint = |ui: &egui::Ui| {
+        if !parked {
+            ui.ctx().request_repaint();
+        }
+    };
     let animated_background = state
         .map_background_images
         .iter()
@@ -981,7 +992,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         }
         state.map_background_last = now;
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     if let Some(skill) = &state.skill_view {
         if skill.frames.len() > 1 {
@@ -991,7 +1002,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             }
             state.skill_last = now;
             state.viewport_dirty = true;
-            ui.ctx().request_repaint();
+            repaint(ui);
         }
     }
     let water_animating = state
@@ -1005,7 +1016,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         }
         state.map_water_last = now;
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     let life_animating = state.map_lifes.iter().any(|l| {
         l.state != crate::life::LifeState::Alive
@@ -1035,7 +1046,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             life.tick(dt, state.map_life_time, footholds, target);
         }
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     let illuminant_animating = state
         .map_illuminants
@@ -1048,7 +1059,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         }
         state.map_illuminant_last = now;
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     let portal_animating = state
         .map_portals
@@ -1061,7 +1072,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         }
         state.map_portal_last = now;
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     let reactor_animating = state.map_reactor_images.iter().any(|v| {
         v.hit_stage.is_some()
@@ -1078,7 +1089,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             view.tick(state.map_reactor_time);
         }
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     if !state.map_particle_layers.is_empty() {
         let now = ui.input(|i| i.time);
@@ -1104,7 +1115,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             sim.update(dt);
         }
         state.viewport_dirty = true;
-        ui.ctx().request_repaint();
+        repaint(ui);
     }
     // 원본 키보드 카메라 이동 (방향키/WASD, Ctrl 부스트, 관성 감쇠). 다른 위젯이 같은 키를 쓰는
     // 동안에는 그 키로 카메라를 움직이지 않는다(#251·#252·#253 리뷰).
@@ -1178,7 +1189,8 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 held[k] = false;
             }
             // 한 프레임 안에 누르고 뗀 짧은 탭도 그 프레임에는 누른 것으로 본다.
-            pressed[k] = !taken && !held[k] && (down[k] || fresh);
+            // 끝난 깨끗한 탭은 그 뒤 같은 프레임에 Alt+→ 로 잠겨도 그 프레임에는 움직인다.
+            pressed[k] = !taken && ((!held[k] && down[k]) || fresh);
         }
         let [a, d, w, s, left, right, up, down] = pressed;
         let mut dir = glam::Vec2::ZERO;
@@ -1203,7 +1215,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         );
         if dir != glam::Vec2::ZERO || state.camera_key_velocity != glam::Vec2::ZERO {
             state.viewport_dirty = true;
-            ui.ctx().request_repaint();
+            repaint(ui);
         }
     }
     // 클릭·끌기만 받는다. 포커스를 받으면(Tab 정지점) 위의 키보드 이동이 자기 포커스에 막힌다.
@@ -1320,8 +1332,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             }
             // 장치를 만들었는데 다시 그리기가 또 실패하면 `VIEWPORT_RETRY_SECONDS` 동안 장치를 다시
             // 만들지 않는다(움직이는 맵도 그동안은 마지막 그림을 보인다). `VIEWPORT_RETRIES` 번까지만
-            // 그렇게 다시 해 보고, 그 뒤와 장치를 만들 수 없는 경우(`NoDevice`)에는 맵 그림이 바뀔
-            // 때까지(`invalidate_viewport_assets`) 기다린다.
+            // 그렇게 다시 해 본다.
             ViewportPixels::DeviceDropped if state.viewport_retries < VIEWPORT_RETRIES => {
                 state.viewport_retries += 1;
                 state.viewport_retry_at = Some(now + VIEWPORT_RETRY_SECONDS);
@@ -1332,8 +1343,14 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                     ));
             }
             ViewportPixels::DeviceDropped | ViewportPixels::NoDevice => {
-                // 움직이는 맵이 다음 프레임에 또 그리려 해도 기다린다.
-                state.viewport_retry_at = Some(f64::INFINITY);
+                // 그 뒤에는 `VIEWPORT_PARK_SECONDS` 마다 한 번만 다시 해 본다(드라이버 재시작·원격 접속
+                // 재연결처럼 잠깐의 실패가 지나간 경우). 맵이나 스킬 그림이 바뀌면 바로 다시 한다.
+                state.viewport_retry_at = Some(now + VIEWPORT_PARK_SECONDS);
+                state.viewport_dirty = true;
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(
+                        VIEWPORT_PARK_SECONDS,
+                    ));
             }
         }
     }
@@ -1535,9 +1552,10 @@ fn alt_owns(key: egui::Key) -> bool {
 }
 
 /// `key` 의 이번 프레임 키·수정자 이벤트를 차례로 본다. `held`·`down` 은 지난 프레임 끝의 잠금과
-/// 키 눌림이다. Alt 상태는 이벤트마다 실려 오므로 이벤트에서 읽는다. 키가 눌린 동안 Alt 가 한 번이라도 눌려 있으면(Alt 와 함께 누른 경우 포함)
-/// 잠그고, 그 뒤 Alt 없는 새 누름이 오면 푼다. 돌려주는 값은 (이벤트를 다 본 뒤의 잠금, Alt 없는 새
-/// 누름이 있었는지) 다.
+/// 키 눌림이다. Alt 상태는 이벤트마다 실려 오므로 이벤트에서 읽는다. 키가 눌린 동안 Alt 가 한 번이라도
+/// 눌려 있으면(Alt 와 함께 누른 경우 포함) 잠그고, 그 뒤 Alt 없는 새 누름이 오면 푼다. 돌려주는 값은
+/// (이벤트를 다 본 뒤의 잠금, 깨끗한 누름이 있었는지) 다. 깨끗한 누름은 Alt 없이 눌러 Alt 와 겹치지
+/// 않고 뗐거나(뗄 때도 Alt 가 없어야 한다) 프레임 끝까지 그렇게 이어진 누름이다.
 fn replay_alt_key(
     events: &[egui::Event],
     key: egui::Key,
@@ -1562,7 +1580,8 @@ fn replay_alt_key(
                 alt = modifiers.alt;
                 if *k == key {
                     if !*pressed {
-                        fresh |= clean;
+                        // 뗄 때 Alt 가 눌려 있었으면(그 전에 수정자 이벤트가 없어도) 겹친 누름이다.
+                        fresh |= clean && !alt;
                         clean = false;
                         down = false;
                         continue;
@@ -1601,6 +1620,8 @@ const PAN_KEYS: [egui::Key; 8] = [
 const VIEWPORT_RETRY_SECONDS: f64 = 2.0;
 /// 복구가 실패한 뒤 시간을 두고 다시 시도하는 횟수.
 const VIEWPORT_RETRIES: u32 = 3;
+/// 그 횟수를 다 쓰거나 장치를 만들 수 없을 때 다음 시도까지 기다리는 시간(초).
+const VIEWPORT_PARK_SECONDS: f64 = 30.0;
 
 /// 렌더 결과가 아직 없을 때 뷰포트 가운데에 그리는 글자.
 const VIEWPORT_WAITING: &str = "(뷰포트 렌더링 대기)";
@@ -2764,11 +2785,9 @@ mod viewport_input_tests {
             egui::Modifiers::ALT,
             After::TapThenPressWithModifiersInOneFrame,
         );
-        assert!(
-            tap_then_alt.moved <= tap.moved,
-            "톡 친 뒤 Alt+→ 로 누른 → 가 계속 움직였다: {} > {}",
-            tap_then_alt.moved,
-            tap.moved
+        assert_eq!(
+            tap_then_alt.moved, tap.moved,
+            "톡 친 탭은 그만큼만 움직이고, 뒤이은 Alt+→ 누름으로는 움직이지 않아야 한다"
         );
         let overlapped_tap = pan(NO_MODS, After::PressThenAltThenReleaseBothInOneFrame);
         assert_eq!(
@@ -3171,6 +3190,10 @@ mod viewport_render_tests {
         viewport_frame_at(&ctx, &mut state, 0.2 + VIEWPORT_RETRY_SECONDS);
         assert!(state.viewport_retry_at.is_none());
         assert!(!state.viewport_recovering);
+        assert_eq!(
+            state.viewport_retries, 0,
+            "그린 뒤에도 다시 시도 횟수가 남았다"
+        );
         // 새 맵을 열어 그림이 바뀌고, 또 장치를 잃으면 한 번 다시 그리기를 요청한다.
         state.map_layer_images = vec![layer([30, 30, 200, 255])];
         state.invalidate_viewport_assets();
@@ -3216,6 +3239,15 @@ mod viewport_render_tests {
         }
         // 처음 한 번, 바로 다시 한 번, 시간을 둔 다시 시도 `VIEWPORT_RETRIES` 번.
         assert_eq!(attempts, 2 + VIEWPORT_RETRIES);
+        // 그 뒤에도 `VIEWPORT_PARK_SECONDS` 가 지나면 한 번 더 해 본다.
+        state.viewport_fail_next_readback = true;
+        state.viewport_dirty = true;
+        viewport_frame_at(&ctx, &mut state, time + VIEWPORT_PARK_SECONDS);
+        assert!(
+            !state.viewport_fail_next_readback,
+            "오래 기다린 뒤에도 다시 해 보지 않았다"
+        );
+        time += 2.0 * VIEWPORT_PARK_SECONDS;
         state.viewport_fail_next_readback = false;
         state.invalidate_viewport_assets();
         state.viewport_dirty = true;
@@ -3640,11 +3672,16 @@ mod viewport_render_tests {
         state.map_lifes.truncate(1);
         let twin = state.map_lifes[0].clone();
         state.map_lifes.push(twin.clone());
-        state
-            .map_lifes
-            .push(crate::life::LifeView { id: 99, ..twin });
+        state.map_lifes.push(crate::life::LifeView {
+            id: 99,
+            ..twin.clone()
+        });
+        state.map_lifes.push(twin);
         state.map_lifes[0].hidden = true;
-        assert_eq!(life_texture_owners(&state), vec![None, Some(1), Some(2)]);
+        assert_eq!(
+            life_texture_owners(&state),
+            vec![None, Some(1), Some(2), Some(1)]
+        );
         let mut owners = std::collections::HashSet::new();
         for_each_viewport_texture(&state, |key, _, _, _| {
             if key.0 >= LIFE_BAND && key.0 < PORTAL_BAND {
@@ -3654,12 +3691,44 @@ mod viewport_render_tests {
         assert_eq!(owners, [1, 2].into());
         refresh_cached_layers(&mut state);
         let batch = viewport_batch(&state, GpuKey(0), [0.0, 0.0, 1.0, 1.0]);
-        let drawn = batch
+        let drawn: std::collections::HashSet<u32> = batch
             .commands
             .iter()
             .filter(|c| c.texture_key.0 >= LIFE_BAND && c.texture_key.0 < PORTAL_BAND)
-            .count();
-        assert_eq!(drawn, 2, "숨지 않은 두 마리를 그린다");
+            .map(|c| (c.texture_key.0 - LIFE_BAND) / 65_536)
+            .collect();
+        // 같은 몹인 넷째 마리도 둘째 마리가 올린 그림으로 그린다(넷째 자리 열쇠는 없다).
+        assert_eq!(drawn, [1, 2].into(), "올린 그림의 열쇠로 그리지 않았다");
+    }
+
+    /// 그리는 길을 거쳐도, 스킬 그림만 바뀌면 그 그림만 올린다.
+    #[test]
+    fn a_skill_change_renders_with_one_upload() {
+        let _serial = render_lock();
+        let skill = |shade: u8| crate::skill::SkillView {
+            frames: vec![crate::skill::SkillFrame {
+                width: 8,
+                height: 8,
+                rgba: vec![shade; 8 * 8 * 4],
+                origin: (4, 4),
+            }],
+            delays: vec![100],
+            ..Default::default()
+        };
+        let mut state = AppState {
+            map_layer_images: vec![layer([200, 31, 31, 255])],
+            skill_view: Some(skill(61)),
+            ..Default::default()
+        };
+        if pixels(&mut state).is_none() {
+            return;
+        }
+        state.skill_view = Some(skill(62));
+        state.invalidate_viewport_skill();
+        match render_viewport_pixels(&mut state) {
+            ViewportPixels::Rendered { uploads, .. } => assert_eq!(uploads, 1),
+            _ => panic!("그리지 못했다"),
+        }
     }
 
     /// 숨은 몹·NPC 는 그리지 않으므로 그림을 올리지 않는다.
