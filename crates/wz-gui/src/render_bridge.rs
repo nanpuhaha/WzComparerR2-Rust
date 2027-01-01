@@ -786,9 +786,11 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
                 }
             });
         }
-        // 올리지 못한 그림(크기가 틀린 그림 등)은 목록에서 빼, 그림이 다시 바뀔 때 또 시도한다.
+        // 올리지 못한 그림(크기가 틀린 그림 등)은 목록에서 빼, 그림이 다시 바뀔 때 또 시도한다. 같은
+        // 열쇠에 남은 예전 그림(이전 맵의 것)도 버려, 엉뚱한 그림 대신 아무것도 그리지 않는다.
         for key in failed {
             next.remove(&key);
+            gpu.rc.remove_texture(key);
         }
         gpu.uploaded = next;
         gpu.assets = Some(assets);
@@ -2841,6 +2843,36 @@ mod viewport_render_tests {
         );
         viewport_frame(&ctx, &mut state);
         assert!(state.viewport_texture.is_some());
+    }
+
+    /// 바꾼 그림을 올리지 못하면(크기가 틀린 그림) 같은 열쇠의 예전 그림도 버린다.
+    #[test]
+    fn a_rejected_picture_does_not_leave_the_old_one() {
+        let _serial = render_lock();
+        let mut state = AppState {
+            map_layer_images: vec![layer([202, 32, 32, 255])],
+            ..Default::default()
+        };
+        if pixels(&mut state).is_none() {
+            return;
+        }
+        let uploaded = |key: GpuKey| {
+            VIEWPORT_GPU
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|gpu| gpu.rc.has_texture(key))
+        };
+        assert!(uploaded(layer_key(0)));
+        let mut broken = layer([32, 32, 202, 255]);
+        broken.rgba.truncate(16);
+        state.map_layer_images = vec![broken];
+        state.invalidate_viewport_assets();
+        pixels(&mut state).unwrap();
+        assert!(
+            !uploaded(layer_key(0)),
+            "올리지 못한 그림 자리에 예전 그림이 남았다"
+        );
     }
 
     /// 바뀌지 않은 그림은 다시 올리지 않는다. 같은 그림으로 갈아 끼워도 그렇고, 하나만 바꾸면
