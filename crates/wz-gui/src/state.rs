@@ -329,6 +329,8 @@ pub struct AppState {
     pub camera_key_velocity: glam::Vec2,
     /// 키보드 팬 키(A·D·W·S·←·→·↑·↓) 중, 다른 위젯이 쓰는 동안 눌렸던 키. 뗄 때까지 팬에 쓰지 않는다.
     pub camera_key_held_elsewhere: [bool; 8],
+    /// 지난 프레임 끝의 팬 키 눌림. 이번 프레임의 이벤트를 차례로 볼 때 시작 상태로 쓴다.
+    pub camera_keys_down_last: [bool; 8],
     pub map_minimap_icon_textures: Option<MinimapIconTextures>,
     pub skill_view: Option<crate::skill::SkillView>,
     pub skill_time: f64,
@@ -477,6 +479,9 @@ pub struct AppState {
     /// 렌더 장치를 잃어 한 번 다시 그리기를 요청했다. 다시 그리기가 성공하면 내린다. 장치를 계속 만들
     /// 수 없을 때 프레임마다 다시 시도하지 않게 한다.
     pub viewport_recovering: bool,
+    /// 복구하려고 다시 그렸는데도 실패했으면, 이 시각(`egui` 의 입력 시각, 초)까지 렌더 장치를 다시
+    /// 만들지 않는다. 움직이는 맵이 실패한 장치를 프레임마다 다시 만들고 그림을 다시 올리지 않게 한다.
+    pub viewport_retry_at: Option<f64>,
     /// 시험에서 다음 한 번의 읽어 오기를 실패시킨다(장치를 잃은 경우 흉내).
     #[cfg(test)]
     pub viewport_fail_next_readback: bool,
@@ -575,6 +580,7 @@ impl Default for AppState {
             worldmap_current_map: None,
             camera_key_velocity: glam::Vec2::ZERO,
             camera_key_held_elsewhere: [false; 8],
+            camera_keys_down_last: [false; 8],
             map_minimap_icon_textures: None,
             skill_view: None,
             skill_time: 0.0,
@@ -701,6 +707,7 @@ impl Default for AppState {
             viewport_assets_generation: 0,
             viewport_skill_generation: 0,
             viewport_recovering: false,
+            viewport_retry_at: None,
             #[cfg(test)]
             viewport_fail_next_readback: false,
             viewport_dirty: true,
@@ -727,12 +734,14 @@ impl AppState {
         self.viewport_assets_generation += 1;
         // 새 그림이면 렌더 장치 복구도 다시 한 번 시도한다.
         self.viewport_recovering = false;
+        self.viewport_retry_at = None;
     }
 
     /// 스킬 미리보기(`skill_view`)를 갈아 끼운 뒤 부른다. 스킬 그림만 다시 살핀다.
     pub fn invalidate_viewport_skill(&mut self) {
         self.viewport_skill_generation += 1;
         self.viewport_recovering = false;
+        self.viewport_retry_at = None;
     }
 
     /// 다른 파일을 열거나 닫을 때 트리 보기 상태를 비운다.

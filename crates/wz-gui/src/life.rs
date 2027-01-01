@@ -350,6 +350,80 @@ impl LifeView {
 mod tests {
     use super::*;
 
+    fn frames(count: usize) -> LifeAnimation {
+        LifeAnimation {
+            frames: (0..count)
+                .map(|_| LifeFrame {
+                    width: 2,
+                    height: 2,
+                    rgba: vec![0; 16],
+                    origin: (1, 1),
+                })
+                .collect(),
+            delays: vec![100; count],
+        }
+    }
+
+    /// 상태마다 그리는 동작과, 그 동작의 그림이 없을 때 대신 쓰는 동작.
+    #[test]
+    fn draw_slot_picks_the_state_animation_and_its_fallbacks() {
+        let full = LifeView {
+            animation: frames(1),
+            walk: frames(2),
+            hit: frames(1),
+            die: frames(3),
+            chase: frames(1),
+            fly: frames(1),
+            attacks: vec![frames(1), frames(2)],
+            ..Default::default()
+        };
+        let slot = |life: &LifeView, state: LifeState| {
+            LifeView {
+                state,
+                ..life.clone()
+            }
+            .draw_slot(0.0)
+            .map(|(slot, _)| slot)
+        };
+        // 두 번째 공격은 공격 동작의 두 번째 자리다.
+        let second_attack = LifeView {
+            attack_index: 1,
+            ..full.clone()
+        };
+        assert_eq!(
+            slot(&second_attack, LifeState::Attack),
+            Some(LifeView::SLOT_ATTACK + 1)
+        );
+        // 없는 공격은 그리지 않는다.
+        let missing_attack = LifeView {
+            attack_index: 5,
+            ..full.clone()
+        };
+        assert_eq!(slot(&missing_attack, LifeState::Attack), None);
+        // 죽은 몹은 죽기 마지막 프레임에 멈춘다.
+        let dead = LifeView {
+            state: LifeState::Dead,
+            ..full.clone()
+        };
+        assert_eq!(dead.draw_slot(0.0), Some((LifeView::SLOT_DIE, 2)));
+        // 그림이 없는 동작은 걷기나 서기로 대신한다.
+        let bare = LifeView {
+            animation: frames(1),
+            walk: frames(2),
+            moving: true,
+            ..Default::default()
+        };
+        assert_eq!(slot(&bare, LifeState::Chase), Some(LifeView::SLOT_WALK));
+        assert_eq!(slot(&bare, LifeState::Fly), Some(LifeView::SLOT_WALK));
+        assert_eq!(slot(&bare, LifeState::Hit), Some(LifeView::SLOT_WALK));
+        assert_eq!(slot(&bare, LifeState::Dead), Some(LifeView::SLOT_WALK));
+        let still = LifeView {
+            moving: false,
+            ..bare
+        };
+        assert_eq!(slot(&still, LifeState::Hit), Some(LifeView::SLOT_STAND));
+    }
+
     #[test]
     fn mob_patrols_between_rx_bounds() {
         let mut life = LifeView {

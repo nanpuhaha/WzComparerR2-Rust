@@ -387,6 +387,28 @@ fn blend_water(dst: &mut [u8], src: &[u8]) {
     }
 }
 
+/// 물 셰이더에 넘길 그림 열쇠. 뒷면 물 셰이더는 그림을 읽지 않으므로 그대로 둔다. 앞면 물은 첫 그림,
+/// 둘째 그림, 장면 캡처(`WATER_SCENE_KEY`)를 읽는다. 첫 그림이 없으면(올리지 못한 그림) `None` 으로 그
+/// 물을 건너뛰고, 둘째 그림이 없으면 첫 그림을 대신 쓴다.
+fn water_pass_keys(
+    kind: crate::water::WaterKind,
+    keys: Vec<GpuKey>,
+    has: impl Fn(GpuKey) -> bool,
+) -> Option<Vec<GpuKey>> {
+    match kind {
+        crate::water::WaterKind::Back => Some(keys),
+        crate::water::WaterKind::Front => {
+            let first = keys.first().copied().filter(|key| has(*key))?;
+            let second = keys
+                .get(1)
+                .copied()
+                .filter(|key| has(*key))
+                .unwrap_or(first);
+            Some(vec![first, second, WATER_SCENE_KEY])
+        }
+    }
+}
+
 fn apply_water_shaders(
     rc: &mut wz_render::RenderContext,
     rgba: &mut [u8],
@@ -427,9 +449,13 @@ fn apply_water_shaders(
             center,
             state.map_water_time,
         );
-        let mut keys: Vec<wz_render::GpuKey> = (0..frame.textures.len())
+        let keys: Vec<wz_render::GpuKey> = (0..frame.textures.len())
             .map(|t| water_key(i, frame_index, t))
             .collect();
+        // 올리지 못한 물 그림은 그 셰이더가 읽을 때만 물을 건너뛰게 한다.
+        let Some(keys) = water_pass_keys(water.kind, keys, |key| rc.has_texture(key)) else {
+            continue;
+        };
         let time = state.map_water_time as f32 / 1000.0;
         let (kind, bytes) = match water.kind {
             crate::water::WaterKind::Back => {
@@ -440,16 +466,17 @@ fn apply_water_shaders(
                 )
             }
             crate::water::WaterKind::Front => {
-                // 원본 waterFront 의 bg_tex 는 현재 장면 캡처를 사용한다.
-                // 앞면 물은 모두 같은 장면 캡처를 쓰므로 열쇠 하나를 프레임마다 덮어쓴다.
-                let scene_key = WATER_SCENE_KEY;
+                // 원본 waterFront 의 bg_tex 는 현재 장면 캡처를 사용한다. 앞면 물은 모두 같은 장면 캡처를 쓰므로 열쇠 하나를 프레임마다 그 자리에 덮어쓴다.
+                // 캡처를 올리지 못하면(크기가 틀린 경우) 앞면 물만 건너뛴다.
                 if !scene_uploaded {
-                    rc.create_texture(scene_key, width, height, rgba)?;
+                    if rc
+                        .write_texture(WATER_SCENE_KEY, width, height, rgba)
+                        .is_err()
+                    {
+                        continue;
+                    }
                     scene_uploaded = true;
                 }
-                let first = keys.first().copied().unwrap_or(scene_key);
-                let second = keys.get(1).copied().unwrap_or(first);
-                keys = vec![first, second, scene_key];
                 let mut params = water.front_params.clone().unwrap_or_default();
                 params.vp = uniforms.vp;
                 params.vp_inv = uniforms.vp_inv;
@@ -460,11 +487,8 @@ fn apply_water_shaders(
                 )
             }
         };
-        // 물 그림을 올리지 못했으면(크기가 틀린 그림 등) 그 물은 건너뛴다. 그 밖의 실패는 장치 문제로
-        // 보고 돌려보낸다.
-        if !keys.iter().all(|key| rc.has_texture(*key)) {
-            continue;
-        }
+        // 뒷면 물 셰이더는 그림을 읽지 않는다. 앞면 물에 쓰는 그림은 위에서 확인했다. 여기서 나는
+        // 실패는 장치 문제로 보고 돌려보낸다.
         let water_pixels = rc.render_water_to_rgba(
             width,
             height,
@@ -474,17 +498,15 @@ fn apply_water_shaders(
             [pos[0], pos[1], *w as f32, *h as f32],
             uniforms,
         )?;
-        {
-            match water.kind {
-                crate::water::WaterKind::Back => match &mut back {
-                    Some(existing) => blend_water(existing, &water_pixels),
-                    None => back = Some(water_pixels),
-                },
-                crate::water::WaterKind::Front => match &mut front {
-                    Some(existing) => blend_water(existing, &water_pixels),
-                    None => front = Some(water_pixels),
-                },
-            }
+        match water.kind {
+            crate::water::WaterKind::Back => match &mut back {
+                Some(existing) => blend_water(existing, &water_pixels),
+                None => back = Some(water_pixels),
+            },
+            crate::water::WaterKind::Front => match &mut front {
+                Some(existing) => blend_water(existing, &water_pixels),
+                None => front = Some(water_pixels),
+            },
         }
     }
     // 앞면 물이 없으면 장면 캡처(화면 크기 텍스처 한 장)를 들고 있지 않는다.
@@ -1095,30 +1117,44 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     //   `key_down` 만으로는 뗀 것이 보이지 않으므로, 그 프레임의 누름 이벤트로 가린다(Windows 확인).
     // - 한 프레임 안에 누르고 뗀 짧은 탭도 그 프레임에는 누른 것으로 본다. 프레임이 느리면 짧은 탭이
     //   한 프레임에 들어온다.
-    // - Alt 를 누른 채 한 ←/→ 누름은 그 누름 이벤트의 수정자로 가려 새 누름으로 치지 않는다. 같은
-    //   프레임 안에서 Alt 를 떼도 그렇다. 입력칸 포커스는 이벤트에 실리지 않으므로, 같은 프레임 안에서
-    //   포커스가 풀린 D 탭은 프레임 끝 상태로만 가린다(프레임 단위의 한계).
+    // - ←/→ 는 그 프레임의 키·수정자 이벤트를 차례로 본다(`replay_alt_key`). Alt 와 함께 누르거나,
+    //   누른 채 Alt 가 눌리면(한 프레임 안에 Alt 를 톡 쳐도) 잠그고, 그 뒤 Alt 없는 새 누름만 푼다.
+    //   입력칸 포커스는 이벤트에 실리지 않으므로, 같은 프레임 안에서 포커스가 풀린 D 탭은 프레임 끝
+    //   상태로만 가린다(프레임 단위의 한계).
     // 포커스는 입력칸·DragValue 클릭과 Tab 으로 생기고, 그 위젯 밖을 클릭하면 풀린다. 뷰포트 자신은
     // 포커스를 받지 않는다(아래 `allocate_response`). 이미 생긴 관성은 막지 않고 그대로 줄어든다.
     {
         let typing = ui.ctx().text_edit_focused();
         let widget_focused = ui.ctx().egui_wants_keyboard_input();
-        let (down, fresh, alt, boost) = ui.input(|i| {
-            (
-                PAN_KEYS.map(|key| i.key_down(key)),
-                PAN_KEYS.map(|key| {
-                    i.events.iter().any(|event| {
+        let last_down = state.camera_keys_down_last;
+        let held_before = state.camera_key_held_elsewhere;
+        // Alt 와 함께 쓰는 키(←/→)는 (이벤트를 차례로 본 뒤의 잠금, 깨끗한 새 누름) 을, 나머지는 새 누름만
+        // 본다.
+        let (down, replayed, alt, boost) = ui.input(|i| {
+            let mut k = 0;
+            let replayed = PAN_KEYS.map(|key| {
+                let index = k;
+                k += 1;
+                if alt_owns(key) {
+                    replay_alt_key(&i.events, key, held_before[index], last_down[index])
+                } else {
+                    let fresh = i.events.iter().any(|event| {
                         matches!(
                             event,
-                            egui::Event::Key { key: k, pressed: true, repeat: false, modifiers, .. }
-                                if *k == key && !(modifiers.alt && alt_owns(key))
+                            egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key
                         )
-                    })
-                }),
+                    });
+                    (None, fresh)
+                }
+            });
+            (
+                PAN_KEYS.map(|key| i.key_down(key)),
+                replayed,
                 i.modifiers.alt,
                 i.modifiers.ctrl,
             )
         });
+        state.camera_keys_down_last = down;
         let held = &mut state.camera_key_held_elsewhere;
         let mut pressed = [false; 8];
         for k in 0..PAN_KEYS.len() {
@@ -1127,15 +1163,18 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 key if alt_owns(key) => widget_focused || alt,
                 _ => widget_focused,
             };
+            let (latched, fresh) = replayed[k];
             if !down[k] {
                 held[k] = false;
             } else if taken {
                 held[k] = true;
-            } else if fresh[k] {
+            } else if let Some(latched) = latched {
+                held[k] = latched;
+            } else if fresh {
                 held[k] = false;
             }
             // 한 프레임 안에 누르고 뗀 짧은 탭도 그 프레임에는 누른 것으로 본다.
-            pressed[k] = !taken && !held[k] && (down[k] || fresh[k]);
+            pressed[k] = !taken && !held[k] && (down[k] || fresh);
         }
         let [a, d, w, s, left, right, up, down] = pressed;
         let mut dir = glam::Vec2::ZERO;
@@ -1249,8 +1288,11 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     }
-    if state.viewport_dirty {
+    let now = ui.input(|i| i.time);
+    let waiting = state.viewport_retry_at.is_some_and(|at| now < at);
+    if state.viewport_dirty && !waiting {
         state.viewport_dirty = false;
+        state.viewport_retry_at = None;
         match render_viewport_pixels(state) {
             ViewportPixels::Rendered { rgba, .. } => {
                 state.viewport_recovering = false;
@@ -1263,8 +1305,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 ));
             }
             // 애니메이션이 없는 맵은 스스로 다음 프레임을 부르지 않으므로, 장치를 버렸거나 만들지 못했으면
-            // 한 번 다시 그리기를 요청한다. 그래도 실패하면 맵 그림이 바뀌거나(`invalidate_viewport_assets`)
-            // 다른 일로 다시 그릴 때까지 기다린다.
+            // 한 번 다시 그리기를 요청한다.
             ViewportPixels::DeviceDropped | ViewportPixels::NoDevice
                 if !state.viewport_recovering =>
             {
@@ -1272,7 +1313,17 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                 state.viewport_dirty = true;
                 ui.ctx().request_repaint();
             }
-            ViewportPixels::DeviceDropped | ViewportPixels::NoDevice => {}
+            // 다시 그렸는데도 실패하면 `VIEWPORT_RETRY_SECONDS` 동안 장치를 다시 만들지 않는다. 움직이는
+            // 맵도 그동안은 마지막 그림을 그대로 보인다. 맵 그림이 바뀌면(`invalidate_viewport_assets`)
+            // 바로 다시 시도한다.
+            ViewportPixels::DeviceDropped | ViewportPixels::NoDevice => {
+                state.viewport_retry_at = Some(now + VIEWPORT_RETRY_SECONDS);
+                state.viewport_dirty = true;
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(
+                        VIEWPORT_RETRY_SECONDS,
+                    ));
+            }
         }
     }
 
@@ -1467,12 +1518,57 @@ fn path_offsets(width: i32) -> [f32; 3] {
     [0.0, -half, half]
 }
 
-/// 키보드 팬 키. 순서대로 A·D·W·S·←·→·↑·↓ 이고 `camera_key_held_elsewhere` 가 같은 순서를 쓴다.
 /// Alt 와 함께 누르면 다른 일(트리 기록 이동)에 쓰는 키.
 fn alt_owns(key: egui::Key) -> bool {
     matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight)
 }
 
+/// `key` 의 이번 프레임 키·수정자 이벤트를 차례로 본다. `held`·`down` 은 지난 프레임 끝의 잠금과
+/// 키 눌림이다. Alt 상태는 이벤트마다 실려 오므로 이벤트에서 읽는다. 키가 눌린 동안 Alt 가 한 번이라도 눌려 있으면(Alt 와 함께 누른 경우 포함)
+/// 잠그고, 그 뒤 Alt 없는 새 누름이 오면 푼다. 돌려주는 값은 (이벤트를 다 본 뒤의 잠금, Alt 없는 새
+/// 누름이 있었는지) 다.
+fn replay_alt_key(
+    events: &[egui::Event],
+    key: egui::Key,
+    mut held: bool,
+    mut down: bool,
+) -> (Option<bool>, bool) {
+    let mut fresh = false;
+    let mut alt;
+    for event in events {
+        match event {
+            egui::Event::ModifiersChanged(modifiers) => alt = modifiers.alt,
+            egui::Event::Key {
+                key: k,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } => {
+                alt = modifiers.alt;
+                if *k == key {
+                    if !*pressed {
+                        down = false;
+                        continue;
+                    }
+                    down = true;
+                    if !*repeat && !alt {
+                        held = false;
+                        fresh = true;
+                        continue;
+                    }
+                }
+            }
+            _ => continue,
+        }
+        if alt && down {
+            held = true;
+        }
+    }
+    (Some(held), fresh)
+}
+
+/// 키보드 팬 키. 순서대로 A·D·W·S·←·→·↑·↓ 이고 `camera_key_held_elsewhere` 가 같은 순서를 쓴다.
 const PAN_KEYS: [egui::Key; 8] = [
     egui::Key::A,
     egui::Key::D,
@@ -1483,6 +1579,9 @@ const PAN_KEYS: [egui::Key; 8] = [
     egui::Key::ArrowUp,
     egui::Key::ArrowDown,
 ];
+
+/// 렌더 장치 복구가 실패한 뒤 다시 시도하기까지 기다리는 시간(초).
+const VIEWPORT_RETRY_SECONDS: f64 = 2.0;
 
 /// 렌더 결과가 아직 없을 때 뷰포트 가운데에 그리는 글자.
 const VIEWPORT_WAITING: &str = "(뷰포트 렌더링 대기)";
@@ -2143,6 +2242,14 @@ mod viewport_input_tests {
         /// 수정자와 함께 누른 키를 쥔 채, 한 프레임 안에서 키를 떼고 수정자와 함께 다시 누른 뒤
         /// 수정자만 뗀다.
         RepressWithModifiersThenReleaseThemInOneFrame,
+        /// 키를 누르는 프레임 안에서 수정자와 함께 누르고, 키는 쥔 채 수정자만 뗀다.
+        PressThenReleaseModifiersInOneFrame,
+        /// 키를 누르는 프레임 안에서 수정자 없이 톡 친 뒤, 수정자와 함께 다시 누르고 수정자만 뗀다.
+        TapThenPressWithModifiersInOneFrame,
+        /// 수정자 없이 쥔 키를 그대로 둔 채, 한 프레임 안에서 Alt 를 눌렀다 뗀다.
+        TapAltWhileHeldInOneFrame,
+        /// 쥔 키를 뗀다.
+        ReleaseKey,
     }
 
     struct Pan {
@@ -2279,6 +2386,35 @@ mod viewport_input_tests {
                         key_event(key, true, modifiers),
                         egui::Event::ModifiersChanged(egui::Modifiers::NONE),
                     ]
+                }
+                (
+                    KEY_FRAME,
+                    _,
+                    Some((key, modifiers)),
+                    After::PressThenReleaseModifiersInOneFrame,
+                ) => vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    key_event(key, true, modifiers),
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+                (
+                    KEY_FRAME,
+                    _,
+                    Some((key, modifiers)),
+                    After::TapThenPressWithModifiersInOneFrame,
+                ) => vec![
+                    key_event(key, true, egui::Modifiers::NONE),
+                    key_event(key, false, egui::Modifiers::NONE),
+                    egui::Event::ModifiersChanged(modifiers),
+                    key_event(key, true, modifiers),
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+                (AFTER_FRAME, _, Some(_), After::TapAltWhileHeldInOneFrame) => vec![
+                    egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+                (AFTER_FRAME, _, Some((key, _)), After::ReleaseKey) => {
+                    vec![key_event(key, false, egui::Modifiers::NONE)]
                 }
                 (KEY_FRAME, _, Some((key, modifiers)), After::TapInOneFrame) => vec![
                     egui::Event::ModifiersChanged(modifiers),
@@ -2573,6 +2709,44 @@ mod viewport_input_tests {
             );
             assert_eq!(pan.moved, 0.0, "Alt 와 함께 누른 → 로 맵이 움직였다");
         }
+    }
+
+    /// 한 프레임 안의 순서도 본다. Alt+→ 를 누르고 Alt 만 떼거나, → 를 톡 친 뒤 Alt+→ 를 누르고 Alt 를
+    /// 떼거나, 쥔 → 위로 Alt 를 톡 쳐도 그 → 누름으로는 더 움직이지 않는다.
+    #[test]
+    fn alt_overlaps_inside_one_frame_stop_the_arrow() {
+        let pan = |modifiers, after| {
+            pan_then(
+                Focus::None,
+                Before::Nothing,
+                egui::Key::ArrowRight,
+                modifiers,
+                after,
+            )
+        };
+        let pressed = pan(
+            egui::Modifiers::ALT,
+            After::PressThenReleaseModifiersInOneFrame,
+        );
+        assert_eq!(pressed.moved, 0.0, "Alt+→ 에서 Alt 만 뗐는데 움직였다");
+        let tap = pan(NO_MODS, After::TapInOneFrame);
+        let tap_then_alt = pan(
+            egui::Modifiers::ALT,
+            After::TapThenPressWithModifiersInOneFrame,
+        );
+        assert!(
+            tap_then_alt.moved <= tap.moved,
+            "톡 친 뒤 Alt+→ 로 누른 → 가 계속 움직였다: {} > {}",
+            tap_then_alt.moved,
+            tap.moved
+        );
+        let released = pan(NO_MODS, After::ReleaseKey);
+        let alt_tapped = pan(NO_MODS, After::TapAltWhileHeldInOneFrame);
+        assert!(released.moved > 0.0);
+        assert_eq!(
+            alt_tapped.moved, released.moved,
+            "쥔 → 위로 Alt 를 톡 쳤는데 뗀 것보다 더 움직였다"
+        );
     }
 
     /// 입력칸에서 D 를 누른 채 맵을 클릭해 포커스가 풀려도, 같은 누름으로는 움직이지 않는다.
@@ -2886,7 +3060,16 @@ mod viewport_render_tests {
 
     /// `render_viewport` 한 프레임. 그 프레임이 다시 그리기를 요청했는지 돌려준다.
     fn viewport_frame(ctx: &egui::Context, state: &mut AppState) -> bool {
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        viewport_frame_at(ctx, state, 0.0)
+    }
+
+    /// `time`(초) 에 그리는 `viewport_frame`.
+    fn viewport_frame_at(ctx: &egui::Context, state: &mut AppState, time: f64) -> bool {
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| render_viewport(ui, state));
         });
         out.drop_without_applying_deltas();
@@ -2935,25 +3118,40 @@ mod viewport_render_tests {
             viewport_fail_next_readback: true,
             ..Default::default()
         };
-        assert!(viewport_frame(&ctx, &mut state));
+        assert!(viewport_frame_at(&ctx, &mut state, 0.0));
         state.viewport_fail_next_readback = true;
-        viewport_frame(&ctx, &mut state);
+        viewport_frame_at(&ctx, &mut state, 0.1);
+        assert!(state.viewport_retry_at.is_some());
+        // 움직이는 맵처럼 곧바로 또 그려도, 기다리는 동안은 장치를 다시 만들지 않는다(실패 훅이 그대로
+        // 남는다).
+        state.viewport_fail_next_readback = true;
+        state.viewport_dirty = true;
+        viewport_frame_at(&ctx, &mut state, 0.2);
         assert!(
-            !state.viewport_dirty,
-            "다시 그리기가 실패한 뒤에도 또 요청했다"
+            state.viewport_fail_next_readback,
+            "다시 그리기가 실패한 뒤 곧바로 또 그리려 했다"
         );
-        // 새 맵을 열어 그림이 바뀌고, 또 장치를 잃는다.
+        // 기다린 뒤에는 다시 시도해 그린다.
+        state.viewport_fail_next_readback = false;
+        viewport_frame_at(&ctx, &mut state, 0.2 + VIEWPORT_RETRY_SECONDS);
+        assert!(state.viewport_retry_at.is_none());
+        assert!(!state.viewport_recovering);
+        // 새 맵을 열어 그림이 바뀌고, 또 장치를 잃으면 한 번 다시 그리기를 요청한다.
         state.map_layer_images = vec![layer([30, 30, 200, 255])];
         state.invalidate_viewport_assets();
         state.viewport_dirty = true;
         state.viewport_fail_next_readback = true;
-        viewport_frame(&ctx, &mut state);
-        assert!(
-            state.viewport_dirty,
-            "새 그림에서 장치를 잃었는데 다시 그리기를 요청하지 않았다"
-        );
-        viewport_frame(&ctx, &mut state);
+        assert!(viewport_frame_at(&ctx, &mut state, 3.0));
+        state.viewport_fail_next_readback = true;
+        viewport_frame_at(&ctx, &mut state, 3.1);
+        // 기다리는 중에 그림이 바뀌면 기다리지 않고 바로 그린다.
+        assert!(state.viewport_retry_at.is_some());
+        state.map_layer_images = vec![layer([30, 200, 30, 255])];
+        state.invalidate_viewport_assets();
+        state.viewport_dirty = true;
+        viewport_frame_at(&ctx, &mut state, 3.2);
         assert!(state.viewport_texture.is_some());
+        assert!(!state.viewport_recovering);
     }
 
     /// 바꾼 그림을 올리지 못하면(크기가 틀린 그림) 같은 열쇠의 예전 그림도 버린다.
@@ -2984,6 +3182,67 @@ mod viewport_render_tests {
             !uploaded(layer_key(0)),
             "올리지 못한 그림 자리에 예전 그림이 남았다"
         );
+        // 그림을 고쳐 다시 넣으면 다시 올린다.
+        state.map_layer_images = vec![layer([32, 202, 32, 255])];
+        state.invalidate_viewport_assets();
+        pixels(&mut state).unwrap();
+        assert!(uploaded(layer_key(0)), "고친 그림을 다시 올리지 않았다");
+    }
+
+    /// 물 그림 하나를 올리지 못해도 그 셰이더가 읽지 않는 그림이면 물을 그린다. 뒷면 물은 그림을 읽지
+    /// 않고, 앞면 물은 둘째 그림이 없으면 첫 그림을 쓴다. 장치도 버리지 않는다.
+    #[test]
+    fn water_skips_only_the_pictures_its_shader_reads() {
+        let _serial = render_lock();
+        let water = |kind, textures: Vec<(u32, u32, Vec<u8>)>| crate::water::WaterLayer {
+            background: crate::background::BackgroundLayer {
+                alpha: 255,
+                front: kind == crate::water::WaterKind::Front,
+                ..Default::default()
+            },
+            kind,
+            frames: vec![crate::water::WaterFrame { textures }],
+            delays: vec![100],
+            back_params: Some(wz_render::WaterBackParams {
+                min_y: -400.0,
+                max_y: 400.0,
+                bands: [[0.2, 0.4, 0.8, 1.0]; 10],
+            }),
+            ..Default::default()
+        };
+        let good = || (64, 64, vec![150; 64 * 64 * 4]);
+        let bad = || (64, 64, vec![150; 16]);
+        let base = || AppState {
+            map_layer_images: vec![layer([200, 30, 30, 255])],
+            ..Default::default()
+        };
+        // `pixels` 는 장치를 버리면 실패한다.
+        let draw = |water| {
+            pixels(&mut AppState {
+                map_waters: vec![water],
+                ..base()
+            })
+        };
+        // 뒷면 물은 그림이 하나도 없어도 셰이더를 돌린다. 앞면 물은 첫 그림이 있어야 한다.
+        use crate::water::WaterKind::{Back, Front};
+        let (a, b) = (water_key(0, 0, 0), water_key(0, 0, 1));
+        assert_eq!(
+            water_pass_keys(Back, vec![a, b], |_| false),
+            Some(vec![a, b])
+        );
+        assert_eq!(water_pass_keys(Front, vec![a, b], |_| false), None);
+        assert_eq!(
+            water_pass_keys(Front, vec![a, b], |key| key == a),
+            Some(vec![a, a, WATER_SCENE_KEY])
+        );
+        if !device_available() {
+            return;
+        }
+        assert!(draw(water(Back, vec![bad()])).is_some());
+        // 앞면 물: 둘째 그림이 없으면 첫 그림을 쓰므로, 둘째가 첫째와 같은 물과 같게 그린다.
+        let front = draw(water(crate::water::WaterKind::Front, vec![good(), bad()])).unwrap();
+        let same = draw(water(crate::water::WaterKind::Front, vec![good(), good()])).unwrap();
+        assert!(front == same, "둘째 그림이 없다고 앞면 물을 건너뛰었다");
     }
 
     /// 바뀌지 않은 그림은 다시 올리지 않는다. 같은 그림으로 갈아 끼워도 그렇고, 하나만 바꾸면
@@ -3392,6 +3651,7 @@ mod viewport_render_tests {
     #[test]
     #[ignore = "측정용: cargo test --release ... heavy_map_frame_time -- --ignored --nocapture"]
     fn heavy_map_frame_time() {
+        let _serial = render_lock();
         let ctx = egui::Context::default();
         let mut state = heavy_state();
         for frame in 0..6 {
