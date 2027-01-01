@@ -1306,6 +1306,12 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     }
     let now = ui.input(|i| i.time);
     let waiting = state.viewport_retry_at.is_some_and(|at| now < at);
+    // egui 는 패스마다 예약된 다시 그리기를 지우므로, 기다리는 동안 다른 일로 프레임이 돌면 남은 시간을
+    // 다시 건다. 그러지 않으면 기다림이 끝나도 다음 입력이 올 때까지 다시 시도하지 않는다.
+    if let Some(at) = state.viewport_retry_at.filter(|_| waiting) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.0)));
+    }
     if state.viewport_dirty && !waiting {
         state.viewport_dirty = false;
         state.viewport_retry_at = None;
@@ -3253,6 +3259,43 @@ mod viewport_render_tests {
         state.viewport_dirty = true;
         viewport_frame_at(&ctx, &mut state, time);
         assert!(state.viewport_texture.is_some());
+    }
+
+    /// 복구를 기다리는 동안 다른 일(마우스 이동 등)로 프레임이 돌아도, 기다림이 끝날 때의 다시
+    /// 그리기 예약이 남는다.
+    #[test]
+    fn a_frame_during_the_wait_keeps_the_retry_scheduled() {
+        let _serial = render_lock();
+        if !device_available() {
+            eprintln!("렌더 장치가 없어 복구 시험을 건너뛴다");
+            return;
+        }
+        let ctx = egui::Context::default();
+        let mut state = AppState {
+            map_layer_images: vec![layer([200, 30, 30, 255])],
+            viewport_fail_next_readback: true,
+            ..Default::default()
+        };
+        viewport_frame_at(&ctx, &mut state, 0.0);
+        state.viewport_fail_next_readback = true;
+        viewport_frame_at(&ctx, &mut state, 0.1);
+        let at = state.viewport_retry_at.expect("기다리지 않는다");
+        // 기다리는 중간에 다른 일로 프레임이 몇 번 돈다. 마지막 프레임이 남긴 예약을 본다.
+        let mut delay = std::time::Duration::MAX;
+        for time in [0.5, 1.0] {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| render_viewport(ui, &mut state));
+            });
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(
+            delay.as_secs_f64() <= at - 1.0 + 1e-6,
+            "기다림이 끝날 때 다시 그리기가 예약되지 않았다: {delay:?}"
+        );
     }
 
     /// 바꾼 그림을 올리지 못하면(크기가 틀린 그림) 같은 열쇠의 예전 그림도 버린다.
