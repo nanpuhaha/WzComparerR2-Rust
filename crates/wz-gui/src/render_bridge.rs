@@ -515,14 +515,14 @@ fn render_viewport_pixels(state: &mut AppState) -> Option<Vec<u8>> {
     // 그릴 때마다 장치를 새로 만들고 맵의 그림을 모두 다시 올려서, 오브젝트가 많은 맵은 한 프레임에
     // 1~2초씩 걸렸다(Windows 확인). 장치를 잠가 두고 쓰므로 여러 스레드(병렬 시험)가 동시에 소프트웨어
     // 렌더 장치를 만들거나 쓰지 않는다.
-    let mut gpu = VIEWPORT_GPU
+    let mut device = VIEWPORT_GPU
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if gpu.is_none() {
+    if device.is_none() {
         let rc = wz_render::RenderContext::new_headless().ok()?;
-        *gpu = Some(ViewportGpu { rc, assets: None });
+        *device = Some(ViewportGpu { rc, assets: None });
     }
-    let gpu = gpu.as_mut().expect("위에서 만들었다");
+    let gpu = device.as_mut().expect("위에서 만들었다");
     let mut packer = AtlasShelfPacker::new(64, 64);
     let slot = packer
         .allocate_and_write(1, 1, &[255, 255, 255, 255])
@@ -693,12 +693,18 @@ fn render_viewport_pixels(state: &mut AppState) -> Option<Vec<u8>> {
     } else {
         [0.08, 0.08, 0.12, 0.0]
     };
-    rc.render_to_rgba(w, h, &batch, &uniforms, clear)
-        .ok()
-        .map(|mut rgba| {
+    match rc.render_to_rgba(w, h, &batch, &uniforms, clear) {
+        Ok(mut rgba) => {
             apply_water_shaders(rc, &mut rgba, w, h, state, &uniforms);
-            rgba
-        })
+            Some(rgba)
+        }
+        Err(_) => {
+            // 읽어 오기가 실패하면 장치를 잃었을 수 있다(드라이버 재시작 등). 장치를 버려, 다음
+            // 프레임에 새로 만들고 그림을 다시 올리게 한다.
+            *device = None;
+            None
+        }
+    }
 }
 
 pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
@@ -2407,14 +2413,16 @@ mod viewport_input_tests {
 mod viewport_render_tests {
     use super::*;
 
+    /// 기본 카메라(가운데 256,256, 512×512)가 보는 곳 안에 놓는다. 카메라를 오른쪽으로 120
+    /// 옮겨도 일부가 보인다. 배경(`back`)은 월드 (0,0) 부터 64×64 다.
     fn layer(rgba: [u8; 4]) -> crate::state::MapLayerImage {
         crate::state::MapLayerImage {
             tile: false,
-            x: -200,
-            y: -200,
-            width: 400,
-            height: 400,
-            rgba: rgba.repeat(400 * 400),
+            x: 156,
+            y: 156,
+            width: 200,
+            height: 200,
+            rgba: rgba.repeat(200 * 200),
         }
     }
 
