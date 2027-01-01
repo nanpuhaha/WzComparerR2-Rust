@@ -103,7 +103,7 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
                 }
             }
             state.map_images_rx = None;
-            state.viewport_assets_generation += 1;
+            state.invalidate_viewport_assets();
             state.viewport_dirty = true;
             ctx.request_repaint();
         }

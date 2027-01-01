@@ -469,8 +469,15 @@ pub struct AppState {
     /// 이 상태를 가리키는 번호. 프로세스에 하나뿐인 맵 렌더 장치(`render_bridge`)에 지금 올라 있는
     /// 그림이 이 상태의 것인지 가릴 때 쓴다.
     pub viewport_owner: u64,
-    /// 맵 그림이 바뀔 때마다 하나씩 올린다. 올려 둔 그림을 다시 올리게 한다.
+    /// 맵 그림을 갈아 끼울 때마다 하나씩 올린다(`invalidate_viewport_assets`). 올려 둔 그림을 다시
+    /// 올리게 하는 유일한 신호다.
     pub viewport_assets_generation: u64,
+    /// 렌더 장치를 잃어 한 번 다시 그리기를 요청했다. 다시 그리기가 성공하면 내린다. 장치를 계속 만들
+    /// 수 없을 때 프레임마다 다시 시도하지 않게 한다.
+    pub viewport_recovering: bool,
+    /// 시험에서 다음 한 번의 읽어 오기를 실패시킨다(장치를 잃은 경우 흉내).
+    #[cfg(test)]
+    pub viewport_fail_next_readback: bool,
     pub viewport_dirty: bool,
     /// 맵 데이터가 바뀌었을 때만 true. 카메라만 바뀔 때는 false.
     pub viewport_map_dirty: bool,
@@ -690,6 +697,9 @@ impl Default for AppState {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             viewport_assets_generation: 0,
+            viewport_recovering: false,
+            #[cfg(test)]
+            viewport_fail_next_readback: false,
             viewport_dirty: true,
             viewport_map_dirty: true,
             viewport_cached_layers: Vec::new(),
@@ -708,6 +718,12 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// 맵 그림(타일·오브젝트·배경·몹 등)을 갈아 끼운 뒤 부른다. 맵 렌더 장치가 그림을 모두 다시
+    /// 올린다. 그림 버퍼를 제자리에서 고치지 말고 갈아 끼운 뒤 이것을 부른다.
+    pub fn invalidate_viewport_assets(&mut self) {
+        self.viewport_assets_generation += 1;
+    }
+
     /// 다른 파일을 열거나 닫을 때 트리 보기 상태를 비운다.
     pub fn reset_tree_view(&mut self) {
         self.image_children.clear();

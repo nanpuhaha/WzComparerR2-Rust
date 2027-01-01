@@ -1969,7 +1969,7 @@ pub fn load_map_by_path(state: &mut AppState) {
         None
     };
     state.map_back_image = back_img;
-    state.viewport_assets_generation += 1;
+    state.invalidate_viewport_assets();
 
     // 타일/오브젝트 이미지는 워커 스레드에서 로드한다 (UI 블로킹 방지).
     if let Some(root) = data_root.clone() {
