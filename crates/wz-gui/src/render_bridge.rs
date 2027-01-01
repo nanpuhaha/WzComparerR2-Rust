@@ -1544,7 +1544,10 @@ fn replay_alt_key(
     mut held: bool,
     mut down: bool,
 ) -> (bool, bool) {
+    // `fresh`: Alt 와 겹치지 않은 채 끝난(또는 프레임 끝까지 이어진) 깨끗한 누름이 있었는지.
+    // `clean`: 지금 이어지는 누름이 깨끗하게 시작해 아직 Alt 와 겹치지 않았는지.
     let mut fresh = false;
+    let mut clean = false;
     let mut alt;
     for event in events {
         match event {
@@ -1559,13 +1562,15 @@ fn replay_alt_key(
                 alt = modifiers.alt;
                 if *k == key {
                     if !*pressed {
+                        fresh |= clean;
+                        clean = false;
                         down = false;
                         continue;
                     }
                     down = true;
                     if !*repeat && !alt {
                         held = false;
-                        fresh = true;
+                        clean = true;
                         continue;
                     }
                 }
@@ -1574,9 +1579,10 @@ fn replay_alt_key(
         }
         if alt && down {
             held = true;
+            clean = false;
         }
     }
-    (held, fresh)
+    (held, fresh || clean)
 }
 
 /// 키보드 팬 키. 순서대로 A·D·W·S·←·→·↑·↓ 이고 `camera_key_held_elsewhere` 가 같은 순서를 쓴다.
@@ -2263,6 +2269,8 @@ mod viewport_input_tests {
         TapAltWhileHeldInOneFrame,
         /// 쥔 키를 뗀다.
         ReleaseKey,
+        /// 키를 누르는 프레임 안에서 수정자 없이 누르고, Alt 를 누르고, 키를 떼고, Alt 를 뗀다.
+        PressThenAltThenReleaseBothInOneFrame,
     }
 
     struct Pan {
@@ -2426,6 +2434,14 @@ mod viewport_input_tests {
                     egui::Event::ModifiersChanged(egui::Modifiers::ALT),
                     egui::Event::ModifiersChanged(egui::Modifiers::NONE),
                 ],
+                (KEY_FRAME, _, Some((key, _)), After::PressThenAltThenReleaseBothInOneFrame) => {
+                    vec![
+                        key_event(key, true, egui::Modifiers::NONE),
+                        egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+                        key_event(key, false, egui::Modifiers::ALT),
+                        egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                    ]
+                }
                 (AFTER_FRAME, _, Some((key, _)), After::ReleaseKey) => {
                     vec![key_event(key, false, egui::Modifiers::NONE)]
                 }
@@ -2743,6 +2759,7 @@ mod viewport_input_tests {
         );
         assert_eq!(pressed.moved, 0.0, "Alt+→ 에서 Alt 만 뗐는데 움직였다");
         let tap = pan(NO_MODS, After::TapInOneFrame);
+        assert!(tap.moved > 0.0, "Alt 없이 친 → 탭으로 움직이지 않았다");
         let tap_then_alt = pan(
             egui::Modifiers::ALT,
             After::TapThenPressWithModifiersInOneFrame,
@@ -2752,6 +2769,11 @@ mod viewport_input_tests {
             "톡 친 뒤 Alt+→ 로 누른 → 가 계속 움직였다: {} > {}",
             tap_then_alt.moved,
             tap.moved
+        );
+        let overlapped_tap = pan(NO_MODS, After::PressThenAltThenReleaseBothInOneFrame);
+        assert_eq!(
+            overlapped_tap.moved, 0.0,
+            "한 프레임 안에 Alt 와 겹친 → 탭으로 움직였다"
         );
         let released = pan(NO_MODS, After::ReleaseKey);
         let alt_tapped = pan(NO_MODS, After::TapAltWhileHeldInOneFrame);
