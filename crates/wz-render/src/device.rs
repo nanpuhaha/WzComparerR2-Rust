@@ -379,6 +379,11 @@ impl RenderContext {
         })
     }
 
+    /// 그 열쇠의 텍스처가 올라 있는지.
+    pub fn has_texture(&self, key: GpuKey) -> bool {
+        self.textures.contains_key(&key)
+    }
+
     /// 올린 텍스처 하나를 버린다. 없는 열쇠면 아무것도 하지 않는다.
     pub fn remove_texture(&mut self, key: GpuKey) {
         self.textures.remove(&key);
@@ -392,6 +397,22 @@ impl RenderContext {
         height: u32,
         pixels: &[u8],
     ) -> Result<(), String> {
+        // 잘못된 크기는 wgpu 검증 오류(패닉)가 되기 전에 돌려보낸다. WZ 에서 읽은 크기가 틀릴 수 있다.
+        let max = self.device.limits().max_texture_dimension_2d;
+        if width == 0 || height == 0 || width > max || height > max {
+            return Err(format!(
+                "텍스처 크기가 맞지 않음: {width}x{height} (최대 {max})"
+            ));
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if expected != Some(pixels.len()) {
+            return Err(format!(
+                "픽셀 길이가 크기와 맞지 않음: {width}x{height}, {} 바이트",
+                pixels.len()
+            ));
+        }
         let size = wgpu::Extent3d {
             width,
             height,
@@ -862,6 +883,12 @@ mod tests {
                 // 단색 4x4 RGBA 텍스처 생성
                 let pixels = vec![255u8; 4 * 4 * 4];
                 assert!(ctx.create_texture(GpuKey(0), 4, 4, &pixels).is_ok());
+                // 크기와 맞지 않는 픽셀, 0 크기는 패닉 없이 오류로 돌려보낸다.
+                assert!(ctx.create_texture(GpuKey(1), 4, 4, &pixels[..60]).is_err());
+                assert!(ctx.create_texture(GpuKey(2), 0, 4, &[]).is_err());
+                assert!(ctx
+                    .create_texture(GpuKey(3), u32::MAX, u32::MAX, &pixels)
+                    .is_err());
             }
             Err(e) => {
                 // CI나 GPU 드라이버가 없는 환경에서의 안전한 스킵 처리

@@ -722,6 +722,8 @@ impl AppState {
     /// 올린다. 그림 버퍼를 제자리에서 고치지 말고 갈아 끼운 뒤 이것을 부른다.
     pub fn invalidate_viewport_assets(&mut self) {
         self.viewport_assets_generation += 1;
+        // 새 그림이면 렌더 장치 복구도 다시 한 번 시도한다.
+        self.viewport_recovering = false;
     }
 
     /// 다른 파일을 열거나 닫을 때 트리 보기 상태를 비운다.

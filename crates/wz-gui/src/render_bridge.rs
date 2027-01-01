@@ -18,6 +18,8 @@ fn argb_components(packed: u32) -> [f32; 4] {
 
 // 텍스처 열쇠 대역. 종류마다 1억씩 떼어 두어, 한 맵에 몹·리액터·포탈이 많아도 서로 겹치지 않는다.
 // 아틀라스 페이지는 0, 배경(back)은 2 다. 한 애니메이션의 프레임은 1024 장을 넘지 않는다고 본다.
+/// 배경 이미지(`map_back_image`) 한 장.
+const BACK_KEY: GpuKey = GpuKey(2);
 const BACKGROUND_BAND: u32 = 100_000_000;
 const REACTOR_BAND: u32 = 200_000_000;
 const LIFE_BAND: u32 = 300_000_000;
@@ -343,7 +345,7 @@ fn apply_water_shaders(
     height: u32,
     state: &AppState,
     uniforms: &wz_render::SpriteUniformsGpu,
-) {
+) -> Result<(), String> {
     let center = [state.camera.center.x, state.camera.center.y];
     let mut back: Option<Vec<u8>> = None;
     let mut front: Option<Vec<u8>> = None;
@@ -393,7 +395,7 @@ fn apply_water_shaders(
                 // 앞면 물은 모두 같은 장면 캡처를 쓰므로 열쇠 하나를 프레임마다 덮어쓴다.
                 let scene_key = WATER_SCENE_KEY;
                 if !scene_uploaded {
-                    let _ = rc.create_texture(scene_key, width, height, rgba);
+                    rc.create_texture(scene_key, width, height, rgba)?;
                     scene_uploaded = true;
                 }
                 let first = keys.first().copied().unwrap_or(scene_key);
@@ -409,7 +411,12 @@ fn apply_water_shaders(
                 )
             }
         };
-        if let Ok(water_pixels) = rc.render_water_to_rgba(
+        // 물 그림을 올리지 못했으면(크기가 틀린 그림 등) 그 물은 건너뛴다. 그 밖의 실패는 장치 문제로
+        // 보고 돌려보낸다.
+        if !keys.iter().all(|key| rc.has_texture(*key)) {
+            continue;
+        }
+        let water_pixels = rc.render_water_to_rgba(
             width,
             height,
             kind,
@@ -417,7 +424,8 @@ fn apply_water_shaders(
             &keys,
             [pos[0], pos[1], *w as f32, *h as f32],
             uniforms,
-        ) {
+        )?;
+        {
             match water.kind {
                 crate::water::WaterKind::Back => match &mut back {
                     Some(existing) => blend_water(existing, &water_pixels),
@@ -432,6 +440,7 @@ fn apply_water_shaders(
     }
     let composed = crate::compose::compose(rgba, back.as_deref(), front.as_deref());
     rgba.copy_from_slice(&composed);
+    Ok(())
 }
 
 /// 맵을 그리는 렌더 장치와, 지금 올라 있는 그림의 바뀜 확인 값.
@@ -441,6 +450,28 @@ struct ViewportGpu {
     assets: Option<(u64, u64)>,
     /// 올려 둔 텍스처마다 크기와 픽셀로 만든 값(`texture_signature`).
     uploaded: HashMap<GpuKey, u64>,
+    /// 흰 점 하나만 든 아틀라스 페이지. 장치를 만들 때 한 번 올린다.
+    atlas_key: GpuKey,
+    atlas_uv: [f32; 4],
+}
+
+impl ViewportGpu {
+    fn new() -> Option<Self> {
+        let mut rc = wz_render::RenderContext::new_headless().ok()?;
+        let mut packer = AtlasShelfPacker::new(64, 64);
+        let slot = packer.allocate_and_write(1, 1, &[255, 255, 255, 255])?;
+        for page in packer.pages() {
+            rc.create_texture(page.key, page.width, page.height, &page.pixels)
+                .ok()?;
+        }
+        Some(Self {
+            rc,
+            assets: None,
+            uploaded: HashMap::new(),
+            atlas_key: slot.key,
+            atlas_uv: slot.rect.uv(64, 64),
+        })
+    }
 }
 
 /// 크기와 픽셀로 만든 텍스처 값. 같으면 다시 올리지 않는다.
@@ -478,7 +509,12 @@ fn texture_changes(
 
 /// `render_viewport_pixels` 의 결과.
 enum ViewportPixels {
-    Rendered(Vec<u8>),
+    /// 그린 픽셀과, 이번에 새로 올린 텍스처 수(시험이 다시 올리지 않는지 볼 때 읽는다).
+    Rendered {
+        rgba: Vec<u8>,
+        #[cfg_attr(not(test), allow(dead_code))]
+        uploads: usize,
+    },
     /// 렌더 장치를 만들 수 없다(그래픽 드라이버가 없는 환경 등).
     NoDevice,
     /// 읽어 오기가 실패해 장치를 버렸다. 다음에 새로 만든다.
@@ -492,7 +528,7 @@ static VIEWPORT_GPU: std::sync::Mutex<Option<ViewportGpu>> = std::sync::Mutex::n
 /// 를 부른다. 새 그림 종류를 그리기에 더하면 여기에도 더한다(없는 열쇠는 오류 없이 안 그려진다).
 fn for_each_viewport_texture(state: &AppState, mut visit: impl FnMut(GpuKey, u32, u32, &[u8])) {
     if let Some((bw, bh, bpx)) = &state.map_back_image {
-        visit(GpuKey(2), *bw, *bh, bpx);
+        visit(BACK_KEY, *bw, *bh, bpx);
     }
     for (i, layer) in state.map_layer_images.iter().enumerate() {
         visit(layer_key(i), layer.width, layer.height, &layer.rgba);
@@ -587,7 +623,7 @@ fn refresh_cached_layers(state: &mut AppState) {
             if state.map_back_image.is_some() && state.map_background_images.is_empty() {
                 state
                     .viewport_cached_layers
-                    .push((GpuKey(2), [0.0, 0.0, 0.0, 0.0], -1000.0));
+                    .push((BACK_KEY, [0.0, 0.0, 0.0, 0.0], -1000.0));
             }
             // 오브젝트·타일: 이미 `layer_order` 순서다. z 는 -500 부터 그 순서대로 조금씩 올린다.
             for (i, layer) in state.map_layer_images.iter().enumerate() {
@@ -622,12 +658,10 @@ fn viewport_batch(state: &AppState, atlas_key: GpuKey, atlas_uv: [f32; 4]) -> Sp
     {
         draw_water_layers(&mut batch, state, false);
         draw_background_layers(&mut batch, state, false);
-        // 캐시된 레이어를 z 순서로 정렬해 push
-        let mut sorted: Vec<&(GpuKey, [f32; 4], f32)> =
-            state.viewport_cached_layers.iter().collect();
-        sorted.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
-        for (key, rect, z) in sorted {
-            if key.0 == 2 {
+        // 캐시된 레이어는 `refresh_cached_layers` 가 z 가 커지는 순서(배경 -1000, 그다음 레이어
+        // 순서)로 만들어 두므로 그대로 넣는다.
+        for (key, rect, z) in &state.viewport_cached_layers {
+            if *key == BACK_KEY {
                 if let Some((bw, bh, _)) = &state.map_back_image {
                     batch.push_quad(
                         *key,
@@ -714,61 +748,59 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
     // 그릴 때마다 장치를 새로 만들고 맵의 그림을 모두 다시 올려서, 오브젝트가 많은 맵은 한 프레임에
     // 1~2초씩 걸렸다(Windows 확인). 장치를 잠가 두고 쓰므로 여러 스레드(병렬 시험)가 동시에 소프트웨어
     // 렌더 장치를 만들거나 쓰지 않는다.
-    let mut device = VIEWPORT_GPU
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut device = match VIEWPORT_GPU.lock() {
+        Ok(device) => device,
+        // 다른 스레드가 그리다 패닉했으면 장치가 어떤 상태인지 모르므로 버리고 새로 만든다.
+        Err(poisoned) => {
+            let mut device = poisoned.into_inner();
+            *device = None;
+            VIEWPORT_GPU.clear_poison();
+            device
+        }
+    };
     if device.is_none() {
-        let Ok(rc) = wz_render::RenderContext::new_headless() else {
+        let Some(gpu) = ViewportGpu::new() else {
             return ViewportPixels::NoDevice;
         };
-        *device = Some(ViewportGpu {
-            rc,
-            assets: None,
-            uploaded: HashMap::new(),
-        });
+        *device = Some(gpu);
     }
     let Some(gpu) = device.as_mut() else {
         return ViewportPixels::NoDevice;
     };
-    let mut packer = AtlasShelfPacker::new(64, 64);
-    let slot = packer
-        .allocate_and_write(1, 1, &[255, 255, 255, 255])
-        .unwrap();
-    let atlas_key = slot.key;
-    let atlas_w = 64u32;
-    let atlas_h = 64u32;
+    let mut uploads = 0;
     let assets = (state.viewport_owner, state.viewport_assets_generation);
-    if gpu.assets.is_none() {
-        // 아틀라스 페이지(흰 점 하나)는 장치를 만들 때 한 번만 올린다.
-        for page in packer.pages() {
-            let _ = gpu
-                .rc
-                .create_texture(page.key, page.width, page.height, &page.pixels);
-        }
-    }
     if gpu.assets != Some(assets) {
-        let (upload, removed, next) = texture_changes(&gpu.uploaded, state);
+        let (upload, removed, mut next) = texture_changes(&gpu.uploaded, state);
         for key in removed {
             gpu.rc.remove_texture(key);
         }
+        let mut failed = Vec::new();
         if !upload.is_empty() {
             let upload: std::collections::HashSet<GpuKey> = upload.into_iter().collect();
             for_each_viewport_texture(state, |key, width, height, pixels| {
                 if upload.contains(&key) {
-                    let _ = gpu.rc.create_texture(key, width, height, pixels);
+                    match gpu.rc.create_texture(key, width, height, pixels) {
+                        Ok(()) => uploads += 1,
+                        Err(_) => failed.push(key),
+                    }
                 }
             });
+        }
+        // 올리지 못한 그림(크기가 틀린 그림 등)은 목록에서 빼, 그림이 다시 바뀔 때 또 시도한다.
+        for key in failed {
+            next.remove(&key);
         }
         gpu.uploaded = next;
         gpu.assets = Some(assets);
         // 그림이 바뀌면 레이어 쿼드도 다시 만든다. 타일·오브젝트는 맵을 연 뒤 워커에서 늦게 온다.
         state.viewport_map_dirty = true;
     }
+    let (atlas_key, atlas_uv) = (gpu.atlas_key, gpu.atlas_uv);
     let rc = &mut gpu.rc;
 
     refresh_cached_layers(state);
 
-    let batch = viewport_batch(state, atlas_key, slot.rect.uv(atlas_w, atlas_h));
+    let batch = viewport_batch(state, atlas_key, atlas_uv);
 
     let uniforms = state.camera.build_uniforms(0.0, 0.0);
     let clear = if state.map_waters.is_empty() {
@@ -776,7 +808,12 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
     } else {
         [0.08, 0.08, 0.12, 0.0]
     };
-    let result = rc.render_to_rgba(w, h, &batch, &uniforms, clear);
+    let result = rc
+        .render_to_rgba(w, h, &batch, &uniforms, clear)
+        .and_then(|mut rgba| {
+            apply_water_shaders(rc, &mut rgba, w, h, state, &uniforms)?;
+            Ok(rgba)
+        });
     #[cfg(test)]
     let result = if std::mem::take(&mut state.viewport_fail_next_readback) {
         Err("시험이 실패시킨 읽어 오기".to_owned())
@@ -784,13 +821,11 @@ fn render_viewport_pixels(state: &mut AppState) -> ViewportPixels {
         result
     };
     match result {
-        Ok(mut rgba) => {
-            apply_water_shaders(rc, &mut rgba, w, h, state, &uniforms);
-            ViewportPixels::Rendered(rgba)
-        }
+        Ok(rgba) => ViewportPixels::Rendered { rgba, uploads },
         Err(_) => {
-            // 읽어 오기가 실패하면 장치를 잃었을 수 있다(드라이버 재시작 등). 장치를 버려, 다음에
-            // 새로 만들고 그림을 다시 올리게 한다. 다시 그리기는 부르는 쪽이 요청한다.
+            // 그리기나 읽어 오기(물 그리기 포함)가 실패하면 장치를 잃었을 수 있다(드라이버 재시작 등).
+            // 장치를 버려, 다음에 새로 만들고 그림을 다시 올리게 한다. 다시 그리기는 부르는 쪽이
+            // 요청한다.
             *device = None;
             ViewportPixels::DeviceDropped
         }
@@ -947,6 +982,9 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     //   `key_down` 만으로는 뗀 것이 보이지 않으므로, 그 프레임의 누름 이벤트로 가린다(Windows 확인).
     // - 한 프레임 안에 누르고 뗀 짧은 탭도 그 프레임에는 누른 것으로 본다. 프레임이 느리면 짧은 탭이
     //   한 프레임에 들어온다.
+    // - Alt 를 누른 채 한 ←/→ 누름은 그 누름 이벤트의 수정자로 가려 새 누름으로 치지 않는다. 같은
+    //   프레임 안에서 Alt 를 떼도 그렇다. 입력칸 포커스는 이벤트에 실리지 않으므로, 같은 프레임 안에서
+    //   포커스가 풀린 D 탭은 프레임 끝 상태로만 가린다(프레임 단위의 한계).
     // 포커스는 입력칸·DragValue 클릭과 Tab 으로 생기고, 그 위젯 밖을 클릭하면 풀린다. 뷰포트 자신은
     // 포커스를 받지 않는다(아래 `allocate_response`). 이미 생긴 관성은 막지 않고 그대로 줄어든다.
     {
@@ -959,8 +997,8 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                     i.events.iter().any(|event| {
                         matches!(
                             event,
-                            egui::Event::Key { key: k, pressed: true, repeat: false, .. }
-                                if *k == key
+                            egui::Event::Key { key: k, pressed: true, repeat: false, modifiers, .. }
+                                if *k == key && !(modifiers.alt && alt_owns(key))
                         )
                     })
                 }),
@@ -973,7 +1011,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
         for k in 0..PAN_KEYS.len() {
             let taken = match PAN_KEYS[k] {
                 egui::Key::A | egui::Key::D | egui::Key::W | egui::Key::S => typing,
-                egui::Key::ArrowLeft | egui::Key::ArrowRight => widget_focused || alt,
+                key if alt_owns(key) => widget_focused || alt,
                 _ => widget_focused,
             };
             if !down[k] {
@@ -1101,7 +1139,7 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     if state.viewport_dirty {
         state.viewport_dirty = false;
         match render_viewport_pixels(state) {
-            ViewportPixels::Rendered(rgba) => {
+            ViewportPixels::Rendered { rgba, .. } => {
                 state.viewport_recovering = false;
                 let (w, h) = state.viewport_size;
                 let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
@@ -1111,9 +1149,12 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
                     egui::TextureOptions::LINEAR,
                 ));
             }
-            // 애니메이션이 없는 맵은 스스로 다음 프레임을 부르지 않으므로, 장치를 버렸으면 한 번
-            // 다시 그리기를 요청한다. 그래도 실패하면 맵이 다시 바뀔 때까지 기다린다.
-            ViewportPixels::DeviceDropped if !state.viewport_recovering => {
+            // 애니메이션이 없는 맵은 스스로 다음 프레임을 부르지 않으므로, 장치를 버렸거나 만들지 못했으면
+            // 한 번 다시 그리기를 요청한다. 그래도 실패하면 맵 그림이 바뀌거나(`invalidate_viewport_assets`)
+            // 다른 일로 다시 그릴 때까지 기다린다.
+            ViewportPixels::DeviceDropped | ViewportPixels::NoDevice
+                if !state.viewport_recovering =>
+            {
                 state.viewport_recovering = true;
                 state.viewport_dirty = true;
                 ui.ctx().request_repaint();
@@ -1314,6 +1355,11 @@ fn path_offsets(width: i32) -> [f32; 3] {
 }
 
 /// 키보드 팬 키. 순서대로 A·D·W·S·←·→·↑·↓ 이고 `camera_key_held_elsewhere` 가 같은 순서를 쓴다.
+/// Alt 와 함께 누르면 다른 일(트리 기록 이동)에 쓰는 키.
+fn alt_owns(key: egui::Key) -> bool {
+    matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight)
+}
+
 const PAN_KEYS: [egui::Key; 8] = [
     egui::Key::A,
     egui::Key::D,
@@ -1397,6 +1443,7 @@ mod viewport_input_tests {
         setup: impl Fn(&mut AppState),
         events: impl Fn(egui::Pos2) -> Vec<Vec<egui::Event>>,
     ) -> Outcome {
+        let _serial = super::viewport_render_tests::render_lock();
         let ctx = egui::Context::default();
         let mut state = AppState::default();
         let size = state.viewport_size;
@@ -1978,6 +2025,11 @@ mod viewport_input_tests {
         ReleaseModifiersThenRepressInOneFrame,
         /// 키를 누르지 않고, 키를 누르는 프레임 안에서 누르고 바로 뗀다(짧은 탭).
         TapInOneFrame,
+        /// 키를 누르는 프레임 안에서 수정자와 함께 누르고, 키를 떼고, 수정자도 뗀다.
+        TapThenReleaseModifiersInOneFrame,
+        /// 수정자와 함께 누른 키를 쥔 채, 한 프레임 안에서 키를 떼고 수정자와 함께 다시 누른 뒤
+        /// 수정자만 뗀다.
+        RepressWithModifiersThenReleaseThemInOneFrame,
     }
 
     struct Pan {
@@ -2014,6 +2066,7 @@ mod viewport_input_tests {
         velocity: glam::Vec2,
         frames: usize,
     ) -> Pan {
+        let _serial = super::viewport_render_tests::render_lock();
         let ctx = egui::Context::default();
         // 렌더를 시도하지 않게 해 둔다. 렌더러가 없는 환경에서는 렌더가 실패해 그 프레임에 대기
         // 글자를 그리지 않으므로, 맵 가운데를 찾을 수 없다.
@@ -2088,6 +2141,31 @@ mod viewport_input_tests {
                 }
                 (2, Before::Tab, _, _) => {
                     vec![key_event(egui::Key::Tab, false, egui::Modifiers::NONE)]
+                }
+                (
+                    KEY_FRAME,
+                    _,
+                    Some((key, modifiers)),
+                    After::TapThenReleaseModifiersInOneFrame,
+                ) => {
+                    vec![
+                        egui::Event::ModifiersChanged(modifiers),
+                        key_event(key, true, modifiers),
+                        key_event(key, false, modifiers),
+                        egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                    ]
+                }
+                (
+                    AFTER_FRAME,
+                    _,
+                    Some((key, modifiers)),
+                    After::RepressWithModifiersThenReleaseThemInOneFrame,
+                ) => {
+                    vec![
+                        key_event(key, false, modifiers),
+                        key_event(key, true, modifiers),
+                        egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                    ]
                 }
                 (KEY_FRAME, _, Some((key, modifiers)), After::TapInOneFrame) => vec![
                     egui::Event::ModifiersChanged(modifiers),
@@ -2365,6 +2443,25 @@ mod viewport_input_tests {
         assert_eq!(typing.moved, 0.0, "입력칸에서 친 D 로 맵이 움직였다");
     }
 
+    /// Alt 와 겹친 →누름은 한 프레임 안에서 Alt 를 떼도 맵을 움직이지 않는다. Alt+→ 를 톡 친 경우와,
+    /// 쥐고 있던 → 를 Alt 와 함께 다시 누르고 Alt 를 뗀 경우다.
+    #[test]
+    fn an_arrow_pressed_with_alt_does_not_pan_within_one_frame() {
+        for after in [
+            After::TapThenReleaseModifiersInOneFrame,
+            After::RepressWithModifiersThenReleaseThemInOneFrame,
+        ] {
+            let pan = pan_then(
+                Focus::None,
+                Before::Nothing,
+                egui::Key::ArrowRight,
+                egui::Modifiers::ALT,
+                after,
+            );
+            assert_eq!(pan.moved, 0.0, "Alt 와 함께 누른 → 로 맵이 움직였다");
+        }
+    }
+
     /// 입력칸에서 D 를 누른 채 맵을 클릭해 포커스가 풀려도, 같은 누름으로는 움직이지 않는다.
     #[test]
     fn a_key_held_while_typing_does_not_pan_after_the_click() {
@@ -2562,10 +2659,17 @@ mod viewport_render_tests {
         Some((64, 64, [20, 120, 40, 255].repeat(64 * 64)))
     }
 
+    /// 렌더 장치는 프로세스에 하나라, 그리는 시험이 서로 끼어들면 올린 그림이 바뀌어 결과가 흔들린다.
+    /// 그리는 시험은 이 잠금을 잡고 차례로 돈다.
+    pub(super) fn render_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// 렌더 장치가 없는 곳(그래픽 드라이버 없는 Linux CI)에서는 `None`.
     fn pixels(state: &mut AppState) -> Option<Vec<u8>> {
         match render_viewport_pixels(state) {
-            ViewportPixels::Rendered(rgba) => Some(rgba),
+            ViewportPixels::Rendered { rgba, .. } => Some(rgba),
             ViewportPixels::NoDevice => {
                 eprintln!("렌더 장치가 없어 그림 비교를 건너뛴다");
                 None
@@ -2581,14 +2685,17 @@ mod viewport_render_tests {
         let mut state = AppState::default();
         setup(&mut state);
         state.viewport_fail_next_readback = true;
-        if let ViewportPixels::NoDevice = render_viewport_pixels(&mut state) {
-            return None;
+        match render_viewport_pixels(&mut state) {
+            ViewportPixels::NoDevice => return None,
+            ViewportPixels::DeviceDropped => {}
+            ViewportPixels::Rendered { .. } => panic!("읽어 오기를 실패시켰는데 그렸다"),
         }
         pixels(&mut state)
     }
 
     #[test]
     fn the_kept_device_draws_what_a_fresh_one_draws() {
+        let _serial = render_lock();
         let setup = |state: &mut AppState| {
             state.map_back_image = back();
             state.map_layer_images = vec![layer([200, 30, 30, 255])];
@@ -2614,6 +2721,7 @@ mod viewport_render_tests {
 
     #[test]
     fn new_pictures_replace_the_old_ones() {
+        let _serial = render_lock();
         let mut state = AppState {
             map_layer_images: vec![layer([200, 30, 30, 255])],
             ..Default::default()
@@ -2631,6 +2739,7 @@ mod viewport_render_tests {
 
     #[test]
     fn tiles_that_arrive_after_the_first_frame_are_drawn() {
+        let _serial = render_lock();
         // 맵을 열면 배경이 먼저 오고, 타일·오브젝트는 워커에서 늦게 온다(`poll_map_images`).
         let mut state = AppState {
             map_back_image: back(),
@@ -2654,38 +2763,119 @@ mod viewport_render_tests {
         );
     }
 
+    /// 이 환경에서 렌더 장치를 만들 수 있는지.
+    fn device_available() -> bool {
+        !matches!(
+            render_viewport_pixels(&mut AppState::default()),
+            ViewportPixels::NoDevice
+        )
+    }
+
+    /// `render_viewport` 한 프레임. 그 프레임이 다시 그리기를 요청했는지 돌려준다.
+    fn viewport_frame(ctx: &egui::Context, state: &mut AppState) -> bool {
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| render_viewport(ui, state));
+        });
+        out.drop_without_applying_deltas();
+        ctx.has_requested_repaint()
+    }
+
     /// 읽어 오기가 실패해 장치를 버리면, 애니메이션이 없는 맵이라도 한 번 다시 그리기를 요청해 새
     /// 장치로 그린다.
     #[test]
     fn a_dropped_device_is_replaced_on_the_next_frame() {
+        let _serial = render_lock();
+        if !device_available() {
+            eprintln!("렌더 장치가 없어 복구 시험을 건너뛴다");
+            return;
+        }
         let ctx = egui::Context::default();
         let mut state = AppState {
             map_layer_images: vec![layer([200, 30, 30, 255])],
             viewport_fail_next_readback: true,
             ..Default::default()
         };
-        let frame = |state: &mut AppState| {
-            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| render_viewport(ui, state));
-            });
-            out.drop_without_applying_deltas();
-        };
-        frame(&mut state);
-        if !state.viewport_recovering {
-            eprintln!("렌더 장치가 없어 복구 시험을 건너뛴다");
-            return;
-        }
+        let repaint = viewport_frame(&ctx, &mut state);
         assert!(state.viewport_texture.is_none());
-        assert!(
-            state.viewport_dirty,
-            "장치를 버린 뒤 다시 그리기를 요청하지 않았다"
-        );
-        frame(&mut state);
+        assert!(repaint, "장치를 버린 뒤 다시 그리기를 요청하지 않았다");
+        assert!(state.viewport_dirty);
+        viewport_frame(&ctx, &mut state);
         assert!(
             state.viewport_texture.is_some(),
             "새 장치로 다시 그리지 않았다"
         );
         assert!(!state.viewport_recovering);
+    }
+
+    /// 다시 그리기도 실패하면 더 요청하지 않는다. 맵 그림이 바뀐 뒤 또 장치를 잃으면 다시 한 번
+    /// 요청한다.
+    #[test]
+    fn a_failed_retry_waits_and_new_pictures_retry_again() {
+        let _serial = render_lock();
+        if !device_available() {
+            eprintln!("렌더 장치가 없어 복구 시험을 건너뛴다");
+            return;
+        }
+        let ctx = egui::Context::default();
+        let mut state = AppState {
+            map_layer_images: vec![layer([200, 30, 30, 255])],
+            viewport_fail_next_readback: true,
+            ..Default::default()
+        };
+        assert!(viewport_frame(&ctx, &mut state));
+        state.viewport_fail_next_readback = true;
+        viewport_frame(&ctx, &mut state);
+        assert!(
+            !state.viewport_dirty,
+            "다시 그리기가 실패한 뒤에도 또 요청했다"
+        );
+        // 새 맵을 열어 그림이 바뀌고, 또 장치를 잃는다.
+        state.map_layer_images = vec![layer([30, 30, 200, 255])];
+        state.invalidate_viewport_assets();
+        state.viewport_dirty = true;
+        state.viewport_fail_next_readback = true;
+        viewport_frame(&ctx, &mut state);
+        assert!(
+            state.viewport_dirty,
+            "새 그림에서 장치를 잃었는데 다시 그리기를 요청하지 않았다"
+        );
+        viewport_frame(&ctx, &mut state);
+        assert!(state.viewport_texture.is_some());
+    }
+
+    /// 바뀌지 않은 그림은 다시 올리지 않는다. 같은 그림으로 갈아 끼워도 그렇고, 하나만 바꾸면
+    /// 그것만 올린다.
+    #[test]
+    fn unchanged_pictures_are_not_uploaded_again() {
+        let _serial = render_lock();
+        let mut state = AppState {
+            map_back_image: back(),
+            map_layer_images: vec![layer([201, 31, 31, 255]), layer([31, 201, 31, 255])],
+            ..Default::default()
+        };
+        let uploads = |state: &mut AppState| match render_viewport_pixels(state) {
+            ViewportPixels::Rendered { uploads, .. } => Some(uploads),
+            ViewportPixels::NoDevice => None,
+            ViewportPixels::DeviceDropped => panic!("장치를 버렸다"),
+        };
+        let Some(first) = uploads(&mut state) else {
+            eprintln!("렌더 장치가 없어 올리기 시험을 건너뛴다");
+            return;
+        };
+        // 다른 시험이 같은 그림을 이미 올렸을 수 있어(배경), 적어도 이 시험만의 타일 둘은 올린다.
+        assert!(first >= 2, "처음에는 그림을 올린다: {first}");
+        state.camera.center.x += 50.0;
+        assert_eq!(
+            uploads(&mut state),
+            Some(0),
+            "카메라만 옮겼는데 다시 올렸다"
+        );
+        state.map_layer_images = vec![layer([201, 31, 31, 255]), layer([31, 201, 31, 255])];
+        state.invalidate_viewport_assets();
+        assert_eq!(uploads(&mut state), Some(0), "같은 그림을 다시 올렸다");
+        state.map_layer_images = vec![layer([201, 31, 31, 255]), layer([91, 91, 91, 255])];
+        state.invalidate_viewport_assets();
+        assert_eq!(uploads(&mut state), Some(1), "바뀐 그림 하나만 올려야 한다");
     }
 
     fn life_frames(count: usize, shade: u8) -> crate::life::LifeAnimation {
