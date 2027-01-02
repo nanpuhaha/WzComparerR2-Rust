@@ -558,9 +558,9 @@ pub fn render_map(
 pub struct MapLayer {
     /// 타일이면 참, 오브젝트면 거짓.
     pub tile: bool,
-    /// 월드 좌표의 왼쪽 위(`위치 - origin`).
+    /// 월드 좌표의 왼쪽(`위치 - origin`).
     pub left: i32,
-    /// 월드 좌표의 왼쪽 위.
+    /// 월드 좌표의 위쪽.
     pub top: i32,
     pub width: u32,
     pub height: u32,
@@ -568,12 +568,15 @@ pub struct MapLayer {
     pub rgba: Vec<u8>,
 }
 
+/// [`map_layers`] 가 내는 픽셀의 상한. 큰 그림을 아주 많이 놓은 맵이 메모리를 다 쓰지 않게 한다.
+const LAYER_BYTES: usize = 2 << 30;
+
 /// 맵의 오브젝트와 타일 첫 프레임을 그리는 순서대로 준다. `map.render` 와 같은 자리와 순서다.
 /// 데이터에 그림이 없는 것은 뺀다.
 ///
 /// # Errors
 ///
-/// 데이터 루트를 열지 못하거나, 놓인 것이 너무 많거나, 취소되면 [`AppError`].
+/// 데이터 루트를 열지 못하거나, 놓인 것이 너무 많거나 크거나, 취소되면 [`AppError`].
 pub fn map_layers(
     engine: &Engine,
     root: &std::path::Path,
@@ -597,10 +600,19 @@ pub fn map_layers(
         sprite_of(item).map(|s| s.info)
     })
     .map_err(too_large)?;
+    let mut bytes = 0usize;
     let layers = draws
         .iter()
         .filter_map(|draw| {
             let sprite = sprite_of(draw.item)?;
+            bytes = bytes.saturating_add(sprite.rgba.len());
+            if bytes > LAYER_BYTES {
+                let mut failure = failure.borrow_mut();
+                failure.get_or_insert_with(|| {
+                    AppError::invalid_input("맵에 놓인 그림이 너무 크다".to_owned())
+                });
+                return None;
+            }
             let width = u32::try_from(sprite.info.width).ok().filter(|w| *w > 0)?;
             let mut rgba = sprite.rgba.clone();
             if draw.flip {

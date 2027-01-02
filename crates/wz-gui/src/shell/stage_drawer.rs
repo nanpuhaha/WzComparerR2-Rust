@@ -173,12 +173,7 @@ fn wardrobe(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) 
     }
     let mut again = false;
     if let Some(slot) = take_off {
-        let kept: Vec<String> = worn
-            .iter()
-            .filter(|(s, _)| *s != slot)
-            .map(|(s, id)| format!("{s}:{id}"))
-            .collect();
-        state.avatar_equipment_input = kept.join(",");
+        state.avatar_equipment_input = without(&state.avatar_equipment_input, &slot);
         again = true;
     }
     if !worn.is_empty() {
@@ -227,6 +222,12 @@ fn worn(input: &str) -> Vec<(String, i32)> {
         .collect()
 }
 
+/// `slot` 칸을 벗긴 것. 읽지 못하는 조각은 손으로 적은 것이라 그대로 둔다.
+fn without(input: &str, slot: &str) -> String {
+    let off = |part: &&str| part.split_once(':').is_none_or(|(s, _)| s.trim() != slot);
+    input.split(',').filter(off).collect::<Vec<_>>().join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +241,10 @@ mod tests {
                 ("Cap".to_owned(), 1_000_000),
                 ("Coat".to_owned(), 1_040_000)
             ]
+        );
+        assert_eq!(
+            without("Cap:1000000,Coat:1040000,Pants:x", "Coat"),
+            "Cap:1000000,Pants:x"
         );
     }
 }

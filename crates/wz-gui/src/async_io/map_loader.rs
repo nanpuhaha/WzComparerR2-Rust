@@ -1494,7 +1494,7 @@ fn decode_outlink_canvas(
     let (image_part, sub) = outlink.split_once(".img/")?;
     // 데이터 폴더 안의 평범한 경로만 따른다.
     let inside = |part| matches!(part, std::path::Component::Normal(_));
-    if !std::path::Path::new(image_part).components().all(inside) {
+    if image_part.is_empty() || !std::path::Path::new(image_part).components().all(inside) {
         return None;
     }
     let image_name = format!("{}.img", image_part.rsplit('/').next()?);
@@ -2025,6 +2025,7 @@ pub fn show_map(state: &mut AppState, head: MapHead) {
     state.map_images_rx = None;
     state.data_root = data_root.clone();
     state.map_root = data_root.clone();
+    state.map_shown += 1;
     state.map_minimap = head.minimap;
     state.map_tooltips = head.tooltips;
     state.map_minimap_texture = None;
@@ -2236,6 +2237,11 @@ mod tests {
         assert!(decode_outlink_canvas(&root, path, 0).is_some());
         let inner = root.join("Npc");
         assert!(decode_outlink_canvas(&inner, &format!("../{path}"), 0).is_none());
+        // 이름이 빈 이미지는 데이터 폴더의 위 폴더를 가리키게 된다.
+        let body = corpus_builder::canvas_img_body();
+        let wz = corpus_builder::pkg1_with_images(&[(".img", &body)]);
+        std::fs::write(dir.path().join("outside.wz"), wz).unwrap();
+        assert!(decode_outlink_canvas(&root, ".img/canvas", 0).is_none());
     }
 
     /// `hit/0` 처럼 여러 마디로 된 동작도 읽는다.

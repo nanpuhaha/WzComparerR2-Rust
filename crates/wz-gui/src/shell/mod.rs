@@ -669,7 +669,7 @@ mod tests {
         let (mut shell, mut desk) = (Shell::default(), Desk::default());
         shell.side = Screen::Bench;
         shell.reveal = Some(((file, "/1.img".to_owned()), false));
-        draw_until(&ctx, &mut shell, &mut desk, |s, t| {
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, t| {
             s.reveal.is_none() && has(t, "PNG로 저장")
         });
         desk.state.select_path("/2.img".to_owned());
@@ -737,6 +737,15 @@ mod tests {
             .map(|l| l.x as f32)
             .collect();
         assert!(spawns.contains(&desk.state.camera.center.x), "{spawns:?}");
+
+        // 번호가 없는 맵이라도 끌어 둔 자리에 그대로 있다.
+        let id = desk.state.current_map.as_mut().unwrap().info.map_id.take();
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        desk.state.camera.center.x += 50.0;
+        let dragged = desk.state.camera.center;
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert_eq!(desk.state.camera.center, dragged);
+        desk.state.current_map.as_mut().unwrap().info.map_id = id;
 
         // 작업대가 몬스터 파일을 열어도 무대의 맵은 그대로다.
         shell.travel(&mut desk, Go::Screen(Screen::Bench));

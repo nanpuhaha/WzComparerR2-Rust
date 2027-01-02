@@ -145,7 +145,7 @@ pub type MapOpening =
 pub struct MapImages {
     /// 오브젝트·타일을 읽지 못한 까닭.
     pub trouble: Option<String>,
-    /// 오브젝트·타일을 `wz_db::map_scene::layer_order` 순서(그리는 순서)로.
+    /// 오브젝트·타일을 그리는 순서(`wz_app::ops::map_layers`)로.
     pub layers: Vec<MapLayerImage>,
     pub reactors: Vec<crate::reactor::ReactorView>,
     pub backgrounds: Vec<crate::background::BackgroundLayer>,
@@ -371,6 +371,8 @@ pub struct AppState {
     pub map_trouble: Option<MapTrouble>,
     /// 지금 맵을 읽은 데이터 폴더.
     pub map_root: Option<std::path::PathBuf>,
+    /// 맵을 올린 횟수. 새로 올린 것인지 가른다.
+    pub map_shown: u64,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
     pub avatar_status: String,
     pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
@@ -629,6 +631,7 @@ impl Default for AppState {
             map_opening: None,
             map_trouble: None,
             map_root: None,
+            map_shown: 0,
             avatar_image: None,
             avatar_status: "Body 이미지를 로드하세요".into(),
             avatar_rendered: None,

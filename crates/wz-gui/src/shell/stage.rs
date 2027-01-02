@@ -33,7 +33,7 @@ pub struct Stage {
     followed: Option<(Option<PathBuf>, Key)>,
     scene: Scene,
     /// 카메라를 맞춘 맵과 그 데이터 폴더.
-    framed: Option<(Option<PathBuf>, i32)>,
+    framed: Option<u64>,
     /// 맵이 뜨면 가운데에 둘 몬스터.
     focus: Option<i32>,
     /// 발판과 이동 경로 선을 그릴지.
@@ -298,8 +298,9 @@ fn frame(stage: &mut Stage, state: &mut AppState) {
     let Some(map) = &state.current_map else {
         return;
     };
-    let now = map.info.map_id.map(|id| (state.map_root.clone(), id));
-    if state.map_opening.is_some() || (now.is_some() && stage.framed == now) {
+    // 번호가 없는 맵도 있으므로 번호가 아니라 올린 횟수로 가른다.
+    let now = Some(state.map_shown);
+    if state.map_opening.is_some() || stage.framed == now {
         return;
     }
     stage.framed = now;
