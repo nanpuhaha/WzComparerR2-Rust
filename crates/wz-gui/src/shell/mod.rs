@@ -31,10 +31,10 @@ use crate::tools::{self, Classic, Screen, TOOLS};
 /// 화면을 오가는 방식. 옵션 창에서 고른다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Arrangement {
-    /// 기능을 세로로 늘어놓은 예전 화면. 새 화면이 다 갖춰질 때까지 처음 값이다(#256).
-    #[default]
+    /// 기능을 세로로 늘어놓은 예전 화면.
     Classic,
     /// 찾는 칸 곁에 무대를 늘 둔다.
+    #[default]
     Beside,
     /// 고른 것 하나를 네 화면이 번갈아 보여 준다.
     Tabs,
@@ -43,7 +43,7 @@ pub enum Arrangement {
 }
 
 impl Arrangement {
-    pub const ALL: [Self; 4] = [Self::Classic, Self::Beside, Self::Tabs, Self::Path];
+    pub const ALL: [Self; 4] = [Self::Beside, Self::Tabs, Self::Path, Self::Classic];
 
     /// 설정 파일에 적는 이름.
     pub fn id(self) -> &'static str {
@@ -62,9 +62,9 @@ impl Arrangement {
     pub fn name(self) -> &'static str {
         match self {
             Self::Classic => "예전 화면",
-            Self::Beside => "무대 곁에 두기 (만드는 중)",
-            Self::Tabs => "탭으로 바꿔 보기 (만드는 중)",
-            Self::Path => "길로 이어 보기 (만드는 중)",
+            Self::Beside => "무대 곁에 두기",
+            Self::Tabs => "탭으로 바꿔 보기",
+            Self::Path => "길로 이어 보기",
         }
     }
 
@@ -512,10 +512,6 @@ impl Shell {
             self.look_at(None);
         }
         self.library.poll(ctx);
-        // 데이터 폴더가 있으면 파일을 열지 않아도 쓸 수 있다.
-        if self.library.root().is_some() && state.status == crate::state::OPEN_A_FILE {
-            state.status.clear();
-        }
         let old = prefs
             .old_root()
             .or_else(|| self.patch.old.root().map(std::path::Path::to_path_buf))

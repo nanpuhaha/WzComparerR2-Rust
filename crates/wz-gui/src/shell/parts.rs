@@ -45,7 +45,10 @@ pub fn top_bar(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &
                         if desk.state.loading {
                             ui.spinner();
                         }
-                        ui.add(egui::Label::new(&desk.state.status).truncate());
+                        // 새 화면은 데이터 폴더에서 시작한다. 파일을 열라는 말은 예전 화면의 것이다.
+                        if desk.state.status != crate::state::OPEN_A_FILE {
+                            ui.add(egui::Label::new(&desk.state.status).truncate());
+                        }
                     });
                 });
             });

@@ -201,12 +201,12 @@ mod tests {
         let path = dir.path().join("wzcr").join("gui.json");
         let (mut prefs, error) = Prefs::load(Some(path.clone()));
         assert_eq!(error, None);
-        assert_eq!(prefs.arrangement(), Arrangement::Classic);
-        prefs.set_arrangement(Arrangement::Beside).unwrap();
+        assert_eq!(prefs.arrangement(), Arrangement::Beside);
+        prefs.set_arrangement(Arrangement::Tabs).unwrap();
 
         let (again, error) = Prefs::load(Some(path.clone()));
         assert_eq!(error, None);
-        assert_eq!(again.arrangement(), Arrangement::Beside);
+        assert_eq!(again.arrangement(), Arrangement::Tabs);
         // 옆에 쓰던 파일이 남지 않는다.
         assert_eq!(
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
@@ -222,7 +222,7 @@ mod tests {
         std::fs::write(&path, r#"{"arrangement":"cube","later":{"a":1}}"#).unwrap();
         let (mut prefs, error) = Prefs::load(Some(path.clone()));
         assert_eq!(error, None);
-        assert_eq!(prefs.arrangement(), Arrangement::Classic);
+        assert_eq!(prefs.arrangement(), Arrangement::Beside);
         prefs.set_arrangement(Arrangement::Beside).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
