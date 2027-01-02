@@ -3,7 +3,7 @@
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use super::{book, stage_drawer, theme, Shell};
+use super::{book, stage_drawer, theme, Go, Shell};
 use crate::async_io;
 use crate::desk::Desk;
 use crate::library::{Key, Subject};
@@ -55,6 +55,12 @@ impl Stage {
 
 /// 올려 둔 캐릭터 그림의 해시와 텍스처.
 type Worn = Option<(u64, egui::TextureHandle)>;
+impl Stage {
+    /// 지금 대상을 처음부터 다시 올린다.
+    pub fn again(&mut self) {
+        self.followed = None;
+    }
+}
 
 pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
     follow(shell, &mut desk.state);
@@ -224,7 +230,7 @@ fn empty(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
         if state.tree.is_some() {
             ui.add_space(6.0);
             if ui.button("열어 둔 파일에서 맵 고르기").clicked() {
-                shell.open_tool(tools::MAP);
+                shell.go = Some(Go::Tool(tools::MAP));
             }
         }
     });
@@ -376,8 +382,12 @@ pub fn put(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
     match subject.kind.id {
         "skill" => put_skill(shell, desk, subject),
         "eqp" => wear(shell, desk, subject),
-        _ => shell.stage.followed = None,
+        _ => {
+            shell.stage.again();
+            return;
+        }
     }
+    shell.look.put = true;
 }
 
 /// 스킬 이펙트를 지금 보는 자리에 띄운다. 이펙트를 도감에서 고른 동작으로 읽는다.

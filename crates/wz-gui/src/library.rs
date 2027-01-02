@@ -210,7 +210,8 @@ enum Done {
         key: Key,
         subject: Option<Subject>,
     },
-    Located(Result<Located, String>),
+    /// 몇 번째로 물은 자리인지와 그 결과.
+    Located(u64, Result<Located, String>),
     Saved {
         out: PathBuf,
         result: Result<(), String>,
@@ -254,6 +255,8 @@ pub struct Library {
     /// 원본 자리를 찾은 결과. 부르는 쪽이 꺼내 간다.
     pub located: Option<Result<Located, String>>,
     pub locating: bool,
+    /// 자리를 물은 횟수. 늦게 온 앞의 답을 거른다.
+    seek: u64,
     /// 저장을 끝낸 결과. 부르는 쪽이 꺼내 간다.
     pub saved: Option<(PathBuf, Result<(), String>)>,
 }
@@ -283,6 +286,7 @@ impl Default for Library {
             tick: 0,
             located: None,
             locating: false,
+            seek: 0,
             saved: None,
         }
     }
@@ -393,7 +397,8 @@ impl Library {
             Done::Saved { out, result } => {
                 self.saved = Some((out, result));
             }
-            Done::Located(result) => {
+            Done::Located(seek, _) if seek != self.seek => {}
+            Done::Located(_, result) => {
                 self.locating = false;
                 self.located = Some(result);
             }
@@ -646,14 +651,23 @@ impl Library {
         }
     }
 
+    /// 묻던 원본 자리를 잊는다.
+    pub fn stop_locating(&mut self) {
+        self.seek += 1;
+        self.locating = false;
+        self.located = None;
+    }
+
     /// 대상의 원본 마디가 든 파일을 찾는다. 결과는 [`Self::located`] 로 온다.
     pub fn locate(&mut self, subject: &Subject) {
         let Some(root) = self.root.clone() else {
             return;
         };
         self.locating = true;
+        self.seek += 1;
+        let seek = self.seek;
         let subject = subject.clone();
-        self.spawn(move |ops| Done::Located(locate(ops, &root, &subject)));
+        self.spawn(move |ops| Done::Located(seek, locate(ops, &root, &subject)));
     }
 
     /// 뒤 스레드에서 `make` 로 만든 내용을 `out` 에 쓴다. 결과는 [`Self::saved`] 로 온다. `file` 을

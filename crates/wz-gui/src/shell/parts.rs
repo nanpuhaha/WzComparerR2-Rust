@@ -21,7 +21,7 @@ pub fn top_bar(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &
                     ui.separator();
                     for tool in tools::listed(Screen::Program) {
                         if ui.button(tool.name).on_hover_text(tool.about).clicked() {
-                            shell.open_tool(tool.id);
+                            shell.go = Some(Go::Tool(tool.id));
                             ui.close();
                         }
                     }
@@ -109,7 +109,7 @@ pub fn program_window(ctx: &egui::Context, shell: &mut Shell, desk: &mut Desk) {
 pub fn tool_list(ui: &mut egui::Ui, shell: &mut Shell, screen: Screen) {
     for tool in tools::listed(screen) {
         if two_line(ui, tool.name, tool.about).clicked() {
-            shell.open_tool(tool.id);
+            shell.go = Some(Go::Tool(tool.id));
         }
     }
 }
