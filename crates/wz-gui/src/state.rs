@@ -332,6 +332,8 @@ pub struct AppState {
     pub worldmap_list: Vec<String>,
     pub worldmap_selected: String,
     pub worldmap_view: Option<crate::worldmap::WorldMapView>,
+    /// 그 월드맵을 읽은 데이터 폴더.
+    pub worldmap_root: Option<std::path::PathBuf>,
     pub worldmap_textures: Option<WorldMapTextures>,
     pub worldmap_quest_selected: i32,
     pub worldmap_fog_selected: i32,
@@ -607,6 +609,7 @@ impl Default for AppState {
             worldmap_list: Vec::new(),
             worldmap_selected: String::new(),
             worldmap_view: None,
+            worldmap_root: None,
             worldmap_textures: None,
             worldmap_quest_selected: -1,
             worldmap_fog_selected: -1,
