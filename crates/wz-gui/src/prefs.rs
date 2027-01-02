@@ -23,6 +23,9 @@ pub struct PrefsFile {
     /// 화면 방식의 이름([`Arrangement::id`]). 모르는 이름(새 버전이 쓴 것)이면 처음 값을 쓴다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrangement: Option<String>,
+    /// 도감이 읽는 게임 데이터 폴더.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_root: Option<PathBuf>,
     /// 이 버전이 모르는 값. 다시 쓸 때 지우지 않는다.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -94,6 +97,20 @@ impl Prefs {
         }
         set(&mut self.file);
         self.save()
+    }
+
+    /// 고른 게임 데이터 폴더.
+    pub fn data_root(&self) -> Option<PathBuf> {
+        self.file.data_root.clone()
+    }
+
+    /// 게임 데이터 폴더를 바꾸고 저장한다.
+    ///
+    /// # Errors
+    ///
+    /// 파일을 쓰지 못하면 그 문장. 그래도 이번에는 바뀐 폴더를 쓴다.
+    pub fn set_data_root(&mut self, root: &Path) -> Result<(), String> {
+        self.change(|file| file.data_root = Some(root.to_path_buf()))
     }
 
     fn save(&self) -> Result<(), String> {

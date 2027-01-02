@@ -241,9 +241,8 @@ impl eframe::App for PocApp {
             async_io::open_file_dialog(&mut self.desk.state);
         }
 
-        let arrangement = self.prefs.arrangement();
         self.shell
-            .show(ui, &mut self.desk, &mut self.dialogs, arrangement);
+            .show(ui, &mut self.desk, &mut self.dialogs, &mut self.prefs);
 
         if options::show(ui.ctx(), &mut self.dialogs.options, &mut self.prefs) {
             self.desk.state.tree_sort = self.dialogs.options.applied.tree_sort();

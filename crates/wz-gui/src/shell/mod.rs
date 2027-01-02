@@ -4,8 +4,10 @@
 //! 만들지 않는다.
 
 mod beside;
+mod book;
 mod classic;
 pub mod menu;
+mod offers;
 mod parts;
 pub mod theme;
 
@@ -13,7 +15,10 @@ use std::collections::BTreeMap;
 
 pub use menu::Dialogs;
 
+use crate::async_io;
 use crate::desk::Desk;
+use crate::library::{Library, Located, Subject};
+use crate::prefs::Prefs;
 use crate::tools::{self, Classic, Screen, TOOLS};
 
 /// 화면을 오가는 방식. 옵션 창에서 고른다.
@@ -56,8 +61,33 @@ impl Arrangement {
     }
 }
 
+/// 내용이 배치에게 부탁하는 이동. 내용은 어디에 나올지 모르고, 배치가 정한다.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Go {
+    /// 대상을 골라 도감에서 연다.
+    Subject(Subject),
+    /// 고른 대상을 그 화면에서 본다.
+    Screen(Screen),
+    /// 찾은 목록으로.
+    List,
+    /// 이전에 보던 것으로.
+    Back,
+}
+
+/// 대상 하나를 보는 자리.
+#[derive(Default)]
+pub struct Look {
+    pub subject: Option<Subject>,
+    /// 보고 있는 움직이는 그림의 가상 경로.
+    pub clip: Option<String>,
+    /// 누른 저장. 프레임 끝에 대화상자를 연다.
+    save: Option<&'static offers::Save>,
+}
+
+/// 기억하는 지나온 대상 수.
+const PAST_KEPT: usize = 50;
+
 /// 새 화면들이 함께 쓰는 자리. 배치를 바꿔도 남는다.
-#[derive(Debug)]
 pub struct Shell {
     /// 입힌 모양. 방식이 바뀔 때만 다시 입힌다.
     themed: Option<bool>,
@@ -67,15 +97,32 @@ pub struct Shell {
     open: BTreeMap<Screen, &'static str>,
     /// 무대의 "올린 것" 칸을 펼쳤는지.
     drawer: bool,
+    library: Library,
+    /// 지금 보는 대상. 화면 넷이 함께 쓴다.
+    look: Look,
+    /// 지나온 대상(목록은 `None`).
+    past: Vec<Option<Subject>>,
+    /// 이번 프레임에 내용이 부탁한 이동.
+    go: Option<Go>,
+    /// 원본 마디를 보이려고 여는 중인 파일과, 열기를 시작했는지.
+    reveal: Option<(Located, bool)>,
+    /// 데이터 폴더를 고르는 대화상자를 열지.
+    pick: bool,
 }
 
 impl Default for Shell {
     fn default() -> Self {
         Self {
             themed: None,
-            side: Screen::Bench,
+            side: Screen::Book,
             open: BTreeMap::new(),
             drawer: false,
+            library: Library::default(),
+            look: Look::default(),
+            past: Vec::new(),
+            go: None,
+            reveal: None,
+            pick: false,
         }
     }
 }
@@ -98,28 +145,208 @@ impl Shell {
         self.open.get(&screen).and_then(|id| tools::find(id))
     }
 
+    /// 프레임 끝에 데이터 폴더를 고르는 대화상자를 연다.
+    fn pick_folder(&mut self) {
+        self.pick = true;
+    }
+
+    fn can_go_back(&self) -> bool {
+        !self.past.is_empty()
+    }
+
+    /// 방금 본 대상. 겹치지 않게, 새것부터.
+    fn recent(&self, count: usize) -> Vec<Subject> {
+        let mut out: Vec<Subject> = Vec::new();
+        for subject in self.past.iter().rev().flatten() {
+            if !out.contains(subject) {
+                out.push(subject.clone());
+            }
+            if out.len() == count {
+                break;
+            }
+        }
+        out
+    }
+
+    fn look_at(&mut self, subject: Option<Subject>) {
+        self.look = Look {
+            subject,
+            ..Look::default()
+        };
+    }
+
+    fn remember(&mut self) {
+        let now = self.look.subject.take();
+        if self.past.last() != Some(&now) {
+            self.past.push(now);
+        }
+        if self.past.len() > PAST_KEPT {
+            self.past.remove(0);
+        }
+    }
+
+    /// 내용이 부탁한 이동을 한다.
+    fn travel(&mut self, go: Go) {
+        match go {
+            Go::Subject(subject) => {
+                self.remember();
+                self.look_at(Some(subject));
+                self.close_tool(Screen::Book);
+                self.side = Screen::Book;
+            }
+            Go::List => {
+                if self.look.subject.is_some() {
+                    self.remember();
+                    self.look_at(None);
+                }
+                self.close_tool(Screen::Book);
+                self.side = Screen::Book;
+            }
+            Go::Back => {
+                if let Some(subject) = self.past.pop() {
+                    self.look_at(subject);
+                    self.close_tool(Screen::Book);
+                    self.side = Screen::Book;
+                }
+            }
+            Go::Screen(screen) => {
+                if let (Screen::Bench, Some(subject)) = (screen, &self.look.subject) {
+                    self.library.locate(subject);
+                    self.close_tool(Screen::Bench);
+                }
+                match screen {
+                    Screen::Stage => self.drawer = true,
+                    Screen::Program => {}
+                    side => self.side = side,
+                }
+            }
+        }
+    }
+
+    fn close_tool(&mut self, screen: Screen) {
+        self.open.remove(&screen);
+    }
+
+    /// 뒤에서 끝난 일(찾기, 그림, 원본 자리, 저장)을 받는다.
+    fn settle(&mut self, ctx: &egui::Context, desk: &mut Desk, prefs: &Prefs) {
+        let state = &mut desk.state;
+        let root = async_io::data_root_from_env()
+            .or_else(|| prefs.data_root().filter(|dir| dir.is_dir()))
+            .or_else(|| async_io::find_data_root(state.archive_path.as_deref()))
+            // 다른 폴더의 파일을 열거나 파일을 닫아도 보던 도감은 남는다.
+            .or_else(|| self.library.root().map(std::path::Path::to_path_buf));
+        self.library.set_root(&state.ops, root);
+        self.library.poll(ctx);
+        match self.library.located.take() {
+            Some(Ok(at)) => self.reveal = Some((at, false)),
+            Some(Err(why)) => state.status = why,
+            None => {}
+        }
+        if let Some((out, result)) = self.library.saved.take() {
+            state.status = match result {
+                Ok(()) => format!("저장했어요: {}", out.display()),
+                Err(why) => format!("저장하지 못했어요 ({}): {why}", out.display()),
+            };
+        }
+        if let Some(((file, path), opening)) = self.reveal.take() {
+            if state.loading {
+                self.reveal = Some(((file, path), opening));
+            } else if async_io::reveal_in_file(state, &file, &path) {
+                state.status = format!("원본 마디: {path}");
+            } else if !opening {
+                async_io::open_file_dialog_with_path(state, file.clone());
+                self.reveal = Some(((file, path), true));
+            }
+        }
+    }
+
+    /// 이번 프레임에 부탁받은 대화상자를 연다.
+    fn dialogs(&mut self, desk: &mut Desk, prefs: &mut Prefs) {
+        if std::mem::take(&mut self.pick) {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                match data_folder(&dir) {
+                    Some(root) => {
+                        if let Err(why) = prefs.set_data_root(&root) {
+                            desk.state.status = why;
+                        }
+                    }
+                    None => {
+                        desk.state.status = format!(
+                            "이 폴더에서 이름표(String)를 찾지 못했어요: {}",
+                            dir.display()
+                        );
+                    }
+                }
+            }
+        }
+        let Some(save) = self.look.save.take() else {
+            return;
+        };
+        let Some(subject) = self.look.subject.clone() else {
+            return;
+        };
+        let Some(path) = self.library.page(&subject).path.clone() else {
+            return;
+        };
+        let source = offers::Source {
+            subject,
+            path,
+            clip: self.look.clip.clone(),
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(save.extension.to_uppercase(), &[save.extension])
+            .set_file_name(offers::file_name(save, &source));
+        if let Some(dir) = desk.state.save_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(out) = dialog.save_file() {
+            desk.state.remember_save_dir(&out);
+            desk.state.status = format!("저장하는 중이에요: {}", out.display());
+            self.library
+                .save(out, move |ops, root| (save.make)(ops, root, &source));
+        }
+    }
+
     /// 창 안쪽을 그린다. 대화 창(옵션·데몬·정보)은 부르는 쪽이 그린다.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         desk: &mut Desk,
         dialogs: &mut Dialogs,
-        arrangement: Arrangement,
+        prefs: &mut Prefs,
     ) {
+        let arrangement = prefs.arrangement();
         let new = arrangement != Arrangement::Classic;
         if self.themed != Some(new) {
             theme::apply(ui.ctx(), new);
             self.themed = Some(new);
         }
+        if !new {
+            classic::show(ui, desk, dialogs);
+            return;
+        }
         // 메인 트리에서 고른 Unity 마디는 Unity 도구가 보여 준다.
-        if new && std::mem::take(&mut desk.unity_show) {
+        if std::mem::take(&mut desk.unity_show) {
             self.open_tool(tools::UNITY);
         }
+        self.settle(ui.ctx(), desk, prefs);
         match arrangement {
-            Arrangement::Classic => classic::show(ui, desk, dialogs),
+            Arrangement::Classic => {}
             Arrangement::Beside => beside::show(ui, self, desk, dialogs),
         }
+        if let Some(go) = self.go.take() {
+            self.travel(go);
+            ui.ctx().request_repaint();
+        }
+        self.dialogs(desk, prefs);
     }
+}
+
+/// 고른 폴더에서 데이터 루트를 찾는다. 이름표(`String`)가 있는 폴더이거나, 그 안의 `Data` 다.
+fn data_folder(picked: &std::path::Path) -> Option<std::path::PathBuf> {
+    [picked.to_path_buf(), picked.join("Data")]
+        .into_iter()
+        .find(|dir| dir.join("String").is_dir() || dir.join("String.wz").is_file())
 }
 
 #[cfg(test)]
@@ -148,6 +375,8 @@ mod tests {
         // 무대와 예전 화면은 하나뿐인 렌더 장치로 맵을 그린다.
         let _serial = crate::render_bridge::render_lock();
         let mut dialogs = Dialogs::default();
+        let mut prefs = Prefs::default();
+        let _ = prefs.set_arrangement(arrangement);
         let mut out = Vec::new();
         for events in [events, Vec::new()] {
             let input = egui::RawInput {
@@ -155,7 +384,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut full = ctx.run_ui(input, |ui| shell.show(ui, desk, &mut dialogs, arrangement));
+            let mut full = ctx.run_ui(input, |ui| shell.show(ui, desk, &mut dialogs, &mut prefs));
             full.textures_delta.clear();
             out.clear();
             for clipped in &full.shapes {
@@ -253,5 +482,89 @@ mod tests {
         let texts = draw(&ctx, &mut shell, &mut desk, beside, Vec::new());
         assert!(has(&texts, "패치 파일 적용하기"), "{texts:?}");
         assert_eq!(desk.state.map_path, "100000000.img");
+    }
+    /// 화면을 그려 가며 `done` 이 참이 될 때까지 기다린다(읽는 일은 뒤 스레드가 한다).
+    fn draw_until(
+        ctx: &egui::Context,
+        shell: &mut Shell,
+        desk: &mut Desk,
+        done: impl Fn(&Shell, &[(String, egui::Pos2)]) -> bool,
+    ) -> Vec<(String, egui::Pos2)> {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            async_io::poll_load_result(&mut desk.state, ctx);
+            let texts = draw(ctx, shell, desk, Arrangement::Beside, Vec::new());
+            if done(shell, &texts) {
+                return texts;
+            }
+            assert!(std::time::Instant::now() < end, "{texts:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn at(texts: &[(String, egui::Pos2)], text: &str) -> egui::Pos2 {
+        let found = texts.iter().find(|(t, _)| t == text);
+        found.unwrap_or_else(|| panic!("{text}: {texts:?}")).1
+    }
+
+    /// 이름으로 찾아 고르고, 나오는 맵으로 넘어갔다가 돌아와, 원본 마디까지 간다.
+    #[test]
+    fn a_search_leads_to_the_page_and_the_raw_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Data");
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        // 파일을 하나 열면 그 파일이 든 데이터 폴더를 도감이 쓴다.
+        let map = root.join("Map/Map/Map1/Map1_000.wz");
+        async_io::open_file_dialog_with_path(&mut desk.state, map);
+        draw_until(&ctx, &mut shell, &mut desk, |s, _| {
+            s.library.root().is_some()
+        });
+
+        shell.library.query = "풀잎 젤리".into();
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |s, t| {
+            s.library.hits.len() == 1 && has(t, "몬스터 · 100100")
+        });
+        let hit = at(&texts, "몬스터 · 100100");
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, click(hit));
+        let mob = shell.look.subject.clone().unwrap();
+        assert_eq!(mob.key(), ("mob", 100_100));
+        draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "레벨"));
+
+        let links = shell.library.page(&mob).links.clone();
+        shell.travel(Go::Subject(links[0].subjects[0].clone()));
+        draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "젤리 들판"));
+        assert!(shell.can_go_back());
+        shell.travel(Go::Back);
+        assert_eq!(shell.look.subject.as_ref(), Some(&mob));
+        assert_eq!(
+            shell.recent(5).first(),
+            None,
+            "되돌아가면 지나온 것에서 뺀다"
+        );
+
+        shell.travel(Go::Screen(Screen::Bench));
+        draw_until(&ctx, &mut shell, &mut desk, |s, _| {
+            s.reveal.is_none() && !s.library.locating && s.library.located.is_none()
+        });
+        assert_eq!(shell.side, Screen::Bench);
+        assert_eq!(desk.state.selected.as_deref(), Some("/0100100.img"));
+        assert!(desk
+            .state
+            .archive_path
+            .as_deref()
+            .unwrap()
+            .ends_with("Mob/Mob_000.wz"));
+    }
+
+    #[test]
+    fn a_data_folder_is_found_inside_the_game_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(data_folder(dir.path()), None);
+        let root = dir.path().join("Data");
+        std::fs::create_dir_all(root.join("String")).unwrap();
+        assert_eq!(data_folder(dir.path()), Some(root.clone()));
+        assert_eq!(data_folder(&root), Some(root));
     }
 }

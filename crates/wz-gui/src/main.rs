@@ -16,6 +16,8 @@ mod compose;
 mod daemon_view;
 mod desk;
 mod illuminant;
+mod kinds;
+mod library;
 mod life;
 mod minimap;
 mod offscreen;

@@ -488,6 +488,50 @@ impl AppOps {
         }
     }
 
+    /// 연산 `op` 을 부른다. 데몬에 붙어 있으면 데몬에 맡기고, 아니면 같은 연산을 프로세스 안에서
+    /// 돌린다. 산출물을 내는 연산은 [`Self::call_with`] 로 부른다. UI 스레드에서 부르지 않는다.
+    pub fn call(&self, op: &str, input: &Value) -> Result<Value, AppError> {
+        self.call_with(op, input, |out| Ok(out.clone()))
+    }
+
+    /// [`Self::call`] 이되, 산출물 폴더를 지우기 전에 `read` 가 출력에서 필요한 것을 읽는다
+    /// ([`wz_app::read_artifact`]). 데몬이 쓴 산출물을 읽지 못하면 프로세스 안에서 다시 한다.
+    pub fn call_with<T>(
+        &self,
+        op: &str,
+        input: &Value,
+        read: impl Fn(&Value) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let dir = Self::own_artifact_dir();
+        let relayed = match self.relay_in(op, input, &dir) {
+            Some(Ok(out)) => read(&out).ok().map(Ok),
+            Some(Err(err)) if err.is_artifact_io() => None,
+            Some(Err(err)) => Some(Err(err)),
+            None => None,
+        };
+        let result = relayed.unwrap_or_else(|| {
+            let cx = OpContext::new(
+                Arc::new(AtomicBool::new(false)),
+                ArtifactPolicy::new(dir.clone()),
+            );
+            wz_app::Registry::builtin()
+                .dispatch(&self.engine, op, input.clone(), &cx)
+                .and_then(|out| read(&out))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    /// 이 요청만 쓰는 산출물 폴더.
+    fn own_artifact_dir() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        Self::artifact_dir().join(format!(
+            "export-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
+
     /// 연산을 돌리는 엔진. Unity 패널도 이것을 써서 같은 Classic World 원본(카탈로그·캐시)을
     /// 메인 트리와 나눈다.
     pub fn engine(&self) -> &Arc<Engine> {
@@ -790,12 +834,7 @@ impl AppOps {
         input: &Value,
         field: &str,
     ) -> Option<Result<(Value, Vec<u8>), AppError>> {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = Self::artifact_dir().join(format!(
-            "export-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let dir = Self::own_artifact_dir();
         let relayed = self.relay_in(op, input, &dir);
         let done = match relayed {
             None => None,

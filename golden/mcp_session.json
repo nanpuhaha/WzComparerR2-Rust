@@ -965,7 +965,7 @@
                   }
                 ],
                 "default": null,
-                "description": "찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다."
+                "description": "찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다. `id`·`name_contains`\n없이 이것만 주면 그 종류를 ID 순서로 `limit` 개까지 준다."
               },
               "limit": {
                 "default": 50,

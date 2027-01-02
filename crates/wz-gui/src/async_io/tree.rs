@@ -858,6 +858,18 @@ pub fn jump_to_string_result(state: &mut AppState, id: i32, full_path: &str) -> 
     Err(format!("열린 파일에서 노드를 찾지 못했다: {shown}"))
 }
 
+/// 이미 열린 `file` 에서 `path`(`/0100100.img/stand`)를 골라 보인다. 열려 있지 않으면 `false`.
+pub fn reveal_in_file(state: &mut AppState, file: &std::path::Path, path: &str) -> bool {
+    if !state.activate_path(file) {
+        return false;
+    }
+    state.select_path(path.to_owned());
+    if let Some(end) = path.find(".img") {
+        load_image_view(state, &path[..end + 4]);
+    }
+    true
+}
+
 fn load_image_view(state: &mut AppState, path: &str) {
     if state.image_textures.contains_key(path) {
         state.current_image_path = Some(path.to_string());
