@@ -382,6 +382,8 @@ impl Shell {
         if std::mem::take(&mut self.look.rested) {
             if let Some(spot) = self.look.spot.clone() {
                 self.benched = self.look.subject.as_ref().map(Subject::key);
+                // 앞서 묻던 자리가 늦게 와도 그 장에서 보던 마디를 덮지 않는다.
+                self.library.stop_locating();
                 self.reveal = Some((spot, false));
                 return;
             }
@@ -1515,6 +1517,24 @@ mod tests {
             path,
             tree_shows("/0100100.img/info"),
         );
+
+        // 앞 작업대의 "여기서 다시 보기"도 같고, 늦게 온 자리 찾기가 그 마디를 덮지 않는다.
+        let bench = shell.past.len();
+        shell.travel(&mut desk, Go::Subject(other.clone()));
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        let second = tree_shows("/0100101.img");
+        draw_in(&ctx, &mut shell, &mut desk, path, second);
+        draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        shell.past.truncate(bench + 1);
+        let card = shell.past.pop().unwrap();
+        shell.lay(card);
+        shell.travel(&mut desk, Go::Stay);
+        for _ in 0..50 {
+            draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let shown = desk.state.selected.as_deref();
+        assert_eq!(shown, Some("/0100100.img/info"));
 
         // 새 무대는 앞 무대에서 열어 둔 도구를 물려받지 않는다.
         shell.travel(&mut desk, Go::Screen(Screen::Stage));

@@ -651,6 +651,13 @@ impl Library {
         }
     }
 
+    /// 묻던 원본 자리를 잊는다.
+    pub fn stop_locating(&mut self) {
+        self.seek += 1;
+        self.locating = false;
+        self.located = None;
+    }
+
     /// 대상의 원본 마디가 든 파일을 찾는다. 결과는 [`Self::located`] 로 온다.
     pub fn locate(&mut self, subject: &Subject) {
         let Some(root) = self.root.clone() else {
