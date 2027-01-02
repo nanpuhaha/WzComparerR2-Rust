@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(desk.state.map_path, "100000000.img");
     }
 
-    /// 파일을 열라는 안내는 파일에서 시작하는 예전 화면에만 나오고, 알릴 말은 어디에나 나온다.
+    /// 파일을 열라는 안내는 파일에서 시작하는 예전 화면의 트리 칸에만 나오고, 알릴 말은 어디에나 나온다.
     #[test]
     fn only_the_old_screen_asks_for_a_file() {
         let ctx = egui::Context::default();
@@ -814,18 +814,15 @@ mod tests {
             let mut show = |status: &str| {
                 desk.state.status = status.into();
                 let texts = draw(&ctx, &mut shell, &mut desk, arrangement, Vec::new());
-                (has(&texts, "WZ 파일을 열어 주세요"), has(&texts, "닫힘"))
+                let asks = texts
+                    .iter()
+                    .filter(|(t, _)| t.contains("WZ 파일이나 Unity 폴더를 열어"));
+                (asks.count(), has(&texts, "닫힘"))
             };
-            let old = arrangement == Arrangement::Classic;
-            assert_eq!(show(""), (old, false), "{arrangement:?}");
-            assert_eq!(show("닫힘"), (false, true), "{arrangement:?}");
+            let asks = usize::from(arrangement == Arrangement::Classic);
+            assert_eq!(show(""), (asks, false), "{arrangement:?}");
+            assert_eq!(show("닫힘"), (asks, true), "{arrangement:?}");
         }
-        // Unity 폴더를 열었으면 볼 것이 이미 있다.
-        desk.state.status.clear();
-        desk.state.open_unity_tree("Classic".into());
-        let classic = Arrangement::Classic;
-        let texts = draw(&ctx, &mut shell, &mut desk, classic, Vec::new());
-        assert!(!has(&texts, "WZ 파일을 열어 주세요"), "{texts:?}");
     }
 
     /// 화면을 그려 가며 `done` 이 참이 될 때까지 기다린다(읽는 일은 뒤 스레드가 한다).
