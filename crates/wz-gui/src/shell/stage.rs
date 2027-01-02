@@ -382,8 +382,12 @@ pub fn put(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
     match subject.kind.id {
         "skill" => put_skill(shell, desk, subject),
         "eqp" => wear(shell, desk, subject),
-        _ => shell.stage.again(),
+        _ => {
+            shell.stage.again();
+            return;
+        }
     }
+    shell.look.put = true;
 }
 
 /// 스킬 이펙트를 지금 보는 자리에 띄운다. 이펙트를 도감에서 고른 동작으로 읽는다.

@@ -49,12 +49,11 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
                             let at = ui.available_rect_before_wrap().min;
                             let seen = ui.is_rect_visible(egui::Rect::from_min_size(at, size));
                             let live = live(shell, i, here.as_ref());
-                            if shell.side == Screen::Bench {
-                                if live {
-                                    shell.sync_bench(&desk.state);
-                                } else {
-                                    shell.look.rested = true;
-                                }
+                            match shell.side {
+                                Screen::Stage | Screen::Bench if !live => shell.look.rested = true,
+                                Screen::Stage => shell.sync_stage(desk),
+                                Screen::Bench => shell.sync_bench(&desk.state),
+                                _ => {}
                             }
                             let response = ui.push_id(("card", i), |ui| {
                                 if !seen {

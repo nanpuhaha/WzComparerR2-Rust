@@ -105,7 +105,9 @@ pub struct Look {
     pub clip: Option<String>,
     /// 작업대에서 보던 파일과 마디.
     spot: Option<Located>,
-    /// 뒤에 다른 작업대가 열려 쉬고 있다.
+    /// 무대에 띄우거나 입혔다. 무대를 다시 살릴 때도 그 모습으로 올린다.
+    put: bool,
+    /// 뒤에 다른 작업대나 무대가 열려 쉬고 있다.
     rested: bool,
     /// 누른 저장. 프레임 끝에 대화상자를 연다.
     save: Option<(&'static offers::Save, offers::Source)>,
@@ -397,6 +399,25 @@ impl Shell {
         }
     }
 
+    /// 무대도 하나뿐이다. 다시 살아난 무대는 그 장에서 올렸던 모습으로 돌아간다.
+    fn sync_stage(&mut self, desk: &mut Desk) {
+        if self.side != Screen::Stage || !std::mem::take(&mut self.look.rested) {
+            return;
+        }
+        self.stage.again();
+        let Some(subject) = self.look.subject.clone().filter(|_| self.look.put) else {
+            return;
+        };
+        // 다시 올리면서 여는 도구가, 그 장에 열어 둔 도구를 바꾸지 않게 한다.
+        let (tool, drawer) = (self.open.get(&Screen::Stage).copied(), self.drawer);
+        stage::put(self, desk, &subject);
+        self.drawer = drawer;
+        match tool {
+            Some(tool) => self.open.insert(Screen::Stage, tool),
+            None => self.open.remove(&Screen::Stage),
+        };
+    }
+
     /// 내용이 부탁한 이동을 한다.
     fn travel(&mut self, desk: &mut Desk, go: Go) {
         // 기다리는 동안 다른 것을 골랐으면 Enter 는 잊는다.
@@ -419,6 +440,9 @@ impl Shell {
                     if !self.trail {
                         self.switch(desk, self.side);
                     }
+                    // 무대는 하나뿐이라 그사이 다른 것을 보고 있었을 수 있다.
+                    self.look.rested |= self.side == Screen::Stage;
+                    self.sync_stage(desk);
                 }
             }
             Go::Tool(id) => self.open_tool(id),
@@ -1502,6 +1526,31 @@ mod tests {
         shell.travel(&mut desk, Go::Back);
         shell.travel(&mut desk, Go::Back);
         assert!(shell.open_in(Screen::Stage).is_some());
+
+        // 입혀 본 무대로 돌아오면 그림이 아니라 입힌 캐릭터가 다시 나온다.
+        let hat = crate::library::nameless(crate::kinds::find("eqp").unwrap(), 1_000_000);
+        for revisit in [false, true] {
+            shell.travel(&mut desk, Go::Subject(hat.clone()));
+            shell.travel(&mut desk, Go::Screen(Screen::Stage));
+            let worn = shell.past.len();
+            shell.travel(&mut desk, Go::Subject(other.clone()));
+            shell.travel(&mut desk, Go::Screen(Screen::Stage));
+            let texts = draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+            assert!(!has(&texts, "캐릭터"), "{texts:?}");
+            if revisit {
+                // 앞 장의 "여기서 다시 보기".
+                shell.past.truncate(worn + 1);
+                let card = shell.past.pop().unwrap();
+                shell.lay(card);
+                shell.travel(&mut desk, Go::Stay);
+            } else {
+                // 뒤의 무대를 접으면 앞의 무대가 다시 살아난다.
+                shell.travel(&mut desk, Go::Back);
+            }
+            draw_in(&ctx, &mut shell, &mut desk, path, |_, _, t| {
+                has(t, "캐릭터")
+            });
+        }
 
         // 목록으로 가면 처음 장까지 접는다.
         shell.travel(&mut desk, Go::List);
