@@ -140,6 +140,8 @@ pub struct Shell {
     benched: Option<Key>,
     /// 그 원본 마디를 찾지 못했다. 작업대를 다시 누르면 다시 찾는다.
     unfound: bool,
+    /// 그 원본 마디가 든 파일. 닫았으면 작업대를 다시 누를 때 다시 연다.
+    bench_file: Option<std::path::PathBuf>,
     /// 원본 마디를 보이려고 여는 중인 파일과, 열기를 시작했는지.
     reveal: Option<(Located, bool)>,
     /// 프레임 끝에 고르는 대화상자를 열 데이터 폴더.
@@ -167,6 +169,7 @@ impl Default for Shell {
             enter: false,
             benched: None,
             unfound: false,
+            bench_file: None,
             reveal: None,
             pick: None,
             ready: None,
@@ -261,7 +264,11 @@ impl Shell {
     /// 한다([`stage::put`]).
     fn switch(&mut self, desk: &mut Desk, screen: Screen) {
         let picked = self.look.subject.as_ref().map(Subject::key);
-        if screen == Screen::Bench && picked.is_some() && (picked != self.benched || self.unfound) {
+        // 여는 중이면 아직 닫힌 것이 아니다.
+        let file = self.bench_file.as_deref().filter(|_| self.reveal.is_none());
+        let closed = file.is_some_and(|file| !desk.state.is_open(file));
+        let stale = picked != self.benched || self.unfound || closed;
+        if screen == Screen::Bench && picked.is_some() && stale {
             self.travel(desk, Go::Screen(Screen::Bench));
         } else {
             self.side = screen;
@@ -296,6 +303,7 @@ impl Shell {
                         Screen::Bench => {
                             self.library.locate(&subject);
                             self.benched = Some(subject.key());
+                            self.bench_file = None;
                             self.close_tool(Screen::Bench);
                         }
                         Screen::Stage => stage::put(self, desk, &subject),
@@ -356,6 +364,7 @@ impl Shell {
         self.patch.poll(ctx);
         match self.library.located.take() {
             Some(Ok(at)) => {
+                self.bench_file = Some(at.0.clone());
                 self.reveal = Some((at, false));
                 self.unfound = false;
             }
@@ -1199,12 +1208,32 @@ mod tests {
         shell.travel(&mut desk, Go::Screen(Screen::Stage));
         draw(&ctx, &mut shell, &mut desk, tabs, Vec::new());
         assert!(shell.stage.shows_map());
+        // 원본 마디가 든 파일을 닫았으면 작업대가 다시 열고, 열려 있으면 보던 마디를 그대로 둔다.
+        shell.travel(&mut desk, Go::Subject(mob.clone()));
+        shell.switch(&mut desk, Screen::Bench);
+        draw_in(&ctx, &mut shell, &mut desk, tabs, |s, d, _| {
+            !s.library.locating
+                && s.reveal.is_none()
+                && d.state.selected.as_deref() == Some("/0100100.img")
+        });
+        for closes in [false, true] {
+            if closes {
+                desk.state.close_all();
+            }
+            shell.switch(&mut desk, Screen::Book);
+            shell.switch(&mut desk, Screen::Bench);
+            assert_eq!(shell.library.locating, closes);
+        }
+        draw_in(&ctx, &mut shell, &mut desk, tabs, |s, d, _| {
+            let found = d.state.selected.as_deref() == Some("/0100100.img");
+            found && !s.library.locating && s.reveal.is_none()
+        });
         // 원본 마디를 찾지 못했으면 작업대를 다시 누를 때 다시 찾는다.
         let lost = Subject {
             full_path: String::new(),
             ..mob.clone()
         };
-        shell.travel(&mut desk, Go::Subject(lost));
+        shell.look_at(Some(lost));
         shell.benched = None;
         shell.switch(&mut desk, Screen::Bench);
         draw_in(&ctx, &mut shell, &mut desk, tabs, |s, _, _| {
