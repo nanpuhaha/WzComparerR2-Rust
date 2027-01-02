@@ -34,9 +34,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 out = args.next().ok_or("--out 에 값이 필요합니다")?.into();
             }
             "--json" => manifest_json = true,
+            "--demo" | "--demo-old" => {
+                let root = PathBuf::from(args.next().ok_or("--demo 에 폴더가 필요합니다")?);
+                let edition = if a == "--demo" {
+                    corpus_builder::demo::Edition::New
+                } else {
+                    corpus_builder::demo::Edition::Old
+                };
+                corpus_builder::demo::write_data_root(&root, edition)?;
+                println!("화면 확인용 데이터: {}", root.display());
+                return Ok(());
+            }
             "-h" | "--help" => {
                 println!("corpus-builder [--out <dir>] [--json]");
                 println!("  합성 WZ 텍스처 코퍼스를 생성한다 (결정적).");
+                println!("corpus-builder --demo <dir> | --demo-old <dir>");
+                println!("  GUI 화면을 확인할 합성 데이터 폴더를 만든다 (새 버전, 옛 버전).");
                 return Ok(());
             }
             other => return Err(format!("알 수 없는 인자: {other}").into()),

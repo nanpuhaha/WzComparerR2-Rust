@@ -1,8 +1,8 @@
 use crate::async_io;
 use crate::state::AppState;
 
-pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.heading("인스펙터");
+/// 고른 마디의 값·그림·설명창과 저장.
+pub fn show_node(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(sel) = state.selected.clone() {
         ui.label(format!("선택: {sel}"));
         if let Some(tree) = &state.tree {
@@ -366,9 +366,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     }
+}
 
-    ui.separator();
-    ui.heading("사운드");
+/// 맵 음악과 소리 경로의 재생·저장.
+pub fn show_sound(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         if ui.button("맵 BGM 재생").clicked() {
             match crate::sound_player::play_map_bgm(state) {
@@ -409,8 +410,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
     ui.label(&state.sound_status);
-    ui.separator();
-    ui.heading("맵 (PoC 2.5)");
+}
+
+/// 맵을 경로나 고른 마디로 열고 맵의 값을 보인다.
+pub fn show_map(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.label("맵 경로:");
         ui.text_edit_singleline(&mut state.map_path);
@@ -467,17 +470,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     }
+}
 
-    ui.separator();
-    ui.heading("미니맵");
-    crate::panels::minimap_panel::show(ui, state);
-
-    ui.separator();
-    ui.heading("월드맵");
-    crate::panels::worldmap_panel::show(ui, state);
-
-    ui.separator();
-    ui.heading("스킬 미리보기");
+/// 스킬 이펙트 하나를 맵 뷰포트에 띄운다.
+pub fn show_skill(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.label("Skill ID:");
         ui.text_edit_singleline(&mut state.skill_id_input);
@@ -514,9 +510,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     if state.skill_view.is_some() {
         ui.label("뷰포트에 스킬 애니메이션을 표시합니다");
     }
+}
 
-    ui.separator();
-    ui.heading("StringLinker (툴팁)");
+/// 이름표(`String.wz`)를 읽고 고른 것의 글 설명을 보인다.
+pub fn show_strings(ui: &mut egui::Ui, state: &mut AppState) {
     ui.label(&state.string_linker_status);
     if ui.button("String.wz 로드").clicked() {
         async_io::load_string_linker(state);
@@ -548,10 +545,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     }
-
-    ui.separator();
-    ui.heading("아바타 (PoC 3.5)");
-    crate::panels::avatar_panel::show(ui, state);
 }
 
 /// 고른 노드(`sel`)가 든 파일과 그 안 경로. 데몬에 저장을 맡길 때 쓴다(#195).
@@ -941,7 +934,7 @@ mod tests {
         *state.shared_archive.lock().unwrap() = Some(std::sync::Arc::clone(&arch));
         let ctx = egui::Context::default();
         let frame = |state: &mut AppState| {
-            ctx.run_ui(egui::RawInput::default(), |ui| show(ui, state))
+            ctx.run_ui(egui::RawInput::default(), |ui| show_node(ui, state))
                 .drop_without_applying_deltas();
             let cache = state.inner_save.as_ref().unwrap();
             std::sync::Arc::clone(cache.target.as_ref().unwrap())

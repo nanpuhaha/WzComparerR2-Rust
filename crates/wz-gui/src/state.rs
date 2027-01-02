@@ -733,6 +733,15 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// 맵 그림의 크기(픽셀). 칸에 맞춰 바꾸며, 카메라가 보던 가운데는 그대로다.
+    pub fn set_viewport_size(&mut self, size: (u32, u32)) {
+        if self.viewport_size != size {
+            self.viewport_size = size;
+            self.camera.viewport_size = glam::vec2(size.0 as f32, size.1 as f32);
+            self.viewport_dirty = true;
+        }
+    }
+
     /// 맵 그림(타일·오브젝트·배경·몹 등)을 갈아 끼운 뒤 부른다. 맵 렌더 장치가 맵 그림을 다시 살펴
     /// 크기나 픽셀이 바뀐 것만 올린다. 그림 버퍼를 제자리에서 고치지 말고 갈아 끼운 뒤 이것을 부른다.
     pub fn invalidate_viewport_assets(&mut self) {

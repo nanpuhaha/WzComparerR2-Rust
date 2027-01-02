@@ -2,9 +2,6 @@ use crate::async_io;
 use crate::state::AppState;
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.heading("Catalog (Item/Skill/Character)");
-    ui.separator();
-
     ui.horizontal(|ui| {
         ui.label("Character body skin:");
         let mut skin = state.avatar_body_skin;

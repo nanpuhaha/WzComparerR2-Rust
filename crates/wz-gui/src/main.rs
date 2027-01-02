@@ -14,6 +14,7 @@ mod background;
 mod camera_input;
 mod compose;
 mod daemon_view;
+mod desk;
 mod illuminant;
 mod life;
 mod minimap;
@@ -22,11 +23,14 @@ mod offscreen_hash_tests;
 mod panels;
 mod particles;
 mod portal;
+mod prefs;
 mod reactor;
 mod render_bridge;
+mod shell;
 mod skill;
 mod sound_player;
 mod state;
+mod tools;
 mod water;
 mod worldmap;
 
@@ -50,6 +54,14 @@ fn parse_smoke() -> Option<SmokeConfig> {
         i += 1;
     }
     None
+}
+
+/// 명령줄에 적은 파일(`wz-gui Mob_000.wz …`, `wz gui -- Mob_000.wz`). 켜질 때 연다.
+fn files_from(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::path::PathBuf> {
+    args.skip(1)
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect()
 }
 
 fn main() -> eframe::Result<()> {
@@ -78,6 +90,8 @@ fn main() -> eframe::Result<()> {
             let mut app = PocApp::default();
             if let Some(cfg) = smoke {
                 app.smoke = Some(cfg);
+            } else {
+                app.files = files_from(std::env::args_os());
             }
             Ok(Box::new(app))
         }),

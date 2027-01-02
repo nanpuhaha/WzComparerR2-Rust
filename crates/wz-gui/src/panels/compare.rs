@@ -122,9 +122,7 @@ impl ComparePanelState {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, state: &mut ComparePanelState, _ctx: &egui::Context) {
-    ui.heading("비교 (Easy Compare)");
-
+pub fn show(ui: &mut egui::Ui, state: &mut ComparePanelState) {
     // ── 파일 선택 (openedWz 2개) ──
     if let Some(p) = &state.new_path {
         ui.label(format!("New (비교 대상): {}", p.display()));
