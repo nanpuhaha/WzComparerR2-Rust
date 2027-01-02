@@ -145,6 +145,8 @@ mod tests {
                 _ => {}
             }
         }
+        // 무대와 예전 화면은 하나뿐인 렌더 장치로 맵을 그린다.
+        let _serial = crate::render_bridge::render_lock();
         let mut dialogs = Dialogs::default();
         let mut out = Vec::new();
         for events in [events, Vec::new()] {

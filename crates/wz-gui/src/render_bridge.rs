@@ -2986,6 +2986,9 @@ mod viewport_input_tests {
 }
 
 #[cfg(test)]
+pub(crate) use viewport_render_tests::render_lock;
+
+#[cfg(test)]
 mod viewport_render_tests {
     use super::*;
 
@@ -3008,7 +3011,7 @@ mod viewport_render_tests {
 
     /// 렌더 장치는 프로세스에 하나라, 그리는 시험이 서로 끼어들면 올린 그림이 바뀌어 결과가 흔들린다.
     /// 그리는 시험은 이 잠금을 잡고 차례로 돈다.
-    pub(super) fn render_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn render_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
