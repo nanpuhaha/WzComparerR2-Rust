@@ -25,7 +25,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
                         .on_hover_text(side.question())
                         .clicked()
                     {
-                        shell.side = side;
+                        shell.switch(desk, side);
                     }
                 }
             });

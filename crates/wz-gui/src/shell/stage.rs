@@ -370,6 +370,9 @@ impl Stage {
 
 /// "이어서"에서 무대를 골랐을 때: 스킬은 맵 위에 띄우고, 장비는 캐릭터에 입히고, 나머지는 다시 올린다.
 pub fn put(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
+    // 무대가 아직 이 대상을 본 적이 없어도, 부탁한 모습을 처음 모습으로 덮지 않는다.
+    let root = shell.library.root().map(PathBuf::from);
+    shell.stage.followed = Some((root, subject.key()));
     match subject.kind.id {
         "skill" => put_skill(shell, desk, subject),
         "eqp" => wear(shell, desk, subject),

@@ -22,7 +22,7 @@ pub use menu::Dialogs;
 
 use crate::async_io;
 use crate::desk::Desk;
-use crate::library::{Library, Located, Subject};
+use crate::library::{Key, Library, Located, Subject};
 use crate::patch::{Mark, Patch};
 use crate::prefs::Prefs;
 use crate::tools::{self, Classic, Screen, TOOLS};
@@ -136,6 +136,8 @@ pub struct Shell {
     go: Option<Go>,
     /// 찾는 칸에서 Enter 를 눌렀다. 결과가 오면 맨 위 것을 연다.
     enter: bool,
+    /// 작업대에서 원본 마디를 찾아 준 대상.
+    benched: Option<Key>,
     /// 원본 마디를 보이려고 여는 중인 파일과, 열기를 시작했는지.
     reveal: Option<(Located, bool)>,
     /// 프레임 끝에 고르는 대화상자를 열 데이터 폴더.
@@ -161,6 +163,7 @@ impl Default for Shell {
             past: Vec::new(),
             go: None,
             enter: false,
+            benched: None,
             reveal: None,
             pick: None,
             ready: None,
@@ -234,6 +237,7 @@ impl Shell {
         if self.look.subject != subject {
             let here = match self.side {
                 Screen::Patch => Screen::Patch,
+                Screen::Stage => Screen::Stage,
                 _ => Screen::Book,
             };
             let now = (self.look.subject.take(), here);
@@ -251,6 +255,16 @@ impl Shell {
     fn arrive(&mut self, screen: Screen) {
         self.close_tool(screen);
         self.side = screen;
+    }
+
+    /// 화면 이름을 눌러 바꾼다. 작업대가 아직 다른 것을 보고 있으면 고른 것의 원본 마디를 찾는다.
+    fn switch(&mut self, desk: &mut Desk, screen: Screen) {
+        let picked = self.look.subject.as_ref().map(Subject::key);
+        if screen == Screen::Bench && picked.is_some() && picked != self.benched {
+            self.travel(desk, Go::Screen(Screen::Bench));
+        } else {
+            self.side = screen;
+        }
     }
 
     /// 내용이 부탁한 이동을 한다.
@@ -278,6 +292,7 @@ impl Shell {
                     match screen {
                         Screen::Bench => {
                             self.library.locate(&subject);
+                            self.benched = Some(subject.key());
                             self.close_tool(Screen::Bench);
                         }
                         Screen::Stage => stage::put(self, desk, &subject),
@@ -316,6 +331,7 @@ impl Shell {
             // 앞 폴더에서 열던 맵은 받지 않는다.
             state.map_opening = None;
             self.stage.leave_root();
+            self.benched = None;
             self.look_at(None);
         }
         self.library.poll(ctx);
@@ -613,11 +629,21 @@ mod tests {
         desk: &mut Desk,
         done: impl Fn(&mut Shell, &Desk, &[(String, egui::Pos2)]) -> bool,
     ) -> Vec<(String, egui::Pos2)> {
+        draw_in(ctx, shell, desk, Arrangement::Beside, done)
+    }
+
+    fn draw_in(
+        ctx: &egui::Context,
+        shell: &mut Shell,
+        desk: &mut Desk,
+        arrangement: Arrangement,
+        done: impl Fn(&mut Shell, &Desk, &[(String, egui::Pos2)]) -> bool,
+    ) -> Vec<(String, egui::Pos2)> {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             async_io::poll_load_result(&mut desk.state, ctx);
             async_io::poll_map_images(&mut desk.state, ctx);
-            let texts = draw(ctx, shell, desk, Arrangement::Beside, Vec::new());
+            let texts = draw(ctx, shell, desk, arrangement, Vec::new());
             if done(shell, desk, &texts) {
                 return texts;
             }
@@ -1129,14 +1155,34 @@ mod tests {
         shell.travel(&mut desk, Go::Subject(mob.clone()));
 
         let tabs = Arrangement::Tabs;
-        for tab in [Screen::Stage, Screen::Patch, Screen::Bench, Screen::Book] {
+        // 탭마다 그 화면에만 나오는 글.
+        for (tab, own) in [
+            (Screen::Stage, "올린 것"),
+            (Screen::Patch, "이전 폴더 고르기"),
+            (Screen::Bench, "0100100.img"),
+            (Screen::Book, "물리공격력"),
+        ] {
             let texts = draw(&ctx, &mut shell, &mut desk, tabs, Vec::new());
             assert!(has(&texts, "풀잎 젤리"), "{texts:?}");
+            assert!(!has(&texts, own), "{tab:?}: {texts:?}");
             let name = texts.iter().find(|(t, _)| t.starts_with(tab.name()));
             let at = name.unwrap_or_else(|| panic!("{tab:?}: {texts:?}")).1;
             draw(&ctx, &mut shell, &mut desk, tabs, click(at));
             assert_eq!(shell.side, tab);
+            draw_in(&ctx, &mut shell, &mut desk, tabs, |_, _, t| has(t, own));
         }
+
+        // 무대에서 다른 것을 골랐다가 돌아오면 무대로 온다.
+        shell.switch(&mut desk, Screen::Stage);
+        shell.travel(
+            &mut desk,
+            Go::Subject(crate::library::nameless(mob.kind, 100_101)),
+        );
+        shell.travel(&mut desk, Go::Back);
+        assert_eq!(
+            (shell.side, &shell.look.subject),
+            (Screen::Stage, &Some(mob.clone()))
+        );
 
         // 이어서 무대로 가면 무대 탭이 열리고, 곁에 두는 방식으로 바꾸면 찾는 칸이 도감이 된다.
         shell.travel(&mut desk, Go::Screen(Screen::Stage));

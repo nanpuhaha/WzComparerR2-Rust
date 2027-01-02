@@ -19,10 +19,11 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
             ui.horizontal(|ui| {
                 picked(ui, shell);
                 ui.separator();
-                let width = ((ui.available_width() - 24.0) / 4.0).clamp(90.0, 190.0);
+                let gaps = ui.spacing().item_spacing.x * 3.0;
+                let width = ((ui.available_width() - gaps) / 4.0).clamp(48.0, 190.0);
                 for tab in TABS {
                     if tab_button(ui, shell, tab, width).clicked() {
-                        shell.side = tab;
+                        shell.switch(desk, tab);
                     }
                 }
             });
@@ -51,7 +52,7 @@ fn picked(ui: &mut egui::Ui, shell: &mut Shell) {
         };
         let sub = format!("{} · {}", subject.kind.name, subject.id);
         if book::row_with(ui, &mut shell.library, &subject, &sub).clicked() {
-            shell.side = Screen::Book;
+            shell.arrive(Screen::Book);
         }
     });
 }
@@ -66,10 +67,19 @@ fn tab_button(ui: &mut egui::Ui, shell: &Shell, tab: Screen, width: f32) -> egui
     let format = |size, color| egui::TextFormat::simple(egui::FontId::proportional(size), color);
     let mut text = egui::text::LayoutJob::default();
     text.append(tab.name(), 0.0, format(15.0, p.ink));
-    text.append("\n", 0.0, format(12.0, p.ink));
-    text.append(hint, 0.0, format(12.0, if on { p.ink } else { p.mute }));
-    ui.add_sized(
+    // 좁은 창에서는 이름만 남긴다.
+    let wide = width >= 96.0;
+    if wide {
+        text.append("\n", 0.0, format(12.0, p.ink));
+        text.append(hint, 0.0, format(12.0, if on { p.ink } else { p.mute }));
+    }
+    let button = ui.add_sized(
         egui::vec2(width, book::ROW),
         egui::Button::selectable(on, text),
-    )
+    );
+    if wide {
+        button
+    } else {
+        button.on_hover_text(hint)
+    }
 }
