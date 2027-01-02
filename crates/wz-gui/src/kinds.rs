@@ -18,6 +18,10 @@ pub struct Kind {
     pub still: &'static [&'static str],
     /// 대상 마디 아래에 움직이는 그림이 있는지(동작, 이펙트).
     pub moves: bool,
+    /// 이 종류의 이미지가 있는 폴더.
+    pub area: &'static str,
+    /// 이미지 하나가 대상 하나가 아니라 여럿을 담으면, 그 대상들이 있는 마디(`""` 는 맨 위).
+    pub inside: Option<&'static str>,
     /// 게임 안 설명창 그림을 만드는 연산의 입력. 없으면 설명창이 없다.
     pub window: Option<fn(root: &str, path: &str) -> Window>,
     /// 값과 이어진 것을 읽는다.
@@ -82,6 +86,8 @@ pub static KINDS: &[Kind] = &[
         name: "몬스터",
         still: &["stand", "fly", "move", ""],
         moves: true,
+        area: "Mob",
+        inside: None,
         window: Some(|root, path| tooltip_window("mob", root, path)),
         detail: mob,
     },
@@ -90,6 +96,8 @@ pub static KINDS: &[Kind] = &[
         name: "맵",
         still: &["miniMap/canvas"],
         moves: false,
+        area: "Map/Map",
+        inside: None,
         window: Some(|root, path| tooltip_window("map", root, path)),
         detail: map,
     },
@@ -98,6 +106,8 @@ pub static KINDS: &[Kind] = &[
         name: "스킬",
         still: &["icon"],
         moves: true,
+        area: "Skill",
+        inside: Some("skill"),
         window: Some(|root, path| tooltip_window("skill", root, path)),
         detail: skill,
     },
@@ -106,6 +116,8 @@ pub static KINDS: &[Kind] = &[
         name: "장비",
         still: &["info/icon", "info/iconRaw", ""],
         moves: false,
+        area: "Character",
+        inside: None,
         window: Some(|root, path| tooltip_window("gear", root, path)),
         detail: gear,
     },
@@ -114,6 +126,8 @@ pub static KINDS: &[Kind] = &[
         name: "아이템",
         still: &["info/icon", "info/iconRaw", ""],
         moves: false,
+        area: "Item",
+        inside: Some(""),
         window: Some(|root, path| Window {
             op: "item.tooltip_image",
             input: json!({ "root": root, "path": path }),
@@ -126,6 +140,8 @@ pub static KINDS: &[Kind] = &[
         name: "NPC",
         still: &["stand", "default", ""],
         moves: true,
+        area: "Npc",
+        inside: None,
         window: None,
         detail: npc,
     },

@@ -2195,13 +2195,28 @@ pub fn icon_uol_pkg1(valid: bool) -> Vec<u8> {
 
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
+    pkg1_with_checksums(bodies, |_| crate::DirEntrySpec::image("", 0).cs32)
+}
+
+/// [`pkg1_with_images`] 이되 게임 파일처럼 이미지 바이트의 합을 체크섬으로 적는다.
+pub fn pkg1_with_summed_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
+    pkg1_with_checksums(bodies, |body| {
+        body.iter()
+            .fold(0i32, |sum, byte| sum.wrapping_add(i32::from(*byte)))
+    })
+}
+
+fn pkg1_with_checksums(bodies: &[(&str, &[u8])], checksum: impl Fn(&[u8]) -> i32) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;
     let hv = wz_core::verify::compute_pkg1_hash_version(777);
     let calc = wz_core::offset::Pkg1OffsetCalc::new(60, hv);
 
     let entries: Vec<crate::DirEntrySpec> = bodies
         .iter()
-        .map(|(name, body)| crate::DirEntrySpec::image(name, body.len() as i32))
+        .map(|(name, body)| crate::DirEntrySpec {
+            cs32: checksum(body),
+            ..crate::DirEntrySpec::image(name, body.len() as i32)
+        })
         .collect();
 
     // 1차: 블록 길이와 각 오프셋 필드 위치를 얻는다 (해시 값은 길이에 영향 없음)

@@ -26,6 +26,9 @@ pub struct PrefsFile {
     /// 도감이 읽는 게임 데이터 폴더.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_root: Option<PathBuf>,
+    /// 패치를 견줄 이전 버전의 데이터 폴더.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_root: Option<PathBuf>,
     /// 이 버전이 모르는 값. 다시 쓸 때 지우지 않는다.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -111,6 +114,20 @@ impl Prefs {
     /// 파일을 쓰지 못하면 그 문장. 그래도 이번에는 바뀐 폴더를 쓴다.
     pub fn set_data_root(&mut self, root: &Path) -> Result<(), String> {
         self.change(|file| file.data_root = Some(root.to_path_buf()))
+    }
+
+    /// 패치를 견줄 이전 버전의 데이터 폴더.
+    pub fn old_root(&self) -> Option<PathBuf> {
+        self.file.old_root.clone()
+    }
+
+    /// 이전 버전의 데이터 폴더를 바꾸고 저장한다.
+    ///
+    /// # Errors
+    ///
+    /// 파일을 쓰지 못하면 그 문장. 그래도 이번에는 바뀐 폴더를 쓴다.
+    pub fn set_old_root(&mut self, root: &Path) -> Result<(), String> {
+        self.change(|file| file.old_root = Some(root.to_path_buf()))
     }
 
     fn save(&self) -> Result<(), String> {

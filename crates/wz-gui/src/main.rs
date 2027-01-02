@@ -24,6 +24,7 @@ mod offscreen;
 mod offscreen_hash_tests;
 mod panels;
 mod particles;
+mod patch;
 mod portal;
 mod prefs;
 mod reactor;

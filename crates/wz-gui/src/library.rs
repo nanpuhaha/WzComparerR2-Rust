@@ -38,6 +38,8 @@ pub struct Subject {
     pub desc: Option<String>,
     /// `String` 안 위치. 대상 마디의 자리를 여기서 정한다.
     pub full_path: String,
+    /// 이미 아는 대상 마디의 가상 경로. 이름표에 없거나 자리가 어긋난 대상에 쓴다.
+    pub at: Option<String>,
 }
 
 /// 대상을 가리키는 열쇠: 종류와 ID.
@@ -58,6 +60,7 @@ impl Subject {
             street: text("street_name"),
             desc: text("desc").map(|d| kinds::plain(&d)),
             full_path: text("full_path").unwrap_or_default(),
+            at: None,
         })
     }
 }
@@ -761,6 +764,9 @@ fn lookup(
 
 /// 대상 마디의 가상 경로. 후보를 차례로 열어 본다.
 fn resolve(ops: &AppOps, root: &Path, subject: &Subject) -> Result<String, String> {
+    if let Some(at) = &subject.at {
+        return Ok(at.clone());
+    }
     let exists = |path: &str| {
         let input = json!({ "root": root.to_string_lossy(), "path": path, "depth": 0 });
         ops.call("node.get", &input).is_ok()
@@ -796,6 +802,9 @@ fn resolve(ops: &AppOps, root: &Path, subject: &Subject) -> Result<String, Strin
 }
 
 fn candidates(subject: &Subject) -> Vec<Vec<String>> {
+    if let Some(at) = &subject.at {
+        return vec![at.split('/').map(str::to_owned).collect()];
+    }
     wz_db::tree_nav::object_paths_for_string(&subject.id.to_string(), &subject.full_path)
 }
 
@@ -981,7 +990,8 @@ fn name_links(ops: &AppOps, root: &Path, detail: &Detail) -> Vec<Links> {
     out
 }
 
-fn by_id(ops: &AppOps, root: &Path, kind: &str, id: i32) -> Option<Subject> {
+/// 이름표에서 번호로 찾은 대상.
+pub fn by_id(ops: &AppOps, root: &Path, kind: &str, id: i32) -> Option<Subject> {
     let input = json!({ "root": root.to_string_lossy(), "kind": kind, "id": id });
     let out = ops.call("string.lookup", &input).ok()?;
     Subject::from_match(&out["matches"][0])
@@ -1003,6 +1013,7 @@ pub fn nameless(kind: &'static Kind, id: i32) -> Subject {
         street: None,
         desc: None,
         full_path: table.to_owned(),
+        at: None,
     }
 }
 
