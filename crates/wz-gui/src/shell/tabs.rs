@@ -6,7 +6,7 @@ const TABS: [Screen; 4] = [Screen::Book, Screen::Stage, Screen::Patch, Screen::B
 
 pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut Dialogs) {
     let p = theme::palette(ui.ctx());
-    shell.stand(false);
+    shell.stand(false, false);
     parts::top_bar(ui, shell, desk, dialogs);
     parts::program_window(ui.ctx(), shell, desk);
     egui::Panel::top("tabs_top")

@@ -47,12 +47,13 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
     }
     if let Some(subject) = shell.look.subject.clone() {
         let mark = shell.patch.find(subject.key()).map(|row| row.change.mark);
-        ui.horizontal(|ui| {
+        // 길로 이어 볼 때는 목록이 앞 장에 그대로 있다.
+        if !shell.trail {
             if ui.button("◀ 목록").clicked() {
                 shell.go = Some(Go::List);
             }
-        });
-        ui.add_space(2.0);
+            ui.add_space(2.0);
+        }
         egui::ScrollArea::vertical()
             .id_salt(("entry", subject.key()))
             .auto_shrink([false, false])
@@ -182,7 +183,7 @@ pub fn rows(
 ) {
     let gap = ui.spacing().item_spacing.x;
     let columns = ((ui.available_width() / COLUMN) as usize).clamp(1, 5);
-    let width = ui.available_width() / columns as f32 - gap;
+    let width = (ui.available_width() / columns as f32 - gap).max(THUMB);
     egui::ScrollArea::vertical()
         .id_salt(salt)
         .auto_shrink([false, false])

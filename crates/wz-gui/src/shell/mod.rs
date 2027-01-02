@@ -11,6 +11,7 @@ mod classic;
 pub mod menu;
 mod offers;
 mod parts;
+mod path;
 mod stage;
 mod stage_drawer;
 mod tabs;
@@ -37,10 +38,12 @@ pub enum Arrangement {
     Beside,
     /// 고른 것 하나를 네 화면이 번갈아 보여 준다.
     Tabs,
+    /// 여는 것마다 오른쪽에 한 장씩 붙는다.
+    Path,
 }
 
 impl Arrangement {
-    pub const ALL: [Self; 3] = [Self::Classic, Self::Beside, Self::Tabs];
+    pub const ALL: [Self; 4] = [Self::Classic, Self::Beside, Self::Tabs, Self::Path];
 
     /// 설정 파일에 적는 이름.
     pub fn id(self) -> &'static str {
@@ -48,6 +51,7 @@ impl Arrangement {
             Self::Classic => "classic",
             Self::Beside => "beside",
             Self::Tabs => "tabs",
+            Self::Path => "path",
         }
     }
 
@@ -60,6 +64,7 @@ impl Arrangement {
             Self::Classic => "예전 화면",
             Self::Beside => "무대 곁에 두기 (만드는 중)",
             Self::Tabs => "탭으로 바꿔 보기 (만드는 중)",
+            Self::Path => "길로 이어 보기 (만드는 중)",
         }
     }
 
@@ -68,6 +73,7 @@ impl Arrangement {
             Self::Classic => "기능이 한 줄로 모두 늘어서 있어요.",
             Self::Beside => "왼쪽에서 찾고, 오른쪽 무대에서 맵을 봐요.",
             Self::Tabs => "고른 것 하나를 화면 전체에서 도감, 무대, 패치, 작업대로 바꿔 가며 봐요.",
+            Self::Path => "여는 것마다 오른쪽에 한 장씩 붙어서 지나온 길이 남아요.",
         }
     }
 }
@@ -85,10 +91,14 @@ pub enum Go {
     List,
     /// 이전에 보던 것으로.
     Back,
+    /// 도구([`tools::Tool::id`])를 연다.
+    Tool(&'static str),
+    /// 길로 이어 볼 때, 누른 장 뒤를 접고 그 장을 마지막으로 삼는다.
+    Stay,
 }
 
 /// 대상 하나를 보는 자리.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Look {
     pub subject: Option<Subject>,
     /// 보고 있는 움직이는 그림의 가상 경로.
@@ -104,6 +114,14 @@ enum Folder {
     Now,
     /// 패치하기 전의 것.
     Before,
+}
+
+/// 지나온 자리 하나. 길로 이어 볼 때는 펼쳐 둔 장이다.
+struct Card {
+    look: Look,
+    side: Screen,
+    /// 그 화면에 열어 둔 도구.
+    tool: Option<&'static str>,
 }
 
 /// 기억하는 지나온 대상 수.
@@ -130,8 +148,12 @@ pub struct Shell {
     look: Look,
     /// 작업대에서 보고 있는 움직이는 그림의 경로.
     raw_clip: Option<String>,
-    /// 지나온 대상(목록은 `None`)과 그것을 보던 화면.
-    past: Vec<(Option<Subject>, Screen)>,
+    /// 지나온 자리. 지금 자리는 들어 있지 않다.
+    past: Vec<Card>,
+    /// 지나온 자리가 모두 펼쳐져 있는지(길로 이어 보기).
+    trail: bool,
+    /// 장이 붙었다. 다음에 그릴 때 새 장이 보이게 민다.
+    grown: bool,
     /// 이번 프레임에 내용이 부탁한 이동.
     go: Option<Go>,
     /// 찾는 칸에서 Enter 를 눌렀다. 결과가 오면 맨 위 것을 연다.
@@ -165,6 +187,8 @@ impl Default for Shell {
             look: Look::default(),
             raw_clip: None,
             past: Vec::new(),
+            trail: false,
+            grown: false,
             go: None,
             enter: false,
             benched: None,
@@ -183,22 +207,65 @@ impl Shell {
         let Some(tool) = tools::find(id) else {
             return;
         };
+        if tool.screen == Screen::Stage {
+            self.drawer = true;
+        }
+        let stays = tool.screen == Screen::Program || (tool.screen == Screen::Stage && self.staged);
+        if !stays {
+            self.face(tool.screen);
+        }
         self.open.insert(tool.screen, tool.id);
-        match tool.screen {
-            Screen::Stage => {
-                self.drawer = true;
-                if !self.staged {
-                    self.side = Screen::Stage;
-                }
-            }
-            Screen::Program => {}
-            side => self.side = side,
+    }
+
+    /// 같은 대상을 다른 화면에서 본다. 길로 이어 볼 때는 새 장이 붙는다.
+    fn face(&mut self, screen: Screen) {
+        if self.trail && self.side != screen {
+            let look = Look {
+                save: None,
+                ..self.look.clone()
+            };
+            let tool = self.open.get(&self.side).copied();
+            self.keep(Card {
+                look,
+                side: self.side,
+                tool,
+            });
+        }
+        self.side = screen;
+    }
+
+    fn keep(&mut self, card: Card) {
+        self.grown = true;
+        self.past.push(card);
+        if self.past.len() > PAST_KEPT {
+            self.past.remove(0);
         }
     }
 
-    /// 방식에 맞게 무대의 자리를 정한다.
-    fn stand(&mut self, staged: bool) {
+    /// 지금 자리를 떼어 낸다.
+    fn lift(&mut self) -> Card {
+        Card {
+            look: std::mem::take(&mut self.look),
+            side: self.side,
+            tool: self.open.remove(&self.side),
+        }
+    }
+
+    /// 떼어 둔 자리를 지금 자리로 삼는다.
+    fn lay(&mut self, card: Card) {
+        self.look = card.look;
+        self.side = card.side;
+        match card.tool {
+            Some(tool) => self.open.insert(card.side, tool),
+            None => self.open.remove(&card.side),
+        };
+    }
+
+    /// 방식에 맞게 무대의 자리와, 지나온 자리를 펼쳐 둘지를 정한다.
+    fn stand(&mut self, staged: bool, trail: bool) {
         self.staged = staged;
+        self.grown |= trail && !self.trail;
+        self.trail = trail;
         if staged && self.side == Screen::Stage {
             self.side = Screen::Book;
         }
@@ -220,7 +287,12 @@ impl Shell {
     /// 방금 본 대상. 겹치지 않게, 새것부터.
     fn recent(&self, count: usize) -> Vec<Subject> {
         let mut out: Vec<Subject> = Vec::new();
-        for subject in self.past.iter().rev().filter_map(|(s, _)| s.as_ref()) {
+        for subject in self
+            .past
+            .iter()
+            .rev()
+            .filter_map(|c| c.look.subject.as_ref())
+        {
             if !out.contains(subject) {
                 out.push(subject.clone());
             }
@@ -240,16 +312,39 @@ impl Shell {
 
     /// 지금 보는 것을 지나온 것에 넣고 `subject` 를 `screen` 에서 본다.
     fn turn(&mut self, subject: Option<Subject>, screen: Screen) {
-        if self.look.subject != subject {
-            let now = (self.look.subject.take(), self.side);
-            if self.past.last() != Some(&now) {
-                self.past.push(now);
+        let moved = self.look.subject != subject;
+        if moved || (self.trail && self.side != screen) {
+            let mut card = self.lift();
+            if !self.trail && card.side == Screen::Book {
+                card.tool = None;
             }
-            if self.past.len() > PAST_KEPT {
-                self.past.remove(0);
+            let same = self.past.last().is_some_and(|last| {
+                last.look.subject == card.look.subject && last.side == card.side
+            });
+            if self.trail || !same {
+                self.keep(card);
             }
             self.look_at(subject);
         }
+        self.arrive(screen);
+    }
+
+    /// 목록으로. 펼쳐 둔 길에 그 목록이 있으면 거기까지 접고, 없으면 새 장을 붙인다.
+    fn list(&mut self, screen: Screen) {
+        if !self.trail {
+            self.turn(None, screen);
+            return;
+        }
+        let list = |card: &Card| card.look.subject.is_none() && card.side == screen;
+        match self.past.iter().rposition(list) {
+            Some(at) => self.past.truncate(at),
+            None if self.look.subject.is_none() && self.side == screen => {}
+            None => {
+                let card = self.lift();
+                self.keep(card);
+            }
+        }
+        self.look_at(None);
         self.arrive(screen);
     }
 
@@ -275,6 +370,16 @@ impl Shell {
         }
     }
 
+    /// 작업대의 트리가 다른 것을 보이고 있으면 지금 대상의 원본 마디를 찾는다.
+    fn sync_bench(&mut self) {
+        if let Some(subject) = &self.look.subject {
+            if self.benched != Some(subject.key()) {
+                self.library.locate(subject);
+                self.benched = Some(subject.key());
+            }
+        }
+    }
+
     /// 내용이 부탁한 이동을 한다.
     fn travel(&mut self, desk: &mut Desk, go: Go) {
         // 기다리는 동안 다른 것을 골랐으면 Enter 는 잊는다.
@@ -287,14 +392,25 @@ impl Shell {
                     Screen::Patch => Screen::Patch,
                     _ => Screen::Book,
                 };
-                self.turn(None, screen);
+                self.list(screen);
             }
             Go::Back => {
-                if let Some((subject, screen)) = self.past.pop() {
-                    self.look_at(subject);
-                    self.arrive(screen);
-                    // 작업대로 돌아왔는데 그사이 다른 것을 보았으면 원본 마디를 다시 찾는다.
-                    self.switch(desk, screen);
+                if let Some(card) = self.past.pop() {
+                    self.lay(card);
+                    // 작업대로 돌아왔는데 그사이 다른 것을 보았으면 원본 마디를 다시 찾는다. 길에서는 그 장이
+                    // 보던 마디로 돌아간다([`Self::sync_bench`]).
+                    if !self.trail {
+                        self.switch(desk, self.side);
+                    }
+                }
+            }
+            Go::Tool(id) => self.open_tool(id),
+            Go::Stay => {
+                self.stage.again();
+                if let Some(subject) = self.look.subject.as_ref() {
+                    if self.side == Screen::Bench {
+                        self.library.locate(subject);
+                    }
                 }
             }
             Go::Screen(screen) => {
@@ -314,8 +430,11 @@ impl Shell {
                     Screen::Program => {}
                     // 무대는 방금 연 도구를 닫지 않는다.
                     Screen::Stage if self.staged => {}
-                    Screen::Stage => self.side = Screen::Stage,
-                    side => self.arrive(side),
+                    Screen::Stage => self.face(Screen::Stage),
+                    side => {
+                        self.face(side);
+                        self.close_tool(side);
+                    }
                 }
             }
         }
@@ -490,6 +609,7 @@ impl Shell {
             Arrangement::Classic => {}
             Arrangement::Beside => beside::show(ui, self, desk, dialogs),
             Arrangement::Tabs => tabs::show(ui, self, desk, dialogs),
+            Arrangement::Path => path::show(ui, self, desk, dialogs),
         }
         if let Some(go) = self.go.take() {
             self.travel(desk, go);
@@ -1264,5 +1384,106 @@ mod tests {
         assert_eq!(shell.side, Screen::Stage);
         draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
         assert_eq!((shell.side, shell.look.subject), (Screen::Book, Some(mob)));
+    }
+
+    /// 여는 것마다 장이 붙고, 앞 장에서 다시 고르면 그 뒤를 접고 이어 간다.
+    #[test]
+    fn the_path_grows_and_folds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Data");
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        shell.library.set_root(&desk.state.ops, Some(root));
+        let path = Arrangement::Path;
+        let sides = |shell: &Shell| -> Vec<Screen> {
+            let past = shell.past.iter().map(|card| card.side);
+            past.chain([shell.side]).collect()
+        };
+        shell.library.query = "젤리".into();
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            !s.library.hits.is_empty()
+        });
+        let texts = draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        assert!(has(&texts, "풀잎 젤리"), "{texts:?}");
+        assert_eq!(sides(&shell), [Screen::Book]);
+
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            s.library.named("mob", 100_100).is_some() && s.library.named("mob", 100_101).is_some()
+        });
+        let mob = shell.library.named("mob", 100_100).cloned().unwrap();
+        let other = shell.library.named("mob", 100_101).cloned().unwrap();
+        draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        shell.travel(&mut desk, Go::Subject(mob.clone()));
+        shell.travel(&mut desk, Go::Screen(Screen::Stage));
+        let texts = draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        let bench = click(at(&texts, "+ 작업대"));
+        draw(&ctx, &mut shell, &mut desk, path, bench);
+        let all = [Screen::Book, Screen::Book, Screen::Stage, Screen::Bench];
+        assert_eq!(sides(&shell), all);
+        draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        assert_eq!(sides(&shell), all, "그리기만 해서는 장이 바뀌지 않는다");
+        assert_eq!(shell.look.subject.as_ref(), Some(&mob));
+
+        // 둘째 장(도감)에서 다른 몬스터를 고른 것처럼.
+        shell.past.truncate(2);
+        let card = shell.past.pop().unwrap();
+        shell.lay(card);
+        shell.travel(&mut desk, Go::Subject(other.clone()));
+        assert_eq!(sides(&shell), [Screen::Book, Screen::Book, Screen::Book]);
+        shell.travel(&mut desk, Go::Back);
+        assert_eq!(shell.look.subject.as_ref(), Some(&mob));
+
+        // 뒤의 작업대를 접으면 앞의 작업대가 다시 자기 것을 보인다.
+        let tree_shows = |file: &'static str| {
+            move |_: &mut Shell, d: &Desk, _: &[(String, egui::Pos2)]| {
+                d.state.selected.as_deref() == Some(file)
+            }
+        };
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        draw_in(
+            &ctx,
+            &mut shell,
+            &mut desk,
+            path,
+            tree_shows("/0100100.img"),
+        );
+        shell.travel(&mut desk, Go::Subject(other.clone()));
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        draw_in(
+            &ctx,
+            &mut shell,
+            &mut desk,
+            path,
+            tree_shows("/0100101.img"),
+        );
+        shell.travel(&mut desk, Go::Back);
+        shell.travel(&mut desk, Go::Back);
+        assert_eq!(shell.side, Screen::Bench);
+        draw_in(
+            &ctx,
+            &mut shell,
+            &mut desk,
+            path,
+            tree_shows("/0100100.img"),
+        );
+
+        // 목록으로 가면 처음 장까지 접는다.
+        shell.travel(&mut desk, Go::List);
+        assert_eq!(sides(&shell), [Screen::Book]);
+        assert_eq!(shell.look.subject, None);
+
+        // 기억하는 장이 꽉 차도 새로 붙인 장이 보이고, 창 밖의 장은 그리지 않는다.
+        for _ in 0..PAST_KEPT {
+            shell.travel(&mut desk, Go::Subject(mob.clone()));
+            shell.travel(&mut desk, Go::Subject(other.clone()));
+        }
+        assert_eq!(shell.past.len(), PAST_KEPT);
+        for _ in 0..40 {
+            draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        }
+        let texts = draw(&ctx, &mut shell, &mut desk, path, Vec::new());
+        let number = |n: usize| has(&texts, &n.to_string());
+        assert!(number(PAST_KEPT + 1) && !number(20), "{texts:?}");
     }
 }
