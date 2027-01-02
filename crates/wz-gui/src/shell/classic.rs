@@ -24,7 +24,7 @@ pub fn show(ui: &mut egui::Ui, desk: &mut Desk, dialogs: &mut Dialogs) {
             }
             // 이 화면은 파일을 여는 것부터 시작한다.
             let state = &desk.state;
-            if state.status.is_empty() && state.tree.is_none() && !state.loading {
+            if state.status.is_empty() && state.unity_tree.is_none() {
                 ui.label("WZ 파일을 열어 주세요");
             } else {
                 ui.label(&state.status);

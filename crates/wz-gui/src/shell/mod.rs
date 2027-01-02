@@ -809,6 +809,7 @@ mod tests {
     fn only_the_old_screen_asks_for_a_file() {
         let ctx = egui::Context::default();
         let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        assert_eq!(desk.state.status, "", "안내는 상태 글이 아니다");
         for arrangement in Arrangement::ALL {
             let mut show = |status: &str| {
                 desk.state.status = status.into();
@@ -819,6 +820,12 @@ mod tests {
             assert_eq!(show(""), (old, false), "{arrangement:?}");
             assert_eq!(show("닫힘"), (false, true), "{arrangement:?}");
         }
+        // Unity 폴더를 열었으면 볼 것이 이미 있다.
+        desk.state.status.clear();
+        desk.state.open_unity_tree("Classic".into());
+        let classic = Arrangement::Classic;
+        let texts = draw(&ctx, &mut shell, &mut desk, classic, Vec::new());
+        assert!(!has(&texts, "WZ 파일을 열어 주세요"), "{texts:?}");
     }
 
     /// 화면을 그려 가며 `done` 이 참이 될 때까지 기다린다(읽는 일은 뒤 스레드가 한다).
