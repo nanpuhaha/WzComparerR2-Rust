@@ -10,6 +10,8 @@ use crate::tools::Screen;
 /// 목록 한 줄의 높이와 그 안 그림의 한 변.
 pub const ROW: f32 = 46.0;
 const THUMB: f32 = 34.0;
+/// 목록 한 칸의 가장 좁은 너비.
+const COLUMN: f32 = 300.0;
 /// 이보다 넓으면 그림과 글을 나란히 둔다.
 const TWO_COLUMNS: f32 = 720.0;
 /// 처음 화면에 보일, 방금 본 것의 수.
@@ -163,14 +165,34 @@ fn hits(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>) {
     } else {
         format!("{count}개")
     });
+    let kind = library.kind;
+    rows(ui, ("hits", kind), count, |ui, i| {
+        // 줄을 그리는 동안 그림을 부르느라 `library` 를 고쳐 쓰므로 베껴 둔다.
+        let subject = library.hits[i].clone();
+        row(ui, library, go, &subject);
+    });
+}
+
+/// 줄 `count` 개를 스크롤되게 놓는다. 넓으면 여러 칸으로 나누고, 보이는 것만 `show` 로 그린다.
+pub fn rows(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    count: usize,
+    mut show: impl FnMut(&mut egui::Ui, usize),
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let columns = ((ui.available_width() / COLUMN) as usize).clamp(1, 5);
+    let width = ui.available_width() / columns as f32 - gap;
     egui::ScrollArea::vertical()
-        .id_salt(("hits", library.kind))
+        .id_salt(salt)
         .auto_shrink([false, false])
-        .show_rows(ui, ROW, count, |ui, range| {
-            // 줄을 그리는 동안 그림을 부르느라 `library` 를 고쳐 쓰므로 보이는 줄만 베껴 둔다.
-            let shown = library.hits[range].to_vec();
-            for subject in &shown {
-                row(ui, library, go, subject);
+        .show_rows(ui, ROW, count.div_ceil(columns), |ui, range| {
+            for line in range {
+                ui.horizontal(|ui| {
+                    for i in (line * columns..count).take(columns) {
+                        ui.allocate_ui(egui::vec2(width, ROW), |ui| show(ui, i));
+                    }
+                });
             }
         });
 }
@@ -501,4 +523,36 @@ fn window(ui: &mut egui::Ui, library: &mut Library, subject: &Subject) {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    /// 여러 칸이면 줄마다 차례로 놓고, 마지막 줄이 다 차지 않아도 모두 한 번씩 나온다.
+    #[test]
+    fn rows_in_columns_come_once_each() {
+        for (width, columns) in [(280.0, 1), (1000.0, 3)] {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 800.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let mut drawn = Vec::new();
+            for _ in 0..2 {
+                drawn.clear();
+                let mut full = ctx.run_ui(input.clone(), |ui| {
+                    super::rows(ui, "rows", 7, |ui, i| {
+                        drawn.push((i, ui.max_rect().min));
+                    });
+                });
+                full.textures_delta.clear();
+            }
+            let order: Vec<usize> = drawn.iter().map(|(i, _)| *i).collect();
+            assert_eq!(order, [0, 1, 2, 3, 4, 5, 6]);
+            let top = drawn.iter().filter(|(_, at)| at.y == drawn[0].1.y);
+            assert_eq!(top.count(), columns, "{drawn:?}");
+        }
+    }
 }

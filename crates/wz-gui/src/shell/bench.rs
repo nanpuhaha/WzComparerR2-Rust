@@ -7,6 +7,9 @@ use crate::library::Spot;
 use crate::panels::tree_panel;
 use crate::tools::{self, Screen};
 
+/// 이보다 넓으면 트리와 고른 마디를 나란히 둔다.
+const WIDE: f32 = 760.0;
+
 pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
     if desk.state.tree.is_none() && desk.state.unity_tree.is_none() && !desk.state.loading {
         ui.heading(Screen::Bench.question());
@@ -21,13 +24,23 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
             return;
         }
     }
-    let height = ui.available_height();
-    egui::Panel::bottom("bench_lower")
+    // 넓으면 트리 옆에, 좁으면 트리 아래에 둔다.
+    let (width, height) = (ui.available_width(), ui.available_height());
+    let panel = if width > WIDE {
+        egui::Panel::right("bench_right")
+            .default_size(width * 0.6)
+            .size_range(300.0..=width - 260.0)
+    } else {
+        egui::Panel::bottom("bench_lower")
+            .default_size(height * 0.55)
+            .size_range(120.0..=(height - 140.0).max(160.0))
+    };
+    let side = |on| if on { 8 } else { 0 };
+    panel
         .resizable(true)
-        .default_size(height * 0.55)
-        .size_range(120.0..=(height - 140.0).max(160.0))
         .frame(egui::Frame::new().inner_margin(egui::Margin {
-            top: 8,
+            top: side(width <= WIDE),
+            left: side(width > WIDE),
             ..egui::Margin::ZERO
         }))
         .show(ui, |ui| {

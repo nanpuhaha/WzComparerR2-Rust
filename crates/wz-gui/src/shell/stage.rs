@@ -214,8 +214,13 @@ fn empty(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
             ui.label("맵을 여는 중이에요.");
             return;
         }
-        ui.heading("아직 올린 것이 없어요");
-        ui.label("도감에서 맵이나 몬스터를 고르면 여기에 나와요.");
+        if state.skill_view.is_some() {
+            ui.heading("이펙트를 띄울 맵이 없어요");
+            ui.label("도감에서 맵을 고르면 그 위에 나와요.");
+        } else {
+            ui.heading("아직 올린 것이 없어요");
+            ui.label("도감에서 맵이나 몬스터를 고르면 여기에 나와요.");
+        }
         if state.tree.is_some() {
             ui.add_space(6.0);
             if ui.button("열어 둔 파일에서 맵 고르기").clicked() {
@@ -365,6 +370,9 @@ impl Stage {
 
 /// "이어서"에서 무대를 골랐을 때: 스킬은 맵 위에 띄우고, 장비는 캐릭터에 입히고, 나머지는 다시 올린다.
 pub fn put(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
+    // 무대가 아직 이 대상을 본 적이 없어도, 부탁한 모습을 처음 모습으로 덮지 않는다.
+    let root = shell.library.root().map(PathBuf::from);
+    shell.stage.followed = Some((root, subject.key()));
     match subject.kind.id {
         "skill" => put_skill(shell, desk, subject),
         "eqp" => wear(shell, desk, subject),

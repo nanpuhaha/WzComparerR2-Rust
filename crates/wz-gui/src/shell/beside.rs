@@ -6,6 +6,7 @@ use super::{parts, stage, Desk, Dialogs, Screen, Shell};
 const SIDES: [Screen; 3] = [Screen::Book, Screen::Patch, Screen::Bench];
 
 pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut Dialogs) {
+    shell.stand(true);
     parts::top_bar(ui, shell, desk, dialogs);
     parts::program_window(ui.ctx(), shell, desk);
     let width = ui.available_width();
@@ -24,7 +25,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
                         .on_hover_text(side.question())
                         .clicked()
                     {
-                        shell.side = side;
+                        shell.switch(desk, side);
                     }
                 }
             });

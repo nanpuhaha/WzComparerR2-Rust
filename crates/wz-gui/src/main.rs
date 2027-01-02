@@ -80,6 +80,8 @@ fn main() -> eframe::Result<()> {
         },
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 700.0])
+            // 이보다 좁으면 화면 이름이 잘린다.
+            .with_min_inner_size([640.0, 420.0])
             .with_title("WzComparerR2-Rust GUI"),
         ..Default::default()
     };

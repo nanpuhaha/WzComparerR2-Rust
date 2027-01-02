@@ -894,6 +894,13 @@ impl AppState {
             })
     }
 
+    /// 보이거나 옆에 둔 파일로 열려 있는지.
+    #[must_use]
+    pub fn is_open(&self, path: &std::path::Path) -> bool {
+        let shown = self.tree.is_some() && self.archive_path.as_deref() == Some(path);
+        shown || self.parked.iter().any(|p| p.path == path)
+    }
+
     /// 이미 열린 파일이면 그 파일을 보이게 하고 `true`.
     pub fn activate_path(&mut self, path: &std::path::Path) -> bool {
         if self.archive_path.as_deref() == Some(path) && self.tree.is_some() {
