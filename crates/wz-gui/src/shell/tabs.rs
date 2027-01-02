@@ -19,8 +19,9 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
             ui.horizontal(|ui| {
                 picked(ui, shell);
                 ui.separator();
-                let gaps = ui.spacing().item_spacing.x * 3.0;
-                let width = ((ui.available_width() - gaps) / 4.0).clamp(48.0, 190.0);
+                let count = TABS.len() as f32;
+                let gaps = ui.spacing().item_spacing.x * (count - 1.0);
+                let width = ((ui.available_width() - gaps) / count).clamp(48.0, 190.0);
                 for tab in TABS {
                     if tab_button(ui, shell, tab, width).clicked() {
                         shell.switch(desk, tab);

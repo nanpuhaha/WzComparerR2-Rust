@@ -524,3 +524,35 @@ fn window(ui: &mut egui::Ui, library: &mut Library, subject: &Subject) {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    /// 여러 칸이면 줄마다 차례로 놓고, 마지막 줄이 다 차지 않아도 모두 한 번씩 나온다.
+    #[test]
+    fn rows_in_columns_come_once_each() {
+        for (width, columns) in [(280.0, 1), (1000.0, 3)] {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 800.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            let mut drawn = Vec::new();
+            for _ in 0..2 {
+                drawn.clear();
+                let mut full = ctx.run_ui(input.clone(), |ui| {
+                    super::rows(ui, "rows", 7, |ui, i| {
+                        drawn.push((i, ui.max_rect().min));
+                    });
+                });
+                full.textures_delta.clear();
+            }
+            let order: Vec<usize> = drawn.iter().map(|(i, _)| *i).collect();
+            assert_eq!(order, [0, 1, 2, 3, 4, 5, 6]);
+            let top = drawn.iter().filter(|(_, at)| at.y == drawn[0].1.y);
+            assert_eq!(top.count(), columns, "{drawn:?}");
+        }
+    }
+}

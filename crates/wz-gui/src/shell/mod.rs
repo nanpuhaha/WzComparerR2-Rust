@@ -138,6 +138,8 @@ pub struct Shell {
     enter: bool,
     /// 작업대에서 원본 마디를 찾아 준 대상.
     benched: Option<Key>,
+    /// 그 원본 마디를 찾지 못했다. 작업대를 다시 누르면 다시 찾는다.
+    unfound: bool,
     /// 원본 마디를 보이려고 여는 중인 파일과, 열기를 시작했는지.
     reveal: Option<(Located, bool)>,
     /// 프레임 끝에 고르는 대화상자를 열 데이터 폴더.
@@ -164,6 +166,7 @@ impl Default for Shell {
             go: None,
             enter: false,
             benched: None,
+            unfound: false,
             reveal: None,
             pick: None,
             ready: None,
@@ -235,12 +238,7 @@ impl Shell {
     /// 지금 보는 것을 지나온 것에 넣고 `subject` 를 `screen` 에서 본다.
     fn turn(&mut self, subject: Option<Subject>, screen: Screen) {
         if self.look.subject != subject {
-            let here = match self.side {
-                Screen::Patch => Screen::Patch,
-                Screen::Stage => Screen::Stage,
-                _ => Screen::Book,
-            };
-            let now = (self.look.subject.take(), here);
+            let now = (self.look.subject.take(), self.side);
             if self.past.last() != Some(&now) {
                 self.past.push(now);
             }
@@ -257,10 +255,13 @@ impl Shell {
         self.side = screen;
     }
 
-    /// 화면 이름을 눌러 바꾼다. 작업대가 아직 다른 것을 보고 있으면 고른 것의 원본 마디를 찾는다.
+    /// 화면 이름을 눌러 바꾼다. 작업대에서 아직 이 대상의 원본 마디를 찾은 적이 없으면 찾는다.
+    ///
+    /// 무대는 고른 것을 보기만 한다. 입히거나 맵에 띄우는 것은 캐릭터와 맵을 바꾸므로 "이어서"에서 골라야
+    /// 한다([`stage::put`]).
     fn switch(&mut self, desk: &mut Desk, screen: Screen) {
         let picked = self.look.subject.as_ref().map(Subject::key);
-        if screen == Screen::Bench && picked.is_some() && picked != self.benched {
+        if screen == Screen::Bench && picked.is_some() && (picked != self.benched || self.unfound) {
             self.travel(desk, Go::Screen(Screen::Bench));
         } else {
             self.side = screen;
@@ -285,6 +286,8 @@ impl Shell {
                 if let Some((subject, screen)) = self.past.pop() {
                     self.look_at(subject);
                     self.arrive(screen);
+                    // 작업대로 돌아왔는데 그사이 다른 것을 보았으면 원본 마디를 다시 찾는다.
+                    self.switch(desk, screen);
                 }
             }
             Go::Screen(screen) => {
@@ -352,8 +355,14 @@ impl Shell {
         self.patch.settle(self.library.root());
         self.patch.poll(ctx);
         match self.library.located.take() {
-            Some(Ok(at)) => self.reveal = Some((at, false)),
-            Some(Err(why)) => state.status = why,
+            Some(Ok(at)) => {
+                self.reveal = Some((at, false));
+                self.unfound = false;
+            }
+            Some(Err(why)) => {
+                state.status = why;
+                self.unfound = true;
+            }
             None => {}
         }
         if let Some((out, result)) = self.library.saved.take() {
@@ -1183,6 +1192,43 @@ mod tests {
             (shell.side, &shell.look.subject),
             (Screen::Stage, &Some(mob.clone()))
         );
+
+        // 이어서 띄운 이펙트는 무대가 그 대상을 처음 보아도 그림으로 바뀌지 않는다.
+        let skill = crate::library::nameless(crate::kinds::find("skill").unwrap(), 1_001_005);
+        shell.travel(&mut desk, Go::Subject(skill));
+        shell.travel(&mut desk, Go::Screen(Screen::Stage));
+        draw(&ctx, &mut shell, &mut desk, tabs, Vec::new());
+        assert!(shell.stage.shows_map());
+        // 원본 마디를 찾지 못했으면 작업대를 다시 누를 때 다시 찾는다.
+        let lost = Subject {
+            full_path: String::new(),
+            ..mob.clone()
+        };
+        shell.travel(&mut desk, Go::Subject(lost));
+        shell.benched = None;
+        shell.switch(&mut desk, Screen::Bench);
+        draw_in(&ctx, &mut shell, &mut desk, tabs, |s, _, _| {
+            !s.library.locating
+        });
+        for asks in [true, false] {
+            assert!(shell.unfound || !asks);
+            shell.unfound = asks;
+            shell.switch(&mut desk, Screen::Bench);
+            assert_eq!(std::mem::take(&mut shell.library.locating), asks);
+        }
+        shell.unfound = false;
+        // 작업대에서 떠났으면 작업대로 돌아온다.
+        shell.side = Screen::Bench;
+        shell.travel(
+            &mut desk,
+            Go::Subject(crate::library::nameless(mob.kind, 100_101)),
+        );
+        shell.library.locating = false;
+        shell.benched = Some(("mob", 100_101));
+        shell.travel(&mut desk, Go::Back);
+        assert_eq!(shell.side, Screen::Bench);
+        assert!(shell.library.locating && shell.benched == Some(mob.key()));
+        shell.travel(&mut desk, Go::Subject(mob.clone()));
 
         // 이어서 무대로 가면 무대 탭이 열리고, 곁에 두는 방식으로 바꾸면 찾는 칸이 도감이 된다.
         shell.travel(&mut desk, Go::Screen(Screen::Stage));
