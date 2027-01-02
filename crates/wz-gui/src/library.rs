@@ -1026,6 +1026,7 @@ fn clip(ops: &AppOps, root: &Path, path: &str) -> Result<Picture, String> {
     // `clip` 을 주면 프레임마다 origin 을 맞춘 같은 크기의 그림이 온다.
     let input = json!({
         "root": root.to_string_lossy(), "path": path, "format": "frames", "clip": {},
+        "max_pixels": CLIP_PIXELS,
     });
     ops.call_with("canvas.export_anim", &input, |out| {
         let number = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
@@ -1034,9 +1035,8 @@ fn clip(ops: &AppOps, root: &Path, path: &str) -> Result<Picture, String> {
             number(&out["height"]).unwrap_or(0),
         ];
         let images = out["images"].as_array().map_or(&[][..], Vec::as_slice);
-        let room = (CLIP_PIXELS / (size[0] * size[1]).max(1)).max(1);
         let mut frames = Vec::new();
-        for (i, image) in images.iter().take(room).enumerate() {
+        for (i, image) in images.iter().enumerate() {
             let png = wz_app::read_artifact(image)?;
             let (w, h, rgba) =
                 wz_image::decode_png_rgba8(&png).map_err(wz_app::AppError::internal)?;
@@ -1050,7 +1050,7 @@ fn clip(ops: &AppOps, root: &Path, path: &str) -> Result<Picture, String> {
         }
         Ok(Picture {
             size,
-            cut: images.len() > room,
+            cut: out["truncated"] == true,
             frames,
         })
     })

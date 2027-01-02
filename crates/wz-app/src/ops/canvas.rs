@@ -186,6 +186,18 @@ pub fn anim_frames(
     path: &str,
     cx: &OpContext,
 ) -> Result<Vec<ExportFrame>, AppError> {
+    frames_within(engine, root, path, None, cx).map(|(frames, _)| frames)
+}
+
+/// [`anim_frames`] 이되 픽셀 합이 `max_pixels` 에 닿으면 뒤 프레임은 풀지 않는다. 뺀 것이 있는지도
+/// 돌려준다.
+fn frames_within(
+    engine: &Engine,
+    root: &Path,
+    path: &str,
+    max_pixels: Option<u64>,
+    cx: &OpContext,
+) -> Result<(Vec<ExportFrame>, bool), AppError> {
     let ws = Workspace::open(root)?;
     ws.require_wz("애니메이션 내보내기")?;
     match ws.resolve(engine, path, cx)? {
@@ -201,11 +213,12 @@ pub fn anim_frames(
                 Some(ws.root()),
                 cx,
             );
-            collect_frames(&image_root, &pixels)
+            collect_frames(&image_root, &pixels, max_pixels)
         }
         Located::Node { image, node } => collect_frames(
             &node,
             &CanvasPixels::for_image(engine, &image, Some(ws.root()), cx),
+            max_pixels,
         ),
         Located::Unity(_) => Err(super::unity_ws::unsupported("애니메이션 내보내기", path)),
     }
@@ -321,6 +334,10 @@ pub struct ExportAnimInput {
     /// 이 시각(ms)에 보이는 한 장만 PNG 로(`clip` 의 사각형·크기·배경을 쓴다). `format` 은 보지 않는다.
     #[serde(default)]
     pub capture_ms: Option<u32>,
+    /// 모든 프레임의 픽셀 합을 이만큼으로 묶는다(미리 보기용). 넘으면 앞 프레임만 내보내고
+    /// `truncated` 를 켠다. 한 프레임은 늘 내보낸다.
+    #[serde(default)]
+    pub max_pixels: Option<u64>,
 }
 
 /// `canvas.export_anim` 출력.
@@ -344,6 +361,8 @@ pub struct ExportAnimOutput {
     /// 캡처한 프레임 번호.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captured_frame: Option<usize>,
+    /// `max_pixels` 를 넘어 뒤 프레임을 뺐다.
+    pub truncated: bool,
 }
 
 /// `canvas.export_anim`: 번호 프레임을 origin 에 맞춰 한 애니메이션(APNG·GIF)으로. GUI 인스펙터의
@@ -373,8 +392,23 @@ impl Operation for CanvasExportAnim {
     ) -> Result<ExportAnimOutput, AppError> {
         let format = AnimFormat::parse(input.format.as_deref())?;
         let clip = input.clip.as_ref().map(AnimClipInput::parse).transpose()?;
-        let frames = anim_frames(engine, input.root.as_ref(), &input.path, cx)?;
+        // 캡처는 그 시각의 한 장이라 묶을 것이 없다.
+        let max_pixels = input.max_pixels.filter(|_| input.capture_ms.is_none());
+        let (mut frames, mut truncated) =
+            frames_within(engine, input.root.as_ref(), &input.path, max_pixels, cx)?;
         cx.check_cancelled()?;
+        if let Some(max) = max_pixels {
+            let whole = wz_image::anim_bounds(&frames);
+            let clip = clip.unwrap_or_default();
+            let rect = clip.rect.unwrap_or(whole);
+            let rect = (rect.width(), rect.height());
+            let area =
+                [rect, clip.output.unwrap_or(rect)].map(|(w, h)| u64::from(w) * u64::from(h));
+            let room = max / area[0].max(area[1]).max(1);
+            let room = usize::try_from(room).unwrap_or(usize::MAX).max(1);
+            truncated |= frames.len() > room;
+            frames.truncate(room);
+        }
         let anim = match (format, clip, input.capture_ms) {
             // GUI 의 저장과 같은 바이트.
             (AnimFormat::Apng | AnimFormat::Gif, None, None) => {
@@ -416,6 +450,7 @@ impl Operation for CanvasExportAnim {
                 .map(|png| store(png))
                 .collect::<Result<_, _>>()?,
             captured_frame: anim.captured_frame,
+            truncated,
             delays_ms: anim.delays_ms,
         })
     }
@@ -652,14 +687,29 @@ pub fn anim_frames_in(
     collect_frames(
         target,
         &CanvasPixels::with_root(engine, archive, image_root, start, cx),
+        None,
     )
+    .map(|(frames, _)| frames)
 }
 
-fn collect_frames(target: &Node, pixels: &CanvasPixels<'_>) -> Result<Vec<ExportFrame>, AppError> {
-    let mut cancelled = None;
+fn collect_frames(
+    target: &Node,
+    pixels: &CanvasPixels<'_>,
+    max_pixels: Option<u64>,
+) -> Result<(Vec<ExportFrame>, bool), AppError> {
+    let (mut cancelled, mut truncated) = (None, false);
+    let mut room = max_pixels;
     let frames = wz_image::collect_anim_frames_with(target, &mut |canvas, png| {
+        if room == Some(0) {
+            truncated = true;
+            return None;
+        }
         match pixels.decode(canvas, png) {
-            Ok(decoded) => Some(decoded),
+            Ok(decoded) => {
+                let used = u64::from(decoded.0) * u64::from(decoded.1);
+                room = room.map(|room| room.saturating_sub(used));
+                Some(decoded)
+            }
             Err(err) if err.code == ErrorCode::Cancelled => {
                 cancelled.get_or_insert(err);
                 None
@@ -670,7 +720,7 @@ fn collect_frames(target: &Node, pixels: &CanvasPixels<'_>) -> Result<Vec<Export
     });
     match cancelled {
         Some(err) => Err(err),
-        None => Ok(frames),
+        None => Ok((frames, truncated)),
     }
 }
 

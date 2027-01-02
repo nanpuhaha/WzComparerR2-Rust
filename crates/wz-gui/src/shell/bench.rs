@@ -72,9 +72,33 @@ fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// 트리에서 고른 것과 경로로 읽는 것이 같은지. 이름이 같은 이미지가 여럿이면 트리는 앞의 것을, 경로로
+/// 읽는 연산은 뒤의 것을 고른다.
+fn certain(desk: &Desk, path: &str) -> bool {
+    let image = path.find(".img").map(|end| &path[..end + 4]);
+    let tree = desk.state.tree.as_ref();
+    image.is_none_or(|image| tree.is_some_and(|tree| tree.path_is_unambiguous(image)))
+}
+
+fn detail(ui: &mut egui::Ui, desk: &mut Desk, open: bool) {
+    if let Some(tool) = tools::find(tools::NODE) {
+        egui::CollapsingHeader::new("자세한 값")
+            .id_salt(("bench_detail", open))
+            .default_open(open)
+            .show(ui, |ui| (tool.show)(ui, desk));
+    }
+}
+
 /// 고른 마디의 그림, 저장, 값. 파일 안 자리 같은 것은 "자세한 값"에 둔다.
 fn node(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, spot: &Spot) {
     let (file, path) = spot;
+    if !certain(desk, path) {
+        ui.label(
+            "이 파일에는 이름이 같은 이미지가 둘 이상 있어요. 트리에서 고른 것의 값만 보여 드려요.",
+        );
+        detail(ui, desk, true);
+        return;
+    }
     let raw = shell.library.raw(spot);
     if raw.loading {
         ui.spinner();
@@ -146,11 +170,7 @@ fn node(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, spot: &Spot) {
     }
 
     ui.add_space(8.0);
-    if let Some(tool) = tools::find(tools::NODE) {
-        egui::CollapsingHeader::new("자세한 값")
-            .id_salt("bench_detail")
-            .show(ui, |ui| (tool.show)(ui, desk));
-    }
+    detail(ui, desk, false);
     if let Some(next) = next {
         async_io::reveal_in_file(&mut desk.state, file, &next);
     }

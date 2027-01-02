@@ -615,6 +615,36 @@ mod tests {
         draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "maxHP"));
     }
 
+    /// 이름이 같은 이미지가 여럿이면 트리에서 고른 것이 아닌 그림을 보이지 않는다.
+    #[test]
+    fn the_bench_does_not_show_another_image_of_the_same_name() {
+        let image = |level| {
+            let mut b = corpus_builder::WzBuilder::new();
+            let marker = b.root_property_begin();
+            b.canvas_plain("icon", 2, 2, 2, 0, 1, &[level; 16]);
+            b.root_property_end(marker, 1);
+            b.into_vec()
+        };
+        let (a, b) = (image(1), image(2));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Mob_000.wz");
+        let bodies: [(&str, &[u8]); 3] = [("1.img", &a), ("2.img", &a), ("2.img", &b)];
+        std::fs::write(&file, corpus_builder::pkg1_with_images(&bodies)).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        shell.side = Screen::Bench;
+        shell.reveal = Some(((file, "/1.img".to_owned()), false));
+        draw_until(&ctx, &mut shell, &mut desk, |s, t| {
+            s.reveal.is_none() && has(t, "PNG로 저장")
+        });
+        desk.state.select_path("/2.img".to_owned());
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!has(&texts, "PNG로 저장"), "{texts:?}");
+        assert!(texts
+            .iter()
+            .any(|(t, _)| t.contains("이름이 같은 이미지가 둘 이상")));
+    }
+
     #[test]
     fn a_data_folder_is_found_inside_the_game_folder() {
         let dir = tempfile::tempdir().unwrap();
