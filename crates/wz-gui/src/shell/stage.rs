@@ -1,5 +1,6 @@
 //! 무대: 고른 것을 크게 본다. 맵이면 맵을, 몬스터면 나오는 맵을, 그 밖의 것은 그림을 올린다.
 
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use super::{book, parts, stage_drawer, theme, Shell};
@@ -7,7 +8,7 @@ use crate::async_io;
 use crate::desk::Desk;
 use crate::library::{Key, Subject};
 use crate::panels::avatar_panel;
-use crate::state::AppState;
+use crate::state::{AppState, MapTrouble};
 use crate::tools;
 
 /// 무대 맵의 가장 작은·큰 한 변. 창이 아주 커도 그릴 픽셀이 끝없이 늘지 않게 한다.
@@ -37,7 +38,11 @@ pub struct Stage {
     focus: Option<i32>,
     /// 발판과 이동 경로 선을 그릴지.
     pub lines: bool,
+    worn: Worn,
 }
+
+/// 올려 둔 캐릭터 그림의 해시와 텍스처.
+type Worn = Option<(u64, egui::TextureHandle)>;
 
 pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
     follow(shell, &mut desk.state);
@@ -73,9 +78,17 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
                 Scene::Avatar => {
                     // 옆 칸을 닫아도 캐릭터는 움직인다.
                     avatar_panel::tick(ui, state);
-                    avatar(ui, state, area);
+                    avatar(ui, &mut shell.stage.worn, state, area);
                     return;
                 }
+            }
+            if let Some(MapTrouble::Map(why)) = &state.map_trouble {
+                ui.vertical_centered(|ui| {
+                    ui.add_space((ui.available_height() * 0.38).max(20.0));
+                    ui.heading("고른 맵을 열지 못했어요");
+                    ui.label(why);
+                });
+                return;
             }
             if state.current_map.is_none() {
                 empty(ui, shell, state);
@@ -95,6 +108,7 @@ fn top(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
         let title = match shell.stage.scene.clone() {
             Scene::Picture(subject) => Some((subject.name, None)),
             Scene::Avatar => Some(("캐릭터".to_owned(), None)),
+            Scene::Map if matches!(state.map_trouble, Some(MapTrouble::Map(_))) => None,
             Scene::Map => map_title(shell, state),
         };
         if let Some((name, street)) = title {
@@ -105,6 +119,12 @@ fn top(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
         }
         if state.map_opening.is_some() || state.map_images_rx.is_some() {
             ui.spinner();
+        }
+        if let (Scene::Map, Some(MapTrouble::Layers(why))) =
+            (&shell.stage.scene, &state.map_trouble)
+        {
+            ui.label("타일과 오브젝트를 읽지 못했어요")
+                .on_hover_text(why);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -134,7 +154,7 @@ fn top(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
 }
 
 /// 꾸민 캐릭터를 크게.
-fn avatar(ui: &mut egui::Ui, state: &AppState, area: egui::Rect) {
+fn avatar(ui: &mut egui::Ui, worn: &mut Worn, state: &AppState, area: egui::Rect) {
     let Some((w, h, rgba)) = &state.avatar_rendered else {
         ui.vertical_centered(|ui| {
             ui.add_space((area.height() * 0.38).max(20.0));
@@ -143,13 +163,21 @@ fn avatar(ui: &mut egui::Ui, state: &AppState, area: egui::Rect) {
         });
         return;
     };
-    let size = [*w as usize, *h as usize];
-    let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba);
-    let texture = ui
-        .ctx()
-        .load_texture("stage_avatar", image, egui::TextureOptions::NEAREST);
+    // 그림이 바뀌었을 때만 텍스처를 다시 올린다.
+    let mut hasher = std::hash::DefaultHasher::new();
+    (w, h, rgba).hash(&mut hasher);
+    let drawn = hasher.finish();
+    if worn.as_ref().is_none_or(|(hash, _)| *hash != drawn) {
+        let size = [*w as usize, *h as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba);
+        let options = egui::TextureOptions::NEAREST;
+        let texture = ui.ctx().load_texture("stage_avatar", image, options);
+        *worn = Some((drawn, texture));
+    }
     let size = egui::vec2(*w as f32, *h as f32);
-    book::paint_in(ui, area.shrink(12.0), size, &texture, 3.0);
+    if let Some((_, texture)) = worn {
+        book::paint_in(ui, area.shrink(12.0), size, texture, 3.0);
+    }
 }
 
 /// 올린 맵의 이름과 거리. 이름표를 읽기 전이면 번호로 적는다.
@@ -199,11 +227,11 @@ fn follow(shell: &mut Shell, state: &mut AppState) {
             // 나오는 맵을 읽을 때까지는 그림을 보여 준다.
             let page = shell.library.page(&subject);
             let loading = page.loading;
-            let maps: Vec<i32> = page
-                .links
-                .iter()
-                .filter(|group| group.subjects.iter().all(|s| s.kind.id == "map"))
-                .flat_map(|group| group.subjects.iter().map(|s| s.id))
+            // 목록에 보이지 않은 나머지까지 본다.
+            let groups = page.detail.groups.iter();
+            let maps: Vec<i32> = groups
+                .filter(|group| group.kind == "map")
+                .flat_map(|group| group.ids.iter().copied())
                 .collect();
             if loading {
                 stage.scene = Scene::Picture(subject);

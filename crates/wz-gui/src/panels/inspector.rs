@@ -513,6 +513,10 @@ pub fn summon_skill(state: &mut AppState) {
         state.skill_last = 0.0;
         state.viewport_dirty = true;
     } else {
+        // 앞서 띄운 이펙트를 고른 것처럼 남기지 않는다.
+        state.skill_view = None;
+        state.invalidate_viewport_skill();
+        state.viewport_dirty = true;
         state.sound_status = format!("스킬을 찾지 못했습니다: {id}/{ani}");
     }
 }

@@ -1912,7 +1912,13 @@ pub fn map_scene_pkg1() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
         canvas(&mut b, "0", (6, 4), [255, 255, 255, 255], (3, 4), None);
         b.property_end(l2, 1);
         let l2 = b.property_begin("d");
-        canvas(&mut b, "0", (6, 4), [255, 0, 255, 255], (1, 4), None);
+        // 왼쪽 위 한 점만 색이 다르다. 좌우를 뒤집었는지 이 점으로 안다.
+        let mut texels = solid_texels(6, 4, [255, 0, 255, 255]);
+        texels[..4].copy_from_slice(&solid_texels(1, 1, [0, 255, 255, 255]));
+        b.canvas_plain_with_props("0", 6, 4, &texels, |p| {
+            p.vector2d("origin", 1, 4);
+            1
+        });
         b.property_end(l2, 1);
         b.property_end(l1, 2);
         b.property_end(l0, 1);

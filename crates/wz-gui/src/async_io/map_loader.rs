@@ -1490,6 +1490,11 @@ fn decode_outlink_canvas(
         return None;
     }
     let (image_part, sub) = outlink.split_once(".img/")?;
+    // 데이터 폴더 안의 평범한 경로만 따른다.
+    let inside = |part| matches!(part, std::path::Component::Normal(_));
+    if !std::path::Path::new(image_part).components().all(inside) {
+        return None;
+    }
     let image_name = format!("{}.img", image_part.rsplit('/').next()?);
     let dir = root.join(image_part).parent()?.to_path_buf();
     let (image, source) = find_image_in_dir(&dir, &image_name)?;
@@ -1946,6 +1951,7 @@ pub fn open_map(state: &mut AppState, root: std::path::PathBuf, id: i32) {
     let engine = std::sync::Arc::clone(state.ops.engine());
     let (tx, rx) = crossbeam_channel::bounded(1);
     state.map_opening = Some((root.clone(), id, rx));
+    state.map_trouble = None;
     state.map_status = format!("맵 {id} 여는 중");
     std::thread::spawn(move || {
         let full = format!("{id:09}");
@@ -2007,6 +2013,9 @@ fn read_map(
 pub fn show_map(state: &mut AppState, head: MapHead) {
     let MapHead { map, data_root, .. } = head;
     state.map_opening = None;
+    state.map_trouble = None;
+    // 앞 맵의 그림을 읽던 스레드가 있으면 그 결과는 받지 않는다.
+    state.map_images_rx = None;
     state.data_root = data_root.clone();
     state.map_root = data_root.clone();
     state.map_minimap = head.minimap;
@@ -2049,18 +2058,20 @@ pub fn show_map(state: &mut AppState, head: MapHead) {
                 &root,
                 &layer_map,
                 &crate::app_ops::AppOps::context(),
-            )
-            .unwrap_or_default()
-            .into_iter()
-            .map(|layer| crate::state::MapLayerImage {
-                tile: layer.tile,
-                x: layer.left,
-                y: layer.top,
-                width: layer.width,
-                height: layer.height,
-                rgba: layer.rgba,
-            })
-            .collect();
+            );
+            let trouble = layers.as_ref().err().map(|err| err.message.clone());
+            let layers = layers
+                .unwrap_or_default()
+                .into_iter()
+                .map(|layer| crate::state::MapLayerImage {
+                    tile: layer.tile,
+                    x: layer.left,
+                    y: layer.top,
+                    width: layer.width,
+                    height: layer.height,
+                    rgba: layer.rgba,
+                })
+                .collect();
             let mut reactors = Vec::new();
             for reactor in &reactors_clone {
                 if let Some(view) = load_reactor_view(&root, reactor) {
@@ -2123,6 +2134,7 @@ pub fn show_map(state: &mut AppState, head: MapHead) {
                 }
             }
             let _ = tx.send(crate::state::MapImages {
+                trouble,
                 layers,
                 reactors,
                 backgrounds,
@@ -2206,6 +2218,18 @@ pub fn load_map_from_selection(state: &mut AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 이어진 그림은 데이터 폴더 안에서만 찾는다.
+    #[test]
+    fn outlinks_stay_inside_the_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Data");
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        let path = "Mob/0100100.img/stand/0";
+        assert!(decode_outlink_canvas(&root, path, 0).is_some());
+        let inner = root.join("Npc");
+        assert!(decode_outlink_canvas(&inner, &format!("../{path}"), 0).is_none());
+    }
 
     #[test]
     fn loads_real_map_tooltips() {

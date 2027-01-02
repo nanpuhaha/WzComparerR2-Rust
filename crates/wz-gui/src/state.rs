@@ -142,6 +142,8 @@ pub type MapOpening =
     crossbeam_channel::Receiver<Result<crate::async_io::map_loader::MapHead, String>>;
 
 pub struct MapImages {
+    /// 오브젝트·타일을 읽지 못한 까닭.
+    pub trouble: Option<String>,
     /// 오브젝트·타일을 `wz_db::map_scene::layer_order` 순서(그리는 순서)로.
     pub layers: Vec<MapLayerImage>,
     pub reactors: Vec<crate::reactor::ReactorView>,
@@ -151,6 +153,15 @@ pub struct MapImages {
     pub lifes: Vec<crate::life::LifeView>,
     pub portals: Vec<crate::portal::PortalView>,
     pub illuminants: Vec<crate::illuminant::IlluminantView>,
+}
+
+/// 맵을 여는 일이 잘되지 않은 것.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapTrouble {
+    /// 맵을 열지 못했다. [`AppState::current_map`] 은 부탁한 맵이 아니다.
+    Map(String),
+    /// 맵은 열었지만 타일과 오브젝트를 읽지 못했다.
+    Layers(String),
 }
 
 // ── 로딩 메시지 ───────────────────────────────────────────────────────
@@ -355,6 +366,8 @@ pub struct AppState {
     pub map_images_rx: Option<crossbeam_channel::Receiver<MapImages>>,
     /// 데이터 폴더에서 여는 중인 맵과 그 결과([`crate::async_io::open_map`]).
     pub map_opening: Option<(std::path::PathBuf, i32, MapOpening)>,
+    /// 부탁한 맵이나 그 그림을 읽지 못한 까닭. 무대가 보인다.
+    pub map_trouble: Option<MapTrouble>,
     /// 지금 맵을 읽은 데이터 폴더.
     pub map_root: Option<std::path::PathBuf>,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
@@ -613,6 +626,7 @@ impl Default for AppState {
             map_lines: true,
             map_images_rx: None,
             map_opening: None,
+            map_trouble: None,
             map_root: None,
             avatar_image: None,
             avatar_status: "Body 이미지를 로드하세요".into(),

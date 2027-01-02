@@ -54,6 +54,7 @@ const BLUE: [u8; 4] = [0, 0, 255, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 const YELLOW: [u8; 4] = [255, 255, 0, 255];
 const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+const CYAN: [u8; 4] = [0, 255, 255, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
 
 #[test]
@@ -87,6 +88,7 @@ fn map_render_draws_the_scene_in_map_render_order() {
     // 반전 오브젝트: origin (1,4) 가 (6-1, 4) 로 뒤집혀 (15..21, 10..14).
     assert_eq!(at(&img, 15, 10), MAGENTA);
     assert_eq!(at(&img, 20, 13), MAGENTA);
+    assert_eq!(at(&img, 20, 10), CYAN);
     assert_eq!(at(&img, 22, 12), BLUE, "반전하지 않으면 19..25 가 된다");
     // 앞 배경은 맨 위.
     assert_eq!(at(&img, 25, 15), RED);
@@ -118,6 +120,10 @@ fn map_layers_match_the_rendered_scene() {
         (15, 10, 6, 4)
     );
     assert_eq!(flipped.rgba[..4], MAGENTA);
+    assert_eq!(flipped.rgba[5 * 4..6 * 4], CYAN, "왼쪽 위 점이 오른쪽으로");
+    // 타일끼리는 z 순서(z 1 인 tile/0 이 뒤에 와서 위에 그려진다).
+    assert_eq!(layers[1].rgba[..4], YELLOW);
+    assert_eq!(layers[2].rgba[..4], GREEN);
 }
 
 #[test]

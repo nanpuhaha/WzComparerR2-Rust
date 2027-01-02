@@ -266,6 +266,8 @@ impl Shell {
         // 다른 폴더에서 고른 것은 이름과 설명이 그 폴더의 것이라 새 폴더의 그림과 섞이지 않게 잊는다.
         if before.is_some() && before.as_deref() != self.library.root() {
             self.past.clear();
+            // 앞 폴더에서 열던 맵은 받지 않는다.
+            state.map_opening = None;
             self.look_at(None);
         }
         self.library.poll(ctx);
@@ -741,6 +743,14 @@ mod tests {
             s.reveal.is_none() && d.state.selected.as_deref() == Some("/0100100.img")
         });
         assert_eq!(map_of(&desk), Some(100_000_100));
+
+        // 열지 못한 맵이면 앞 맵을 고른 것처럼 보이지 않는다.
+        let missing = crate::library::nameless(crate::kinds::find("map").unwrap(), 999_999_990);
+        shell.travel(&mut desk, Go::Subject(missing));
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |_, _, t| {
+            has(t, "고른 맵을 열지 못했어요")
+        });
+        assert!(!has(&texts, "젤리 들판"), "{texts:?}");
 
         // 다른 데이터 폴더로 바꾸면 같은 번호라도 그 폴더의 것을 다시 올린다.
         let other = dir.path().join("Other/Data");

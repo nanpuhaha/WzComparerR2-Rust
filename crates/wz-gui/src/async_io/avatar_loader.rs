@@ -383,6 +383,7 @@ pub fn load_avatar_with_equipment_input(state: &mut AppState) {
             render_loaded_avatar(state);
         }
         None => {
+            clear_avatar(state);
             state.avatar_status = "장비 로드 실패".into();
         }
     }

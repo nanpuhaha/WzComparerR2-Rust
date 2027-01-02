@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crossbeam_channel;
 
 use super::*;
-use crate::state::{AppState, LoadMsg, TreeRow};
+use crate::state::{AppState, LoadMsg, MapTrouble, TreeRow};
 use wz_core::dirtree::node_type as nt;
 use wz_core::dirtree::DirTree;
 
@@ -76,12 +76,17 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
             Ok(Ok(head)) => super::map_loader::show_map(state, head),
             Ok(Err(why)) => {
                 state.map_status = format!("맵 {id} 를 열지 못했다: {why}");
+                state.map_trouble = Some(MapTrouble::Map(why));
                 state.map_opening = None;
             }
             Err(crossbeam_channel::TryRecvError::Empty) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
-            Err(crossbeam_channel::TryRecvError::Disconnected) => state.map_opening = None,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                state.map_status = format!("맵 {id} 를 읽다가 멈췄다");
+                state.map_trouble = Some(MapTrouble::Map("읽다가 멈췄어요.".into()));
+                state.map_opening = None;
+            }
         }
     }
     let Some(rx) = &state.map_images_rx else {
@@ -90,6 +95,7 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
     match rx.try_recv() {
         Ok(imgs) => {
             // back 은 이미 동기적으로 로드되었으므로 덮어쓰지 않는다.
+            state.map_trouble = imgs.trouble.map(MapTrouble::Layers);
             state.map_layer_images = imgs.layers;
             state.map_reactor_images = imgs.reactors;
             state.map_background_images = imgs.backgrounds;
