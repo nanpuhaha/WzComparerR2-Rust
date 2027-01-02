@@ -779,7 +779,7 @@ pub fn resolve_object_path(
 
 /// `/A/x.img/a/b` 의 이미지 안 경로(`a/b`)가 실제로 있는지 이미지를 읽어 본다. 이미지 안 경로가
 /// 없으면 참이다. 이름은 대소문자를 가리지 않는다.
-fn inner_path_exists(ft: &crate::state::FileTree<'_>, path: &str) -> bool {
+pub fn inner_path_exists(ft: &crate::state::FileTree<'_>, path: &str) -> bool {
     let Some(end) = path.find(".img") else {
         return true;
     };

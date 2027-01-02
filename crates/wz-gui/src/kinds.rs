@@ -240,8 +240,22 @@ fn skill(r: &Reader<'_>) -> Result<Detail, String> {
     let (book, _) = r.path.split_once("/skill/").ok_or("스킬 경로가 아니에요")?;
     let id = r.path.rsplit('/').next().unwrap_or_default();
     let out = r.read_at("skill.model", book, json!({ "id": id }))?;
+    Ok(skill_facts(&out["skills"][0]))
+}
+
+fn skill_facts(skill: &Value) -> Detail {
     let mut detail = Detail::default();
-    for pair in out["skills"][0]["common"].as_array().into_iter().flatten() {
+    let pairs = |values: &Value| values.as_array().cloned().unwrap_or_default();
+    let mut values = pairs(&skill["common"]);
+    // 옛 스킬은 식 하나가 아니라 레벨마다 값을 적어 둔다. 가장 높은 레벨의 것을 보인다.
+    let levels = pairs(&skill["level_common"]);
+    if let Some(top) = levels.last().filter(|_| values.is_empty()) {
+        values = pairs(top);
+        let count = levels.len().to_string();
+        detail.notes.push(format!("값은 {count}레벨의 것이에요."));
+        detail.facts.push(("마스터 레벨".into(), count));
+    }
+    for pair in &values {
         let (Some(key), Some(value)) = (pair[0].as_str(), pair[1].as_str()) else {
             continue;
         };
@@ -252,7 +266,7 @@ fn skill(r: &Reader<'_>) -> Result<Detail, String> {
             detail.notes.push("값에 든 x는 스킬 레벨이에요.".to_owned());
         }
     }
-    Ok(detail)
+    detail
 }
 
 fn gear(r: &Reader<'_>) -> Result<Detail, String> {
@@ -326,6 +340,24 @@ mod tests {
             assert!(KINDS[..i].iter().all(|k| k.id != kind.id), "{}", kind.id);
             assert!(std::ptr::eq(find(kind.id).unwrap(), kind));
         }
+    }
+
+    /// 레벨마다 값을 적어 둔 옛 스킬은 가장 높은 레벨의 값을 보인다.
+    #[test]
+    fn old_skills_show_their_top_level() {
+        let skill = json!({
+            "common": [],
+            "level_common": [[["damage", "110"]], [["damage", "120"], ["mpCon", "5"]]],
+        });
+        let detail = skill_facts(&skill);
+        let facts: Vec<(&str, &str)> = (detail.facts.iter())
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            facts,
+            [("마스터 레벨", "2"), ("데미지(%)", "120"), ("MP 소비", "5")]
+        );
+        assert_eq!(detail.notes, ["값은 2레벨의 것이에요."]);
     }
 
     #[test]

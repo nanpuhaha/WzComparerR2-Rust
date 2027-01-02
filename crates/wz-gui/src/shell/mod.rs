@@ -107,6 +107,8 @@ pub struct Shell {
     past: Vec<Option<Subject>>,
     /// 이번 프레임에 내용이 부탁한 이동.
     go: Option<Go>,
+    /// 찾는 칸에서 Enter 를 눌렀다. 결과가 오면 맨 위 것을 연다.
+    enter: bool,
     /// 원본 마디를 보이려고 여는 중인 파일과, 열기를 시작했는지.
     reveal: Option<(Located, bool)>,
     /// 데이터 폴더를 고르는 대화상자를 열지.
@@ -125,6 +127,7 @@ impl Default for Shell {
             raw_clip: None,
             past: Vec::new(),
             go: None,
+            enter: false,
             reveal: None,
             pick: false,
         }
@@ -191,6 +194,8 @@ impl Shell {
 
     /// 내용이 부탁한 이동을 한다.
     fn travel(&mut self, go: Go) {
+        // 기다리는 동안 다른 것을 골랐으면 Enter 는 잊는다.
+        self.enter &= go == Go::List;
         match go {
             Go::Subject(subject) => {
                 self.remember();
@@ -240,7 +245,13 @@ impl Shell {
             .or_else(|| async_io::find_data_root(state.archive_path.as_deref()))
             // 다른 폴더의 파일을 열거나 파일을 닫아도 보던 도감은 남는다.
             .or_else(|| self.library.root().map(std::path::Path::to_path_buf));
+        let before = self.library.root().map(std::path::Path::to_path_buf);
         self.library.set_root(&state.ops, root);
+        // 다른 폴더에서 고른 것은 이름과 설명이 그 폴더의 것이라 새 폴더의 그림과 섞이지 않게 잊는다.
+        if before.is_some() && before.as_deref() != self.library.root() {
+            self.past.clear();
+            self.look_at(None);
+        }
         self.library.poll(ctx);
         match self.library.located.take() {
             Some(Ok(at)) => self.reveal = Some((at, false)),
@@ -501,6 +512,49 @@ mod tests {
     fn at(texts: &[(String, egui::Pos2)], text: &str) -> egui::Pos2 {
         let found = texts.iter().find(|(t, _)| t == text);
         found.unwrap_or_else(|| panic!("{text}: {texts:?}")).1
+    }
+
+    /// 찾는 중에 Enter 를 누르면 앞서 찾은 것이 아니라 지금 찾는 말의 것을 연다.
+    #[test]
+    fn enter_waits_for_the_words_on_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Data");
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        shell.library.set_root(&desk.state.ops, Some(root));
+        shell.library.query = "풀잎".into();
+        draw_until(&ctx, &mut shell, &mut desk, |s, _| {
+            !s.library.hits.is_empty()
+        });
+        shell.library.query = "노을".into();
+        shell.enter = true;
+        draw_until(&ctx, &mut shell, &mut desk, |s, _| s.look.subject.is_some());
+        assert_eq!(shell.look.subject.unwrap().name, "노을 젤리");
+        assert!(!shell.enter);
+    }
+
+    /// 데이터 폴더를 바꾸면 앞 폴더에서 고른 것을 남기지 않는다.
+    #[test]
+    fn a_new_folder_forgets_what_was_picked_in_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for root in [&a, &b] {
+            std::fs::create_dir_all(root.join("String")).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        let (mut prefs, _) = Prefs::load(Some(dir.path().join("gui.json")));
+        prefs.set_data_root(&a).unwrap();
+        shell.settle(&ctx, &mut desk, &prefs);
+        let mob = crate::library::nameless(crate::kinds::find("mob").unwrap(), 1);
+        shell.look_at(Some(mob));
+        shell.remember();
+        shell.settle(&ctx, &mut desk, &prefs);
+        assert_eq!(shell.past.len(), 1);
+        prefs.set_data_root(&b).unwrap();
+        shell.settle(&ctx, &mut desk, &prefs);
+        assert!(shell.past.is_empty() && shell.look.subject.is_none());
     }
 
     /// 이름으로 찾아 고르고, 나오는 맵으로 넘어갔다가 돌아와, 원본 마디까지 간다.

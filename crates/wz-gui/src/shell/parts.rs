@@ -67,8 +67,14 @@ fn find_box(ui: &mut egui::Ui, shell: &mut Shell) {
     }
     if response.changed() {
         shell.go = Some(Go::List);
+        shell.enter = false;
     }
     if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        shell.enter = shell.library.wants_hits();
+    }
+    // 아직 찾는 중이면 앞서 찾은 것을 열지 않고 결과를 기다린다.
+    if shell.enter && shell.library.is_answered() {
+        shell.enter = false;
         if let Some(first) = shell.library.hits.first() {
             shell.go = Some(Go::Subject(first.clone()));
         }

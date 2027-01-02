@@ -389,6 +389,12 @@ impl Library {
         !self.query.trim().is_empty() || self.kind.is_some()
     }
 
+    /// [`Self::hits`] 가 지금 찾는 말의 결과인지.
+    pub fn is_answered(&self) -> bool {
+        let asked = (self.query.trim().to_lowercase(), self.kind);
+        self.answered.as_ref() == Some(&asked)
+    }
+
     /// 글자를 칠 때마다 찾되 한 번에 하나만 돌린다. 찾는 동안 바뀐 말은 끝난 뒤에 찾는다.
     fn search(&mut self) {
         let asked = (self.query.trim().to_lowercase(), self.kind);
@@ -949,7 +955,7 @@ fn name_links(ops: &AppOps, root: &Path, detail: &Detail) -> Vec<Links> {
 }
 
 /// 이름표에 없는 대상. 자리는 이름표가 있을 때와 같은 규칙으로 정한다.
-fn nameless(kind: &'static Kind, id: i32) -> Subject {
+pub fn nameless(kind: &'static Kind, id: i32) -> Subject {
     let table = match kind.id {
         "map" => "Map.img",
         "mob" => "Mob.img",
@@ -1128,10 +1134,10 @@ fn archives(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
 }
 
 fn path_in(file: &Path, segs: &[String]) -> Option<String> {
-    let archive = wz_core::WzArchive::open(file).ok()?;
+    let archive = Arc::new(wz_core::WzArchive::open(file).ok()?);
     let tree = archive.read_tree().ok()?;
     let blocks = crate::async_io::dir_block_map(&tree);
-    crate::async_io::resolve_object_path(&tree, &blocks, segs).or_else(|| {
+    let path = crate::async_io::resolve_object_path(&tree, &blocks, segs).or_else(|| {
         // 팩의 엔트리 이름은 루트부터의 전체 경로다(`Mob/0100100.img`).
         let image = segs.iter().position(|s| s.ends_with(".img"))?;
         crate::async_io::resolve_object_path(
@@ -1139,7 +1145,14 @@ fn path_in(file: &Path, segs: &[String]) -> Option<String> {
             &blocks,
             &[&[segs[..=image].join("/")], &segs[image + 1..]].concat(),
         )
-    })
+    })?;
+    // 이미지만 있고 그 안에 대상이 없으면 다른 후보를 본다(`0300.img` 와 `03001.img`).
+    let files = crate::state::FileTree {
+        tree: &tree,
+        dir_blocks: &blocks,
+        archive: &archive,
+    };
+    crate::async_io::inner_path_exists(&files, &path).then_some(path)
 }
 
 #[cfg(test)]
@@ -1151,6 +1164,16 @@ mod tests {
         let root = dir.path().join("Data");
         corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
         (dir, root)
+    }
+
+    /// 이미지가 있어도 그 안에 대상이 없으면 찾은 것이 아니다.
+    #[test]
+    fn a_place_is_found_only_with_its_inner_node() {
+        let (_dir, root) = demo();
+        let file = root.join("Skill/Skill_000.wz");
+        let find = |segs: [&str; 3]| path_in(&file, &segs.map(str::to_owned));
+        assert!(find(["100.img", "skill", "1001005"]).is_some());
+        assert_eq!(find(["100.img", "skill", "1009999"]), None);
     }
 
     /// 그리지 않고 결과가 올 때까지 기다린다.
