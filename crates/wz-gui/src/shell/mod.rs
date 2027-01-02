@@ -307,6 +307,7 @@ impl Shell {
                     .any(|n| dir.join(n).exists())
             });
         self.patch.old.set_root(&state.ops, old);
+        self.patch.settle(self.library.root());
         self.patch.poll(ctx);
         match self.library.located.take() {
             Some(Ok(at)) => self.reveal = Some((at, false)),
@@ -991,6 +992,48 @@ mod tests {
             let page = s.library.page(&mob);
             !page.loading && page.detail.facts.iter().any(|(_, value)| value == "40")
         });
+    }
+
+    /// 파일을 옮긴 몬스터는 경로가 달라도 같은 움직임을 나란히 보인다. 지금 폴더를 바꾸면 앞에서
+    /// 견준 결과는 남지 않는다.
+    #[test]
+    fn a_moved_thing_keeps_its_motion_and_its_mark_leaves_with_the_folder() {
+        use corpus_builder::demo::{write_data_root, Edition};
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str| dir.path().join(name).join("Data");
+        let (old, new, other) = (root("old"), root("new"), root("other"));
+        write_data_root(&old, Edition::Old).unwrap();
+        write_data_root(&new, Edition::New).unwrap();
+        write_data_root(&other, Edition::New).unwrap();
+        let moved = new.join("Mob/Moved");
+        std::fs::create_dir(&moved).unwrap();
+        std::fs::rename(new.join("Mob/Mob_000.wz"), moved.join("Moved_000.wz")).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        shell.library.set_root(&desk.state.ops, Some(new));
+        shell.patch.old.set_root(&desk.state.ops, Some(old));
+        shell.side = Screen::Patch;
+        let key = ("mob", 100_100);
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            s.patch.find(key).is_some()
+        });
+        let row = shell.patch.find(key).unwrap().clone();
+        assert_ne!(row.change.was, row.change.path);
+        shell.travel(&mut desk, Go::Change(row.subject.clone()));
+        let was = Subject {
+            at: Some(row.change.was.clone()),
+            ..row.subject.clone()
+        };
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            let moves = |page: &crate::library::Page| !page.loading && !page.clips.is_empty();
+            moves(s.library.page(&row.subject)) && moves(s.patch.old.page(&was))
+        });
+        assert!(!has(&texts, "이 움직임은 없어요"), "{texts:?}");
+
+        shell.travel(&mut desk, Go::Screen(Screen::Book));
+        shell.library.set_root(&desk.state.ops, Some(other));
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(shell.patch.find(key).is_none());
     }
 
     #[test]

@@ -125,6 +125,7 @@ impl From<DiffEntry> for DiffItem {
             description: entry.description,
             old_value: entry.old_value,
             new_value: entry.new_value,
+            media: false,
         }
     }
 }

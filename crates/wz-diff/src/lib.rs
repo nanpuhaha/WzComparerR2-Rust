@@ -305,6 +305,16 @@ pub struct DiffItem {
     pub old_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_value: Option<String>,
+    /// 바뀐 것이 그림·소리·영상·원시 데이터인지. 표시용 값만으로는 알 수 없고(길이가 같으면 글자도
+    /// 같다), 출력에는 넣지 않는다.
+    #[serde(skip)]
+    pub media: bool,
+}
+
+/// 값이 그림·소리·영상·원시 데이터인지.
+fn is_media(val: Option<&wz_db::NodeValue>) -> bool {
+    use wz_db::NodeValue::{Canvas, RawData, Sound, Video};
+    matches!(val, Some(Canvas(_) | RawData(_) | Sound(_) | Video(_)))
 }
 
 fn format_node_value(val: Option<&wz_db::NodeValue>) -> Option<String> {
@@ -569,6 +579,7 @@ impl DiffEngine {
             description: desc,
             old_value,
             new_value,
+            media: is_media(arena.value(id)),
         }];
         let mut child_ids: Vec<NodeId> = arena.children(id).to_vec();
         child_ids.sort_by(|&a, &b| {
@@ -665,6 +676,7 @@ impl DiffEngine {
                         description: format!("Modified value at {}", path),
                         old_value: format_node_value(o_val),
                         new_value: format_node_value(n_val),
+                        media: is_media(o_val) && is_media(n_val),
                     });
                 }
 
@@ -744,6 +756,34 @@ mod tests {
             sub_property: None,
         };
         (src, png)
+    }
+
+    /// 그림·소리 같은 것이 바뀐 차이에만 `media` 가 켜지고, JSON 에는 나오지 않는다.
+    #[test]
+    fn media_changes_are_marked_but_not_written() {
+        let (_, png) = canvas_source(&[0]);
+        let wider = PngRef {
+            width: 4,
+            ..png.clone()
+        };
+        let convex = |x| NodeValue::Convex(vec![wz_core::image::Vec2 { x, y: 0 }].into());
+        let items = |old: NodeValue, new: NodeValue| {
+            let tree = |value| {
+                let mut arena = Arena::with_root("r");
+                let root = arena.root();
+                arena.add_node(root, "v", Some(value));
+                arena
+            };
+            let (old, new) = (tree(old), tree(new));
+            DiffEngine::diff_arena_nodes(&old, &new, Some(old.root()), Some(new.root()), "")
+        };
+        let picture = items(NodeValue::Canvas(png), NodeValue::Canvas(wider));
+        assert!(picture[0].media);
+        let points = items(convex(1), convex(2));
+        assert_eq!(points[0].old_value, points[0].new_value);
+        assert!(!points[0].media);
+        let json = serde_json::to_value(&picture[0]).unwrap();
+        assert!(json.get("media").is_none());
     }
 
     /// `Pixel` 은 압축 해제된 픽셀 바이트를 본다.

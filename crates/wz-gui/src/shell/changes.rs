@@ -289,19 +289,16 @@ fn pictures(ui: &mut egui::Ui, shell: &mut Shell, [was, now]: [&Subject; 2], mar
         _ => shell.library.page(now).clips.clone(),
     };
     if mark != Mark::Added {
+        // 자리를 옮긴 것은 같은 움직임이라도 경로가 다르므로 이름으로 맞춘다.
         for clip in shell.patch.old.page(was).clips.clone() {
-            if !clips.contains(&clip) {
+            if clip_of(&clips, &clip.0).is_none() {
                 clips.push(clip);
             }
         }
     }
-    if !clips
-        .iter()
-        .any(|(_, path)| shell.look.clip.as_ref() == Some(path))
-    {
-        shell.look.clip = clips.first().map(|(_, path)| path.clone());
-    }
-    let clip = shell.look.clip.clone();
+    let picked = (clips.iter()).find(|(_, path)| shell.look.clip.as_ref() == Some(path));
+    let picked = picked.or(clips.first()).cloned();
+    shell.look.clip = picked.as_ref().map(|(_, path)| path.clone());
     ui.columns(2, |columns| {
         for (ui, before) in columns.iter_mut().zip([true, false]) {
             ui.weak(if before { "이전" } else { "지금" });
@@ -321,16 +318,24 @@ fn pictures(ui: &mut egui::Ui, shell: &mut Shell, [was, now]: [&Subject; 2], mar
             let library = side(shell, before);
             let subject = if before { was } else { now };
             let page = library.page(subject);
-            let here = |clip: &&str| page.clips.iter().any(|(_, path)| path == clip);
-            let clip = clip.as_deref();
-            if !page.loading && clip.is_some() && clip.filter(here).is_none() {
+            let own = picked
+                .as_ref()
+                .and_then(|(name, _)| clip_of(&page.clips, name));
+            if !page.loading && picked.is_some() && own.is_none() {
                 book::paint_state(ui, area, &ArtState::Missing("이 움직임은 없어요".into()));
                 continue;
             }
-            book::picture_in(ui, library, subject, clip, area);
+            let own = own.map(str::to_owned);
+            book::picture_in(ui, library, subject, own.as_deref(), area);
         }
     });
     book::clip_chips(ui, &clips, &mut shell.look.clip);
+}
+
+/// 이름이 `name` 인 움직임의 경로.
+fn clip_of<'a>(clips: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let found = clips.iter().find(|(own, _)| own == name);
+    found.map(|(_, path)| path.as_str())
 }
 
 /// 도감이 보이는 값 가운데 바뀐 것.
@@ -437,11 +442,13 @@ fn raw_values(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject) {
                 let gone = item.diff_type == missing;
                 (!gone).then(|| value.clone().unwrap_or_else(|| "있음".into()))
             };
-            (
-                name.to_owned(),
-                there(&item.old_value, DiffType::Append),
-                there(&item.new_value, DiffType::Delete),
-            )
+            let before = there(&item.old_value, DiffType::Append);
+            let mut after = there(&item.new_value, DiffType::Delete);
+            // 점이 여럿인 값은 개수만 적혀 있어 글자가 같을 수 있다.
+            if before == after {
+                after = after.map(|value| format!("{value} (내용이 달라요)"));
+            }
+            (name.to_owned(), before, after)
         })
         .collect();
     let pictures = details.items.len() - values.len();

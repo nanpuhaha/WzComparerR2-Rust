@@ -491,10 +491,10 @@ fn compare(old: Option<&Image>, new: Option<&Image>, inner: &str) -> Vec<DiffIte
 /// 그림이 어디에 있는지 적어 둔 값. 그림이 바뀌면 함께 바뀐다.
 const PICTURE_REFS: [&str; 3] = ["_hash", "_outlink", "_inlink"];
 
-/// 값이 바뀐 차이인지(그림이나 소리가 아니라).
+/// 값이 바뀐 차이인지(그림이나 소리가 아니라). 생기거나 없어진 그림은 값으로 센다.
 pub fn is_value(item: &DiffItem) -> bool {
     let name = item.path.rsplit('/').next().unwrap_or_default();
-    let value = item.diff_type != DiffType::Changed || item.old_value != item.new_value;
+    let value = item.diff_type != DiffType::Changed || !item.media;
     value && !PICTURE_REFS.contains(&name)
 }
 
@@ -511,7 +511,7 @@ fn images(root: &Path, area: &str, files: &mut Files) -> Side {
     // 한 파일짜리 옛 배치(`Mob.wz`).
     let old = root.join(format!("{base}.wz"));
     if old.is_file() {
-        walk.file(&old, base);
+        walk.file(&old, base, base);
     }
     for (pack, tree) in files.packs(root) {
         // 팩의 이름은 안에 든 것과 다를 수 있으므로 안의 경로로 고른다.
@@ -553,7 +553,8 @@ impl Walk<'_> {
         let Ok(mut entries) = entries else {
             return self.unread(dir, path);
         };
-        entries.sort();
+        // 이름이 같으면 단독 이미지(`Mob/0100100.img`)가 파일에 든 것을 이기므로 뒤에 읽는다.
+        entries.sort_by_cached_key(|entry| (is_image(entry), entry.clone()));
         parents.push(real);
         let own = path.rsplit('/').next().unwrap_or(path);
         for entry in entries {
@@ -567,29 +568,37 @@ impl Walk<'_> {
                 if under(&plain, self.area) || under(self.area, &plain) {
                     self.folder(&entry, &path, parents);
                 }
+            } else if name.starts_with('.') {
+                // 앱도 읽지 않는 숨은 파일.
+            } else if is_image(&entry) {
+                self.file(&entry, path, &format!("{path}/{name}"));
             } else if let Some(stem) = name.strip_suffix(".wz") {
                 // `Mob/Mob_000.wz` 는 `Mob` 의 내용이고, `Mob/Other.wz` 는 `Mob/Other` 의 내용이다.
                 let number = stem.strip_prefix(own).map(|rest| rest.strip_prefix('_'));
                 let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
                 if stem == own || number.flatten().is_some_and(digits) {
-                    self.file(&entry, path);
+                    self.file(&entry, path, path);
                 } else {
-                    self.file(&entry, &format!("{path}/{stem}"));
+                    let path = format!("{path}/{stem}");
+                    self.file(&entry, &path, &path);
                 }
             }
         }
         parents.pop();
     }
 
-    fn file(&mut self, file: &Path, path: &str) {
+    /// 파일 하나의 내용을 `path` 에 둔다. 읽지 못하면 `holds` 에 무엇이 있는지 모르는 것이다.
+    fn file(&mut self, file: &Path, path: &str, holds: &str) {
         let Some(archive) = self.files.archive(file) else {
-            return self.side.hide(path);
+            return self.side.hide(holds);
         };
         let Ok(tree) = archive.read_tree() else {
-            return self.unread(file, path);
+            return self.unread(file, holds);
         };
         let (side, area) = (&mut *self.side, self.area);
-        entries(file, &tree, path, true, &mut |path, image| {
+        // 단독 이미지에는 체크섬이 없다.
+        let of_content = !archive.is_standalone_img();
+        entries(file, &tree, path, of_content, &mut |path, image| {
             side.add(area, path, image);
         });
     }
@@ -598,6 +607,12 @@ impl Walk<'_> {
         self.files.unread.push(at.display().to_string());
         self.side.hide(path);
     }
+}
+
+/// 단독 이미지 파일(`.img`)인지.
+fn is_image(file: &Path) -> bool {
+    let extension = file.extension();
+    extension.is_some_and(|ext| ext.eq_ignore_ascii_case("img")) && !file.is_dir()
 }
 
 /// 파일 하나의 이미지를 모두 `add(가상 경로, 이미지)` 에 넘긴다.
@@ -735,6 +750,23 @@ impl Patch {
             }
             send(News::Done);
         });
+    }
+
+    /// 견준 폴더가 지금의 두 폴더가 아니면 잊는다. 앞 폴더에서 바뀐 것을 지금 폴더의 것에 표시하지
+    /// 않게 한다.
+    pub fn settle(&mut self, new: Option<&Path>) {
+        let now = self.old.root().zip(new);
+        let asked = self.asked.as_ref();
+        if asked.is_some_and(|(old, new)| now != Some((old, new))) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.asked = None;
+            self.rx = None;
+            self.reading = None;
+            self.rows.clear();
+            self.unread.clear();
+            self.details.clear();
+            self.details_rx.clear();
+        }
     }
 
     /// 폴더를 다시 고른 것처럼 처음부터 견준다. 읽어 둔 그림과 값도 다시 읽는다.
@@ -882,8 +914,8 @@ mod tests {
         assert!(found.is_empty(), "{:?}", found.len());
     }
 
-    /// 이미지 하나(`Mob/0100100.img`)를 든 `Packs/Anything.ms` 만 있는 데이터 폴더.
-    fn packed(root: &Path, level: i32, color: u8) {
+    /// 레벨과 아이콘이 든 몬스터 이미지.
+    fn mob_image(level: i32, color: u8) -> Vec<u8> {
         use corpus_builder::WzBuilder;
         let mut b = WzBuilder::new();
         let marker = b.root_property_begin();
@@ -892,7 +924,12 @@ mod tests {
         b.property_end(info, 1);
         b.canvas_plain("icon", 2, 2, 2, 0, 1, &[color; 16]);
         b.root_property_end(marker, 2);
-        let body = b.into_vec();
+        b.into_vec()
+    }
+
+    /// 이미지 하나(`Mob/0100100.img`)를 든 `Packs/Anything.ms` 만 있는 데이터 폴더.
+    fn packed(root: &Path, level: i32, color: u8) {
+        let body = mob_image(level, color);
         let pack = corpus_builder::ms_v2_pack("Anything.ms", &[("Mob/0100100.img", &body)]);
         std::fs::create_dir_all(root.join("Packs")).unwrap();
         std::fs::write(root.join("Packs/Anything.ms"), pack).unwrap();
@@ -917,6 +954,58 @@ mod tests {
         assert_eq!(marks(&root("same", 1000, 10)), []);
         assert_eq!(marks(&root("value", 2000, 10)), [(100_100, Mark::Changed)]);
         assert_eq!(marks(&root("color", 1000, 20)), [(100_100, Mark::Redrawn)]);
+    }
+
+    /// 단독 이미지(`Mob/0100100.img`)도 견주고, 같은 이름이 파일 안에 있으면 단독 이미지가 이긴다.
+    #[test]
+    fn standalone_images_are_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let single = |root: &Path, level, color| {
+            std::fs::create_dir_all(root.join("Mob")).unwrap();
+            let image = mob_image(level, color);
+            std::fs::write(root.join("Mob/0100100.img"), image).unwrap();
+        };
+        let mob = crate::kinds::find("mob").unwrap();
+        let marks = |old: &Path, new: &Path| -> Vec<(i32, Mark)> {
+            let (found, unread) = changes(&mut Files::default(), mob, old, new);
+            assert_eq!(unread, [""; 0]);
+            found.iter().map(|c| (c.id, c.mark)).collect()
+        };
+        let pack = dir.path().join("pack");
+        packed(&pack, 1000, 10);
+        let root = |name: &str, level, color| {
+            let root = dir.path().join(name);
+            single(&root, level, color);
+            root
+        };
+        let same = root("same", 1000, 10);
+        assert_eq!(marks(&pack, &same), [], "팩에서 꺼낸 것은 바뀐 것이 아니다");
+        let value = root("value", 2000, 10);
+        assert_eq!(marks(&pack, &value), [(100_100, Mark::Changed)]);
+        assert_eq!(marks(&same, &value), [(100_100, Mark::Changed)]);
+        let color = root("color", 1000, 20);
+        assert_eq!(marks(&same, &color), [(100_100, Mark::Redrawn)]);
+
+        let (_dir, old, _) = roots();
+        let over = dir.path().join("over");
+        corpus_builder::demo::write_data_root(&over, corpus_builder::demo::Edition::Old).unwrap();
+        single(&over, 2000, 10);
+        assert_eq!(marks(&old, &over), [(100_100, Mark::Changed)]);
+    }
+
+    /// 개수만 적히는 값은 글자가 같아도 값이고, 크기가 바뀐 그림은 글자가 달라도 그림이다.
+    #[test]
+    fn values_are_told_from_pictures_by_their_type() {
+        let item = |media, old: &str, new: &str| DiffItem {
+            path: "area".into(),
+            diff_type: DiffType::Changed,
+            description: String::new(),
+            old_value: Some(old.into()),
+            new_value: Some(new.into()),
+            media,
+        };
+        assert!(is_value(&item(false, "convex:4", "convex:4")));
+        assert!(!is_value(&item(true, "10x10@2", "12x10@2")));
     }
 
     /// 다른 폴더로 옮긴 것은 없어지고 생긴 것이 아니다. 내용이 같으면 바뀐 것도 아니다.
