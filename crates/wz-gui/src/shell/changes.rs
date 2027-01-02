@@ -6,7 +6,7 @@ use super::{book, offers, parts, theme, Folder, Go, Shell};
 use crate::desk::Desk;
 use crate::kinds::KINDS;
 use crate::library::{ArtState, Library, Subject};
-use crate::patch::{self, Mark, Row};
+use crate::patch::{self, Mark, Patch, Row};
 use crate::tools::Screen;
 
 /// 바뀐 값을 한 번에 보이는 수.
@@ -43,10 +43,9 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
         ui.heading(&subject.name);
         if shell.patch.reading.is_some() {
             reading(ui, shell);
-        } else if shell.patch.broken {
-            ui.label("견주다가 멈춰서, 바뀌었는지 알 수 없어요. 목록의 \"더 보기\"에서 다시 견줄 수 있어요.");
         } else {
-            ui.label("두 폴더에서 똑같아요. 이번에 바뀌지 않았어요.");
+            ui.label(absent(&shell.patch));
+            unread(ui, &shell.patch.unread);
         }
         return;
     };
@@ -54,6 +53,17 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
         .id_salt(("change", subject.key()))
         .auto_shrink([false, false])
         .show(ui, |ui| change(ui, shell, &row));
+}
+
+/// 바뀐 것에 없는 대상에게 하는 말. 다 견주지 못했으면 같다고 하지 않는다.
+fn absent(patch: &Patch) -> &'static str {
+    if patch.broken {
+        "견주다가 멈춰서, 바뀌었는지 알 수 없어요. 목록의 \"더 보기\"에서 다시 견줄 수 있어요."
+    } else if !patch.unread.is_empty() {
+        "바뀐 것에는 없지만, 읽지 못한 파일이 있어서 이것도 견주었는지는 알 수 없어요."
+    } else {
+        "두 폴더에서 똑같아요. 이번에 바뀌지 않았어요."
+    }
 }
 
 /// 견줄 폴더가 모자랄 때.
@@ -485,6 +495,16 @@ fn raw_values(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thing_is_the_same_only_when_everything_was_read() {
+        let mut patch = Patch::default();
+        assert!(absent(&patch).contains("똑같아요"));
+        patch.unread.push("Npc_000.wz".to_owned());
+        assert!(absent(&patch).contains("알 수 없어요"));
+        patch.broken = true;
+        assert!(absent(&patch).contains("멈춰서"));
+    }
 
     #[test]
     fn facts_split_into_moved_and_same() {
