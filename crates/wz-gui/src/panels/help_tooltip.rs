@@ -79,8 +79,6 @@ impl HelpTooltipPanelState {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut HelpTooltipPanelState) {
-    ui.heading("HelpTooltip (String/ToolTipHelp.img)");
-
     ui.horizontal(|ui| {
         ui.label("String_000.wz:");
         if let Some(p) = &state.string_wz {

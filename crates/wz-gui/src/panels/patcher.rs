@@ -197,8 +197,6 @@ impl PatcherPanelState {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut PatcherPanelState) {
-    ui.heading("Patcher (패치 생성/적용)");
-
     // ── 파일 선택 (원본 buttonXOpen1/buttonXOpen2) ──
     ui.horizontal(|ui| {
         ui.label("패치 파일:");

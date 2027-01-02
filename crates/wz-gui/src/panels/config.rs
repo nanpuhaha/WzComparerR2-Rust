@@ -190,8 +190,6 @@ fn is_custom_css_section(section: &str) -> bool {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut ConfigPanelState) {
-    ui.heading("Config (Setting.config)");
-
     // ── 경로/로드/저장 ──
     ui.horizontal(|ui| {
         ui.label("경로:");

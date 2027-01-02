@@ -20,6 +20,7 @@
 //!
 //! 컨테이너(PKG1/PKG2/MS) writer 는 Phase 1.3 에서 추가한다.
 
+pub mod demo;
 mod ms_pack;
 
 use std::io::Write;

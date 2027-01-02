@@ -133,6 +133,28 @@ crossbeam-channel = "0.5"
 렌더 테스트는 WARP 소프트웨어 어댑터가 있는 Windows 에서만 돈다.
 (아래는 PoC 당시 계획이다: `members` 에 넣고 CI `rust-gates` 는 헤드리스로만 돌린다.)
 
+### 3.5 화면 방식과 도구 표 (#256)
+
+위 3.1 의 파일 이름은 PoC 당시 계획이다. 지금 창의 구조는 이렇다.
+
+- `tools.rs` 의 `TOOLS`: GUI 기능의 표. 기능마다 이름, 한 줄 설명, 속한 화면, 그리는 함수가 있다.
+  기능을 더할 때는 패널 함수를 만들고 여기에 한 줄을 더한다. 기억할 값이 있으면 `Desk` 에 그 상태를
+  더한다. 메뉴나 탭은 늘리지 않는다.
+- `tools.rs` 의 `Screen`: 사용자의 물음으로 나눈 화면 넷. 도감("이게 뭐지?"), 무대("올려 보면 어떨까?"),
+  패치 읽기("뭐가 바뀌었지?"), 작업대("원본엔 어떻게 있지?"). 프로그램 자체에 대한 일은 메뉴에서 연다.
+- `shell/`: 화면 방식(`Arrangement`). 배치만 정하고 내용은 `shell/parts.rs` 의 조각을 쓴다.
+  옵션 창에서 바꾸며, 바꿔도 `Desk`(열어 둔 파일·맵·입력하던 값)와 `Shell`(연 도구)이 남는다.
+  예전 화면(`shell/classic.rs`)도 같은 표를 순서대로 늘어놓은 것이다.
+- `prefs.rs`: 이 GUI 만의 설정 `gui.json`. 원본과 나눠 쓰는 `Setting.config` 에는 원본에 없는 값을
+  넣지 않는다.
+
+화면을 눈으로 확인할 때는 지어낸 그림과 이름만 든 데이터 폴더를 만들어 쓴다.
+
+```bash
+cargo run -p corpus-builder -- --demo target/demo/Data
+cargo run --manifest-path crates/wz-gui/Cargo.toml -- target/demo/Data/Map/Map/Map1/Map1_000.wz
+```
+
 ---
 
 ## 4. 코어 서브시스템 연동

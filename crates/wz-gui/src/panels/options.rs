@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 use wz_config::ConfigDocument;
 
+use crate::prefs::Prefs;
+use crate::shell::Arrangement;
+
 /// 원본 `cmbWzEncoding` 항목: (코드 페이지, 이름).
 pub const WZ_ENCODINGS: [(i32, &str); 7] = [
     (0, "기본"),
@@ -241,8 +244,24 @@ impl OptionsState {
     }
 }
 
+/// 화면 방식 고르기. 고르면 바로 바뀌고 기억한다([`Prefs`], `gui.json`).
+fn arrangement(ui: &mut egui::Ui, prefs: &mut Prefs, status: &mut String) {
+    ui.strong("화면 방식");
+    let mut picked = prefs.arrangement();
+    for choice in Arrangement::ALL {
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut picked, choice, choice.name());
+            ui.weak(choice.about());
+        });
+    }
+    if picked != prefs.arrangement() {
+        *status = prefs.set_arrangement(picked).err().unwrap_or_default();
+    }
+    ui.small("고르면 바로 바뀌고 기억해요. 열어 둔 파일과 맵은 그대로예요.");
+}
+
 /// 옵션 창. 저장하면 `true`(트리 정렬을 바꿔야 한다).
-pub fn show(ctx: &egui::Context, state: &mut OptionsState) -> bool {
+pub fn show(ctx: &egui::Context, state: &mut OptionsState, prefs: &mut Prefs) -> bool {
     if !state.open {
         return false;
     }
@@ -253,6 +272,8 @@ pub fn show(ctx: &egui::Context, state: &mut OptionsState) -> bool {
         .open(&mut open)
         .resizable(false)
         .show(ctx, |ui| {
+            arrangement(ui, prefs, &mut state.status);
+            ui.separator();
             ui.label(format!("설정 파일: {}", state.path.display()));
             let d = &mut state.draft;
             ui.checkbox(&mut d.sort_on_open, "WZ 파일을 열 때 정렬");
