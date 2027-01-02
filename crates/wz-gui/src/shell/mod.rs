@@ -268,6 +268,7 @@ impl Shell {
             self.past.clear();
             // 앞 폴더에서 열던 맵은 받지 않는다.
             state.map_opening = None;
+            self.stage.leave_root();
             self.look_at(None);
         }
         self.library.poll(ctx);
@@ -761,6 +762,31 @@ mod tests {
         draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
             map_of(d) == Some(100_000_100) && d.state.map_root.as_deref() == Some(&*other)
         });
+    }
+
+    /// 무대에 그림을 올린 채 데이터 폴더를 바꾸면, 앞 폴더에서 고른 이름이 남지 않는다.
+    #[test]
+    fn a_picture_leaves_the_stage_with_its_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, other) = (dir.path().join("Data"), dir.path().join("Other/Data"));
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        corpus_builder::demo::write_data_root(&other, corpus_builder::demo::Edition::Old).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        let mut prefs = Prefs::default();
+        let _ = prefs.set_data_root(&root);
+        shell.settle(&ctx, &mut desk, &prefs);
+        let kind = crate::kinds::find("item").unwrap();
+        let mut picked = crate::library::nameless(kind, 2_000_000);
+        picked.name = "앞 폴더의 물약".into();
+        shell.travel(&mut desk, Go::Subject(picked));
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(has(&texts, "앞 폴더의 물약"), "{texts:?}");
+        let _ = prefs.set_data_root(&other);
+        shell.settle(&ctx, &mut desk, &prefs);
+        assert_eq!(shell.library.root(), Some(&*other));
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!has(&texts, "앞 폴더의 물약"), "{texts:?}");
     }
 
     /// "올린 것" 칸을 닫아도 무대의 캐릭터는 움직이고, 다 벗기면 다시 나오지 않는다.

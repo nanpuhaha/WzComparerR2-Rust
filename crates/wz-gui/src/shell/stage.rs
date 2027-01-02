@@ -41,6 +41,16 @@ pub struct Stage {
     worn: Worn,
 }
 
+impl Stage {
+    /// 데이터 폴더가 바뀌었다. 앞 폴더에서 고른 그림을 새 폴더의 그림으로 그리지 않게 내린다.
+    pub fn leave_root(&mut self) {
+        self.followed = None;
+        if matches!(self.scene, Scene::Picture(_)) {
+            self.scene = Scene::Map;
+        }
+    }
+}
+
 /// 올려 둔 캐릭터 그림의 해시와 텍스처.
 type Worn = Option<(u64, egui::TextureHandle)>;
 
@@ -183,8 +193,12 @@ fn avatar(ui: &mut egui::Ui, worn: &mut Worn, state: &AppState, area: egui::Rect
 /// 올린 맵의 이름과 거리. 이름표를 읽기 전이면 번호로 적는다.
 pub fn map_title(shell: &mut Shell, state: &AppState) -> Option<(String, Option<String>)> {
     let id = state.current_map.as_ref()?.info.map_id?;
-    if let Some(subject) = shell.library.named("map", id) {
-        return Some((subject.name.clone(), subject.street.clone()));
+    // 다른 폴더에서 올린 맵에 지금 폴더의 이름을 붙이지 않는다.
+    let root = state.map_root.as_deref();
+    if root.is_none() || root == shell.library.root() {
+        if let Some(subject) = shell.library.named("map", id) {
+            return Some((subject.name.clone(), subject.street.clone()));
+        }
     }
     let (street, name) = crate::panels::minimap_panel::map_names(state);
     Some((name.unwrap_or_else(|| format!("맵 {id}")), street))
@@ -376,14 +390,25 @@ fn wear(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
     async_io::load_avatar_with_equipment_input(state);
 }
 
-/// `"Cap:1000000,Coat:1040000"` 에서 그 칸만 바꾼다.
+/// 함께 입을 수 없는 칸. 한벌옷은 상의와 하의를 대신하고, 캐시 무기는 무기를 대신한다.
+fn clashes(a: &str, b: &str) -> bool {
+    const PAIRS: [(&str, &str); 3] = [
+        ("Longcoat", "Coat"),
+        ("Longcoat", "Pants"),
+        ("CashWeapon", "Weapon"),
+    ];
+    let is = |x: &str, y: &str| x.eq_ignore_ascii_case(y);
+    is(a, b) || (PAIRS.iter()).any(|(x, y)| (is(a, x) && is(b, y)) || (is(a, y) && is(b, x)))
+}
+
+/// `"Cap:1000000,Coat:1040000"` 에서 그 칸과, 함께 입을 수 없는 칸을 바꾼다.
 fn with_slot(worn: &str, slot: &str, id: i32) -> String {
     let mut parts: Vec<String> = worn
         .split(',')
         .map(str::trim)
         .filter(|part| {
             let name = part.split(':').next().unwrap_or_default().trim();
-            !part.is_empty() && !name.eq_ignore_ascii_case(slot)
+            !part.is_empty() && !clashes(name, slot)
         })
         .map(str::to_owned)
         .collect();
@@ -403,6 +428,11 @@ mod tests {
             "Coat:2,cap:3",
             "같은 칸은 바꾸고 다른 칸은 둔다"
         );
+        let worn = "Cap:1,Coat:2,Pants:3,Weapon:4";
+        let long = with_slot(worn, "Longcoat", 5);
+        assert_eq!(long, "Cap:1,Weapon:4,Longcoat:5");
+        assert_eq!(with_slot(&long, "Pants", 6), "Cap:1,Weapon:4,Pants:6");
+        assert_eq!(with_slot("Weapon:4", "CashWeapon", 7), "CashWeapon:7");
     }
 
     #[test]
