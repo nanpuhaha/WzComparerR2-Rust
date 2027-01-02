@@ -162,19 +162,15 @@ fn list(ui: &mut egui::Ui, shell: &mut Shell) {
         }
         return;
     }
-    egui::ScrollArea::vertical()
-        .id_salt(("changes", shell.library.kind, shell.mark.map(Mark::name)))
-        .auto_shrink([false, false])
-        .show_rows(ui, book::ROW, rows.len(), |ui, range| {
-            for i in &rows[range] {
-                let row = shell.patch.rows[*i].clone();
-                let sub = format!("{} · {}", row.change.mark.name(), row.subject.kind.name);
-                let library = side(shell, row.change.mark == Mark::Removed);
-                if book::row_with(ui, library, &row.subject, &sub).clicked() {
-                    shell.go = Some(Go::Change(row.subject.clone()));
-                }
-            }
-        });
+    let salt = ("changes", shell.library.kind, shell.mark.map(Mark::name));
+    book::rows(ui, salt, rows.len(), |ui, i| {
+        let row = shell.patch.rows[rows[i]].clone();
+        let sub = format!("{} · {}", row.change.mark.name(), row.subject.kind.name);
+        let library = side(shell, row.change.mark == Mark::Removed);
+        if book::row_with(ui, library, &row.subject, &sub).clicked() {
+            shell.go = Some(Go::Change(row.subject.clone()));
+        }
+    });
 }
 
 /// 그 버전의 자료실.
@@ -261,7 +257,7 @@ fn steps(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject) {
     let near = |to: Option<usize>| to.and_then(|i| rows.get(i)).map(|i| of(i).clone());
     let (before, after) = (near(at.checked_sub(1)), near(Some(at + 1)));
     let count = format!("{} / {}", at + 1, rows.len());
-    for (name, to) in [("이전 것", before), ("다음 것", after)] {
+    for (name, to) in [("앞 항목", before), ("뒤 항목", after)] {
         if ui
             .add_enabled(to.is_some(), egui::Button::new(name))
             .clicked()

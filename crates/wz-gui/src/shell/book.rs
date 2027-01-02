@@ -10,6 +10,8 @@ use crate::tools::Screen;
 /// 목록 한 줄의 높이와 그 안 그림의 한 변.
 pub const ROW: f32 = 46.0;
 const THUMB: f32 = 34.0;
+/// 목록 한 칸의 가장 좁은 너비.
+const COLUMN: f32 = 300.0;
 /// 이보다 넓으면 그림과 글을 나란히 둔다.
 const TWO_COLUMNS: f32 = 720.0;
 /// 처음 화면에 보일, 방금 본 것의 수.
@@ -163,14 +165,34 @@ fn hits(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>) {
     } else {
         format!("{count}개")
     });
+    let kind = library.kind;
+    rows(ui, ("hits", kind), count, |ui, i| {
+        // 줄을 그리는 동안 그림을 부르느라 `library` 를 고쳐 쓰므로 베껴 둔다.
+        let subject = library.hits[i].clone();
+        row(ui, library, go, &subject);
+    });
+}
+
+/// 줄 `count` 개를 스크롤되게 놓는다. 넓으면 여러 칸으로 나누고, 보이는 것만 `show` 로 그린다.
+pub fn rows(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    count: usize,
+    mut show: impl FnMut(&mut egui::Ui, usize),
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let columns = ((ui.available_width() / COLUMN) as usize).clamp(1, 5);
+    let width = ui.available_width() / columns as f32 - gap;
     egui::ScrollArea::vertical()
-        .id_salt(("hits", library.kind))
+        .id_salt(salt)
         .auto_shrink([false, false])
-        .show_rows(ui, ROW, count, |ui, range| {
-            // 줄을 그리는 동안 그림을 부르느라 `library` 를 고쳐 쓰므로 보이는 줄만 베껴 둔다.
-            let shown = library.hits[range].to_vec();
-            for subject in &shown {
-                row(ui, library, go, subject);
+        .show_rows(ui, ROW, count.div_ceil(columns), |ui, range| {
+            for line in range {
+                ui.horizontal(|ui| {
+                    for i in (line * columns..count).take(columns) {
+                        ui.allocate_ui(egui::vec2(width, ROW), |ui| show(ui, i));
+                    }
+                });
             }
         });
 }

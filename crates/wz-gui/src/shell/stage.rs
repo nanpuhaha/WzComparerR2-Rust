@@ -214,8 +214,13 @@ fn empty(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
             ui.label("맵을 여는 중이에요.");
             return;
         }
-        ui.heading("아직 올린 것이 없어요");
-        ui.label("도감에서 맵이나 몬스터를 고르면 여기에 나와요.");
+        if state.skill_view.is_some() {
+            ui.heading("이펙트를 띄울 맵이 없어요");
+            ui.label("도감에서 맵을 고르면 그 위에 나와요.");
+        } else {
+            ui.heading("아직 올린 것이 없어요");
+            ui.label("도감에서 맵이나 몬스터를 고르면 여기에 나와요.");
+        }
         if state.tree.is_some() {
             ui.add_space(6.0);
             if ui.button("열어 둔 파일에서 맵 고르기").clicked() {
