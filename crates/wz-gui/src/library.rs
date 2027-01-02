@@ -143,11 +143,11 @@ pub struct Art {
 impl Art {
     /// `time` 초에 보일 프레임과, 다음 프레임까지 남은 시간(한 장이면 `None`).
     pub fn frame_at(&self, time: f64) -> Option<(&egui::TextureHandle, Option<f64>)> {
-        let total: u32 = self.frames.iter().map(|(_, ms)| ms).sum();
-        if self.frames.len() < 2 || total == 0 {
+        let total: f64 = self.frames.iter().map(|(_, ms)| f64::from(*ms)).sum();
+        if self.frames.len() < 2 || total <= 0.0 {
             return self.frames.first().map(|(t, _)| (t, None));
         }
-        let mut at = (time * 1000.0) % f64::from(total);
+        let mut at = (time * 1000.0) % total;
         for (texture, ms) in &self.frames {
             if at < f64::from(*ms) {
                 return Some((texture, Some((f64::from(*ms) - at) / 1000.0)));
@@ -316,7 +316,9 @@ impl Library {
         }
         self.tick += 1;
         while let Ok((generation, done)) = self.rx.try_recv() {
-            if generation == self.generation.load(Ordering::SeqCst) {
+            // 저장한 결과는 그사이 데이터 폴더가 바뀌어도 알린다.
+            let saved = matches!(done, Done::Saved { .. });
+            if saved || generation == self.generation.load(Ordering::SeqCst) {
                 self.take(ctx, done);
             }
         }
@@ -604,7 +606,7 @@ impl Library {
         };
         self.locating = true;
         let subject = subject.clone();
-        self.spawn(move |_| Done::Located(locate(&root, &subject)));
+        self.spawn(move |ops| Done::Located(locate(ops, &root, &subject)));
     }
 
     /// 뒤 스레드에서 `make` 로 만든 내용을 `out` 에 쓴다. 결과는 [`Self::saved`] 로 온다. `file` 을
@@ -852,7 +854,7 @@ fn raw_value(node: &Value) -> String {
         // 이미지와 폴더는 열어 보기 전에는 수를 모른다.
         None => String::new(),
         Some(kind) => match value {
-            Value::String(text) if kind == "Uol" => format!("→ {text}"),
+            Value::String(text) if kind == "UOL" => format!("→ {text}"),
             Value::String(text) => text.clone(),
             Value::Null => String::new(),
             other => other.to_string(),
@@ -1055,82 +1057,79 @@ fn clip(ops: &AppOps, root: &Path, path: &str) -> Result<Picture, String> {
     .map_err(|err| err.message)
 }
 
-/// 대상 마디가 든 파일과 그 안 트리 경로(`/0100100.img`). 폴더의 팩, 한 파일짜리 옛 배치(`Mob.wz`),
-/// `Packs` 순서로 찾는다.
-fn locate(root: &Path, subject: &Subject) -> Result<Located, String> {
-    for segs in candidates(subject) {
-        let Some(image) = segs.iter().position(|s| s.ends_with(".img")) else {
-            continue;
-        };
-        let (dirs, rest) = segs.split_at(image);
-        for dir in folders(root, dirs) {
-            for file in archives(&dir, &["wz"]) {
-                if let Some(path) = path_in(&file, rest) {
-                    return Ok((file, path));
-                }
-            }
-        }
-        let old = root.join(format!("{}.wz", segs[0]));
-        if old.is_file() {
-            if let Some(path) = path_in(&old, &segs[1..]) {
-                return Ok((old, path));
-            }
-        }
-        let in_pack = |p: &PathBuf| {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            name.to_lowercase().starts_with(&segs[0].to_lowercase())
-        };
-        for file in archives(&root.join("Packs"), &["ms", "mn"]) {
-            if in_pack(&file) {
-                if let Some(path) = path_in(&file, &segs) {
-                    return Ok((file, path));
-                }
+/// 대상 마디가 든 파일과 그 안 트리 경로(`/0100100.img`).
+fn locate(ops: &AppOps, root: &Path, subject: &Subject) -> Result<Located, String> {
+    let path = resolve(ops, root, subject)?;
+    place(root, &path).ok_or_else(|| "이 항목이 든 원본 파일을 찾지 못했어요.".into())
+}
+
+/// 가상 경로 `path` 가 든 파일과 그 안 트리 경로. 여러 파일에 있으면 앱이 여는 것을 고른다
+/// (wz-app `dir_child`): `Packs` 의 뒤 팩부터, 그다음 얕은 폴더의 것부터.
+fn place(root: &Path, path: &str) -> Option<Located> {
+    let segs: Vec<String> = path.split('/').map(str::to_owned).collect();
+    let image = segs.iter().position(|s| s.ends_with(".img"))?;
+    let packs = wz_core::packs::files(root).unwrap_or_default();
+    let trees = wz_core::packs::read_trees(&packs, &|| false).unwrap_or_default();
+    for (file, tree) in packs.into_iter().zip(trees).rev() {
+        let holds = tree.is_ok_and(|tree| {
+            let blocks = crate::async_io::dir_block_map(&tree);
+            crate::async_io::resolve_object_path(&tree, &blocks, &segs[..=image]).is_some()
+        });
+        if holds {
+            if let Some(path) = path_in(&file, &segs) {
+                return Some((file, path));
             }
         }
     }
-    Err("이 항목이 든 원본 파일을 찾지 못했어요.".into())
-}
-
-/// `dirs` 가 가리키는 폴더들. 빈 조각은 아무 폴더다.
-fn folders(root: &Path, dirs: &[String]) -> Vec<PathBuf> {
-    let mut out = vec![root.to_path_buf()];
-    for seg in dirs {
-        out = out
-            .iter()
-            .flat_map(|dir| {
-                if !seg.is_empty() {
-                    return vec![dir.join(seg)];
-                }
-                let Ok(entries) = std::fs::read_dir(dir) else {
-                    return Vec::new();
-                };
-                let mut subs: Vec<PathBuf> = entries
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir())
-                    .collect();
-                subs.sort();
-                subs
-            })
-            .collect();
+    let mut dir = root.to_path_buf();
+    for (i, name) in segs[..image].iter().enumerate() {
+        let rest = &segs[i + 1..];
+        let mut files = vec![dir.join(format!("{name}.wz"))];
+        dir.push(name);
+        if i + 1 == image {
+            files.push(dir.join(&segs[image]));
+        }
+        files.extend(own_archives(&dir, name).into_iter().rev());
+        for file in files.into_iter().filter(|file| file.is_file()) {
+            if let Some(path) = path_in(&file, rest) {
+                return Some((file, path));
+            }
+        }
     }
-    out
+    None
 }
 
-fn archives(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+/// `dir` 이 이름표(`String`)가 든 데이터 폴더인지. 이름표가 `Packs` 에만 있을 수도 있다.
+pub fn is_data_root(dir: &Path) -> bool {
+    if dir.join("String").is_dir() || dir.join("String.wz").is_file() {
+        return true;
+    }
+    let packs = wz_core::packs::files(dir).unwrap_or_default();
+    let trees = wz_core::packs::read_trees(&packs, &|| false).unwrap_or_default();
+    let mut entries = trees.iter().flatten().flat_map(|tree| &tree.root.entries);
+    entries.any(|entry| entry.name.as_deref() == Some("String"))
+}
+
+/// 폴더 `dir` 의 내용을 나눠 담은 파일(`Mob/Mob.wz`, `Mob/Mob_000.wz` …)을 이름순으로.
+fn own_archives(dir: &Path, name: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut out: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let extension = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
-            extensions.iter().any(|x| extension.eq_ignore_ascii_case(x))
-        })
-        .collect();
+    let own = |file: &PathBuf| {
+        let file = file.file_name().and_then(|n| n.to_str());
+        file.and_then(|n| n.strip_suffix(".wz"))
+            .is_some_and(|stem| is_own(stem, name))
+    };
+    let mut out: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(own).collect();
     out.sort();
     out
+}
+
+/// 폴더 `own` 의 내용을 나눠 담은 파일(`own.wz`, `own_000.wz` …)의 이름인지.
+pub fn is_own(stem: &str, own: &str) -> bool {
+    let number = stem.strip_prefix(own).map(|rest| rest.strip_prefix('_'));
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    stem == own || number.flatten().is_some_and(digits)
 }
 
 fn path_in(file: &Path, segs: &[String]) -> Option<String> {
@@ -1174,6 +1173,89 @@ mod tests {
         let find = |segs: [&str; 3]| path_in(&file, &segs.map(str::to_owned));
         assert!(find(["100.img", "skill", "1001005"]).is_some());
         assert_eq!(find(["100.img", "skill", "1009999"]), None);
+    }
+
+    /// 같은 이미지가 여러 파일에 있으면 상세에서 본 것이 든 파일을 연다.
+    #[test]
+    fn the_place_is_the_file_that_is_shown() {
+        use corpus_builder::{ms_v2_pack, pkg1_with_images, WzBuilder};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("Mob")).unwrap();
+        std::fs::create_dir_all(root.join("Packs")).unwrap();
+        let name = "0100100.img";
+        let body = |level| {
+            let mut b = WzBuilder::new();
+            let marker = b.root_property_begin();
+            b.value_int("level", level);
+            b.root_property_end(marker, 1);
+            b.into_vec()
+        };
+        let wz = |level| pkg1_with_images(&[(name, &body(level))]);
+        let pack = |file, level| ms_v2_pack(file, &[("Mob/0100100.img", &body(level))]);
+        // 뒤에 놓은 것이 앞의 것을 이긴다.
+        let steps = [
+            ("Mob/Mob_000.wz", wz(1)),
+            ("Mob/Mob_001.wz", wz(2)),
+            ("Mob/0100100.img", body(3)),
+            ("Mob.wz", wz(4)),
+            ("Packs/Mob_00000.ms", pack("Mob_00000.ms", 5)),
+            ("Packs/Zeta.ms", pack("Zeta.ms", 6)),
+        ];
+        let path = "Mob/0100100.img";
+        for (level, (file, bytes)) in (1..).zip(steps) {
+            std::fs::write(root.join(file), bytes).unwrap();
+            let ops = AppOps::default();
+            let input = json!({
+                "root": root.to_string_lossy(), "path": format!("{path}/level"), "depth": 0,
+            });
+            let shown = ops.call("node.get", &input).unwrap();
+            assert_eq!(shown["node"]["value"], json!(level), "{file}: {shown}");
+            let (found, _) = place(root, path).expect(file);
+            assert_eq!(found, root.join(file));
+        }
+    }
+
+    #[test]
+    fn links_are_marked_in_raw_values() {
+        let node = |kind: &str| json!({ "value_type": kind, "value": "../0", "child_count": 0 });
+        assert_eq!(raw_value(&node("UOL")), "→ ../0");
+        assert_eq!(raw_value(&node("Str")), "../0");
+        let uol = wz_core::image::ImageValue::Uol("../0".into());
+        assert_eq!(uol.type_name(), "UOL");
+    }
+
+    /// 파일에 적힌 지연이 아주 커도 몇 번째 프레임인지 셀 수 있다.
+    #[test]
+    fn huge_delays_do_not_overflow() {
+        let ctx = egui::Context::default();
+        let frame = || {
+            let image = egui::ColorImage::filled([1, 1], egui::Color32::WHITE);
+            ctx.load_texture("frame", image, egui::TextureOptions::NEAREST)
+        };
+        let art = Art {
+            frames: vec![(frame(), 1 << 31), (frame(), 1 << 31)],
+            size: egui::Vec2::splat(1.0),
+            cut: false,
+        };
+        let (shown, _) = art.frame_at(f64::from(1u32 << 31) / 1000.0 + 1.0).unwrap();
+        assert_eq!(shown.id(), art.frames[1].0.id());
+    }
+
+    /// 이름표가 팩에만 있는 폴더도 데이터 폴더다.
+    #[test]
+    fn names_in_a_pack_make_a_data_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = dir.path().join("Packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        let write = |file: &str, entry: &str| {
+            let pack = corpus_builder::ms_v2_pack(file, &[(entry, &[0; 4])]);
+            std::fs::write(packs.join(file), pack).unwrap();
+        };
+        write("Mob_00000.ms", "Mob/0100100.img");
+        assert!(!is_data_root(dir.path()));
+        write("String_00000.ms", "String/Mob.img");
+        assert!(is_data_root(dir.path()));
     }
 
     /// 그리지 않고 결과가 올 때까지 기다린다.

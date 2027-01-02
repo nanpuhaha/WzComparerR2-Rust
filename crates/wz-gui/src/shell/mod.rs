@@ -353,7 +353,7 @@ impl Shell {
 fn data_folder(picked: &std::path::Path) -> Option<std::path::PathBuf> {
     [picked.to_path_buf(), picked.join("Data")]
         .into_iter()
-        .find(|dir| dir.join("String").is_dir() || dir.join("String.wz").is_file())
+        .find(|dir| crate::library::is_data_root(dir))
 }
 
 #[cfg(test)]

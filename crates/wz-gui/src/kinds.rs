@@ -247,10 +247,13 @@ fn skill_facts(skill: &Value) -> Detail {
     let mut detail = Detail::default();
     let pairs = |values: &Value| values.as_array().cloned().unwrap_or_default();
     let mut values = pairs(&skill["common"]);
-    // 옛 스킬은 식 하나가 아니라 레벨마다 값을 적어 둔다. 가장 높은 레벨의 것을 보인다.
+    // 옛 스킬은 식 하나가 아니라 레벨마다 값을 적어 둔다. 가장 높은 레벨의 것을 공통 값에 덮어
+    // 보인다(`Skill::get_common` 과 같은 규칙).
     let levels = pairs(&skill["level_common"]);
-    if let Some(top) = levels.last().filter(|_| values.is_empty()) {
-        values = pairs(top);
+    if let Some(top) = levels.last() {
+        let top = pairs(top);
+        values.retain(|pair| pair[0] != "maxLevel" && top.iter().all(|new| new[0] != pair[0]));
+        values.splice(0..0, top);
         let count = levels.len().to_string();
         detail.notes.push(format!("값은 {count}레벨의 것이에요."));
         detail.facts.push(("마스터 레벨".into(), count));
@@ -278,9 +281,14 @@ fn gear(r: &Reader<'_>) -> Result<Detail, String> {
 }
 
 fn item(r: &Reader<'_>) -> Result<Detail, String> {
+    // 펫은 이미지 하나가 통째로 아이템이라(`Item/Pet/5000000.img`) 읽을 값 줄이 없다.
+    if r.path.ends_with(".img") {
+        return Ok(Detail::default());
+    }
     let out = r.read("item.tooltip")?;
     let mut lines = strings(&out["attributes"]);
-    lines.extend(out["auto_desc"].as_str().map(plain));
+    let desc = plain(out["auto_desc"].as_str().unwrap_or_default());
+    lines.extend(desc.lines().map(str::to_owned));
     Ok(split_lines(lines))
 }
 
@@ -309,25 +317,11 @@ fn int(value: &Value) -> Option<i32> {
     }
 }
 
-/// 게임 글의 꾸밈 표시(`#c…#`, `\n`)를 벗긴다.
+/// 게임 글의 꾸밈 표시(`#c…#`, `#fc…#`, `\n`)를 벗긴다.
 pub fn plain(text: &str) -> String {
-    let text = text
-        .replace("\\r", "")
-        .replace("\\n", "\n")
-        .replace('\r', "");
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.chars().peekable();
-    while let Some(c) = rest.next() {
-        if c != '#' {
-            out.push(c);
-            continue;
-        }
-        // `#c` 는 색 시작이고, 짝이 되는 `#` 는 끝이다. 글자 한 개짜리 표시만 지운다.
-        if rest.peek() == Some(&'c') {
-            rest.next();
-        }
-    }
-    out.trim().to_owned()
+    wz_db::cash_package_tooltip::plain_text(text)
+        .trim()
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -346,7 +340,7 @@ mod tests {
     #[test]
     fn old_skills_show_their_top_level() {
         let skill = json!({
-            "common": [],
+            "common": [["floatValue", "0.5"], ["maxLevel", "20"], ["mpCon", "9"]],
             "level_common": [[["damage", "110"]], [["damage", "120"], ["mpCon", "5"]]],
         });
         let detail = skill_facts(&skill);
@@ -355,7 +349,12 @@ mod tests {
             .collect();
         assert_eq!(
             facts,
-            [("마스터 레벨", "2"), ("데미지(%)", "120"), ("MP 소비", "5")]
+            [
+                ("마스터 레벨", "2"),
+                ("데미지(%)", "120"),
+                ("MP 소비", "5"),
+                ("floatValue", "0.5"),
+            ]
         );
         assert_eq!(detail.notes, ["값은 2레벨의 것이에요."]);
     }
@@ -384,5 +383,10 @@ mod tests {
     fn game_markup_is_removed() {
         assert_eq!(plain("#c주문서#를\\n쓴다\\r"), "주문서를\n쓴다");
         assert_eq!(plain("그대로"), "그대로");
+        assert_eq!(
+            plain("#fcFFE4FF00#잠재능력#fcFFFFFFFF# #$r강화#k"),
+            "잠재능력 강화"
+        );
+        assert_eq!(plain("#@1/2/3@그림"), "그림");
     }
 }
