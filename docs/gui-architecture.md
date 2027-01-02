@@ -500,5 +500,3 @@ UI 스레드는 **절대** 블로킹 I/O 를 하지 않는다. 모든 파싱/디
 - `crates/wz-render/src/lib.rs` — ADR-4 레이어링 규칙, 공개 타입 목록
 - `crates/wz-avatar/src/scene.rs`, `crates/wz-db/src/arena.rs` — GUI 가 바인딩할 코어 API
 - 이슈 #33 — CI 파이프라인 (GUI 빌드는 CI 에서 제외)
-MD
-echo "written"; wc -l docs/gui-architecture.md

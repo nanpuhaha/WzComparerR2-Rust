@@ -22,7 +22,13 @@ pub fn show(ui: &mut egui::Ui, desk: &mut Desk, dialogs: &mut Dialogs) {
             if desk.state.loading {
                 ui.spinner();
             }
-            ui.label(&desk.state.status);
+            // 이 화면은 파일을 여는 것부터 시작한다.
+            let state = &desk.state;
+            if state.status.is_empty() && state.tree.is_none() && !state.loading {
+                ui.label("WZ 파일을 열어 주세요");
+            } else {
+                ui.label(&state.status);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label("WzComparerR2-Rust");
                 ui.separator();
