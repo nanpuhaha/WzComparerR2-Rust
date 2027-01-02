@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn unreadable_files_are_named() {
         let (_dir, old, new) = roots();
-        let broken = new.join("Npc/Npc_000.wz");
+        let broken = new.join("Npc").join("Npc_000.wz");
         assert!(broken.is_file());
         std::fs::write(&broken, b"PKG1").unwrap();
         let npc = crate::kinds::find("npc").unwrap();
