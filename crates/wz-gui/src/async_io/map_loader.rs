@@ -1922,58 +1922,117 @@ pub fn load_map_by_path(state: &mut AppState) {
     };
     let path = state.map_path.clone();
     let Some(off) = archive.find_entry_offset(&path) else {
-        state.map_status = format!("엔트리 없음: {path}");
+        // 연 파일에 없는 맵(월드맵에서 고른 다른 지역 등)은 데이터 폴더에서 찾는다.
+        match (
+            map_id_from_path(&path),
+            find_data_root(state.archive_path.as_deref()),
+        ) {
+            (Some(id), Some(root)) => open_map(state, root, id),
+            _ => state.map_status = format!("엔트리 없음: {path}"),
+        }
         return;
     };
     let Ok(node) = archive.parse_image_at(off) else {
         state.map_status = "이미지 파싱 실패".into();
         return;
     };
-    let mut map = MapData::parse_from_node(&node);
-    if map.info.map_id.is_none() {
-        map.info.map_id = map_id_from_path(&state.map_path);
-    }
-
     let data_root = find_data_root(state.archive_path.as_deref());
-    state.data_root = data_root.clone();
+    show_map(state, read_map(data_root, &node, map_id_from_path(&path)));
+}
 
-    state.map_minimap = data_root
-        .as_deref()
-        .and_then(|root| load_minimap_canvas(root, &node))
-        .and_then(|(w, h, rgba)| map.mini_map.clone().map(|info| (w, h, rgba, info)));
-    state.map_tooltips = data_root
-        .as_deref()
-        .map(|root| load_map_tooltips(root, map.info.map_id, &map.tooltips))
-        .unwrap_or_default();
-    state.map_minimap_texture = None;
-    state.map_minimap_icons = data_root.as_deref().and_then(|root| {
-        let (helper, source) = find_map_helper(root)?;
-        load_minimap_icons(root, &helper, &source)
+/// 데이터 폴더 `root` 에서 맵 `id` 를 연다. 맵이 든 파일을 열어 두지 않아도 된다. 읽는 일은 뒤
+/// 스레드에서 하고 [`poll_map_images`](super::poll_map_images) 가 받아 보인다.
+pub fn open_map(state: &mut AppState, root: std::path::PathBuf, id: i32) {
+    let engine = std::sync::Arc::clone(state.ops.engine());
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    state.map_opening = Some((id, rx));
+    state.map_status = format!("맵 {id} 여는 중");
+    std::thread::spawn(move || {
+        let full = format!("{id:09}");
+        let path = format!("Map/Map/Map{}/{full}.img", &full[..1]);
+        let result =
+            wz_app::ops::read_image(&engine, &root, &path, &crate::app_ops::AppOps::context())
+                .map(|node| read_map(Some(root), &node, Some(id)))
+                .map_err(|err| err.message);
+        let _ = tx.send(result);
     });
+}
+
+/// 맵 이미지에서 읽은 것. 타일·몹 같은 그림은 [`show_map`] 이 따로 읽는다.
+pub struct MapHead {
+    map: MapData,
+    data_root: Option<std::path::PathBuf>,
+    minimap: Option<(u32, u32, Vec<u8>, wz_db::MiniMapInfo)>,
+    tooltips: Vec<crate::state::MapTooltipView>,
+    icons: Option<crate::state::MinimapIcons>,
+    frame: Option<crate::state::MinimapFrame>,
+    markers: Vec<crate::minimap::MinimapIcon>,
+    back: Option<(u32, u32, Vec<u8>)>,
+}
+
+fn read_map(
+    data_root: Option<std::path::PathBuf>,
+    node: &wz_core::image::Node,
+    id: Option<i32>,
+) -> MapHead {
+    let mut map = MapData::parse_from_node(node);
+    if map.info.map_id.is_none() {
+        map.info.map_id = id;
+    }
+    let root = data_root.as_deref();
+    MapHead {
+        minimap: root
+            .and_then(|root| load_minimap_canvas(root, node))
+            .and_then(|(w, h, rgba)| map.mini_map.clone().map(|info| (w, h, rgba, info))),
+        tooltips: root
+            .map(|root| load_map_tooltips(root, map.info.map_id, &map.tooltips))
+            .unwrap_or_default(),
+        icons: root.and_then(|root| {
+            let (helper, source) = find_map_helper(root)?;
+            load_minimap_icons(root, &helper, &source)
+        }),
+        frame: root.and_then(|root| load_minimap_frame(root, map.info.map_mark.as_deref())),
+        markers: root
+            .map(|root| build_minimap_markers(root, &map))
+            .unwrap_or_default(),
+        back: root
+            .zip(map.backgrounds.first())
+            .and_then(|(root, first)| load_back_image(root, &first.b_s)),
+        map,
+        data_root,
+    }
+}
+
+/// 읽은 맵을 무대에 올리고, 그림을 뒤 스레드에서 읽기 시작한다.
+pub fn show_map(state: &mut AppState, head: MapHead) {
+    let MapHead { map, data_root, .. } = head;
+    state.map_opening = None;
+    state.data_root = data_root.clone();
+    state.map_minimap = head.minimap;
+    state.map_tooltips = head.tooltips;
+    state.map_minimap_texture = None;
+    state.map_minimap_icons = head.icons;
     state.map_minimap_icon_textures = None;
-    state.map_minimap_frame = data_root
-        .as_deref()
-        .and_then(|root| load_minimap_frame(root, map.info.map_mark.as_deref()));
+    state.map_minimap_frame = head.frame;
     state.map_minimap_frame_textures = None;
-    state.map_minimap_markers = data_root
-        .as_deref()
-        .map(|root| build_minimap_markers(root, &map))
-        .unwrap_or_default();
+    state.map_minimap_markers = head.markers;
     state.map_minimap_canvas_offset = (0.0, 0.0);
     state.worldmap_current_map = map.info.map_id;
-
-    let back_img = if let (Some(root), Some(first)) = (data_root.as_ref(), map.backgrounds.first())
-    {
-        load_back_image(root, &first.b_s)
-    } else {
-        None
-    };
-    state.map_back_image = back_img;
+    state.map_back_image = head.back;
+    // 앞 맵의 그림을 새 맵 자리에 그리지 않는다.
+    state.map_layer_images.clear();
+    state.map_reactor_images.clear();
+    state.map_background_images.clear();
+    state.map_waters.clear();
+    state.map_lifes.clear();
+    state.map_portals.clear();
+    state.map_illuminants.clear();
     state.invalidate_viewport_assets();
 
     // 타일/오브젝트 이미지는 워커 스레드에서 로드한다 (UI 블로킹 방지).
     if let Some(root) = data_root.clone() {
         let layer_map = map.clone();
+        let engine = std::sync::Arc::clone(state.ops.engine());
         let reactors_clone = map.reactors.clone();
         let backgrounds_clone = map.backgrounds.clone();
         let particles_clone = map.particles.clone();
@@ -1983,35 +2042,24 @@ pub fn load_map_by_path(state: &mut AppState) {
         let (tx, rx) = crossbeam_channel::unbounded();
         state.map_images_rx = Some(rx);
         std::thread::spawn(move || {
-            // `map.render`(wz-app)과 같은 장면 순서. 이 로더는 캔버스 z 를 읽지 않아 타일 z 는 0 이다.
-            let mut layers = Vec::new();
-            for item in wz_db::map_scene::layer_order(&layer_map, |_| 0) {
-                let loaded = match item {
-                    wz_db::map_scene::SceneRef::Tile(i) => {
-                        let tile = &layer_map.tiles[i];
-                        let inner = format!("{}/{}", tile.u, tile.no);
-                        load_canvas_image(&root, "Tile", &tile.t_s, &inner)
-                            .map(|img| (true, tile.x, tile.y, img))
-                    }
-                    wz_db::map_scene::SceneRef::Obj(i) => {
-                        let obj = &layer_map.objects[i];
-                        let inner = format!("{}/{}/{}/0", obj.l0, obj.l1, obj.l2);
-                        load_canvas_image(&root, "Obj", &obj.o_s, &inner)
-                            .map(|img| (false, obj.x, obj.y, img))
-                    }
-                    wz_db::map_scene::SceneRef::Back(_) => None,
-                };
-                if let Some((tile, x, y, (width, height, rgba))) = loaded {
-                    layers.push(crate::state::MapLayerImage {
-                        tile,
-                        x,
-                        y,
-                        width,
-                        height,
-                        rgba,
-                    });
-                }
-            }
+            // 타일과 오브젝트는 `map.render`(wz-app)와 같은 자리와 순서로 놓는다.
+            let layers = wz_app::ops::map_layers(
+                &engine,
+                &root,
+                &layer_map,
+                &crate::app_ops::AppOps::context(),
+            )
+            .unwrap_or_default()
+            .into_iter()
+            .map(|layer| crate::state::MapLayerImage {
+                tile: layer.tile,
+                x: layer.left,
+                y: layer.top,
+                width: layer.width,
+                height: layer.height,
+                rgba: layer.rgba,
+            })
+            .collect();
             let mut reactors = Vec::new();
             for reactor in &reactors_clone {
                 if let Some(view) = load_reactor_view(&root, reactor) {

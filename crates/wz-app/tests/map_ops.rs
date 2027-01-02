@@ -93,6 +93,33 @@ fn map_render_draws_the_scene_in_map_render_order() {
     assert_eq!(at(&img, 26, 16), RED);
 }
 
+/// GUI 맵 화면이 쓰는 타일·오브젝트 목록은 `map.render` 와 같은 자리와 순서다.
+#[test]
+fn map_layers_match_the_rendered_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = data_root(dir.path());
+    let (engine, cx) = (Engine::default(), cx(dir.path()));
+    let node = wz_app::ops::read_image(&engine, &root, "Map/Map/Map1/100000000.img", &cx).unwrap();
+    let map = wz_db::MapData::parse_from_node(&node);
+    let layers = wz_app::ops::map_layers(&engine, &root, &map, &cx).unwrap();
+    assert!(layers
+        .iter()
+        .all(|l| l.rgba.len() == (l.width * l.height * 4) as usize));
+    let kinds: Vec<bool> = layers.iter().map(|l| l.tile).collect();
+    assert_eq!(
+        kinds,
+        [false, true, true, false],
+        "레이어마다 오브젝트, 타일"
+    );
+    // 반전 오브젝트는 origin 도 뒤집힌다(15..21, 10..14).
+    let flipped = &layers[3];
+    assert_eq!(
+        (flipped.left, flipped.top, flipped.width, flipped.height),
+        (15, 10, 6, 4)
+    );
+    assert_eq!(flipped.rgba[..4], MAGENTA);
+}
+
 #[test]
 fn map_render_takes_a_rect_and_rejects_bad_ones() {
     let dir = tempfile::tempdir().unwrap();

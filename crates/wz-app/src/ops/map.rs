@@ -553,6 +553,78 @@ pub fn render_map(
     })
 }
 
+/// 맵에 놓인 타일이나 오브젝트 하나([`map_layers`]).
+#[derive(Debug)]
+pub struct MapLayer {
+    /// 타일이면 참, 오브젝트면 거짓.
+    pub tile: bool,
+    /// 월드 좌표의 왼쪽 위(`위치 - origin`).
+    pub left: i32,
+    /// 월드 좌표의 왼쪽 위.
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    /// RGBA8(straight alpha). 좌우 반전은 이미 했다.
+    pub rgba: Vec<u8>,
+}
+
+/// 맵의 오브젝트와 타일 첫 프레임을 그리는 순서대로 준다. `map.render` 와 같은 자리와 순서다.
+/// 데이터에 그림이 없는 것은 뺀다.
+///
+/// # Errors
+///
+/// 데이터 루트를 열지 못하거나, 놓인 것이 너무 많거나, 취소되면 [`AppError`].
+pub fn map_layers(
+    engine: &Engine,
+    root: &std::path::Path,
+    map: &MapData,
+    cx: &OpContext,
+) -> Result<Vec<MapLayer>, AppError> {
+    let ws = Workspace::open(root)?;
+    let res = Resources::new(engine, cx, &ws);
+    let failure: RefCell<Option<AppError>> = RefCell::default();
+    let sprite_of = |item: SceneRef| {
+        if matches!(item, SceneRef::Back(_)) || failure.borrow().is_some() {
+            return None;
+        }
+        let (image, inner) = resource_of(map, item)?;
+        res.sprite(&image, &inner).unwrap_or_else(|err| {
+            *failure.borrow_mut() = Some(err);
+            None
+        })
+    };
+    let draws = map_scene::map_scene(map, RectI::new(0, 0, 0, 0), |item| {
+        sprite_of(item).map(|s| s.info)
+    })
+    .map_err(too_large)?;
+    let layers = draws
+        .iter()
+        .filter_map(|draw| {
+            let sprite = sprite_of(draw.item)?;
+            let width = u32::try_from(sprite.info.width).ok().filter(|w| *w > 0)?;
+            let mut rgba = sprite.rgba.clone();
+            if draw.flip {
+                for row in rgba.chunks_exact_mut(width as usize * 4) {
+                    let (pixels, _) = row.as_chunks_mut::<4>();
+                    pixels.reverse();
+                }
+            }
+            Some(MapLayer {
+                tile: matches!(draw.item, SceneRef::Tile(_)),
+                left: draw.left,
+                top: draw.top,
+                width,
+                height: u32::try_from(sprite.info.height).ok()?,
+                rgba,
+            })
+        })
+        .collect();
+    match failure.into_inner() {
+        Some(err) => Err(err),
+        None => Ok(layers),
+    }
+}
+
 /// `map.render`: 맵 장면 한 장(PNG, GPU 불필요).
 #[derive(Debug)]
 pub struct MapRender;

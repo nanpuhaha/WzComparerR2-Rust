@@ -1,0 +1,358 @@
+//! 무대: 고른 것을 크게 본다. 맵이면 맵을, 몬스터면 나오는 맵을, 그 밖의 것은 그림을 올린다.
+
+use super::{book, parts, stage_drawer, theme, Shell};
+use crate::async_io;
+use crate::desk::Desk;
+use crate::library::{Key, Subject};
+use crate::state::AppState;
+use crate::tools;
+
+/// 무대 맵의 가장 작은·큰 한 변. 창이 아주 커도 그릴 픽셀이 끝없이 늘지 않게 한다.
+const MAP_MIN: f32 = 64.0;
+const MAP_MAX: f32 = 2048.0;
+
+/// 무대에 올라와 있는 것.
+#[derive(Default, Clone, PartialEq)]
+enum Scene {
+    #[default]
+    Map,
+    /// 대상의 그림.
+    Picture(Subject),
+    /// 캐릭터([`AppState::avatar_rendered`]).
+    Avatar,
+}
+
+/// 무대의 상태.
+#[derive(Default)]
+pub struct Stage {
+    /// 무대가 마지막으로 맞춘 대상. 대상이 바뀔 때만 무대를 바꾼다.
+    followed: Option<Key>,
+    scene: Scene,
+    /// 카메라를 맞춘 맵.
+    framed: Option<i32>,
+    /// 맵이 뜨면 가운데에 둘 몬스터.
+    focus: Option<i32>,
+    /// 발판과 이동 경로 선을 그릴지.
+    pub lines: bool,
+}
+
+pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
+    follow(shell, &mut desk.state);
+    let p = theme::palette(ui.ctx());
+    egui::Panel::top("stage_top")
+        .frame(
+            egui::Frame::new()
+                .fill(p.stage)
+                .inner_margin(egui::Margin::symmetric(10, 6)),
+        )
+        .show_separator_line(false)
+        .show(ui, |ui| top(ui, shell, &desk.state));
+    if shell.drawer {
+        egui::Panel::right("stage_drawer")
+            .resizable(true)
+            .default_size(340.0)
+            .size_range(220.0..=(ui.available_width() * 0.7).max(240.0))
+            .show(ui, |ui| stage_drawer::show(ui, shell, desk));
+    }
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.stage))
+        .show(ui, |ui| {
+            let area = ui.available_rect_before_wrap();
+            let state = &mut desk.state;
+            match shell.stage.scene.clone() {
+                Scene::Map => {}
+                Scene::Picture(subject) => {
+                    let clip = shell.look.clip.clone();
+                    let clip = clip.filter(|_| shell.look.subject.as_ref() == Some(&subject));
+                    book::picture_in(ui, &mut shell.library, &subject, clip.as_deref(), area);
+                    return;
+                }
+                Scene::Avatar => {
+                    avatar(ui, state, area);
+                    return;
+                }
+            }
+            if state.current_map.is_none() {
+                empty(ui, shell, state);
+                return;
+            }
+            let room = ui.available_size();
+            let side = |v: f32| v.clamp(MAP_MIN, MAP_MAX) as u32;
+            state.set_viewport_size((side(room.x), side(room.y)));
+            frame(&mut shell.stage, state);
+            state.map_lines = shell.stage.lines;
+            crate::render_bridge::render_viewport(ui, state);
+        });
+}
+
+fn top(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
+    ui.horizontal(|ui| {
+        let title = match shell.stage.scene.clone() {
+            Scene::Picture(subject) => Some((subject.name, None)),
+            Scene::Avatar => Some(("캐릭터".to_owned(), None)),
+            Scene::Map => map_title(shell, state),
+        };
+        if let Some((name, street)) = title {
+            ui.strong(name);
+            if let Some(street) = street {
+                ui.weak(street);
+            }
+        }
+        if state.map_opening.is_some() || state.map_images_rx.is_some() {
+            ui.spinner();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(egui::Button::selectable(shell.drawer, "올린 것"))
+                .on_hover_text("맵, 미니맵, 스킬, 캐릭터와 음악")
+                .clicked()
+            {
+                shell.drawer = !shell.drawer;
+            }
+            if shell.stage.scene == Scene::Map
+                && state.current_map.is_some()
+                && ui
+                    .button("전체 보기")
+                    .on_hover_text("맵은 끌어서 움직이고 휠로 크게 봐요")
+                    .clicked()
+            {
+                shell.stage.framed = None;
+            }
+            if shell.stage.scene != Scene::Map
+                && state.current_map.is_some()
+                && ui.button("맵 보기").clicked()
+            {
+                shell.stage.scene = Scene::Map;
+            }
+        });
+    });
+}
+
+/// 꾸민 캐릭터를 크게.
+fn avatar(ui: &mut egui::Ui, state: &AppState, area: egui::Rect) {
+    let Some((w, h, rgba)) = &state.avatar_rendered else {
+        ui.vertical_centered(|ui| {
+            ui.add_space((area.height() * 0.38).max(20.0));
+            ui.heading("아직 그린 캐릭터가 없어요");
+            ui.label(&state.avatar_status);
+        });
+        return;
+    };
+    let size = [*w as usize, *h as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba);
+    let texture = ui
+        .ctx()
+        .load_texture("stage_avatar", image, egui::TextureOptions::NEAREST);
+    let size = egui::vec2(*w as f32, *h as f32);
+    book::paint_in(ui, area.shrink(12.0), size, &texture, 3.0);
+}
+
+/// 올린 맵의 이름과 거리. 이름표를 읽기 전이면 번호로 적는다.
+pub fn map_title(shell: &mut Shell, state: &AppState) -> Option<(String, Option<String>)> {
+    let id = state.current_map.as_ref()?.info.map_id?;
+    if let Some(subject) = shell.library.named("map", id) {
+        return Some((subject.name.clone(), subject.street.clone()));
+    }
+    let (street, name) = crate::panels::minimap_panel::map_names(state);
+    Some((name.unwrap_or_else(|| format!("맵 {id}")), street))
+}
+
+fn empty(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() * 0.38).max(20.0));
+        if state.map_opening.is_some() {
+            ui.spinner();
+            ui.label("맵을 여는 중이에요.");
+            return;
+        }
+        ui.heading("아직 올린 것이 없어요");
+        ui.label("도감에서 맵이나 몬스터를 고르면 여기에 나와요.");
+        ui.add_space(6.0);
+        if parts::primary(ui, "열어 둔 파일에서 맵 고르기").clicked() {
+            shell.open_tool(tools::MAP);
+        }
+    });
+}
+
+/// 고른 대상이 바뀌면 무대를 그것에 맞춘다.
+fn follow(shell: &mut Shell, state: &mut AppState) {
+    let Some(subject) = shell.look.subject.clone() else {
+        return;
+    };
+    if shell.stage.followed == Some(subject.key()) {
+        return;
+    }
+    let stage = &mut shell.stage;
+    match subject.kind.id {
+        "map" => {
+            stage.scene = Scene::Map;
+            stage.focus = None;
+            put_map(shell, state, subject.id);
+        }
+        "mob" => {
+            // 나오는 맵을 읽을 때까지는 그림을 보여 준다.
+            let page = shell.library.page(&subject);
+            let loading = page.loading;
+            let maps: Vec<i32> = page
+                .links
+                .iter()
+                .filter(|group| group.subjects.iter().all(|s| s.kind.id == "map"))
+                .flat_map(|group| group.subjects.iter().map(|s| s.id))
+                .collect();
+            if loading {
+                stage.scene = Scene::Picture(subject);
+                return;
+            }
+            // 지금 맵에도 나오면 맵을 바꾸지 않는다.
+            let here = state.current_map.as_ref().and_then(|m| m.info.map_id);
+            let map = here
+                .filter(|id| maps.contains(id))
+                .or(maps.first().copied());
+            match map {
+                Some(map) => {
+                    stage.scene = Scene::Map;
+                    stage.focus = Some(subject.id);
+                    put_map(shell, state, map);
+                }
+                None => stage.scene = Scene::Picture(subject.clone()),
+            }
+        }
+        _ => stage.scene = Scene::Picture(subject.clone()),
+    }
+    shell.stage.followed = Some(subject.key());
+}
+
+/// 맵을 올린다. 이미 올라와 있으면 카메라만 다시 맞춘다.
+fn put_map(shell: &mut Shell, state: &mut AppState, id: i32) {
+    shell.stage.framed = None;
+    let here = state.current_map.as_ref().and_then(|m| m.info.map_id);
+    let opening = state.map_opening.as_ref().map(|(id, _)| *id);
+    if opening.or(here) == Some(id) {
+        return;
+    }
+    if let Some(root) = shell.library.root() {
+        async_io::open_map(state, root.to_path_buf(), id);
+    }
+}
+
+/// 새로 올린 맵이면 카메라를 맞춘다: 찾던 몬스터가 있으면 그 자리를, 없으면 맵 전체를.
+fn frame(stage: &mut Stage, state: &mut AppState) {
+    let Some(map) = &state.current_map else {
+        return;
+    };
+    if state.map_opening.is_some() || (map.info.map_id.is_some() && stage.framed == map.info.map_id)
+    {
+        return;
+    }
+    stage.framed = map.info.map_id;
+    let spawn = stage.focus.take().and_then(|mob| {
+        let mut lifes = map.life.iter().filter(|l| l.life_type == "m");
+        lifes.find(|l| l.id.parse() == Ok(mob))
+    });
+    let size = state.camera.viewport_size;
+    let (center, zoom) = if let Some(life) = spawn {
+        let y = life.y as f32 - size.y * 0.2;
+        (glam::vec2(life.x as f32, y), 1.0)
+    } else {
+        let Some(area) = bounds(map) else {
+            return;
+        };
+        let (w, h) = (area.width().max(1.0), area.height().max(1.0));
+        let zoom = (size.x / w).min(size.y / h).clamp(0.1, 1.0);
+        (glam::vec2(area.center().x, area.center().y), zoom)
+    };
+    state.camera.center = center;
+    state.camera.zoom = zoom;
+    state.viewport_dirty = true;
+}
+
+/// 맵이 차지하는 자리. `VR` 이 없는 맵은 발판으로 잰다.
+fn bounds(map: &wz_db::MapData) -> Option<egui::Rect> {
+    if let Some(vr) = &map.info.vrect {
+        return Some(egui::Rect::from_min_max(
+            egui::pos2(vr.left as f32, vr.top as f32),
+            egui::pos2(vr.right as f32, vr.bottom as f32),
+        ));
+    }
+    let mut out: Option<egui::Rect> = None;
+    for hold in &map.footholds {
+        let line = egui::Rect::from_two_pos(
+            egui::pos2(hold.x1 as f32, hold.y1 as f32),
+            egui::pos2(hold.x2 as f32, hold.y2 as f32),
+        );
+        out = Some(out.map_or(line, |all| all.union(line)));
+    }
+    out.map(|all| all.expand(200.0))
+}
+
+/// "이어서"에서 무대를 골랐을 때: 스킬은 맵 위에 띄우고, 장비는 캐릭터에 입히고, 나머지는 다시 올린다.
+pub fn put(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
+    match subject.kind.id {
+        "skill" => put_skill(shell, desk, subject),
+        "eqp" => wear(shell, desk, subject),
+        _ => shell.stage.followed = None,
+    }
+}
+
+/// 스킬 이펙트를 지금 보는 자리에 띄운다. 이펙트를 도감에서 고른 동작으로 읽는다.
+fn put_skill(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
+    let state = &mut desk.state;
+    let clip = shell.look.clip.as_deref();
+    let action = clip.and_then(|path| path.split_once(&format!("/{}/", subject.id)));
+    state.skill_id_input = subject.id.to_string();
+    state.skill_ani_input = action.map_or("effect", |(_, name)| name).to_owned();
+    state.skill_x = state.camera.center.x as i32;
+    state.skill_y = state.camera.center.y as i32;
+    shell.stage.scene = Scene::Map;
+    shell.open_tool("skill");
+    if state.data_root.is_none() {
+        state.data_root = shell.library.root().map(std::path::Path::to_path_buf);
+    }
+    crate::panels::inspector::summon_skill(state);
+}
+
+/// 장비를 캐릭터에 입힌다.
+fn wear(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
+    let state = &mut desk.state;
+    shell.stage.scene = Scene::Avatar;
+    shell.open_tool("avatar");
+    if state.data_root.is_none() {
+        state.data_root = shell.library.root().map(std::path::Path::to_path_buf);
+    }
+    let Some(slot) = wz_avatar::item_id_to_slot(subject.id) else {
+        state.status = format!("캐릭터에 입힐 수 없는 장비예요: {}", subject.name);
+        return;
+    };
+    state.avatar_equipment_input = with_slot(&state.avatar_equipment_input, slot, subject.id);
+    async_io::load_avatar_with_equipment_input(state);
+}
+
+/// `"Cap:1000000,Coat:1040000"` 에서 그 칸만 바꾼다.
+fn with_slot(worn: &str, slot: &str, id: i32) -> String {
+    let mut parts: Vec<String> = worn
+        .split(',')
+        .map(str::trim)
+        .filter(|part| {
+            let name = part.split(':').next().unwrap_or_default().trim();
+            !part.is_empty() && !name.eq_ignore_ascii_case(slot)
+        })
+        .map(str::to_owned)
+        .collect();
+    parts.push(format!("{slot}:{id}"));
+    parts.join(",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wearing_replaces_only_the_same_slot() {
+        assert_eq!(with_slot("", "Cap", 1), "Cap:1");
+        assert_eq!(
+            with_slot("Cap:1, Coat:2", "cap", 3),
+            "Coat:2,cap:3",
+            "같은 칸은 바꾸고 다른 칸은 둔다"
+        );
+    }
+}

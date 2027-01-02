@@ -1,6 +1,6 @@
 //! 무대 곁에 두기: 왼쪽에서 찾고 고르면 오른쪽 무대에 나온다. 무대는 늘 떠 있다.
 
-use super::{parts, Desk, Dialogs, Screen, Shell};
+use super::{parts, stage, Desk, Dialogs, Screen, Shell};
 
 /// 찾는 칸에 들어가는 화면.
 const SIDES: [Screen; 3] = [Screen::Book, Screen::Patch, Screen::Bench];
@@ -34,5 +34,5 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
         });
     egui::CentralPanel::default()
         .frame(egui::Frame::new())
-        .show(ui, |ui| parts::stage(ui, shell, desk));
+        .show(ui, |ui| stage::show(ui, shell, desk));
 }

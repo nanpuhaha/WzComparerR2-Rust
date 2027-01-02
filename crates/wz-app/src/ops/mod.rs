@@ -64,15 +64,17 @@ pub use easy_tooltips::{tooltip_kinds, EasyTooltipIds, TooltipKindName};
 pub use engine::EngineStatsOp;
 pub use export::{export_sound, export_xml, NodeExportXml, SoundExport, SoundFile, SoundFormat};
 pub use map::{
-    render_map, MapRect, MapRender, MapRenderCounts, MapRenderInput, MapRenderOutput, RenderedMap,
+    map_layers, render_map, MapLayer, MapRect, MapRender, MapRenderCounts, MapRenderInput,
+    MapRenderOutput, RenderedMap,
 };
 pub use minimap::{
     render_minimap, MapMinimap, MinimapArea, MinimapRenderInput, MinimapRenderOutput,
     RenderedMinimap,
 };
 pub use model::{
-    chara_data_root, gear_model, image_model, item_data_root, item_models, skill_models,
-    GearContext, GearModel, ImageModel, ItemModel, MapModel, MobModel, NpcModel, SkillModel,
+    chara_data_root, gear_model, image_model, item_data_root, item_models, read_image,
+    skill_models, GearContext, GearModel, ImageModel, ItemModel, MapModel, MobModel, NpcModel,
+    SkillModel,
 };
 pub use node::{list_children, NodeGet, NodeList, NodeSearch};
 pub use overlay::{

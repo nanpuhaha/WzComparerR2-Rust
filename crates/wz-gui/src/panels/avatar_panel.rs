@@ -1,7 +1,8 @@
 use crate::async_io;
 use crate::state::AppState;
 
-pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
+/// 시간이 흐르면 바뀌는 것(움직임, 불러오기 결과)을 앞으로 돌린다. 캐릭터가 보이는 동안 매 프레임 부른다.
+pub fn tick(ui: &mut egui::Ui, state: &mut AppState) {
     let now = ui.input(|i| i.time);
     let mut repaint = false;
     if async_io::tick_effect(state, now) {
@@ -41,6 +42,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(50));
     }
+}
+
+pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
+    tick(ui, state);
     ui.horizontal(|ui| {
         ui.label("Body action:");
         egui::ComboBox::from_id_salt("body_action")

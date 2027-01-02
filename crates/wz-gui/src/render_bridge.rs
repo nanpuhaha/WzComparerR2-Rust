@@ -1458,7 +1458,8 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     // 발판 선분
-    if let Some(m) = &state.current_map {
+    let lines = state.current_map.as_ref().filter(|_| state.map_lines);
+    if let Some(m) = lines {
         let painter = ui.painter_at(resp.rect);
         let rect = resp.rect;
         for fh in &m.footholds {
@@ -1472,20 +1473,10 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             let p2 = egui::pos2(rect.min.x + s2.x, rect.min.y + s2.y);
             painter.line_segment([p1, p2], egui::Stroke::new(1.5, egui::Color32::GREEN));
         }
-        ui.label(format!(
-            "발판 {}개, 배경 {}개, 타일 {}개, 오브젝트 {}개, 리액터 {}개, 파티클 {}개, 광원 {}개 표시",
-            m.footholds.len(),
-            state.map_background_images.len(),
-            state.map_layer_images.iter().filter(|l| l.tile).count(),
-            state.map_layer_images.iter().filter(|l| !l.tile).count(),
-            state.map_reactor_images.len(),
-            state.map_particle_layers.len(),
-            m.light.as_ref().map(|l| l.lights.len()).unwrap_or(0)
-        ));
     }
 
     // 스카이웨일/조명 클러스터 경로 (원본 편집 오버레이)
-    if let Some(m) = &state.current_map {
+    if let Some(m) = lines {
         let painter = ui.painter_at(resp.rect);
         let rect = resp.rect;
         let to_screen = |x: f32, y: f32| {
@@ -1538,7 +1529,22 @@ pub fn render_viewport(ui: &mut egui::Ui, state: &mut AppState) {
             painter.circle_filled(b, 3.0, egui::Color32::YELLOW);
         }
     }
+}
 
+/// 뷰포트 아래의 개수와 카메라 값.
+pub fn viewport_notes(ui: &mut egui::Ui, state: &AppState) {
+    if let Some(m) = &state.current_map {
+        ui.label(format!(
+            "발판 {}개, 배경 {}개, 타일 {}개, 오브젝트 {}개, 리액터 {}개, 파티클 {}개, 광원 {}개 표시",
+            m.footholds.len(),
+            state.map_background_images.len(),
+            state.map_layer_images.iter().filter(|l| l.tile).count(),
+            state.map_layer_images.iter().filter(|l| !l.tile).count(),
+            state.map_reactor_images.len(),
+            state.map_particle_layers.len(),
+            m.light.as_ref().map(|l| l.lights.len()).unwrap_or(0)
+        ));
+    }
     ui.label(format!(
         "카메라: pos=({:.1},{:.1}) zoom={:.2}  (드래그=팬, 휠=줌)",
         state.camera.center.x, state.camera.center.y, state.camera.zoom

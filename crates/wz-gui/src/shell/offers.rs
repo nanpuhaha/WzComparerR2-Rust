@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::app_ops::AppOps;
-use crate::kinds::Kind;
+use crate::kinds::{self, Kind};
 use crate::library::{Page, Subject};
 use crate::tools::Screen;
 
@@ -19,15 +19,53 @@ pub struct Next {
     pub answer: fn(&Subject, &Page) -> Option<String>,
 }
 
-pub static NEXTS: &[Next] = &[Next {
-    ask: "원본에는 어떻게 들어 있지?",
-    to: Screen::Bench,
-    answer: |_, page| {
-        page.path
-            .as_ref()
-            .map(|_| "작업대에서 원본 마디 보기".to_owned())
+pub static NEXTS: &[Next] = &[
+    Next {
+        ask: "어디에 나오지?",
+        to: Screen::Stage,
+        answer: |subject, page| {
+            let maps = page
+                .links
+                .iter()
+                .find(|group| group.title == kinds::PLACES)?;
+            let count = maps.subjects.len() + maps.more;
+            (subject.kind.id == "mob").then(|| format!("맵 {count}곳, 무대에 그 자리를 보이기"))
+        },
     },
-}];
+    Next {
+        ask: "둘러볼까?",
+        to: Screen::Stage,
+        answer: |subject, page| {
+            let map = subject.kind.id == "map" && page.path.is_some();
+            map.then(|| "무대에서 맵 전체 보기".to_owned())
+        },
+    },
+    Next {
+        ask: "맵 위에서는 어떻게 보이지?",
+        to: Screen::Stage,
+        answer: |subject, page| {
+            let skill = subject.kind.id == "skill" && !page.clips.is_empty();
+            skill.then(|| "무대의 맵에 이펙트 띄우기".to_owned())
+        },
+    },
+    Next {
+        ask: "입으면 어떨까?",
+        to: Screen::Stage,
+        answer: |subject, page| {
+            let gear = subject.kind.id == "eqp" && page.path.is_some();
+            let slot = wz_avatar::item_id_to_slot(subject.id).filter(|_| gear);
+            slot.map(|_| "캐릭터에 입혀 보기".to_owned())
+        },
+    },
+    Next {
+        ask: "원본에는 어떻게 들어 있지?",
+        to: Screen::Bench,
+        answer: |_, page| {
+            let found = page.path.is_some();
+            found.then(|| "작업대에서 원본 마디 보기".to_owned())
+        },
+    },
+];
 
 /// 저장할 대상.
 #[derive(Clone)]
@@ -72,10 +110,23 @@ pub static SAVES: &[Save] = &[
         make: |ops, root, s| artifact(ops, "map.render", root, &s.path, json!({}), "/png"),
     },
     Save {
+        name: "미니맵 저장",
+        extension: "png",
+        suffix: "미니맵",
+        when: |s| s.kind().is_some_and(|k| k.id == "map"),
+        make: |ops, root, s| match s.kind() {
+            Some(kind) => crate::library::still_png(ops, root, kind, &s.path),
+            None => Err("그림이 없어요.".into()),
+        },
+    },
+    Save {
         name: "PNG로 저장",
         extension: "png",
         suffix: "",
-        when: |s| s.kind().is_some() || s.clip.is_some() || s.still.is_some(),
+        when: |s| {
+            let thing = s.kind().is_some_and(|k| k.id != "map");
+            thing || s.clip.is_some() || s.still.is_some()
+        },
         make: |ops, root, s| match (s.clip.as_ref().or(s.still.as_ref()), s.kind()) {
             (Some(path), _) => ops.export_png(root, path).map_err(|err| err.message),
             (None, Some(kind)) => crate::library::still_png(ops, root, kind, &s.path),
@@ -157,7 +208,6 @@ pub fn file_name(save: &Save, source: &Source) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds;
 
     fn source() -> (tempfile::TempDir, std::path::PathBuf, Source) {
         let dir = tempfile::tempdir().unwrap();

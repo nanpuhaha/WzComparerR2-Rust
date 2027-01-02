@@ -277,6 +277,20 @@ impl wz_avatar::WzLookup for UnityLookup {
     }
 }
 
+/// 데이터 루트 `root` 의 이미지 `path`(`Map/Map/Map1/100000000.img`)를 파싱한다.
+///
+/// # Errors
+///
+/// 경로가 없거나 이미지가 아니거나 읽지 못하면 [`AppError`].
+pub fn read_image(
+    engine: &Engine,
+    root: &Path,
+    path: &str,
+    cx: &OpContext,
+) -> Result<Node, AppError> {
+    load_image(engine, root, path, cx).map(|(node, _)| node)
+}
+
 /// 가상 경로의 이미지를 읽고 루트 이름을 `<id>.img` 로 맞춘다(모델은 이름에서 ID 를 읽는다).
 /// Classic World(Unity) 데이터 루트면 WZJS 이미지를 같은 노드 트리로 옮긴다(픽셀은 풀지 않아
 /// 캔버스는 0×0 표지, 같은 이름 형제는 첫 것만).

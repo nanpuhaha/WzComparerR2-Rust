@@ -1,6 +1,6 @@
 //! 새 화면들이 함께 쓰는 조각. 배치 모듈은 이것을 놓을 자리만 정한다.
 
-use super::{bench, book, menu, theme, Desk, Dialogs, Go, Screen, Shell};
+use super::{bench, book, menu, stage, theme, Desk, Dialogs, Go, Screen, Shell};
 use crate::tools::{self, Tool};
 
 /// 위쪽 줄: 메뉴, 지금 하는 일, 설정과 데몬.
@@ -122,8 +122,8 @@ pub fn two_line(ui: &mut egui::Ui, name: &str, about: &str) -> egui::Response {
     )
 }
 
-/// 연 도구 하나. 위의 단추로 목록에 돌아간다.
-pub fn tool_page(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool, back: &str) {
+/// 연 도구의 이름과, 목록으로 돌아가는 단추.
+pub fn page_top(ui: &mut egui::Ui, shell: &mut Shell, tool: &Tool, back: &str) {
     ui.horizontal(|ui| {
         if ui.button(format!("◀ {back}")).clicked() {
             shell.open.remove(&tool.screen);
@@ -131,6 +131,11 @@ pub fn tool_page(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &T
         ui.strong(tool.name);
     });
     ui.add_space(4.0);
+}
+
+/// 연 도구 하나. 위의 단추로 목록에 돌아간다.
+pub fn tool_page(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool, back: &str) {
+    page_top(ui, shell, tool, back);
     egui::ScrollArea::both()
         .id_salt(("tool", tool.id))
         .auto_shrink([false, false])
@@ -138,7 +143,7 @@ pub fn tool_page(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &T
 }
 
 /// 도구 목록이나 연 도구 하나.
-fn shelf(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, screen: Screen) {
+pub fn shelf(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, screen: Screen) {
     if let Some(tool) = shell.open_in(screen) {
         tool_page(ui, shell, desk, tool, "목록");
         return;
@@ -155,11 +160,11 @@ pub fn tool_shelf(ui: &mut egui::Ui, shell: &mut Shell, screen: Screen) {
         .show(ui, |ui| tool_list(ui, shell, screen));
 }
 
-/// 화면 하나의 내용. 무대는 [`stage`] 가 따로 그린다.
+/// 화면 하나의 내용.
 pub fn screen(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, screen: Screen) {
     match screen {
         Screen::Bench => bench::show(ui, shell, desk),
-        Screen::Stage => stage(ui, shell, desk),
+        Screen::Stage => stage::show(ui, shell, desk),
         Screen::Book => book::show(ui, shell, desk),
         Screen::Patch | Screen::Program => shelf(ui, shell, desk, screen),
     }
@@ -173,82 +178,4 @@ pub fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
             .fill(p.accent)
             .min_size(egui::vec2(0.0, 36.0)),
     )
-}
-
-/// 맵 아래 두 줄 글(개수·카메라)이 차지하는 높이.
-const MAP_NOTES: f32 = 46.0;
-/// 무대 맵의 가장 작은·큰 한 변. 창이 아주 커도 그릴 픽셀이 끝없이 늘지 않게 한다.
-const MAP_MIN: f32 = 64.0;
-const MAP_MAX: f32 = 2048.0;
-
-/// 무대: 맵을 칸에 꽉 채워 그린다. 무대의 도구는 오른쪽 "올린 것" 칸에서 연다.
-pub fn stage(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
-    let p = theme::palette(ui.ctx());
-    egui::Panel::top("stage_top")
-        .frame(
-            egui::Frame::new()
-                .fill(p.stage)
-                .inner_margin(egui::Margin::symmetric(10, 6)),
-        )
-        .show_separator_line(false)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (street, name) = crate::panels::minimap_panel::map_names(&desk.state);
-                let id = desk
-                    .state
-                    .current_map
-                    .as_ref()
-                    .and_then(|m| m.info.map_id)
-                    .map(|id| format!("맵 {id}"));
-                if let Some(title) = name.or(id) {
-                    ui.strong(title);
-                }
-                if let Some(street) = street {
-                    ui.weak(street);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::selectable(shell.drawer, "올린 것"))
-                        .on_hover_text("맵, 미니맵, 스킬, 캐릭터와 음악")
-                        .clicked()
-                    {
-                        shell.drawer = !shell.drawer;
-                    }
-                });
-            });
-        });
-    if shell.drawer {
-        egui::Panel::right("stage_drawer")
-            .resizable(true)
-            .default_size(340.0)
-            .size_range(220.0..=(ui.available_width() * 0.7).max(240.0))
-            .show(ui, |ui| shelf_or_tool(ui, shell, desk));
-    }
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(p.stage))
-        .show(ui, |ui| {
-            if desk.state.current_map.is_none() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space((ui.available_height() * 0.38).max(20.0));
-                    ui.heading("아직 올린 맵이 없어요");
-                    ui.label("맵이 든 WZ 파일을 연 뒤 맵을 골라 주세요.");
-                    ui.add_space(6.0);
-                    if primary(ui, "맵 열기").clicked() {
-                        shell.open_tool(tools::MAP);
-                    }
-                });
-                return;
-            }
-            let room = ui.available_size();
-            let side = |v: f32| v.clamp(MAP_MIN, MAP_MAX) as u32;
-            desk.state
-                .set_viewport_size((side(room.x), side(room.y - MAP_NOTES)));
-            if let Some(tool) = tools::find(tools::VIEWPORT) {
-                (tool.show)(ui, desk);
-            }
-        });
-}
-
-fn shelf_or_tool(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
-    shelf(ui, shell, desk, Screen::Stage);
 }

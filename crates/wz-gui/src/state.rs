@@ -137,6 +137,10 @@ pub struct MapLayerImage {
     pub rgba: Vec<u8>,
 }
 
+/// 여는 중인 맵의 결과.
+pub type MapOpening =
+    crossbeam_channel::Receiver<Result<crate::async_io::map_loader::MapHead, String>>;
+
 pub struct MapImages {
     /// 오브젝트·타일을 `wz_db::map_scene::layer_order` 순서(그리는 순서)로.
     pub layers: Vec<MapLayerImage>,
@@ -346,7 +350,11 @@ pub struct AppState {
     pub sound_status: String,
     pub sound_child: Option<std::process::Child>,
     pub map_status: String,
+    /// 맵 위에 발판과 이동 경로 선을 그릴지.
+    pub map_lines: bool,
     pub map_images_rx: Option<crossbeam_channel::Receiver<MapImages>>,
+    /// 데이터 폴더에서 여는 중인 맵과 그 결과([`crate::async_io::open_map`]).
+    pub map_opening: Option<(i32, MapOpening)>,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
     pub avatar_status: String,
     pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
@@ -600,7 +608,9 @@ impl Default for AppState {
             sound_status: "Sound 미재생".into(),
             sound_child: None,
             map_status: "맵 ID 를 입력하고 'Load Map'".into(),
+            map_lines: true,
             map_images_rx: None,
+            map_opening: None,
             avatar_image: None,
             avatar_status: "Body 이미지를 로드하세요".into(),
             avatar_rendered: None,

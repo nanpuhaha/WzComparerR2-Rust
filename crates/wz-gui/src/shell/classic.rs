@@ -38,6 +38,7 @@ pub fn show(ui: &mut egui::Ui, desk: &mut Desk, dialogs: &mut Dialogs) {
         });
 
     desk.state.set_viewport_size(MAP_SIZE);
+    desk.state.map_lines = true;
     egui::CentralPanel::default().show(ui, |ui| {
         // 펼친 패널이 창보다 길면 아래(저장 버튼 등)가 화면 밖에 남으므로 세로로 스크롤한다(#195).
         // 끌어서 스크롤하기는 egui 기본값대로 터치 화면에서만 켜져 마우스 끌기와 겹치지 않는다.

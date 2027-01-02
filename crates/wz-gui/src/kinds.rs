@@ -73,6 +73,9 @@ impl Reader<'_> {
     }
 }
 
+/// 몬스터가 나오는 맵 묶음의 제목.
+pub const PLACES: &str = "나오는 곳";
+
 pub static KINDS: &[Kind] = &[
     Kind {
         id: "mob",
@@ -188,7 +191,7 @@ fn mob(r: &Reader<'_>) -> Result<Detail, String> {
                 }
             }
         }
-        detail.push("나오는 곳", "map", ids);
+        detail.push(PLACES, "map", ids);
     }
     Ok(detail)
 }

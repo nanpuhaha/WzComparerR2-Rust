@@ -78,11 +78,7 @@ fn start_open(state: &mut AppState, path: std::path::PathBuf) {
     state.status = format!("로딩 중: {}", path.display());
     state.park_for_new_file();
     state.archive_path = Some(path.clone());
-    state.map_back_image = None;
-    state.map_layer_images.clear();
-    state.invalidate_viewport_assets();
-    state.current_map = None;
-    state.avatar_image = None;
+    // 올려 둔 맵과 캐릭터는 그대로 둔다. 맵 파일이면 읽은 뒤 첫 맵으로 바뀐다.
 
     let shared = state.shared_archive.clone();
     let (tx, rx) = crossbeam_channel::unbounded();
