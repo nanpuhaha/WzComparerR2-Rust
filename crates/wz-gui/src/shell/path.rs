@@ -49,6 +49,13 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, dialogs: &mut
                             let at = ui.available_rect_before_wrap().min;
                             let seen = ui.is_rect_visible(egui::Rect::from_min_size(at, size));
                             let live = live(shell, i, here.as_ref());
+                            if shell.side == Screen::Bench {
+                                if live {
+                                    shell.sync_bench(&desk.state);
+                                } else {
+                                    shell.look.rested = true;
+                                }
+                            }
                             let response = ui.push_id(("card", i), |ui| {
                                 if !seen {
                                     return ui.allocate_exact_size(size, egui::Sense::hover()).1;
@@ -167,10 +174,6 @@ fn card(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, i: usize, live: b
             ui.add_space(4.0);
             if live {
                 let side = shell.side;
-                // 뒤의 작업대를 접으면 트리는 아직 접은 것을 보이고 있다.
-                if side == Screen::Bench {
-                    shell.sync_bench();
-                }
                 parts::screen(ui, shell, desk, side);
             } else {
                 resting(ui, shell);
@@ -186,7 +189,8 @@ fn resting(ui: &mut egui::Ui, shell: &mut Shell) {
         let size = egui::vec2(ui.available_width(), 180.0);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         ui.painter().rect_filled(rect, 8.0, p.stage);
-        book::picture_in(ui, &mut shell.library, &subject, None, rect.shrink(8.0));
+        let clip = shell.look.clip.as_deref();
+        book::picture_in(ui, &mut shell.library, &subject, clip, rect.shrink(8.0));
     }
     ui.label(match shell.side {
         Screen::Stage => "무대는 하나라서 뒤의 장에서 보여 드려요.",

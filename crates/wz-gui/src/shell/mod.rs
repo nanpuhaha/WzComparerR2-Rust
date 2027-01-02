@@ -103,6 +103,10 @@ pub struct Look {
     pub subject: Option<Subject>,
     /// 보고 있는 움직이는 그림의 가상 경로.
     pub clip: Option<String>,
+    /// 작업대에서 보던 파일과 마디.
+    spot: Option<Located>,
+    /// 뒤에 다른 작업대가 열려 쉬고 있다.
+    rested: bool,
     /// 누른 저장. 프레임 끝에 대화상자를 연다.
     save: Option<(&'static offers::Save, offers::Source)>,
 }
@@ -370,8 +374,21 @@ impl Shell {
         }
     }
 
-    /// 작업대의 트리가 다른 것을 보이고 있으면 지금 대상의 원본 마디를 찾는다.
-    fn sync_bench(&mut self) {
+    /// 트리는 하나뿐이다. 다시 살아난 작업대는 보던 마디로 돌아가고, 살아 있는 작업대는 보는 마디를
+    /// 적어 둔다.
+    fn sync_bench(&mut self, state: &crate::state::AppState) {
+        if std::mem::take(&mut self.look.rested) {
+            if let Some(spot) = self.look.spot.clone() {
+                self.benched = self.look.subject.as_ref().map(Subject::key);
+                self.reveal = Some((spot, false));
+                return;
+            }
+        }
+        let busy = self.library.locating || self.library.located.is_some();
+        if !busy && self.reveal.is_none() && !state.loading {
+            let spot = state.archive_path.clone().zip(state.selected.clone());
+            self.look.spot = spot;
+        }
         if let Some(subject) = &self.look.subject {
             if self.benched != Some(subject.key()) {
                 self.library.locate(subject);
@@ -414,6 +431,10 @@ impl Shell {
                 }
             }
             Go::Screen(screen) => {
+                // 새로 붙는 무대가 앞 무대에서 열어 둔 도구를 물려받지 않게 한다.
+                if self.trail && screen == Screen::Stage && self.side != Screen::Stage {
+                    self.close_tool(Screen::Stage);
+                }
                 if let Some(subject) = self.look.subject.clone() {
                     match screen {
                         Screen::Bench => {
@@ -1448,7 +1469,10 @@ mod tests {
             path,
             tree_shows("/0100100.img"),
         );
+        desk.state.select_path("/0100100.img/info".to_owned());
+        draw(&ctx, &mut shell, &mut desk, path, Vec::new());
         shell.travel(&mut desk, Go::Subject(other.clone()));
+        assert_eq!(shell.look.subject.as_ref(), Some(&other));
         shell.travel(&mut desk, Go::Screen(Screen::Bench));
         draw_in(
             &ctx,
@@ -1465,8 +1489,19 @@ mod tests {
             &mut shell,
             &mut desk,
             path,
-            tree_shows("/0100100.img"),
+            tree_shows("/0100100.img/info"),
         );
+
+        // 새 무대는 앞 무대에서 열어 둔 도구를 물려받지 않는다.
+        shell.travel(&mut desk, Go::Screen(Screen::Stage));
+        shell.travel(&mut desk, Go::Tool("minimap"));
+        assert!(shell.open_in(Screen::Stage).is_some());
+        shell.travel(&mut desk, Go::Screen(Screen::Book));
+        shell.travel(&mut desk, Go::Screen(Screen::Stage));
+        assert!(shell.open_in(Screen::Stage).is_none());
+        shell.travel(&mut desk, Go::Back);
+        shell.travel(&mut desk, Go::Back);
+        assert!(shell.open_in(Screen::Stage).is_some());
 
         // 목록으로 가면 처음 장까지 접는다.
         shell.travel(&mut desk, Go::List);
