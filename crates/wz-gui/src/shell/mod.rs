@@ -31,10 +31,10 @@ use crate::tools::{self, Classic, Screen, TOOLS};
 /// 화면을 오가는 방식. 옵션 창에서 고른다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Arrangement {
-    /// 기능을 세로로 늘어놓은 예전 화면. 새 화면이 다 갖춰질 때까지 처음 값이다(#256).
-    #[default]
+    /// 기능을 세로로 늘어놓은 예전 화면.
     Classic,
     /// 찾는 칸 곁에 무대를 늘 둔다.
+    #[default]
     Beside,
     /// 고른 것 하나를 네 화면이 번갈아 보여 준다.
     Tabs,
@@ -43,7 +43,7 @@ pub enum Arrangement {
 }
 
 impl Arrangement {
-    pub const ALL: [Self; 4] = [Self::Classic, Self::Beside, Self::Tabs, Self::Path];
+    pub const ALL: [Self; 4] = [Self::Beside, Self::Tabs, Self::Path, Self::Classic];
 
     /// 설정 파일에 적는 이름.
     pub fn id(self) -> &'static str {
@@ -62,9 +62,9 @@ impl Arrangement {
     pub fn name(self) -> &'static str {
         match self {
             Self::Classic => "예전 화면",
-            Self::Beside => "무대 곁에 두기 (만드는 중)",
-            Self::Tabs => "탭으로 바꿔 보기 (만드는 중)",
-            Self::Path => "길로 이어 보기 (만드는 중)",
+            Self::Beside => "무대 곁에 두기",
+            Self::Tabs => "탭으로 바꿔 보기",
+            Self::Path => "길로 이어 보기",
         }
     }
 
@@ -512,10 +512,6 @@ impl Shell {
             self.look_at(None);
         }
         self.library.poll(ctx);
-        // 데이터 폴더가 있으면 파일을 열지 않아도 쓸 수 있다.
-        if self.library.root().is_some() && state.status == crate::state::OPEN_A_FILE {
-            state.status.clear();
-        }
         let old = prefs
             .old_root()
             .or_else(|| self.patch.old.root().map(std::path::Path::to_path_buf))
@@ -807,6 +803,32 @@ mod tests {
         assert!(has(&texts, "패치 파일 적용하기"), "{texts:?}");
         assert_eq!(desk.state.map_path, "100000000.img");
     }
+
+    /// 파일을 열라는 안내는 파일에서 시작하는 예전 화면에 한 번만(트리 칸) 나오고, 알릴 말은 어디에나 나온다.
+    #[test]
+    fn only_the_old_screen_asks_for_a_file() {
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        assert_eq!(desk.state.status, "", "안내는 상태 글이 아니다");
+        for arrangement in Arrangement::ALL {
+            let mut show = |status: &str| {
+                desk.state.status = status.into();
+                let texts = draw(&ctx, &mut shell, &mut desk, arrangement, Vec::new());
+                let asks = texts.iter().filter(|(t, _)| t.contains("열어 주세요"));
+                (asks.count(), has(&texts, "닫힘"))
+            };
+            let asks = usize::from(arrangement == Arrangement::Classic);
+            assert_eq!(show(""), (asks, false), "{arrangement:?}");
+            assert_eq!(show("닫힘"), (asks, true), "{arrangement:?}");
+        }
+        // Unity 폴더를 열었으면 볼 것이 이미 있다.
+        desk.state.open_unity_tree("Classic".into());
+        let classic = Arrangement::Classic;
+        let texts = draw(&ctx, &mut shell, &mut desk, classic, Vec::new());
+        let asks = texts.iter().filter(|(t, _)| t.contains("열어 주세요"));
+        assert_eq!(asks.count(), 0, "{texts:?}");
+    }
+
     /// 화면을 그려 가며 `done` 이 참이 될 때까지 기다린다(읽는 일은 뒤 스레드가 한다).
     fn draw_until(
         ctx: &egui::Context,

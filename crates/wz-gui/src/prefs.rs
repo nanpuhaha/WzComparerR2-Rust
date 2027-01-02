@@ -201,12 +201,12 @@ mod tests {
         let path = dir.path().join("wzcr").join("gui.json");
         let (mut prefs, error) = Prefs::load(Some(path.clone()));
         assert_eq!(error, None);
-        assert_eq!(prefs.arrangement(), Arrangement::Classic);
-        prefs.set_arrangement(Arrangement::Beside).unwrap();
+        assert_eq!(prefs.arrangement(), Arrangement::Beside);
+        prefs.set_arrangement(Arrangement::Tabs).unwrap();
 
         let (again, error) = Prefs::load(Some(path.clone()));
         assert_eq!(error, None);
-        assert_eq!(again.arrangement(), Arrangement::Beside);
+        assert_eq!(again.arrangement(), Arrangement::Tabs);
         // 옆에 쓰던 파일이 남지 않는다.
         assert_eq!(
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
@@ -222,13 +222,13 @@ mod tests {
         std::fs::write(&path, r#"{"arrangement":"cube","later":{"a":1}}"#).unwrap();
         let (mut prefs, error) = Prefs::load(Some(path.clone()));
         assert_eq!(error, None);
-        assert_eq!(prefs.arrangement(), Arrangement::Classic);
-        prefs.set_arrangement(Arrangement::Beside).unwrap();
+        assert_eq!(prefs.arrangement(), Arrangement::Beside);
+        prefs.set_arrangement(Arrangement::Tabs).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
-            serde_json::json!({ "arrangement": "beside", "later": { "a": 1 } })
+            serde_json::json!({ "arrangement": "tabs", "later": { "a": 1 } })
         );
     }
 
@@ -239,9 +239,9 @@ mod tests {
         std::fs::write(&path, "{ 손으로 고치던 중").unwrap();
         let (mut prefs, error) = Prefs::load(Some(path.clone()));
         assert!(error.unwrap().contains("gui.json"));
-        assert!(prefs.set_arrangement(Arrangement::Beside).is_err());
+        assert!(prefs.set_arrangement(Arrangement::Tabs).is_err());
         // 이번 실행에는 고른 방식을 쓴다.
-        assert_eq!(prefs.arrangement(), Arrangement::Beside);
+        assert_eq!(prefs.arrangement(), Arrangement::Tabs);
         assert_eq!(
             std::fs::read(&path).unwrap(),
             "{ 손으로 고치던 중".as_bytes()
@@ -255,9 +255,9 @@ mod tests {
         let path = dir.path().join("gui.json");
         let (mut first, _) = Prefs::load(Some(path.clone()));
         std::fs::write(&path, r#"{"later":1}"#).unwrap();
-        first.set_arrangement(Arrangement::Beside).unwrap();
+        first.set_arrangement(Arrangement::Tabs).unwrap();
         let (again, _) = Prefs::load(Some(path));
-        assert_eq!(again.arrangement(), Arrangement::Beside);
+        assert_eq!(again.arrangement(), Arrangement::Tabs);
         assert_eq!(again.file.other["later"], 1);
     }
 
@@ -268,12 +268,12 @@ mod tests {
         let path = dir.path().join("gui.json");
         let (mut prefs, _) = Prefs::load(Some(path.clone()));
         std::fs::write(&path, "{ 고치는 중").unwrap();
-        assert!(prefs.set_arrangement(Arrangement::Beside).is_err());
-        assert_eq!(prefs.arrangement(), Arrangement::Beside);
+        assert!(prefs.set_arrangement(Arrangement::Tabs).is_err());
+        assert_eq!(prefs.arrangement(), Arrangement::Tabs);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ 고치는 중");
 
         std::fs::write(&path, r#"{"later":1}"#).unwrap();
-        prefs.set_arrangement(Arrangement::Beside).unwrap();
+        prefs.set_arrangement(Arrangement::Tabs).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("later"));
     }
 }

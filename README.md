@@ -20,7 +20,7 @@ Rust 로 재구현하는 것을 목표로 합니다.
 | `wz-diff` | 두 WZ 트리의 구조적 비교 |
 | `wz-config` | `Setting.config` (System.Configuration XML) 읽기/쓰기 |
 | `wz-cli` (`wz`) | 헤드리스 CLI — 모든 기능의 기준 구현 |
-| `wz-gui` | egui/eframe 데스크톱 GUI (PoC 단계) |
+| `wz-gui` | egui/eframe 데스크톱 GUI |
 | `tools/*` | 합성 코퍼스 빌더, C# 오라클 차분 하네스 |
 
 ## 요구 사항
@@ -117,6 +117,13 @@ wz daemon install --print  # 쓸 파일과 명령만 보기
 `--daemon` 이나 `WZ_DAEMON` 으로 고릅니다. `auto`(기본)는 데몬이 떠 있으면 쓰고 없으면 프로세스 안에서 돌고, `require` 는 데몬을 쓸 수 없으면 종료 코드 4 로 끝나며, `off` 는 연결하지 않습니다. 데몬을 거치는 명령은 `call`·`mcp`·`gui` 와, 연산과 결과가 같은 `detect`·`tree`·`character`·`export-png`·`export-anim`·`export-xml`·`sound`·`item-tooltip-image`·`tooltip-images`·`avatar-render`·`map-render`·`map-minimap`·`spine-info`·`spine-render`·`chat-balloon-ring`·`overlay`(`--format frames` 제외)·`unity-info`·`unity-ls`·`unity-image`·`unity-sound`·`unity-compare`·`diff`·`query`·`mob-model`·`npc-model`·`map-model`·`skill-model`·`items-model`·`gear-model` 입니다. 그 밖의 데이터 명령(`quest-model`·`gear-levels`·`easy-compare` 등)은 늘 프로세스 안에서 돌므로 `require` 면 실행하지 않고 종료 코드 4 로 끝납니다(데몬으로 돌리려면 `wz call <연산>`). 소켓은 현재 사용자만 열 수 있습니다(Unix 0700 폴더, Windows 소유자 전용 파이프). 설정은 `daemon.toml`(`wz daemon config` 가 위치와 실제 값을 보여 줌)이나 명령줄 인자로 바꿉니다. 로그는 시작·종료와 호출마다 한 줄(연산·걸린 시간·실패 코드)이며, `--log-file`/`log_file` 이 없으면 stderr 로 갑니다. 로그 파일은 10 MiB 를 넘으면 `<파일>.1` 로 옮기고 새로 씁니다(`--log-level`/`log_level`: off·error·warn·info·debug·trace). 데몬은 5분 동안 연결·호출이 없으면 열린 WZ 파일을 닫아(`--idle-release <초>`, 0 은 끄기) 게임 패처가 파일을 바꿀 수 있게 합니다. 게임 패처가 WZ 파일을 제자리에서 덮어쓴 뒤에는 데몬을 다시 시작합니다.
 
 ## GUI
+
+처음 켜면 도감에서 "데이터 폴더 고르기"를 눌러 게임 데이터 폴더(메이플스토리가 설치된 폴더의 `Data`)를 고릅니다. 그러면 몬스터·맵·스킬·장비·아이템·NPC 를 이름으로 찾아 그림과 값을 보고(도감), 맵 위에 올려 보고(무대), 이전 버전의 폴더와 견주고(패치 읽기), 원본 마디를 봅니다(작업대). 설정의 "화면 방식"에서 네 화면을 오가는 방식을 고릅니다.
+
+- **무대 곁에 두기**(처음 값): 왼쪽에서 찾고, 오른쪽 무대에서 봅니다.
+- **탭으로 바꿔 보기**: 고른 것 하나를 네 화면이 창 전체에서 번갈아 보여 줍니다.
+- **길로 이어 보기**: 여는 것마다 오른쪽에 한 장씩 붙어 지나온 길이 남습니다.
+- **예전 화면**: 기능이 한 줄로 모두 늘어서 있습니다.
 
 `wz gui` 는 `wz` 와 같은 폴더의 `wz-gui` 를 띄웁니다(다른 곳에 있으면 `WZ_GUI` 로 경로를 줍니다). GUI 는 데몬 없이 CLI·MCP 와 같은 `wz-app` 연산을 프로세스 안에서 쓰므로, 트리의 자식 목록과 "Canvas PNG 저장" 결과가 `wz call node.list`·`wz export-png` 와 같습니다.
 

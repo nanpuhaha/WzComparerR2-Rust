@@ -142,7 +142,9 @@ crossbeam-channel = "0.5"
   더한다. 메뉴나 탭은 늘리지 않는다.
 - `tools.rs` 의 `Screen`: 사용자의 물음으로 나눈 화면 넷. 도감("이게 뭐지?"), 무대("올려 보면 어떨까?"),
   패치 읽기("뭐가 바뀌었지?"), 작업대("원본엔 어떻게 있지?"). 프로그램 자체에 대한 일은 메뉴에서 연다.
-- `shell/`: 화면 방식(`Arrangement`). 배치만 정하고 내용은 `shell/parts.rs` 의 조각을 쓴다.
+- `shell/`: 화면 방식(`Arrangement`). 처음 값은 "무대 곁에 두기"(`beside.rs`)이고, 탭(`tabs.rs`)과
+  길(`path.rs`)이 있다. 배치만 정하고 내용은 `book.rs`·`stage.rs`·`changes.rs`·`bench.rs` 를 함께 쓴다.
+  위쪽 줄과 도구 목록처럼 방식마다 되풀이되는 조각은 `parts.rs` 에 있다.
   옵션 창에서 바꾸며, 바꿔도 `Desk`(열어 둔 파일·맵·입력하던 값)와 `Shell`(연 도구)이 남는다.
   예전 화면(`shell/classic.rs`)도 같은 표를 순서대로 늘어놓은 것이다.
 - `kinds.rs` 의 `KINDS`: 데이터 종류의 표. 찾기, 그림, 값, 패치 비교가 모두 이 표를 읽는다.
@@ -499,5 +501,3 @@ UI 스레드는 **절대** 블로킹 I/O 를 하지 않는다. 모든 파싱/디
 - `crates/wz-render/src/lib.rs` — ADR-4 레이어링 규칙, 공개 타입 목록
 - `crates/wz-avatar/src/scene.rs`, `crates/wz-db/src/arena.rs` — GUI 가 바인딩할 코어 API
 - 이슈 #33 — CI 파이프라인 (GUI 빌드는 CI 에서 제외)
-MD
-echo "written"; wc -l docs/gui-architecture.md
