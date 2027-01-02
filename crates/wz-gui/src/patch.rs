@@ -4,6 +4,9 @@
 //! `.mn`)의 체크섬은 내용이 아니라 자리와 열쇠로 만든 값이라, 같으면 팩의 바이트까지 견준다. 스킬이나
 //! 아이템처럼 한 이미지에 여럿이 든 것은 바뀐 이미지를 읽어 대상별로 나눈다. 픽셀은 `_Canvas` 에 따로
 //! 있으므로, 값은 그대로인데 그림만 바뀐 것도 찾는다.
+//!
+//! 그림은 이름이 같은 이미지끼리 잇는다. 다른 이미지의 그림을 `_outlink` 로 빌려 쓰는 대상은, 빌려준 쪽의
+//! 그림만 바뀌면 나오지 않는다. 그것까지 알려면 바뀌지 않은 이미지도 모두 읽어야 한다(#264).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
@@ -298,15 +301,13 @@ pub fn changes(
         if unknown || pairs.iter().all(|pair| pair.same) {
             continue;
         }
-        let stem = image.rsplit('/').next().unwrap_or(image);
-        let number = stem.trim_end_matches(".img");
-        // `Item/Pet/5000000.img` 처럼 이미지 하나가 대상 하나인 것도 있다.
-        let inside = kind.inside.filter(|_| number.len() < 7);
-        if inside.is_none() && number.parse::<i32>().is_err() {
+        let whole = (kind.image_id)(image.rsplit('/').next().unwrap_or(image));
+        let inside = kind.inside.filter(|_| whole.is_none());
+        if whole.is_none() && inside.is_none() {
             continue;
         }
         for (name, mark) in members(files, inside, &pairs) {
-            let Ok(id) = (if name.is_empty() { number } else { &name }).parse() else {
+            let Some(id) = whole.or_else(|| name.parse().ok()) else {
                 continue;
             };
             let inner = [inside.unwrap_or(""), name.as_str()].join("/");
@@ -474,6 +475,10 @@ fn differences(files: &mut Files, pair: &Pair, inner: &str) -> Vec<DiffItem> {
         files.image(pair.old.as_ref()),
         files.image(pair.new.as_ref()),
     );
+    // 한쪽을 읽지 못했으면 무엇이 바뀌었는지 알 수 없다. 읽지 못한 것은 `files` 가 알린다.
+    if old.is_some() != pair.old.is_some() || new.is_some() != pair.new.is_some() {
+        return Vec::new();
+    }
     compare(old.as_ref(), new.as_ref(), inner)
 }
 
@@ -519,9 +524,10 @@ fn images(root: &Path, area: &str, files: &mut Files) -> Side {
     for (pack, tree) in files.packs(root) {
         // 팩의 이름은 안에 든 것과 다를 수 있으므로 안의 경로로 고른다.
         let Some(tree) = tree else {
+            // 읽지 못한 팩은 이름으로만 무엇이 들었는지 안다.
+            files.unread.push(pack.display().to_string());
             let at = wz_core::packs::folder_of(&pack).unwrap_or_default();
             if under(area, at) {
-                files.unread.push(pack.display().to_string());
                 side.hide(at);
             }
             continue;
@@ -701,6 +707,8 @@ pub struct Patch {
     pub reading: Option<&'static Kind>,
     pub rows: Vec<Row>,
     pub unread: Vec<String>,
+    /// 끝까지 견주지 못하고 멈췄다.
+    pub broken: bool,
     details: HashMap<Key, Details>,
     details_rx: Vec<Receiver<(Key, Details)>>,
     /// 견주는 스레드를 멈추는 손잡이.
@@ -729,6 +737,7 @@ impl Patch {
         self.unread.clear();
         self.details.clear();
         self.details_rx.clear();
+        self.broken = false;
         self.reading = KINDS.first();
         self.asked = Some(asked.clone());
         let (ops, ctx) = (ops.clone(), ctx.clone());
@@ -744,16 +753,19 @@ impl Patch {
                     return;
                 }
                 let (found, unread) = changes(&mut files, kind, &old, &new);
-                let rows = found.into_iter().map(|change| {
+                let rows = found.into_iter().filter_map(|change| {
                     let root = if change.mark == Mark::Removed {
                         &old
                     } else {
                         &new
                     };
                     let named = library::by_id(&ops, root, kind.id, change.id);
+                    if !kind.shows(change.id, named.is_some()) {
+                        return None;
+                    }
                     let mut subject = named.unwrap_or_else(|| library::nameless(kind, change.id));
                     subject.at = Some(change.path.clone());
-                    Row { change, subject }
+                    Some(Row { change, subject })
                 });
                 if !send(News::Found(rows.collect(), unread)) {
                     return;
@@ -777,6 +789,7 @@ impl Patch {
             self.unread.clear();
             self.details.clear();
             self.details_rx.clear();
+            self.broken = false;
         }
     }
 
@@ -790,7 +803,15 @@ impl Patch {
     /// 뒤 스레드가 보낸 것을 받는다. 매 프레임 부른다.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.old.poll(ctx);
-        while let Some(Ok(news)) = self.rx.as_ref().map(Receiver::try_recv) {
+        while let Some(news) = self.rx.as_ref().map(Receiver::try_recv) {
+            let news = match news {
+                Ok(news) => news,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.broken = true;
+                    News::Done
+                }
+            };
             match news {
                 News::Reading(kind) => self.reading = Some(kind),
                 News::Found(rows, unread) => {
@@ -892,6 +913,7 @@ mod tests {
         assert_eq!(of("skill"), [(1_001_005, Mark::Changed)]);
         assert_eq!(of("item"), [(2_000_000, Mark::Changed)]);
         assert_eq!(of("npc"), []);
+        assert!(of("map").contains(&(100_000_200, Mark::Added)));
 
         // 거꾸로 견주면 생긴 것이 없어진 것이 된다.
         let back = all(&new, &old);
@@ -1086,6 +1108,77 @@ mod tests {
                 assert_eq!(found, []);
             }
         }
+    }
+
+    /// 몸통과 머리, 안드로이드의 이미지는 장비가 아니다. 머리 모양은 이름표에서 장비에 든다.
+    #[test]
+    fn only_gear_images_are_gear() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str, level| {
+            let root = dir.path().join(name);
+            for image in [
+                "00002000.img",
+                "00012000.img",
+                "Android/0001.img",
+                "Hair/00030000.img",
+                "Weapon/01302000.img",
+            ] {
+                let file = root.join("Character").join(image);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, mob_image(level, 0)).unwrap();
+            }
+            root
+        };
+        let (old, new) = (root("old", 1), root("new", 2));
+        let mut patch = Patch::default();
+        let (ctx, ops) = (egui::Context::default(), AppOps::default());
+        patch.old.set_root(&ops, Some(old));
+        patch.compare(&ctx, &ops, &new);
+        let start = std::time::Instant::now();
+        while patch.reading.is_some() && start.elapsed().as_secs() < 60 {
+            patch.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!patch.broken);
+        let rows: Vec<_> = (patch.rows.iter())
+            .map(|row| (row.change.key(), row.change.mark))
+            .collect();
+        let gear = |id| (("eqp", id), Mark::Changed);
+        assert_eq!(rows, [gear(30_000), gear(1_302_000)]);
+    }
+
+    /// 견주는 스레드가 죽으면 계속 견주는 것처럼 보이지 않는다.
+    #[test]
+    fn a_dead_comparison_is_told() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut patch = Patch {
+            rx: Some(rx),
+            reading: KINDS.first(),
+            ..Patch::default()
+        };
+        patch.poll(&egui::Context::default());
+        assert!(patch.reading.is_some() && !patch.broken);
+        drop(tx);
+        patch.poll(&egui::Context::default());
+        assert!(patch.reading.is_none() && patch.broken);
+    }
+
+    /// 그림 이미지를 읽지 못하면 그림이 바뀌었다고 하지 않고 알리기만 한다.
+    #[test]
+    fn unreadable_pictures_are_not_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str, picture: &[u8]| {
+            let root = dir.path().join(name);
+            std::fs::create_dir_all(root.join("Mob/_Canvas")).unwrap();
+            std::fs::write(root.join("Mob/0100100.img"), mob_image(1, 0)).unwrap();
+            let pictures = corpus_builder::pkg1_with_images(&[("0100100.img", picture)]);
+            std::fs::write(root.join("Mob/_Canvas/_Canvas_000.wz"), pictures).unwrap();
+            root
+        };
+        let (old, new) = (root("old", &mob_image(1, 0)), root("new", &[0xff; 64]));
+        let mob = crate::kinds::find("mob").unwrap();
+        let (found, unread) = changes(&mut Files::default(), mob, &old, &new);
+        assert_eq!((found.len(), unread.len()), (0, 1), "{unread:?}");
     }
 
     /// 값 둘이 서로 바뀌면 길이도 체크섬도 그대로다.

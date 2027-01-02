@@ -87,10 +87,10 @@ fn reading(ui: &mut egui::Ui, shell: &Shell) {
     }
 }
 
-/// 거른 줄.
-pub fn shown(shell: &Shell) -> Vec<&Row> {
+/// 거른 줄의 차례([`patch::Patch::rows`]).
+pub fn shown(shell: &Shell) -> Vec<usize> {
     let words = shell.library.query.trim().to_lowercase();
-    let wanted = |row: &&Row| {
+    let wanted = |row: &Row| {
         let kind = shell
             .library
             .kind
@@ -101,14 +101,20 @@ pub fn shown(shell: &Shell) -> Vec<&Row> {
             || row.subject.id.to_string().contains(&words);
         kind && mark && word
     };
-    shell.patch.rows.iter().filter(wanted).collect()
+    let rows = shell.patch.rows.iter().enumerate();
+    rows.filter(|(_, row)| wanted(row))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 fn list(ui: &mut egui::Ui, shell: &mut Shell) {
     reading(ui, shell);
     filters(ui, shell);
     unread(ui, &shell.patch.unread);
-    let rows: Vec<Row> = shown(shell).into_iter().cloned().collect();
+    if shell.patch.broken {
+        ui.label("견주다가 멈췄어요. 아래 목록은 일부예요. \"더 보기\"에서 다시 견줄 수 있어요.");
+    }
+    let rows = shown(shell);
     ui.horizontal(|ui| {
         ui.weak(format!("{}개", rows.len()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -148,7 +154,8 @@ fn list(ui: &mut egui::Ui, shell: &mut Shell) {
         .id_salt(("changes", shell.library.kind, shell.mark.map(Mark::name)))
         .auto_shrink([false, false])
         .show_rows(ui, book::ROW, rows.len(), |ui, range| {
-            for row in &rows[range] {
+            for i in &rows[range] {
+                let row = shell.patch.rows[*i].clone();
                 let sub = format!("{} · {}", row.change.mark.name(), row.subject.kind.name);
                 let library = side(shell, row.change.mark == Mark::Removed);
                 if book::row_with(ui, library, &row.subject, &sub).clicked() {
@@ -235,10 +242,11 @@ fn unread(ui: &mut egui::Ui, files: &[String]) {
 /// 목록의 앞뒤 것으로.
 fn steps(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject) {
     let rows = shown(shell);
-    let Some(at) = rows.iter().position(|row| row.subject == *subject) else {
+    let of = |i: &usize| &shell.patch.rows[*i].subject;
+    let Some(at) = rows.iter().position(|i| of(i) == subject) else {
         return;
     };
-    let near = |to: Option<usize>| to.and_then(|i| rows.get(i)).map(|row| row.subject.clone());
+    let near = |to: Option<usize>| to.and_then(|i| rows.get(i)).map(|i| of(i).clone());
     let (before, after) = (near(at.checked_sub(1)), near(Some(at + 1)));
     let count = format!("{} / {}", at + 1, rows.len());
     for (name, to) in [("이전 것", before), ("다음 것", after)] {
@@ -270,8 +278,8 @@ fn change(ui: &mut egui::Ui, shell: &mut Shell, row: &Row) {
     pictures(ui, shell, [&was, subject], mark);
     values(ui, shell, [&was, subject], mark);
     raw_values(ui, shell, subject);
-    let page = shell.library.page(subject);
     if mark != Mark::Removed {
+        let page = shell.library.page(subject);
         let asking = offers::Asking {
             subject,
             page,

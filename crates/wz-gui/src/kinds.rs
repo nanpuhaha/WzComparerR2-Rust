@@ -20,12 +20,29 @@ pub struct Kind {
     pub moves: bool,
     /// 이 종류의 이미지가 있는 폴더.
     pub area: &'static str,
-    /// 이미지 하나가 대상 하나가 아니라 여럿을 담으면, 그 대상들이 있는 마디(`""` 는 맨 위).
+    /// 이미지 하나가 통째로 대상 하나면 그 번호. 이미지 이름(`0100100.img`)으로 안다.
+    pub image_id: fn(image: &str) -> Option<i32>,
+    /// 그렇지 않은 이미지가 대상 여럿을 담으면, 그 대상들이 있는 마디(`""` 는 맨 위).
     pub inside: Option<&'static str>,
     /// 게임 안 설명창 그림을 만드는 연산의 입력. 없으면 설명창이 없다.
     pub window: Option<fn(root: &str, path: &str) -> Window>,
     /// 값과 이어진 것을 읽는다.
     pub detail: fn(&Reader<'_>) -> Result<Detail, String>,
+}
+
+impl Kind {
+    /// 번호가 `id` 인 것을 보일지. 맨몸의 몸통(`Character/00002000.img`)과 머리(`00012000.img`)는
+    /// 이름표에 피부로 올라 있을 때만 장비다.
+    pub fn shows(&self, id: i32, named: bool) -> bool {
+        named || self.id != "eqp" || id >= 20_000
+    }
+}
+
+/// 번호로 된 이미지 이름.
+fn numbered(image: &str) -> Option<i32> {
+    let id = image.strip_suffix(".img")?;
+    let digits = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| id.parse().ok())?
 }
 
 /// 게임 안 설명창 그림을 만드는 연산.
@@ -87,6 +104,7 @@ pub static KINDS: &[Kind] = &[
         still: &["stand", "fly", "move", ""],
         moves: true,
         area: "Mob",
+        image_id: numbered,
         inside: None,
         window: Some(|root, path| tooltip_window("mob", root, path)),
         detail: mob,
@@ -97,6 +115,7 @@ pub static KINDS: &[Kind] = &[
         still: &["miniMap/canvas"],
         moves: false,
         area: "Map/Map",
+        image_id: numbered,
         inside: None,
         window: Some(|root, path| tooltip_window("map", root, path)),
         detail: map,
@@ -107,6 +126,7 @@ pub static KINDS: &[Kind] = &[
         still: &["icon"],
         moves: true,
         area: "Skill",
+        image_id: |_| None,
         inside: Some("skill"),
         window: Some(|root, path| tooltip_window("skill", root, path)),
         detail: skill,
@@ -117,6 +137,7 @@ pub static KINDS: &[Kind] = &[
         still: &["info/icon", "info/iconRaw", ""],
         moves: false,
         area: "Character",
+        image_id: wz_avatar::parse_gear_id,
         inside: None,
         window: Some(|root, path| tooltip_window("gear", root, path)),
         detail: gear,
@@ -127,6 +148,8 @@ pub static KINDS: &[Kind] = &[
         still: &["info/icon", "info/iconRaw", ""],
         moves: false,
         area: "Item",
+        // `Item/Pet/5000000.img` 은 아이템 하나이고, `Item/Consume/0200.img` 은 여럿이다.
+        image_id: |image| numbered(image).filter(|id| *id >= 1_000_000),
         inside: Some(""),
         window: Some(|root, path| Window {
             op: "item.tooltip_image",
@@ -141,6 +164,7 @@ pub static KINDS: &[Kind] = &[
         still: &["stand", "default", ""],
         moves: true,
         area: "Npc",
+        image_id: numbered,
         inside: None,
         window: None,
         detail: npc,

@@ -127,12 +127,12 @@ pub enum ArtKey {
     RawStill(Spot),
     /// 파일 안 마디의 움직이는 그림.
     RawClip(Spot),
-    /// 대상의 그림 한 장.
-    Still(Key),
+    /// 대상의 그림 한 장. 자리를 알고 찾은 것과 모르고 찾은 것은 다르다([`Subject::at`]).
+    Still(Key, Option<String>),
     /// 움직이는 그림(마디의 가상 경로).
     Clip(String),
     /// 게임 안 설명창.
-    Window(Key),
+    Window(Key, Option<String>),
 }
 
 /// 풀어 둔 그림.
@@ -457,14 +457,11 @@ impl Library {
     /// 대상의 설명. 처음 부를 때 읽기 시작한다.
     pub fn page(&mut self, subject: &Subject) -> &Page {
         let key = subject.key();
-        // 같은 번호라도 다른 자리의 것을 읽어 두었으면 버린다.
-        let elsewhere = |page: &Page| {
-            let read = page.path.as_ref().filter(|_| !page.loading);
-            matches!((read, &subject.at), (Some(path), Some(at)) if path != at)
-        };
+        // 같은 번호라도 다른 자리의 것을 읽어 두었거나 자리를 찾지 못했으면 다시 읽는다.
+        let elsewhere =
+            |page: &Page| !page.loading && subject.at.is_some() && page.path != subject.at;
         if self.pages.get(&key).is_some_and(elsewhere) {
             self.pages.remove(&key);
-            self.art.remove(&ArtKey::Still(key));
         }
         if !self.pages.contains_key(&key) {
             let loading = self.root.is_some();
@@ -515,10 +512,13 @@ impl Library {
     /// 대상의 그림 한 장.
     pub fn still(&mut self, subject: &Subject) -> &ArtState {
         let wanted = subject.clone();
-        self.paint(ArtKey::Still(subject.key()), move |ops, root| {
-            let path = resolve(ops, root, &wanted)?;
-            one(&still_png(ops, root, wanted.kind, &path)?)
-        })
+        self.paint(
+            ArtKey::Still(subject.key(), subject.at.clone()),
+            move |ops, root| {
+                let path = resolve(ops, root, &wanted)?;
+                one(&still_png(ops, root, wanted.kind, &path)?)
+            },
+        )
     }
 
     /// 움직이는 그림.
@@ -532,10 +532,13 @@ impl Library {
     /// 게임 안 설명창 그림.
     pub fn window(&mut self, subject: &Subject) -> &ArtState {
         let wanted = subject.clone();
-        self.paint(ArtKey::Window(subject.key()), move |ops, root| {
-            let path = resolve(ops, root, &wanted)?;
-            one(&window_png(ops, root, wanted.kind, &path)?)
-        })
+        self.paint(
+            ArtKey::Window(subject.key(), subject.at.clone()),
+            move |ops, root| {
+                let path = resolve(ops, root, &wanted)?;
+                one(&window_png(ops, root, wanted.kind, &path)?)
+            },
+        )
     }
 
     /// 파일 안 마디 하나. 고른 것이 바뀔 때 읽기 시작한다.

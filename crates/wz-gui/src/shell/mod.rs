@@ -1039,6 +1039,30 @@ mod tests {
         });
         assert!(!has(&texts, "이 움직임은 없어요"), "{texts:?}");
 
+        // 도감이 자리를 모르고 먼저 읽다 실패했어도, 자리를 알면 다시 읽어 그림을 보인다.
+        use crate::library::ArtState;
+        let mut library = Library::default();
+        library.set_root(&desk.state.ops, shell.library.root().map(Into::into));
+        let lost = Subject {
+            at: None,
+            full_path: String::new(),
+            ..row.subject.clone()
+        };
+        let mut read = |subject: &Subject| {
+            for _ in 0..2000 {
+                library.poll(&ctx);
+                let drawn = !matches!(library.still(subject), ArtState::Loading);
+                if drawn && !library.page(subject).loading {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let drawn = matches!(library.still(subject), ArtState::Ready(_));
+            (drawn, library.page(subject).error.is_none())
+        };
+        assert_eq!(read(&lost), (false, false));
+        assert_eq!(read(&row.subject), (true, true));
+
         shell.travel(&mut desk, Go::Screen(Screen::Book));
         shell.library.set_root(&desk.state.ops, Some(other));
         draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());

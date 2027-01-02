@@ -71,7 +71,9 @@ fn find_box(ui: &mut egui::Ui, shell: &mut Shell) {
     }
     if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         if shell.side == Screen::Patch {
-            let first = changes::shown(shell).first().map(|row| row.subject.clone());
+            let first = changes::shown(shell)
+                .first()
+                .map(|i| shell.patch.rows[*i].subject.clone());
             shell.go = first.map(Go::Change);
         } else {
             shell.enter = shell.library.wants_hits();
