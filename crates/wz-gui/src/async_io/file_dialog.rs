@@ -80,6 +80,7 @@ fn start_open(state: &mut AppState, path: std::path::PathBuf) {
     state.archive_path = Some(path.clone());
     state.map_back_image = None;
     state.map_layer_images.clear();
+    state.invalidate_viewport_assets();
     state.current_map = None;
     state.avatar_image = None;
 

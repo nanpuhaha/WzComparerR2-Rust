@@ -502,6 +502,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 skill.y = state.skill_y;
                 skill.flip = state.skill_flip;
                 state.skill_view = Some(skill);
+                state.invalidate_viewport_skill();
                 state.skill_time = 0.0;
                 state.skill_last = 0.0;
                 state.viewport_dirty = true;

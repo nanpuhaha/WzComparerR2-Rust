@@ -379,6 +379,54 @@ impl RenderContext {
         })
     }
 
+    /// 그 열쇠의 텍스처가 올라 있는지.
+    pub fn has_texture(&self, key: GpuKey) -> bool {
+        self.textures.contains_key(&key)
+    }
+
+    /// 올린 텍스처 하나를 버린다. 없는 열쇠면 아무것도 하지 않는다.
+    pub fn remove_texture(&mut self, key: GpuKey) {
+        self.textures.remove(&key);
+    }
+
+    /// 그 열쇠의 텍스처를 새 픽셀로 바꾼다. 같은 크기의 텍스처가 이미 있으면 그 자리에 쓰고(텍스처·
+    /// 바인드 그룹을 새로 만들지 않는다), 없거나 크기가 다르면 `create_texture` 로 새로 만든다.
+    /// 프레임마다 바뀌는 그림(장면 캡처 등)에 쓴다.
+    pub fn write_texture(
+        &mut self,
+        key: GpuKey,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), String> {
+        let Some((texture, _, _)) = self.textures.get(&key) else {
+            return self.create_texture(key, width, height, pixels);
+        };
+        let size = texture.size();
+        if size.width != width
+            || size.height != height
+            || pixels.len() != (width as usize) * (height as usize) * 4
+        {
+            return self.create_texture(key, width, height, pixels);
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * width),
+                rows_per_image: Some(height),
+            },
+            size,
+        );
+        Ok(())
+    }
+
     /// RGBA8 텍스처 업로드 및 GpuKey 등록.
     pub fn create_texture(
         &mut self,
@@ -387,6 +435,22 @@ impl RenderContext {
         height: u32,
         pixels: &[u8],
     ) -> Result<(), String> {
+        // 잘못된 크기는 wgpu 검증 오류(패닉)가 되기 전에 돌려보낸다. WZ 에서 읽은 크기가 틀릴 수 있다.
+        let max = self.device.limits().max_texture_dimension_2d;
+        if width == 0 || height == 0 || width > max || height > max {
+            return Err(format!(
+                "텍스처 크기가 맞지 않음: {width}x{height} (최대 {max})"
+            ));
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if expected != Some(pixels.len()) {
+            return Err(format!(
+                "픽셀 길이가 크기와 맞지 않음: {width}x{height}, {} 바이트",
+                pixels.len()
+            ));
+        }
         let size = wgpu::Extent3d {
             width,
             height,
@@ -857,6 +921,12 @@ mod tests {
                 // 단색 4x4 RGBA 텍스처 생성
                 let pixels = vec![255u8; 4 * 4 * 4];
                 assert!(ctx.create_texture(GpuKey(0), 4, 4, &pixels).is_ok());
+                // 크기와 맞지 않는 픽셀, 0 크기는 패닉 없이 오류로 돌려보낸다.
+                assert!(ctx.create_texture(GpuKey(1), 4, 4, &pixels[..60]).is_err());
+                assert!(ctx.create_texture(GpuKey(2), 0, 4, &[]).is_err());
+                assert!(ctx
+                    .create_texture(GpuKey(3), u32::MAX, u32::MAX, &pixels)
+                    .is_err());
             }
             Err(e) => {
                 // CI나 GPU 드라이버가 없는 환경에서의 안전한 스킵 처리
@@ -913,6 +983,46 @@ mod tests {
             }
         }
     }
+    /// `write_texture` 는 같은 크기면 그 자리의 픽셀을 바꾸고, 크기가 다르거나 없으면 새로 만든다.
+    #[test]
+    fn write_texture_replaces_the_pixels() {
+        let Ok(mut ctx) = RenderContext::new_headless() else {
+            return;
+        };
+        let color = |rgba: [u8; 4], n: usize| rgba.repeat(n);
+        let center = |ctx: &mut RenderContext| {
+            let mut batch = SpriteBatch::new();
+            batch.push_quad(
+                GpuKey(5),
+                [-32.0, -32.0, 64.0, 64.0],
+                0.0,
+                [0.0, 0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            );
+            batch.finish();
+            let camera = crate::Camera2D::new(16.0, 16.0);
+            let pixels = ctx
+                .render_to_rgba(16, 16, &batch, &camera.build_uniforms(0.0, 0.0), [0.0; 4])
+                .unwrap();
+            let i = (8 * 16 + 8) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        };
+        ctx.write_texture(GpuKey(5), 4, 4, &color([255, 0, 0, 255], 16))
+            .unwrap();
+        assert!(center(&mut ctx)[0] >= 250);
+        ctx.write_texture(GpuKey(5), 4, 4, &color([0, 0, 255, 255], 16))
+            .unwrap();
+        let blue = center(&mut ctx);
+        assert!(
+            blue[0] == 0 && blue[2] >= 250,
+            "같은 크기로 쓴 픽셀이 안 보인다: {blue:?}"
+        );
+        ctx.write_texture(GpuKey(5), 2, 2, &color([0, 255, 0, 255], 4))
+            .unwrap();
+        assert!(center(&mut ctx)[1] >= 250, "크기가 바뀐 그림이 안 보인다");
+        assert!(ctx.write_texture(GpuKey(5), 2, 2, &[0; 3]).is_err());
+    }
+
     #[test]
     fn water_shaders_produce_pixels() {
         let Ok(mut ctx) = RenderContext::new_headless() else {

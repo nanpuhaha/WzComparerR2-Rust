@@ -109,32 +109,73 @@ pub enum LifeState {
 }
 
 impl LifeView {
-    /// 현재 상태(`stand`/`move`)에 맞는 프레임.
-    pub fn draw_frame(&self, millis: f64) -> Option<&LifeFrame> {
+    /// 그리는 애니메이션의 번호. 0 서기(`animation`), 1 `walk`, 2 `hit`, 3 `die`, 4 `chase`,
+    /// 5 `fly`, 6 부터 `attacks[n]`. 렌더러는 이 번호로 텍스처 열쇠를 만든다.
+    pub const SLOT_STAND: usize = 0;
+    pub const SLOT_WALK: usize = 1;
+    pub const SLOT_HIT: usize = 2;
+    pub const SLOT_DIE: usize = 3;
+    pub const SLOT_CHASE: usize = 4;
+    pub const SLOT_FLY: usize = 5;
+    pub const SLOT_ATTACK: usize = 6;
+
+    /// `slot` 번호의 애니메이션.
+    pub fn animation_at(&self, slot: usize) -> Option<&LifeAnimation> {
+        match slot {
+            Self::SLOT_STAND => Some(&self.animation),
+            Self::SLOT_WALK => Some(&self.walk),
+            Self::SLOT_HIT => Some(&self.hit),
+            Self::SLOT_DIE => Some(&self.die),
+            Self::SLOT_CHASE => Some(&self.chase),
+            Self::SLOT_FLY => Some(&self.fly),
+            n => self.attacks.get(n - Self::SLOT_ATTACK),
+        }
+    }
+
+    /// 모든 애니메이션과 그 번호.
+    pub fn animations(&self) -> impl Iterator<Item = (usize, &LifeAnimation)> {
+        (0..Self::SLOT_ATTACK + self.attacks.len())
+            .filter_map(move |slot| self.animation_at(slot).map(|a| (slot, a)))
+    }
+
+    /// 걷기 그림이 있으면 걷기, 없으면 서기. 쫓기·날기 그림이 없을 때 대신 쓴다.
+    fn walk_or_stand(&self) -> usize {
+        if self.walk.frames.is_empty() {
+            Self::SLOT_STAND
+        } else {
+            Self::SLOT_WALK
+        }
+    }
+
+    /// 현재 상태에 맞는 애니메이션 번호와 프레임 번호.
+    pub fn draw_slot(&self, millis: f64) -> Option<(usize, usize)> {
         let elapsed = (millis - self.state_started).max(0.0);
-        match self.state {
-            LifeState::Attack => self
-                .attacks
-                .get(self.attack_index)
-                .and_then(|a| a.frames.get(a.frame_at(elapsed))),
+        let (slot, index) = match self.state {
+            LifeState::Attack => {
+                let attack = self.attacks.get(self.attack_index)?;
+                (
+                    Self::SLOT_ATTACK + self.attack_index,
+                    attack.frame_at(elapsed),
+                )
+            }
             LifeState::Chase => {
-                let animation = if !self.chase.frames.is_empty() {
-                    &self.chase
+                let slot = if !self.chase.frames.is_empty() {
+                    Self::SLOT_CHASE
                 } else {
-                    &self.walk
+                    self.walk_or_stand()
                 };
-                animation.frames.get(animation.frame_at(millis))
+                (slot, self.animation_at(slot)?.frame_at(millis))
             }
             LifeState::Fly => {
-                let animation = if !self.fly.frames.is_empty() {
-                    &self.fly
+                let slot = if !self.fly.frames.is_empty() {
+                    Self::SLOT_FLY
                 } else {
-                    &self.walk
+                    self.walk_or_stand()
                 };
-                animation.frames.get(animation.frame_at(millis))
+                (slot, self.animation_at(slot)?.frame_at(millis))
             }
             LifeState::Hit if !self.hit.frames.is_empty() => {
-                self.hit.frames.get(self.hit.frame_at(elapsed))
+                (Self::SLOT_HIT, self.hit.frame_at(elapsed))
             }
             LifeState::Dying | LifeState::Dead if !self.die.frames.is_empty() => {
                 let index = if self.state == LifeState::Dead {
@@ -142,17 +183,25 @@ impl LifeView {
                 } else {
                     self.die.frame_at(elapsed)
                 };
-                self.die.frames.get(index)
+                (Self::SLOT_DIE, index)
             }
             _ => {
-                let animation = if self.moving && !self.walk.frames.is_empty() {
-                    &self.walk
+                let slot = if self.moving && !self.walk.frames.is_empty() {
+                    Self::SLOT_WALK
                 } else {
-                    &self.animation
+                    Self::SLOT_STAND
                 };
-                animation.frames.get(animation.frame_at(millis))
+                (slot, self.animation_at(slot)?.frame_at(millis))
             }
-        }
+        };
+        self.animation_at(slot)?.frames.get(index)?;
+        Some((slot, index))
+    }
+
+    /// 현재 상태(`stand`/`move`)에 맞는 프레임.
+    pub fn draw_frame(&self, millis: f64) -> Option<&LifeFrame> {
+        let (slot, index) = self.draw_slot(millis)?;
+        self.animation_at(slot)?.frames.get(index)
     }
 
     /// 몹 클릭 피격 (`SceneRendering.cs:392-405`).
@@ -309,6 +358,93 @@ impl LifeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frames(count: usize) -> LifeAnimation {
+        LifeAnimation {
+            frames: (0..count)
+                .map(|_| LifeFrame {
+                    width: 2,
+                    height: 2,
+                    rgba: vec![0; 16],
+                    origin: (1, 1),
+                })
+                .collect(),
+            delays: vec![100; count],
+        }
+    }
+
+    /// 상태마다 그리는 동작과, 그 동작의 그림이 없을 때 대신 쓰는 동작.
+    #[test]
+    fn draw_slot_picks_the_state_animation_and_its_fallbacks() {
+        let full = LifeView {
+            animation: frames(1),
+            walk: frames(2),
+            hit: frames(1),
+            die: frames(3),
+            chase: frames(1),
+            fly: frames(1),
+            attacks: vec![frames(1), frames(2)],
+            ..Default::default()
+        };
+        let slot = |life: &LifeView, state: LifeState| {
+            LifeView {
+                state,
+                ..life.clone()
+            }
+            .draw_slot(0.0)
+            .map(|(slot, _)| slot)
+        };
+        // 두 번째 공격은 공격 동작의 두 번째 자리다.
+        let second_attack = LifeView {
+            attack_index: 1,
+            ..full.clone()
+        };
+        assert_eq!(
+            slot(&second_attack, LifeState::Attack),
+            Some(LifeView::SLOT_ATTACK + 1)
+        );
+        // 없는 공격은 그리지 않는다.
+        let missing_attack = LifeView {
+            attack_index: 5,
+            ..full.clone()
+        };
+        assert_eq!(slot(&missing_attack, LifeState::Attack), None);
+        // 죽은 몹은 죽기 마지막 프레임에 멈춘다.
+        let dead = LifeView {
+            state: LifeState::Dead,
+            ..full.clone()
+        };
+        assert_eq!(dead.draw_slot(0.0), Some((LifeView::SLOT_DIE, 2)));
+        // 그림이 없는 동작은 걷기나 서기로 대신한다.
+        let bare = LifeView {
+            animation: frames(1),
+            walk: frames(2),
+            moving: true,
+            ..Default::default()
+        };
+        assert_eq!(slot(&bare, LifeState::Chase), Some(LifeView::SLOT_WALK));
+        assert_eq!(slot(&bare, LifeState::Fly), Some(LifeView::SLOT_WALK));
+        assert_eq!(slot(&bare, LifeState::Hit), Some(LifeView::SLOT_WALK));
+        assert_eq!(slot(&bare, LifeState::Dead), Some(LifeView::SLOT_WALK));
+        let still = LifeView {
+            moving: false,
+            ..bare
+        };
+        assert_eq!(slot(&still, LifeState::Hit), Some(LifeView::SLOT_STAND));
+        // 걷기 그림도 없으면 쫓기·날기는 서기로 그린다(사라지지 않는다).
+        let stand_only = LifeView {
+            walk: LifeAnimation::default(),
+            ..still
+        };
+        assert_eq!(
+            slot(&stand_only, LifeState::Chase),
+            Some(LifeView::SLOT_STAND)
+        );
+        assert_eq!(
+            slot(&stand_only, LifeState::Fly),
+            Some(LifeView::SLOT_STAND)
+        );
+    }
 
     #[test]
     fn mob_patrols_between_rx_bounds() {
