@@ -235,6 +235,7 @@ pub fn load_avatar_with_equipment_input(state: &mut AppState) {
             return;
         }
     };
+    state.avatar_root = Some(data_root.clone());
     // 파싱: "Slot:ID,Slot:ID" 형식
     let mut equipment: Vec<(String, i32)> = Vec::new();
     for part in input.split(',') {

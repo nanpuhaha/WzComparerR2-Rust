@@ -778,11 +778,24 @@ mod tests {
         assert!(desk.state.map_opening.is_none());
         assert_eq!(map_of(&desk), Some(100_000_100));
 
+        // 다른 기능으로 맵을 바꾼 뒤 목록에서 같은 맵을 다시 고르면 그 맵으로 돌아온다.
+        let root = shell.library.root().unwrap().to_path_buf();
+        async_io::open_map(&mut desk.state, root.clone(), 100_000_000);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_000)
+        });
+        shell.travel(&mut desk, Go::List);
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert_eq!(map_of(&desk), Some(100_000_000));
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100)
+        });
+
         // 그림을 보던 중에 다른 기능으로 맵을 올리면 무대에 그 맵이 나온다.
         pick(&mut shell, &mut desk, "item", 2_000_000);
         draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
         assert!(!shell.stage.shows_map());
-        let root = shell.library.root().unwrap().to_path_buf();
         async_io::open_map(&mut desk.state, root, 100_000_000);
         draw_until(&ctx, &mut shell, &mut desk, |s, d, _| {
             map_of(d) == Some(100_000_000) && s.stage.shows_map()
@@ -811,9 +824,18 @@ mod tests {
                 })
             )
             .is_ok());
+        // 사는 것에도 지금 폴더의 이름과 그림을 붙이지 않는다.
+        shell.drawer = true;
+        shell.open_tool(tools::MAP);
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| {
+            has(t, "몬스터 100100")
+        });
         pick(&mut shell, &mut desk, "map", 100_000_100);
         draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
             map_of(d) == Some(100_000_100) && d.state.map_root.as_deref() == Some(&*other)
+        });
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| {
+            !has(t, "몬스터 100100")
         });
     }
 

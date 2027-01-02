@@ -231,6 +231,8 @@ fn follow(shell: &mut Shell, state: &mut AppState) {
         shell.stage.scene = Scene::Map;
     }
     let Some(subject) = shell.look.subject.clone() else {
+        // 목록으로 나갔다가 같은 것을 다시 고르면, 그사이 바뀐 무대를 다시 그것에 맞춘다.
+        shell.stage.followed = None;
         return;
     };
     let root = shell.library.root().map(PathBuf::from);

@@ -1,6 +1,7 @@
 //! 무대의 "올린 것" 칸: 지금 맵, 입힌 것, 무대의 다른 도구.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::{book, offers, parts, stage, Shell};
 use crate::desk::Desk;
@@ -113,10 +114,9 @@ fn map(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) {
         let all: usize = here.iter().map(|(_, count)| count).sum();
         ui.add_space(6.0);
         ui.strong(format!("{title} {all}{unit}"));
+        let root = desk.state.map_root.as_deref();
         for (id, _) in here {
-            if let Some(subject) = subject(shell, group, id) {
-                book::row(ui, &mut shell.library, &mut shell.go, &subject);
-            }
+            row(ui, shell, root, group, id);
         }
     }
 
@@ -141,6 +141,18 @@ pub fn map_source(shell: &mut Shell, state: &AppState) -> Option<offers::Source>
     })
 }
 
+/// `root` 에서 올린 것 한 줄. 지금 도감이 다른 데이터 폴더를 보고 있으면 그 폴더의 이름과 그림이 다른 것일
+/// 수 있어 번호만 적는다.
+fn row(ui: &mut egui::Ui, shell: &mut Shell, root: Option<&Path>, kind: &'static str, id: i32) {
+    if root.is_some() && root != shell.library.root() {
+        let name = kinds::find(kind).map_or(kind, |kind| kind.name);
+        ui.weak(format!("{name} {id}"))
+            .on_hover_text("다른 데이터 폴더에서 올린 것이라 번호로 보여요.");
+    } else if let Some(subject) = subject(shell, kind, id) {
+        book::row(ui, &mut shell.library, &mut shell.go, &subject);
+    }
+}
+
 /// 번호로 찾은 대상. 이름을 찾기 전이거나 이름표에 없으면 번호로 보인다.
 fn subject(shell: &mut Shell, kind: &'static str, id: i32) -> Option<Subject> {
     shell.library.root()?;
@@ -158,13 +170,10 @@ fn wardrobe(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) 
     }
     let mut take_off = None;
     for (slot, id) in &worn {
-        let Some(subject) = subject(shell, "eqp", *id) else {
-            continue;
-        };
         ui.horizontal(|ui| {
             let wide = (ui.available_width() - 64.0).max(80.0);
             ui.allocate_ui(egui::vec2(wide, 46.0), |ui| {
-                book::row(ui, &mut shell.library, &mut shell.go, &subject);
+                row(ui, shell, state.avatar_root.as_deref(), "eqp", *id);
             });
             if ui.button("벗기기").clicked() {
                 take_off = Some(slot.clone());
@@ -196,6 +205,10 @@ fn wardrobe(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) 
         }
     }
     if again {
+        // 남은 것은 입힐 때 읽은 폴더에서 다시 읽는다.
+        if state.avatar_root.is_some() {
+            state.data_root.clone_from(&state.avatar_root);
+        }
         if state.avatar_equipment_input.is_empty() {
             async_io::clear_avatar(state);
         } else {

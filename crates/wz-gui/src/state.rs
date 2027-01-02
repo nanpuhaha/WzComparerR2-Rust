@@ -382,6 +382,8 @@ pub struct AppState {
     /// 여는 중인 파일은 원본 마디를 보려는 것이라, 맵 파일이어도 첫 맵을 올리지 않는다.
     pub open_to_look: bool,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
+    /// 입힌 것을 읽은 데이터 폴더.
+    pub avatar_root: Option<std::path::PathBuf>,
     pub avatar_status: String,
     pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
     pub avatar_selected_slots: std::collections::HashSet<usize>,
@@ -645,6 +647,7 @@ impl Default for AppState {
             map_followed: 0,
             open_to_look: false,
             avatar_image: None,
+            avatar_root: None,
             avatar_status: "Body 이미지를 로드하세요".into(),
             avatar_rendered: None,
             avatar_selected_slots: std::collections::HashSet::new(),
