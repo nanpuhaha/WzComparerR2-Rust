@@ -1,9 +1,12 @@
 //! 무대: 고른 것을 크게 본다. 맵이면 맵을, 몬스터면 나오는 맵을, 그 밖의 것은 그림을 올린다.
 
+use std::path::{Path, PathBuf};
+
 use super::{book, parts, stage_drawer, theme, Shell};
 use crate::async_io;
 use crate::desk::Desk;
 use crate::library::{Key, Subject};
+use crate::panels::avatar_panel;
 use crate::state::AppState;
 use crate::tools;
 
@@ -25,11 +28,11 @@ enum Scene {
 /// 무대의 상태.
 #[derive(Default)]
 pub struct Stage {
-    /// 무대가 마지막으로 맞춘 대상. 대상이 바뀔 때만 무대를 바꾼다.
-    followed: Option<Key>,
+    /// 무대가 마지막으로 맞춘 대상과 그 데이터 폴더. 둘 가운데 하나가 바뀔 때만 무대를 바꾼다.
+    followed: Option<(Option<PathBuf>, Key)>,
     scene: Scene,
-    /// 카메라를 맞춘 맵.
-    framed: Option<i32>,
+    /// 카메라를 맞춘 맵과 그 데이터 폴더.
+    framed: Option<(Option<PathBuf>, i32)>,
     /// 맵이 뜨면 가운데에 둘 몬스터.
     focus: Option<i32>,
     /// 발판과 이동 경로 선을 그릴지.
@@ -68,6 +71,8 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
                     return;
                 }
                 Scene::Avatar => {
+                    // 옆 칸을 닫아도 캐릭터는 움직인다.
+                    avatar_panel::tick(ui, state);
                     avatar(ui, state, area);
                     return;
                 }
@@ -179,7 +184,8 @@ fn follow(shell: &mut Shell, state: &mut AppState) {
     let Some(subject) = shell.look.subject.clone() else {
         return;
     };
-    if shell.stage.followed == Some(subject.key()) {
+    let root = shell.library.root().map(PathBuf::from);
+    if shell.stage.followed == Some((root.clone(), subject.key())) {
         return;
     }
     let stage = &mut shell.stage;
@@ -204,8 +210,9 @@ fn follow(shell: &mut Shell, state: &mut AppState) {
                 return;
             }
             // 지금 맵에도 나오면 맵을 바꾸지 않는다.
-            let here = state.current_map.as_ref().and_then(|m| m.info.map_id);
+            let here = here(state).filter(|(from, _)| *from == root.as_deref());
             let map = here
+                .map(|(_, id)| id)
                 .filter(|id| maps.contains(id))
                 .or(maps.first().copied());
             match map {
@@ -219,20 +226,26 @@ fn follow(shell: &mut Shell, state: &mut AppState) {
         }
         _ => stage.scene = Scene::Picture(subject.clone()),
     }
-    shell.stage.followed = Some(subject.key());
+    shell.stage.followed = Some((root, subject.key()));
 }
 
 /// 맵을 올린다. 이미 올라와 있으면 카메라만 다시 맞춘다.
 fn put_map(shell: &mut Shell, state: &mut AppState, id: i32) {
     shell.stage.framed = None;
-    let here = state.current_map.as_ref().and_then(|m| m.info.map_id);
-    let opening = state.map_opening.as_ref().map(|(id, _)| *id);
-    if opening.or(here) == Some(id) {
+    let Some(root) = shell.library.root() else {
         return;
-    }
-    if let Some(root) = shell.library.root() {
+    };
+    let opening = state.map_opening.as_ref();
+    let opening = opening.map(|(root, id, _)| (Some(root.as_path()), *id));
+    if opening.or(here(state)) != Some((Some(root), id)) {
         async_io::open_map(state, root.to_path_buf(), id);
     }
+}
+
+/// 지금 맵과 그 데이터 폴더. 다른 폴더의 같은 번호는 다른 맵이다.
+fn here(state: &AppState) -> Option<(Option<&Path>, i32)> {
+    let id = state.current_map.as_ref()?.info.map_id?;
+    Some((state.map_root.as_deref(), id))
 }
 
 /// 새로 올린 맵이면 카메라를 맞춘다: 찾던 몬스터가 있으면 그 자리를, 없으면 맵 전체를.
@@ -240,11 +253,11 @@ fn frame(stage: &mut Stage, state: &mut AppState) {
     let Some(map) = &state.current_map else {
         return;
     };
-    if state.map_opening.is_some() || (map.info.map_id.is_some() && stage.framed == map.info.map_id)
-    {
+    let now = map.info.map_id.map(|id| (state.map_root.clone(), id));
+    if state.map_opening.is_some() || (now.is_some() && stage.framed == now) {
         return;
     }
-    stage.framed = map.info.map_id;
+    stage.framed = now;
     let spawn = stage.focus.take().and_then(|mob| {
         let mut lifes = map.life.iter().filter(|l| l.life_type == "m");
         lifes.find(|l| l.id.parse() == Ok(mob))
@@ -297,18 +310,26 @@ pub fn put(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
 /// 스킬 이펙트를 지금 보는 자리에 띄운다. 이펙트를 도감에서 고른 동작으로 읽는다.
 fn put_skill(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
     let state = &mut desk.state;
-    let clip = shell.look.clip.as_deref();
-    let action = clip.and_then(|path| path.split_once(&format!("/{}/", subject.id)));
     state.skill_id_input = subject.id.to_string();
-    state.skill_ani_input = action.map_or("effect", |(_, name)| name).to_owned();
+    let clip = shell.look.clip.as_deref();
+    state.skill_ani_input = clip
+        .and_then(|path| action_of(path, subject.id))
+        .unwrap_or("effect")
+        .to_owned();
     state.skill_x = state.camera.center.x as i32;
     state.skill_y = state.camera.center.y as i32;
     shell.stage.scene = Scene::Map;
     shell.open_tool("skill");
-    if state.data_root.is_none() {
-        state.data_root = shell.library.root().map(std::path::Path::to_path_buf);
+    if let Some(root) = shell.library.root() {
+        state.data_root = Some(root.to_path_buf());
     }
     crate::panels::inspector::summon_skill(state);
+}
+
+/// 스킬 그림의 경로에서 동작 이름. 경로의 스킬 번호는 일곱 자리로 채워져 있다.
+fn action_of(path: &str, skill: i32) -> Option<&str> {
+    let (_, name) = path.split_once(&format!("/{skill:07}/"))?;
+    Some(name)
 }
 
 /// 장비를 캐릭터에 입힌다.
@@ -316,8 +337,8 @@ fn wear(shell: &mut Shell, desk: &mut Desk, subject: &Subject) {
     let state = &mut desk.state;
     shell.stage.scene = Scene::Avatar;
     shell.open_tool("avatar");
-    if state.data_root.is_none() {
-        state.data_root = shell.library.root().map(std::path::Path::to_path_buf);
+    if let Some(root) = shell.library.root() {
+        state.data_root = Some(root.to_path_buf());
     }
     let Some(slot) = wz_avatar::item_id_to_slot(subject.id) else {
         state.status = format!("캐릭터에 입힐 수 없는 장비예요: {}", subject.name);
@@ -354,5 +375,14 @@ mod tests {
             "Coat:2,cap:3",
             "같은 칸은 바꾸고 다른 칸은 둔다"
         );
+    }
+
+    #[test]
+    fn the_action_is_read_from_padded_skill_paths() {
+        let path = "Skill/000.img/skill/0001005/effect0";
+        assert_eq!(action_of(path, 1005), Some("effect0"));
+        let path = "Skill/200.img/skill/2001008/hit/0";
+        assert_eq!(action_of(path, 2_001_008), Some("hit/0"));
+        assert_eq!(action_of(path, 1), None);
     }
 }

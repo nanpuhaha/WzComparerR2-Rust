@@ -38,6 +38,16 @@ struct DrawItem<'a> {
     target: Option<Target>,
 }
 
+/// 월드맵에서 고른 맵을 월드맵과 같은 데이터 폴더에서 연다. 맵 파일을 열어 두지 않아도 된다.
+fn go_to(state: &mut AppState, map_id: i32) {
+    state.map_path = format!("{map_id:09}.img");
+    state.worldmap_current_map = Some(map_id);
+    match state.data_root.clone() {
+        Some(root) => crate::async_io::open_map(state, root, map_id),
+        None => crate::async_io::load_map_by_path(state),
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         if ui.button("목록 새로고침").clicked() {
@@ -508,10 +518,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             match target {
                 Target::Spot(index) => {
                     if let Some(map_id) = view.spots[index].map_nos.first().copied() {
-                        // 같은 WZ 아카이브에 있는 맵만 로드할 수 있다 (한 아카이브 뷰어).
-                        state.map_path = format!("{map_id:09}.img");
-                        state.worldmap_current_map = Some(map_id);
-                        crate::async_io::load_map_by_path(state);
+                        go_to(state, map_id);
                         state.worldmap_view_state.reset();
                     }
                 }
@@ -646,5 +653,23 @@ fn load_selected(state: &mut AppState) {
         None => {
             state.worldmap_status = format!("월드맵을 찾지 못했습니다: {name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 데이터 폴더에서 올린 월드맵은 열어 둔 파일이 없어도 고른 맵을 연다.
+    #[test]
+    fn a_spot_opens_its_map_without_an_open_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState {
+            data_root: Some(dir.path().to_path_buf()),
+            ..AppState::default()
+        };
+        go_to(&mut state, 100_000_000);
+        let (root, id, _) = state.map_opening.as_ref().unwrap();
+        assert_eq!((root.as_path(), *id), (dir.path(), 100_000_000));
     }
 }

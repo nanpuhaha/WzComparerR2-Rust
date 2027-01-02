@@ -388,6 +388,18 @@ pub fn load_avatar_with_equipment_input(state: &mut AppState) {
     }
 }
 
+/// 다 벗긴 캐릭터를 치운다. 움직이던 그림이 남아 다시 나오지 않게 읽은 것도 함께 지운다.
+pub fn clear_avatar(state: &mut AppState) {
+    state.avatar_loaded_parts.clear();
+    state.action_frames.clear();
+    state.effect_frames.clear();
+    state.chair_frames.clear();
+    state.pet_animations.clear();
+    state.ring_frames.clear();
+    state.avatar_rendered = None;
+    state.avatar_status.clear();
+}
+
 pub fn render_loaded_avatar(state: &mut AppState) {
     if state.avatar_loaded_parts.is_empty() {
         state.avatar_status = "로드된 파트가 없습니다".into();

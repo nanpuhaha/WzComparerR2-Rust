@@ -71,7 +71,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
 }
 
 pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
-    if let Some((id, rx)) = &state.map_opening {
+    if let Some((_, id, rx)) = &state.map_opening {
         match rx.try_recv() {
             Ok(Ok(head)) => super::map_loader::show_map(state, head),
             Ok(Err(why)) => {

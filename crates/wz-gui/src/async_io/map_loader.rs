@@ -1945,7 +1945,7 @@ pub fn load_map_by_path(state: &mut AppState) {
 pub fn open_map(state: &mut AppState, root: std::path::PathBuf, id: i32) {
     let engine = std::sync::Arc::clone(state.ops.engine());
     let (tx, rx) = crossbeam_channel::bounded(1);
-    state.map_opening = Some((id, rx));
+    state.map_opening = Some((root.clone(), id, rx));
     state.map_status = format!("맵 {id} 여는 중");
     std::thread::spawn(move || {
         let full = format!("{id:09}");
@@ -2008,6 +2008,7 @@ pub fn show_map(state: &mut AppState, head: MapHead) {
     let MapHead { map, data_root, .. } = head;
     state.map_opening = None;
     state.data_root = data_root.clone();
+    state.map_root = data_root.clone();
     state.map_minimap = head.minimap;
     state.map_tooltips = head.tooltips;
     state.map_minimap_texture = None;

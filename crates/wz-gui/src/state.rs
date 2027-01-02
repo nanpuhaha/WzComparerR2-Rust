@@ -354,7 +354,9 @@ pub struct AppState {
     pub map_lines: bool,
     pub map_images_rx: Option<crossbeam_channel::Receiver<MapImages>>,
     /// 데이터 폴더에서 여는 중인 맵과 그 결과([`crate::async_io::open_map`]).
-    pub map_opening: Option<(i32, MapOpening)>,
+    pub map_opening: Option<(std::path::PathBuf, i32, MapOpening)>,
+    /// 지금 맵을 읽은 데이터 폴더.
+    pub map_root: Option<std::path::PathBuf>,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
     pub avatar_status: String,
     pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
@@ -611,6 +613,7 @@ impl Default for AppState {
             map_lines: true,
             map_images_rx: None,
             map_opening: None,
+            map_root: None,
             avatar_image: None,
             avatar_status: "Body 이미지를 로드하세요".into(),
             avatar_rendered: None,

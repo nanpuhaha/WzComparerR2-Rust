@@ -198,8 +198,7 @@ fn wardrobe(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) 
     }
     if again {
         if state.avatar_equipment_input.is_empty() {
-            state.avatar_rendered = None;
-            state.avatar_status.clear();
+            async_io::clear_avatar(state);
         } else {
             async_io::load_avatar_with_equipment_input(state);
         }

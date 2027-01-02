@@ -741,5 +741,42 @@ mod tests {
             s.reveal.is_none() && d.state.selected.as_deref() == Some("/0100100.img")
         });
         assert_eq!(map_of(&desk), Some(100_000_100));
+
+        // 다른 데이터 폴더로 바꾸면 같은 번호라도 그 폴더의 것을 다시 올린다.
+        let other = dir.path().join("Other/Data");
+        corpus_builder::demo::write_data_root(&other, corpus_builder::demo::Edition::Old).unwrap();
+        desk.state.archive_path = None;
+        shell.library.set_root(&desk.state.ops, Some(other.clone()));
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100) && d.state.map_root.as_deref() == Some(&*other)
+        });
+    }
+
+    /// "올린 것" 칸을 닫아도 무대의 캐릭터는 움직이고, 다 벗기면 다시 나오지 않는다.
+    #[test]
+    fn the_character_moves_without_the_drawer() {
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        let hat = crate::library::nameless(crate::kinds::find("eqp").unwrap(), 1_000_000);
+        stage::put(&mut shell, &mut desk, &hat);
+        shell.drawer = false;
+        let part = crate::state::AvatarPartData::default();
+        desk.state.action_frames = vec![vec![part.clone()], vec![part]];
+        desk.state.action_auto_play = true;
+        let frames = |shell: &mut Shell, desk: &mut Desk| {
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..40 {
+                draw(&ctx, shell, desk, Arrangement::Beside, Vec::new());
+                seen.insert(desk.state.action_frame);
+            }
+            seen.len()
+        };
+        assert_eq!(frames(&mut shell, &mut desk), 2);
+
+        async_io::clear_avatar(&mut desk.state);
+        frames(&mut shell, &mut desk);
+        assert!(desk.state.avatar_rendered.is_none());
+        assert!(desk.state.avatar_loaded_parts.is_empty());
     }
 }
