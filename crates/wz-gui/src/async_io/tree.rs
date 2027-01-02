@@ -95,7 +95,10 @@ pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
     match rx.try_recv() {
         Ok(imgs) => {
             // back 은 이미 동기적으로 로드되었으므로 덮어쓰지 않는다.
-            state.map_trouble = imgs.trouble.map(MapTrouble::Layers);
+            // 그사이 고른 다른 맵을 열지 못했으면 그 까닭을 지우지 않는다.
+            if !matches!(state.map_trouble, Some(MapTrouble::Map(_))) {
+                state.map_trouble = imgs.trouble.map(MapTrouble::Layers);
+            }
             state.map_layer_images = imgs.layers;
             state.map_reactor_images = imgs.reactors;
             state.map_background_images = imgs.backgrounds;

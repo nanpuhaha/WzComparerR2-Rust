@@ -753,6 +753,12 @@ mod tests {
         });
         assert!(!has(&texts, "젤리 들판"), "{texts:?}");
 
+        // 가려 둔 앞 맵을 다시 고르면 그 맵이 바로 나온다.
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!has(&texts, "고른 맵을 열지 못했어요"), "{texts:?}");
+        assert!(has(&texts, "젤리 들판"), "{texts:?}");
+
         // 다른 데이터 폴더로 바꾸면 같은 번호라도 그 폴더의 것을 다시 올린다.
         let other = dir.path().join("Other/Data");
         corpus_builder::demo::write_data_root(&other, corpus_builder::demo::Edition::Old).unwrap();

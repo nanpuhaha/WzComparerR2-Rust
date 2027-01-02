@@ -56,8 +56,10 @@ pub fn load_skill_view(
         let Ok(node) = archive.parse_image_at(offset) else {
             continue;
         };
-        let skill_id = format!("{id:07}");
-        let Some(target) = helper_path(&node, &["skill", &skill_id, ani_path]) else {
+        // 동작은 `hit/0` 처럼 여러 마디일 수 있다.
+        let path = format!("skill/{id:07}/{ani_path}");
+        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let Some(target) = helper_path(&node, &segments) else {
             continue;
         };
         let source = archive.source().clone();
@@ -2229,6 +2231,41 @@ mod tests {
         assert!(decode_outlink_canvas(&root, path, 0).is_some());
         let inner = root.join("Npc");
         assert!(decode_outlink_canvas(&inner, &format!("../{path}"), 0).is_none());
+    }
+
+    /// `hit/0` 처럼 여러 마디로 된 동작도 읽는다.
+    #[test]
+    fn nested_skill_motions_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Data");
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        let frames = |ani: &str| load_skill_view(&root, 1_001_005, ani).map(|v| v.frames.len());
+        assert_eq!(frames("effect"), Some(6));
+        assert_eq!(frames("hit/0"), Some(3));
+        assert_eq!(frames("hit/9"), None);
+    }
+
+    /// 앞 맵의 그림이 늦게 와도, 그사이 고른 맵을 열지 못한 까닭은 남는다.
+    #[test]
+    fn late_layers_keep_the_newer_failure() {
+        use crate::state::{MapImages, MapTrouble};
+        let ctx = egui::Context::default();
+        let mut state = AppState::default();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let arrive = |state: &mut AppState, trouble: Option<MapTrouble>| {
+            state.map_images_rx = Some(rx.clone());
+            state.map_trouble = trouble;
+            let images = MapImages {
+                trouble: Some("타일".into()),
+                ..MapImages::default()
+            };
+            tx.send(images).unwrap();
+            crate::async_io::poll_map_images(state, &ctx);
+        };
+        arrive(&mut state, Some(MapTrouble::Map("맵".into())));
+        assert!(matches!(&state.map_trouble, Some(MapTrouble::Map(why)) if why == "맵"));
+        arrive(&mut state, None);
+        assert!(matches!(&state.map_trouble, Some(MapTrouble::Layers(why)) if why == "타일"));
     }
 
     #[test]

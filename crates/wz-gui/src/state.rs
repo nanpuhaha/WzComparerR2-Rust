@@ -141,6 +141,7 @@ pub struct MapLayerImage {
 pub type MapOpening =
     crossbeam_channel::Receiver<Result<crate::async_io::map_loader::MapHead, String>>;
 
+#[derive(Default)]
 pub struct MapImages {
     /// 오브젝트·타일을 읽지 못한 까닭.
     pub trouble: Option<String>,

@@ -13,7 +13,7 @@ use crate::tools;
 
 /// 무대 맵의 가장 작은·큰 한 변. 창이 아주 커도 그릴 픽셀이 끝없이 늘지 않게 한다.
 const MAP_MIN: f32 = 64.0;
-const MAP_MAX: f32 = 2048.0;
+const MAP_MAX: f32 = 4096.0;
 
 /// 무대에 올라와 있는 것.
 #[derive(Default, Clone, PartialEq)]
@@ -281,6 +281,9 @@ fn put_map(shell: &mut Shell, state: &mut AppState, id: i32) {
     let opening = opening.map(|(root, id, _)| (Some(root.as_path()), *id));
     if opening.or(here(state)) != Some((Some(root), id)) {
         async_io::open_map(state, root.to_path_buf(), id);
+    } else if matches!(state.map_trouble, Some(MapTrouble::Map(_))) {
+        // 다른 맵을 열지 못해 가려 둔 맵을 다시 골랐다.
+        state.map_trouble = None;
     }
 }
 

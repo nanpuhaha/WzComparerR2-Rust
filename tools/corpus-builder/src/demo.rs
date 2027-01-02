@@ -335,6 +335,7 @@ fn skills(edition: Edition) -> Vec<u8> {
     let wide = dir([
         ("icon", frame(icon([190, 70, 50], [255, 226, 130], 0), 0)),
         ("effect", effect(6)),
+        ("hit", dir([("0", effect(3))])),
         (
             "common",
             dir([
