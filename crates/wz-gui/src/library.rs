@@ -203,6 +203,10 @@ enum Done {
         spot: Spot,
         raw: Raw,
     },
+    Named {
+        key: Key,
+        subject: Option<Subject>,
+    },
     Located(Result<Located, String>),
     Saved {
         out: PathBuf,
@@ -240,6 +244,8 @@ pub struct Library {
     pages: HashMap<Key, Page>,
     /// 마지막으로 본 파일 안 마디.
     raw: Option<(Spot, Raw)>,
+    /// 이름표에서 따로 찾은 대상. 찾는 중이거나 없으면 `None`.
+    named: HashMap<Key, Option<Subject>>,
     art: HashMap<ArtKey, Slot>,
     tick: u64,
     /// 원본 자리를 찾은 결과. 부르는 쪽이 꺼내 간다.
@@ -269,6 +275,7 @@ impl Default for Library {
             search_error: None,
             pages: HashMap::new(),
             raw: None,
+            named: HashMap::new(),
             art: HashMap::new(),
             tick: 0,
             located: None,
@@ -304,6 +311,7 @@ impl Library {
         self.search_error = None;
         self.pages.clear();
         self.raw = None;
+        self.named.clear();
         self.art.clear();
         self.located = None;
         self.locating = false;
@@ -371,6 +379,9 @@ impl Library {
                     self.raw = Some((spot, raw));
                 }
             }
+            Done::Named { key, subject } => {
+                self.named.insert(key, subject);
+            }
             Done::Saved { out, result } => {
                 self.saved = Some((out, result));
             }
@@ -417,6 +428,22 @@ impl Library {
             result: lookup(ops, &root, &asked),
             asked,
         });
+    }
+
+    /// 이름표에서 번호로 찾은 대상. 처음 부를 때 찾기 시작한다.
+    pub fn named(&mut self, kind: &'static str, id: i32) -> Option<&Subject> {
+        let key = (kind, id);
+        let asked = self.named.contains_key(&key);
+        if !asked {
+            self.named.insert(key, None);
+            if let Some(root) = self.root.clone() {
+                self.spawn(move |ops| Done::Named {
+                    key,
+                    subject: by_id(ops, &root, kind, id),
+                });
+            }
+        }
+        self.named.get(&key)?.as_ref()
     }
 
     /// 대상의 설명. 처음 부를 때 읽기 시작한다.
@@ -940,13 +967,11 @@ fn name_links(ops: &AppOps, root: &Path, detail: &Detail) -> Vec<Links> {
         let Some(kind) = kinds::find(group.kind) else {
             continue;
         };
-        let subjects = group.ids.iter().take(LINKS_SHOWN).map(|&id| {
-            let input = json!({ "root": root.to_string_lossy(), "kind": kind.id, "id": id });
-            let found = ops.call("string.lookup", &input).ok();
-            found
-                .and_then(|out| Subject::from_match(&out["matches"][0]))
-                .unwrap_or_else(|| nameless(kind, id))
-        });
+        let subjects = group
+            .ids
+            .iter()
+            .take(LINKS_SHOWN)
+            .map(|&id| by_id(ops, root, kind.id, id).unwrap_or_else(|| nameless(kind, id)));
         out.push(Links {
             title: group.title,
             subjects: subjects.collect(),
@@ -954,6 +979,12 @@ fn name_links(ops: &AppOps, root: &Path, detail: &Detail) -> Vec<Links> {
         });
     }
     out
+}
+
+fn by_id(ops: &AppOps, root: &Path, kind: &str, id: i32) -> Option<Subject> {
+    let input = json!({ "root": root.to_string_lossy(), "kind": kind, "id": id });
+    let out = ops.call("string.lookup", &input).ok()?;
+    Subject::from_match(&out["matches"][0])
 }
 
 /// 이름표에 없는 대상. 자리는 이름표가 있을 때와 같은 규칙으로 정한다.

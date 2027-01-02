@@ -137,8 +137,15 @@ pub struct MapLayerImage {
     pub rgba: Vec<u8>,
 }
 
+/// 여는 중인 맵의 결과.
+pub type MapOpening =
+    crossbeam_channel::Receiver<Result<crate::async_io::map_loader::MapHead, String>>;
+
+#[derive(Default)]
 pub struct MapImages {
-    /// 오브젝트·타일을 `wz_db::map_scene::layer_order` 순서(그리는 순서)로.
+    /// 오브젝트·타일을 읽지 못한 까닭.
+    pub trouble: Option<String>,
+    /// 오브젝트·타일을 그리는 순서(`wz_app::ops::map_layers`)로.
     pub layers: Vec<MapLayerImage>,
     pub reactors: Vec<crate::reactor::ReactorView>,
     pub backgrounds: Vec<crate::background::BackgroundLayer>,
@@ -147,6 +154,15 @@ pub struct MapImages {
     pub lifes: Vec<crate::life::LifeView>,
     pub portals: Vec<crate::portal::PortalView>,
     pub illuminants: Vec<crate::illuminant::IlluminantView>,
+}
+
+/// 맵을 여는 일이 잘되지 않은 것.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapTrouble {
+    /// 맵을 열지 못했다. [`AppState::current_map`] 은 부탁한 맵이 아니다.
+    Map(String),
+    /// 맵은 열었지만 타일과 오브젝트를 읽지 못했다.
+    Layers(String),
 }
 
 // ── 로딩 메시지 ───────────────────────────────────────────────────────
@@ -316,6 +332,8 @@ pub struct AppState {
     pub worldmap_list: Vec<String>,
     pub worldmap_selected: String,
     pub worldmap_view: Option<crate::worldmap::WorldMapView>,
+    /// 그 월드맵을 읽은 데이터 폴더.
+    pub worldmap_root: Option<std::path::PathBuf>,
     pub worldmap_textures: Option<WorldMapTextures>,
     pub worldmap_quest_selected: i32,
     pub worldmap_fog_selected: i32,
@@ -346,8 +364,26 @@ pub struct AppState {
     pub sound_status: String,
     pub sound_child: Option<std::process::Child>,
     pub map_status: String,
+    /// 맵 위에 발판과 이동 경로 선을 그릴지.
+    pub map_lines: bool,
     pub map_images_rx: Option<crossbeam_channel::Receiver<MapImages>>,
+    /// 데이터 폴더에서 여는 중인 맵과 그 결과([`crate::async_io::open_map`]).
+    pub map_opening: Option<(std::path::PathBuf, i32, MapOpening)>,
+    /// 부탁한 맵이나 그 그림을 읽지 못한 까닭. 무대가 보인다.
+    pub map_trouble: Option<MapTrouble>,
+    /// 지금 맵을 읽은 데이터 폴더.
+    pub map_root: Option<std::path::PathBuf>,
+    /// 맵을 올린 횟수. 새로 올린 것인지 가른다.
+    pub map_shown: u64,
+    /// 여는 중인 맵([`Self::map_opening`])을 무대가 고른 대상에 맞춰 부탁했는지.
+    pub map_opening_followed: bool,
+    /// 그렇게 올린 마지막 맵의 [`Self::map_shown`]. 다르면 다른 기능으로 직접 올린 맵이다.
+    pub map_followed: u64,
+    /// 여는 중인 파일은 원본 마디를 보려는 것이라, 맵 파일이어도 첫 맵을 올리지 않는다.
+    pub open_to_look: bool,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
+    /// 입힌 것을 읽은 데이터 폴더.
+    pub avatar_root: Option<std::path::PathBuf>,
     pub avatar_status: String,
     pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
     pub avatar_selected_slots: std::collections::HashSet<usize>,
@@ -575,6 +611,7 @@ impl Default for AppState {
             worldmap_list: Vec::new(),
             worldmap_selected: String::new(),
             worldmap_view: None,
+            worldmap_root: None,
             worldmap_textures: None,
             worldmap_quest_selected: -1,
             worldmap_fog_selected: -1,
@@ -600,8 +637,17 @@ impl Default for AppState {
             sound_status: "Sound 미재생".into(),
             sound_child: None,
             map_status: "맵 ID 를 입력하고 'Load Map'".into(),
+            map_lines: true,
             map_images_rx: None,
+            map_opening: None,
+            map_trouble: None,
+            map_root: None,
+            map_shown: 0,
+            map_opening_followed: false,
+            map_followed: 0,
+            open_to_look: false,
             avatar_image: None,
+            avatar_root: None,
             avatar_status: "Body 이미지를 로드하세요".into(),
             avatar_rendered: None,
             avatar_selected_slots: std::collections::HashSet::new(),

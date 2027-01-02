@@ -143,6 +143,11 @@ fn hits(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>) {
             if library.searching() {
                 ui.spinner();
                 ui.label("찾는 중이에요. 처음 한 번은 이름표를 읽느라 더 걸려요.");
+            } else if let Some(kind) = library.kind.and_then(crate::kinds::find) {
+                ui.label(format!("{} 가운데에는 맞는 것이 없어요.", kind.name));
+                if ui.button("모든 종류에서 찾기").clicked() {
+                    library.kind = None;
+                }
             } else {
                 ui.label("맞는 것이 없어요. 이름의 일부나 번호로 찾아보세요.");
             }
@@ -217,7 +222,7 @@ pub fn row(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subjec
 }
 
 /// `area` 가운데에 비율을 지켜 그린다. `max_zoom` 배까지만 키우고, 키울 때는 정수 배로 한다.
-fn paint_in(
+pub fn paint_in(
     ui: &egui::Ui,
     area: egui::Rect,
     size: egui::Vec2,
@@ -271,16 +276,7 @@ fn picture(ui: &mut egui::Ui, library: &mut Library, look: &mut Look, subject: &
     let size = egui::vec2(ui.available_width(), 210.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect_filled(rect, 8.0, p.stage);
-    // 움직이는 그림이 준비될 때까지 한 장짜리를 보여 준다.
-    let clip = look
-        .clip
-        .clone()
-        .filter(|clip| !matches!(library.clip(clip), ArtState::Loading));
-    let state = match &clip {
-        Some(clip) => library.clip(clip),
-        None => library.still(subject),
-    };
-    if paint_state(ui, rect.shrink(8.0), state) {
+    if picture_in(ui, library, subject, look.clip.as_deref(), rect.shrink(8.0)) {
         ui.small(CUT);
     }
     clip_chips(ui, &clips, &mut look.clip);
@@ -335,6 +331,23 @@ pub fn paint_state(ui: &mut egui::Ui, area: egui::Rect, state: &ArtState) -> boo
             art.cut
         }
     }
+}
+
+/// 대상의 그림을 `area` 가운데에 그린다. 움직이는 그림(`clip`)이 준비될 때까지는 한 장짜리를
+/// 보여 준다. 너무 커서 앞부분만 풀었으면 참.
+pub fn picture_in(
+    ui: &mut egui::Ui,
+    library: &mut Library,
+    subject: &Subject,
+    clip: Option<&str>,
+    area: egui::Rect,
+) -> bool {
+    let clip = clip.filter(|clip| !matches!(library.clip(clip), ArtState::Loading));
+    let state = match clip {
+        Some(clip) => library.clip(clip),
+        None => library.still(subject),
+    };
+    paint_state(ui, area, state)
 }
 
 fn text(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subject: &Subject) {

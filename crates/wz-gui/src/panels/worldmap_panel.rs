@@ -38,6 +38,22 @@ struct DrawItem<'a> {
     target: Option<Target>,
 }
 
+/// 보이는 월드맵을 읽은 데이터 폴더. 캐릭터나 스킬은 다른 폴더에서 올렸을 수 있다.
+fn shown_root(state: &AppState) -> Option<std::path::PathBuf> {
+    let root = state.worldmap_root.as_ref();
+    root.or(state.data_root.as_ref()).cloned()
+}
+
+/// 월드맵에서 고른 맵을 월드맵과 같은 데이터 폴더에서 연다. 맵 파일을 열어 두지 않아도 된다.
+fn go_to(state: &mut AppState, map_id: i32) {
+    state.map_path = format!("{map_id:09}.img");
+    state.worldmap_current_map = Some(map_id);
+    match shown_root(state) {
+        Some(root) => crate::async_io::open_map(state, root, map_id),
+        None => crate::async_io::load_map_by_path(state),
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         if ui.button("목록 새로고침").clicked() {
@@ -58,7 +74,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             });
         if ui.button("불러오기").clicked() {
-            load_selected(state);
+            load_selected(state, state.data_root.clone());
         }
         let has_parent = state
             .worldmap_view
@@ -71,7 +87,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         {
             if let Some(parent) = has_parent {
                 state.worldmap_selected = parent;
-                load_selected(state);
+                load_selected(state, shown_root(state));
             }
         }
         if ui
@@ -79,14 +95,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             .on_hover_text("현재 맵을 담은 월드맵으로 이동 (가장 깊은 parent)")
             .clicked()
         {
-            if let (Some(root), Some(map_id)) =
-                (state.data_root.clone(), state.worldmap_current_map)
-            {
+            let root = state.map_root.clone().or_else(|| state.data_root.clone());
+            if let (Some(root), Some(map_id)) = (root, state.worldmap_current_map) {
                 if let Some(name) =
                     crate::async_io::map_loader::find_worldmap_for_map(&root, map_id)
                 {
                     state.worldmap_selected = name;
-                    load_selected(state);
+                    load_selected(state, Some(root));
                 } else {
                     state.worldmap_status = format!("맵 {map_id} 을(를) 담은 월드맵 없음");
                 }
@@ -508,10 +523,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             match target {
                 Target::Spot(index) => {
                     if let Some(map_id) = view.spots[index].map_nos.first().copied() {
-                        // 같은 WZ 아카이브에 있는 맵만 로드할 수 있다 (한 아카이브 뷰어).
-                        state.map_path = format!("{map_id:09}.img");
-                        state.worldmap_current_map = Some(map_id);
-                        crate::async_io::load_map_by_path(state);
+                        go_to(state, map_id);
                         state.worldmap_view_state.reset();
                     }
                 }
@@ -519,7 +531,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     if let Some(link_map) = view.links[index].link_map.clone() {
                         if state.worldmap_list.iter().any(|name| name == &link_map) {
                             state.worldmap_selected = link_map;
-                            load_selected(state);
+                            load_selected(state, shown_root(state));
                         }
                     }
                 }
@@ -623,8 +635,8 @@ fn build_textures(ctx: &egui::Context, view: &crate::worldmap::WorldMapView) -> 
     textures
 }
 
-fn load_selected(state: &mut AppState) {
-    let Some(root) = state.data_root.clone() else {
+fn load_selected(state: &mut AppState, root: Option<std::path::PathBuf>) {
+    let Some(root) = root else {
         state.worldmap_status = "Data 루트 없음".into();
         return;
     };
@@ -640,11 +652,36 @@ fn load_selected(state: &mut AppState) {
             state.worldmap_quest_selected = if view.quests.is_empty() { -1 } else { 0 };
             state.worldmap_fog_selected = if view.fogs.is_empty() { -1 } else { 0 };
             state.worldmap_view = Some(view);
+            state.worldmap_root = Some(root);
             state.worldmap_textures = None;
             state.worldmap_view_state.reset();
         }
         None => {
             state.worldmap_status = format!("월드맵을 찾지 못했습니다: {name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 데이터 폴더에서 올린 월드맵은 열어 둔 파일이 없어도 고른 맵을 연다.
+    #[test]
+    fn a_spot_opens_its_map_without_an_open_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState {
+            data_root: Some(dir.path().to_path_buf()),
+            ..AppState::default()
+        };
+        go_to(&mut state, 100_000_000);
+        let (root, id, _) = state.map_opening.as_ref().unwrap();
+        assert_eq!((root.as_path(), *id), (dir.path(), 100_000_000));
+
+        // 그 뒤에 다른 폴더의 장비를 올려도 보이는 월드맵의 폴더에서 연다.
+        state.worldmap_root = state.data_root.replace("B".into());
+        go_to(&mut state, 100_000_000);
+        let (root, ..) = state.map_opening.as_ref().unwrap();
+        assert_eq!(root, dir.path());
     }
 }

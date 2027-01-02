@@ -274,7 +274,7 @@ impl AppOps {
         std::env::temp_dir().join("wzcr-gui-artifacts")
     }
 
-    fn context() -> OpContext {
+    pub fn context() -> OpContext {
         OpContext::new(
             Arc::new(AtomicBool::new(false)),
             ArtifactPolicy::new(Self::artifact_dir()),

@@ -110,8 +110,8 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         id: MAP,
         screen: Screen::Stage,
-        name: "맵 열기",
-        about: "열어 둔 파일에서 맵을 골라 무대에 올려요.",
+        name: "지금 맵",
+        about: "올린 맵의 음악과 사는 몬스터를 보고, 그림으로 저장해요.",
         classic: Classic::Open("맵"),
         show: |ui, desk| inspector::show_map(ui, &mut desk.state),
     },

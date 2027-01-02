@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crossbeam_channel;
 
 use super::*;
-use crate::state::{AppState, LoadMsg, TreeRow};
+use crate::state::{AppState, LoadMsg, MapTrouble, TreeRow};
 use wz_core::dirtree::node_type as nt;
 use wz_core::dirtree::DirTree;
 
@@ -21,28 +21,31 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
     };
     match rx.try_recv() {
         Ok(LoadMsg::Loaded { tree, packs }) => {
-            state.status = format!("로드 완료: {} 엔트리(루트)", tree.root.entries.len());
+            let name = state
+                .archive_path
+                .as_deref()
+                .and_then(std::path::Path::file_name);
+            state.status = match name {
+                Some(name) => format!("파일을 열었어요: {}", name.to_string_lossy()),
+                None => "파일을 열었어요.".to_owned(),
+            };
             state.archive = state.shared_archive.lock().unwrap().clone();
-            // 맵 WZ 자동 로드: 첫 이미지 엔트리를 map_path 로 설정하고 로드한다.
-            let first_img = tree.root.entries.iter().find(|e| e.node_type == nt::IMAGE);
-            if let Some(e) = first_img {
-                if let Some(name) = &e.name {
-                    state.map_path = name.to_string();
-                }
+            // 맵 파일이면 첫 맵을 올린다. 맵이 아닌 파일(몬스터, 스킬)은 무대를 바꾸지 않는다.
+            let first_map = tree.root.entries.iter().find_map(|e| {
+                let name = e.name.as_deref().filter(|name| is_map_image(name));
+                name.filter(|_| e.node_type == nt::IMAGE).map(str::to_owned)
+            });
+            let look = std::mem::take(&mut state.open_to_look);
+            let first_map = first_map.filter(|_| !look);
+            if let Some(name) = &first_map {
+                state.map_path = name.clone();
             }
             state.dir_blocks = dir_block_map(&tree);
             state.tree = Some(tree);
             state.finish_new_file();
             state.loading = false;
             state.load_rx = None;
-            // 자동 맵 로드 (이미지 엔트리가 있을 때)
-            if state.archive.is_some()
-                && state
-                    .tree
-                    .as_ref()
-                    .map(|t| t.root.entries.iter().any(|e| e.node_type == nt::IMAGE))
-                    .unwrap_or(false)
-            {
+            if state.archive.is_some() && first_map.is_some() {
                 load_map_by_path(state);
             }
             for pack in packs.into_iter().rev() {
@@ -56,7 +59,8 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
             state.load_rx = None;
             // 읽지 못한 파일을 치우고 그 전에 보던 파일로 돌아간다.
             state.fail_new_file();
-            state.status = format!("로드 실패: {e}");
+            state.open_to_look = false;
+            state.status = format!("파일을 열지 못했어요: {e}");
             super::open_next(state);
         }
         Err(crossbeam_channel::TryRecvError::Empty) => {}
@@ -64,18 +68,46 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
             state.loading = false;
             state.load_rx = None;
             state.fail_new_file();
+            state.open_to_look = false;
             super::open_next(state);
         }
     }
 }
 
 pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
+    if let Some((_, id, rx)) = &state.map_opening {
+        match rx.try_recv() {
+            Ok(Ok(head)) => {
+                super::map_loader::show_map(state, head);
+                if state.map_opening_followed {
+                    state.map_followed = state.map_shown;
+                }
+            }
+            Ok(Err(why)) => {
+                state.map_status = format!("맵 {id} 를 열지 못했다: {why}");
+                state.map_trouble = Some(MapTrouble::Map(why));
+                state.map_opening = None;
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                state.map_status = format!("맵 {id} 를 읽다가 멈췄다");
+                state.map_trouble = Some(MapTrouble::Map("읽다가 멈췄어요.".into()));
+                state.map_opening = None;
+            }
+        }
+    }
     let Some(rx) = &state.map_images_rx else {
         return;
     };
     match rx.try_recv() {
         Ok(imgs) => {
             // back 은 이미 동기적으로 로드되었으므로 덮어쓰지 않는다.
+            // 그사이 고른 다른 맵을 열지 못했으면 그 까닭을 지우지 않는다.
+            if !matches!(state.map_trouble, Some(MapTrouble::Map(_))) {
+                state.map_trouble = imgs.trouble.map(MapTrouble::Layers);
+            }
             state.map_layer_images = imgs.layers;
             state.map_reactor_images = imgs.reactors;
             state.map_background_images = imgs.backgrounds;
@@ -868,6 +900,12 @@ pub fn reveal_in_file(state: &mut AppState, file: &std::path::Path, path: &str) 
         load_image_view(state, &path[..end + 4]);
     }
     true
+}
+
+/// 맵 이미지의 이름(`100000000.img`)인지. 맵 번호는 아홉 자리다.
+fn is_map_image(name: &str) -> bool {
+    name.strip_suffix(".img")
+        .is_some_and(|id| id.len() == 9 && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn load_image_view(state: &mut AppState, path: &str) {

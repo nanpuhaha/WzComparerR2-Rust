@@ -10,6 +10,8 @@ mod classic;
 pub mod menu;
 mod offers;
 mod parts;
+mod stage;
+mod stage_drawer;
 pub mod theme;
 
 use std::collections::BTreeMap;
@@ -99,6 +101,7 @@ pub struct Shell {
     /// 무대의 "올린 것" 칸을 펼쳤는지.
     drawer: bool,
     library: Library,
+    stage: stage::Stage,
     /// 지금 보는 대상. 화면 넷이 함께 쓴다.
     look: Look,
     /// 작업대에서 보고 있는 움직이는 그림의 경로.
@@ -113,6 +116,8 @@ pub struct Shell {
     reveal: Option<(Located, bool)>,
     /// 데이터 폴더를 고르는 대화상자를 열지.
     pick: bool,
+    /// 저장할 이름과 내용.
+    ready: Option<(&'static str, Vec<u8>)>,
 }
 
 impl Default for Shell {
@@ -123,6 +128,7 @@ impl Default for Shell {
             open: BTreeMap::new(),
             drawer: false,
             library: Library::default(),
+            stage: stage::Stage::default(),
             look: Look::default(),
             raw_clip: None,
             past: Vec::new(),
@@ -130,6 +136,7 @@ impl Default for Shell {
             enter: false,
             reveal: None,
             pick: false,
+            ready: None,
         }
     }
 }
@@ -150,6 +157,11 @@ impl Shell {
 
     fn open_in(&self, screen: Screen) -> Option<&'static tools::Tool> {
         self.open.get(&screen).and_then(|id| tools::find(id))
+    }
+
+    /// 이미 만든 파일 내용을 프레임 끝에 저장 대화상자로 저장한다.
+    fn save_ready(&mut self, name: &'static str, bytes: Vec<u8>) {
+        self.ready = Some((name, bytes));
     }
 
     /// 프레임 끝에 데이터 폴더를 고르는 대화상자를 연다.
@@ -193,7 +205,7 @@ impl Shell {
     }
 
     /// 내용이 부탁한 이동을 한다.
-    fn travel(&mut self, go: Go) {
+    fn travel(&mut self, desk: &mut Desk, go: Go) {
         // 기다리는 동안 다른 것을 골랐으면 Enter 는 잊는다.
         self.enter &= go == Go::List;
         match go {
@@ -219,14 +231,18 @@ impl Shell {
                 }
             }
             Go::Screen(screen) => {
-                if let (Screen::Bench, Some(subject)) = (screen, &self.look.subject) {
-                    self.library.locate(subject);
-                    self.close_tool(Screen::Bench);
+                if let Some(subject) = self.look.subject.clone() {
+                    match screen {
+                        Screen::Bench => {
+                            self.library.locate(&subject);
+                            self.close_tool(Screen::Bench);
+                        }
+                        Screen::Stage => stage::put(self, desk, &subject),
+                        Screen::Book | Screen::Patch | Screen::Program => {}
+                    }
                 }
-                match screen {
-                    Screen::Stage => self.drawer = true,
-                    Screen::Program => {}
-                    side => self.side = side,
+                if !matches!(screen, Screen::Stage | Screen::Program) {
+                    self.side = screen;
                 }
             }
         }
@@ -250,6 +266,9 @@ impl Shell {
         // 다른 폴더에서 고른 것은 이름과 설명이 그 폴더의 것이라 새 폴더의 그림과 섞이지 않게 잊는다.
         if before.is_some() && before.as_deref() != self.library.root() {
             self.past.clear();
+            // 앞 폴더에서 열던 맵은 받지 않는다.
+            state.map_opening = None;
+            self.stage.leave_root();
             self.look_at(None);
         }
         self.library.poll(ctx);
@@ -271,6 +290,7 @@ impl Shell {
                 state.status = format!("원본 마디: {path}");
             } else if !opening {
                 async_io::open_file_dialog_with_path(state, file.clone());
+                state.open_to_look = state.loading;
                 self.reveal = Some(((file, path), true));
             }
         }
@@ -293,6 +313,19 @@ impl Shell {
                         );
                     }
                 }
+            }
+        }
+        if let Some((name, bytes)) = self.ready.take() {
+            let mut dialog = rfd::FileDialog::new().set_file_name(name);
+            if let Some(dir) = desk.state.save_dir() {
+                dialog = dialog.set_directory(dir);
+            }
+            if let Some(out) = dialog.save_file() {
+                desk.state.remember_save_dir(&out);
+                desk.state.status = match std::fs::write(&out, bytes) {
+                    Ok(()) => format!("저장했어요: {}", out.display()),
+                    Err(why) => format!("저장하지 못했어요 ({}): {why}", out.display()),
+                };
             }
         }
         let Some((save, source)) = self.look.save.take() else {
@@ -342,7 +375,7 @@ impl Shell {
             Arrangement::Beside => beside::show(ui, self, desk, dialogs),
         }
         if let Some(go) = self.go.take() {
-            self.travel(go);
+            self.travel(desk, go);
             ui.ctx().request_repaint();
         }
         self.dialogs(desk, prefs);
@@ -495,13 +528,14 @@ mod tests {
         ctx: &egui::Context,
         shell: &mut Shell,
         desk: &mut Desk,
-        done: impl Fn(&Shell, &[(String, egui::Pos2)]) -> bool,
+        done: impl Fn(&mut Shell, &Desk, &[(String, egui::Pos2)]) -> bool,
     ) -> Vec<(String, egui::Pos2)> {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             async_io::poll_load_result(&mut desk.state, ctx);
+            async_io::poll_map_images(&mut desk.state, ctx);
             let texts = draw(ctx, shell, desk, Arrangement::Beside, Vec::new());
-            if done(shell, &texts) {
+            if done(shell, desk, &texts) {
                 return texts;
             }
             assert!(std::time::Instant::now() < end, "{texts:?}");
@@ -524,12 +558,14 @@ mod tests {
         let (mut shell, mut desk) = (Shell::default(), Desk::default());
         shell.library.set_root(&desk.state.ops, Some(root));
         shell.library.query = "풀잎".into();
-        draw_until(&ctx, &mut shell, &mut desk, |s, _| {
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
             !s.library.hits.is_empty()
         });
         shell.library.query = "노을".into();
         shell.enter = true;
-        draw_until(&ctx, &mut shell, &mut desk, |s, _| s.look.subject.is_some());
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            s.look.subject.is_some()
+        });
         assert_eq!(shell.look.subject.unwrap().name, "노을 젤리");
         assert!(!shell.enter);
     }
@@ -568,25 +604,25 @@ mod tests {
         // 파일을 하나 열면 그 파일이 든 데이터 폴더를 도감이 쓴다.
         let map = root.join("Map/Map/Map1/Map1_000.wz");
         async_io::open_file_dialog_with_path(&mut desk.state, map);
-        draw_until(&ctx, &mut shell, &mut desk, |s, _| {
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
             s.library.root().is_some()
         });
 
         shell.library.query = "풀잎 젤리".into();
-        let texts = draw_until(&ctx, &mut shell, &mut desk, |s, t| {
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |s, _, t| {
             s.library.hits.len() == 1 && has(t, "몬스터 · 100100")
         });
         let hit = at(&texts, "몬스터 · 100100");
         draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, click(hit));
         let mob = shell.look.subject.clone().unwrap();
         assert_eq!(mob.key(), ("mob", 100_100));
-        draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "레벨"));
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| has(t, "레벨"));
 
         let links = shell.library.page(&mob).links.clone();
-        shell.travel(Go::Subject(links[0].subjects[0].clone()));
-        draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "젤리 들판"));
+        shell.travel(&mut desk, Go::Subject(links[0].subjects[0].clone()));
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| has(t, "젤리 들판"));
         assert!(shell.can_go_back());
-        shell.travel(Go::Back);
+        shell.travel(&mut desk, Go::Back);
         assert_eq!(shell.look.subject.as_ref(), Some(&mob));
         assert_eq!(
             shell.recent(5).first(),
@@ -594,8 +630,8 @@ mod tests {
             "되돌아가면 지나온 것에서 뺀다"
         );
 
-        shell.travel(Go::Screen(Screen::Bench));
-        draw_until(&ctx, &mut shell, &mut desk, |s, _| {
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
             s.reveal.is_none() && !s.library.locating && s.library.located.is_none()
         });
         assert_eq!(shell.side, Screen::Bench);
@@ -608,11 +644,11 @@ mod tests {
             .ends_with("Mob/Mob_000.wz"));
 
         // 고른 마디는 그림과 읽을 수 있는 값으로 나오고, 파일 안 자리는 펼쳐야 나온다.
-        let texts = draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "걷기"));
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |_, _, t| has(t, "걷기"));
         assert!(has(&texts, "GIF로 저장"), "{texts:?}");
         assert!(!texts.iter().any(|(t, _)| t.starts_with("data_len")));
         desk.state.select_path("/0100100.img/info".to_owned());
-        draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "maxHP"));
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| has(t, "maxHP"));
     }
 
     /// 이름이 같은 이미지가 여럿이면 트리에서 고른 것이 아닌 그림을 보이지 않는다.
@@ -634,7 +670,7 @@ mod tests {
         let (mut shell, mut desk) = (Shell::default(), Desk::default());
         shell.side = Screen::Bench;
         shell.reveal = Some(((file, "/1.img".to_owned()), false));
-        draw_until(&ctx, &mut shell, &mut desk, |s, t| {
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, t| {
             s.reveal.is_none() && has(t, "PNG로 저장")
         });
         desk.state.select_path("/2.img".to_owned());
@@ -653,5 +689,205 @@ mod tests {
         std::fs::create_dir_all(root.join("String")).unwrap();
         assert_eq!(data_folder(dir.path()), Some(root.clone()));
         assert_eq!(data_folder(&root), Some(root));
+    }
+
+    /// 맵 파일을 열지 않아도 고른 맵이 올라오고, 몬스터를 고르면 나오는 맵의 그 자리로 간다.
+    #[test]
+    fn the_stage_follows_the_picked_thing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Data");
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        shell.library.set_root(&desk.state.ops, Some(root));
+        let pick = |shell: &mut Shell, desk: &mut Desk, kind: &'static str, id| {
+            draw_until(&ctx, shell, desk, |s, _, _| {
+                s.library.named(kind, id).is_some()
+            });
+            let subject = shell.library.named(kind, id).cloned().unwrap();
+            shell.travel(desk, Go::Subject(subject));
+        };
+        let map_of = |desk: &Desk| desk.state.current_map.as_ref()?.info.map_id;
+
+        pick(&mut shell, &mut desk, "map", 100_000_000);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_000) && d.state.map_images_rx.is_none()
+        });
+        // 나무(150x210, origin 은 아래 가운데)는 배치점의 왼쪽 위에서 시작한다.
+        let map = desk.state.current_map.as_ref().unwrap();
+        let (x, y) = (map.objects[0].x, map.objects[0].y);
+        let trees: Vec<(i32, i32)> = desk
+            .state
+            .map_layer_images
+            .iter()
+            .filter(|l| !l.tile)
+            .map(|l| (l.x, l.y))
+            .collect();
+        assert!(trees.contains(&(x - 75, y - 210)), "{trees:?} {x},{y}");
+
+        pick(&mut shell, &mut desk, "mob", 100_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100) && d.state.map_opening.is_none()
+        });
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        let map = desk.state.current_map.as_ref().unwrap();
+        let spawns: Vec<f32> = map
+            .life
+            .iter()
+            .filter(|l| l.id.parse() == Ok(100_100))
+            .map(|l| l.x as f32)
+            .collect();
+        assert!(spawns.contains(&desk.state.camera.center.x), "{spawns:?}");
+
+        // 번호가 없는 맵이라도 끌어 둔 자리에 그대로 있다.
+        let id = desk.state.current_map.as_mut().unwrap().info.map_id.take();
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        desk.state.camera.center.x += 50.0;
+        let dragged = desk.state.camera.center;
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert_eq!(desk.state.camera.center, dragged);
+        desk.state.current_map.as_mut().unwrap().info.map_id = id;
+
+        // 작업대가 몬스터 파일을 열어도 무대의 맵은 그대로다.
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        draw_until(&ctx, &mut shell, &mut desk, |s, d, _| {
+            s.reveal.is_none() && d.state.selected.as_deref() == Some("/0100100.img")
+        });
+        assert_eq!(map_of(&desk), Some(100_000_100));
+
+        // 열지 못한 맵이면 앞 맵을 고른 것처럼 보이지 않는다.
+        let missing = crate::library::nameless(crate::kinds::find("map").unwrap(), 999_999_990);
+        shell.travel(&mut desk, Go::Subject(missing));
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |_, _, t| {
+            has(t, "고른 맵을 열지 못했어요")
+        });
+        assert!(!has(&texts, "젤리 들판"), "{texts:?}");
+
+        // 가려 둔 앞 맵을 다시 고르면 그 맵이 바로 나온다.
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!has(&texts, "고른 맵을 열지 못했어요"), "{texts:?}");
+        assert!(has(&texts, "젤리 들판"), "{texts:?}");
+
+        // 그 맵의 원본을 보려고 맵 파일을 열어도 파일의 첫 맵으로 바뀌지 않는다.
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        draw_until(&ctx, &mut shell, &mut desk, |s, d, _| {
+            let selected = d.state.selected.as_deref();
+            s.reveal.is_none() && selected == Some("/100000100.img")
+        });
+        assert!(desk.state.map_opening.is_none());
+        assert_eq!(map_of(&desk), Some(100_000_100));
+
+        // 다른 기능으로 맵을 바꾼 뒤 목록에서 같은 맵을 다시 고르면 그 맵으로 돌아온다.
+        let root = shell.library.root().unwrap().to_path_buf();
+        async_io::open_map(&mut desk.state, root.clone(), 100_000_000);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_000)
+        });
+        shell.travel(&mut desk, Go::List);
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert_eq!(map_of(&desk), Some(100_000_000));
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100)
+        });
+
+        // 그림을 보던 중에 다른 기능으로 맵을 올리면 무대에 그 맵이 나온다.
+        pick(&mut shell, &mut desk, "item", 2_000_000);
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!shell.stage.shows_map());
+        async_io::open_map(&mut desk.state, root, 100_000_000);
+        draw_until(&ctx, &mut shell, &mut desk, |s, d, _| {
+            map_of(d) == Some(100_000_000) && s.stage.shows_map()
+        });
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100)
+        });
+
+        // 다른 데이터 폴더로 바꾸면 같은 번호라도 그 폴더의 것을 다시 올린다.
+        let other = dir.path().join("Other/Data");
+        corpus_builder::demo::write_data_root(&other, corpus_builder::demo::Edition::Old).unwrap();
+        desk.state.archive_path = None;
+        shell.library.set_root(&desk.state.ops, Some(other.clone()));
+        // 새로 고르기 전에는 무대에 남은 맵을 앞 폴더에서 저장한다.
+        let source = stage_drawer::map_source(&mut shell, &desk.state).unwrap();
+        assert_eq!(source.file, desk.state.map_root);
+        assert_ne!(source.file.as_deref(), shell.library.root());
+        assert!(desk
+            .state
+            .ops
+            .call(
+                "node.get",
+                &serde_json::json!({
+                    "root": source.file.unwrap().to_string_lossy(), "path": source.path, "depth": 0,
+                })
+            )
+            .is_ok());
+        // 사는 것에도 지금 폴더의 이름과 그림을 붙이지 않는다.
+        shell.drawer = true;
+        shell.open_tool(tools::MAP);
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| {
+            has(t, "몬스터 100100")
+        });
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100) && d.state.map_root.as_deref() == Some(&*other)
+        });
+        draw_until(&ctx, &mut shell, &mut desk, |_, _, t| {
+            !has(t, "몬스터 100100")
+        });
+    }
+
+    /// 무대에 그림을 올린 채 데이터 폴더를 바꾸면, 앞 폴더에서 고른 이름이 남지 않는다.
+    #[test]
+    fn a_picture_leaves_the_stage_with_its_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, other) = (dir.path().join("Data"), dir.path().join("Other/Data"));
+        corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
+        corpus_builder::demo::write_data_root(&other, corpus_builder::demo::Edition::Old).unwrap();
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        let mut prefs = Prefs::default();
+        let _ = prefs.set_data_root(&root);
+        shell.settle(&ctx, &mut desk, &prefs);
+        let kind = crate::kinds::find("item").unwrap();
+        let mut picked = crate::library::nameless(kind, 2_000_000);
+        picked.name = "앞 폴더의 물약".into();
+        shell.travel(&mut desk, Go::Subject(picked));
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(has(&texts, "앞 폴더의 물약"), "{texts:?}");
+        let _ = prefs.set_data_root(&other);
+        shell.settle(&ctx, &mut desk, &prefs);
+        assert_eq!(shell.library.root(), Some(&*other));
+        let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!has(&texts, "앞 폴더의 물약"), "{texts:?}");
+    }
+
+    /// "올린 것" 칸을 닫아도 무대의 캐릭터는 움직이고, 다 벗기면 다시 나오지 않는다.
+    #[test]
+    fn the_character_moves_without_the_drawer() {
+        let ctx = egui::Context::default();
+        let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        let hat = crate::library::nameless(crate::kinds::find("eqp").unwrap(), 1_000_000);
+        stage::put(&mut shell, &mut desk, &hat);
+        shell.drawer = false;
+        let part = crate::state::AvatarPartData::default();
+        desk.state.action_frames = vec![vec![part.clone()], vec![part]];
+        desk.state.action_auto_play = true;
+        let frames = |shell: &mut Shell, desk: &mut Desk| {
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..40 {
+                draw(&ctx, shell, desk, Arrangement::Beside, Vec::new());
+                seen.insert(desk.state.action_frame);
+            }
+            seen.len()
+        };
+        assert_eq!(frames(&mut shell, &mut desk), 2);
+
+        async_io::clear_avatar(&mut desk.state);
+        frames(&mut shell, &mut desk);
+        assert!(desk.state.avatar_rendered.is_none());
+        assert!(desk.state.avatar_loaded_parts.is_empty());
     }
 }

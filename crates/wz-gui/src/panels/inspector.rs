@@ -487,28 +487,37 @@ pub fn show_skill(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add(egui::DragValue::new(&mut state.skill_y));
         ui.checkbox(&mut state.skill_flip, "flip");
         if ui.button("소환").clicked() {
-            let Some(root) = state.data_root.clone() else {
-                state.sound_status = "Data 루트 없음".into();
-                return;
-            };
-            let id = state.skill_id_input.trim().parse::<i32>().unwrap_or(0);
-            let ani = state.skill_ani_input.trim().to_string();
-            if let Some(mut skill) = async_io::map_loader::load_skill_view(&root, id, &ani) {
-                skill.x = state.skill_x;
-                skill.y = state.skill_y;
-                skill.flip = state.skill_flip;
-                state.skill_view = Some(skill);
-                state.invalidate_viewport_skill();
-                state.skill_time = 0.0;
-                state.skill_last = 0.0;
-                state.viewport_dirty = true;
-            } else {
-                state.sound_status = format!("스킬을 찾지 못했습니다: {id}/{ani}");
-            }
+            summon_skill(state);
         }
     });
     if state.skill_view.is_some() {
         ui.label("뷰포트에 스킬 애니메이션을 표시합니다");
+    }
+}
+
+/// 입력칸에 적힌 스킬 이펙트를 읽어 맵에 띄운다.
+pub fn summon_skill(state: &mut AppState) {
+    let Some(root) = state.data_root.clone() else {
+        state.sound_status = "Data 루트 없음".into();
+        return;
+    };
+    let id = state.skill_id_input.trim().parse::<i32>().unwrap_or(0);
+    let ani = state.skill_ani_input.trim().to_string();
+    if let Some(mut skill) = async_io::map_loader::load_skill_view(&root, id, &ani) {
+        skill.x = state.skill_x;
+        skill.y = state.skill_y;
+        skill.flip = state.skill_flip;
+        state.skill_view = Some(skill);
+        state.invalidate_viewport_skill();
+        state.skill_time = 0.0;
+        state.skill_last = 0.0;
+        state.viewport_dirty = true;
+    } else {
+        // 앞서 띄운 이펙트를 고른 것처럼 남기지 않는다.
+        state.skill_view = None;
+        state.invalidate_viewport_skill();
+        state.viewport_dirty = true;
+        state.sound_status = format!("스킬을 찾지 못했습니다: {id}/{ani}");
     }
 }
 
