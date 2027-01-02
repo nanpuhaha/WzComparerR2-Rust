@@ -373,6 +373,12 @@ pub struct AppState {
     pub map_root: Option<std::path::PathBuf>,
     /// 맵을 올린 횟수. 새로 올린 것인지 가른다.
     pub map_shown: u64,
+    /// 여는 중인 맵([`Self::map_opening`])을 무대가 고른 대상에 맞춰 부탁했는지.
+    pub map_opening_followed: bool,
+    /// 그렇게 올린 마지막 맵의 [`Self::map_shown`]. 다르면 다른 기능으로 직접 올린 맵이다.
+    pub map_followed: u64,
+    /// 여는 중인 파일은 원본 마디를 보려는 것이라, 맵 파일이어도 첫 맵을 올리지 않는다.
+    pub open_to_look: bool,
     pub avatar_image: Option<(u32, u32, Vec<u8>)>,
     pub avatar_status: String,
     pub avatar_rendered: Option<(u32, u32, Vec<u8>)>,
@@ -632,6 +638,9 @@ impl Default for AppState {
             map_trouble: None,
             map_root: None,
             map_shown: 0,
+            map_opening_followed: false,
+            map_followed: 0,
+            open_to_look: false,
             avatar_image: None,
             avatar_status: "Body 이미지를 로드하세요".into(),
             avatar_rendered: None,

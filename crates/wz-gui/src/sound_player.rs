@@ -189,6 +189,11 @@ pub fn play_from_archive(
     play_extracted(state, &extracted, sound_path)
 }
 
+/// 지금 맵을 읽은 데이터 폴더. 캐릭터나 스킬은 다른 폴더에서 읽었을 수 있다.
+fn map_data_root(state: &AppState) -> Option<std::path::PathBuf> {
+    state.map_root.clone().or_else(|| state.data_root.clone())
+}
+
 /// 현재 맵의 `info/bgm` 을 Data/Sound 에서 찾아 재생한다.
 pub fn play_map_bgm(state: &mut AppState) -> Result<(), Box<dyn std::error::Error>> {
     let Some(map) = &state.current_map else {
@@ -206,10 +211,7 @@ pub fn play_map_bgm(state: &mut AppState) -> Result<(), Box<dyn std::error::Erro
     } else {
         format!("{image}.img")
     };
-    let root = state
-        .data_root
-        .clone()
-        .ok_or("Data 루트를 찾을 수 없습니다")?;
+    let root = map_data_root(state).ok_or("Data 루트를 찾을 수 없습니다")?;
     let wz = find_sound_archive(&root, &image_name)
         .ok_or_else(|| format!("Sound WZ 에서 {image_name} 을 찾을 수 없습니다"))?;
     play_from_archive(state, &wz, &format!("{image_name}/{sub}"))
@@ -217,7 +219,7 @@ pub fn play_map_bgm(state: &mut AppState) -> Result<(), Box<dyn std::error::Erro
 
 /// 리액터 클릭 효과음 (`Sound/Reactor.img/<id>/<stage>`).
 pub fn play_reactor_sound(state: &mut AppState, id: i32, stage: i32) {
-    let Some(root) = state.data_root.clone() else {
+    let Some(root) = map_data_root(state) else {
         return;
     };
     let Some(wz) = find_sound_archive(&root, "Reactor.img") else {
@@ -240,6 +242,18 @@ pub fn stop(state: &mut AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 다른 폴더의 스킬이나 장비를 올려도 음악은 맵의 폴더에서 찾는다.
+    #[test]
+    fn music_comes_from_the_folder_of_the_map() {
+        let mut state = AppState {
+            data_root: Some("B".into()),
+            ..AppState::default()
+        };
+        assert_eq!(map_data_root(&state), Some("B".into()));
+        state.map_root = Some("A".into());
+        assert_eq!(map_data_root(&state), Some("A".into()));
+    }
 
     #[test]
     fn finds_bgm_archive_and_extracts() {

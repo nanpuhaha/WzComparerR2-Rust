@@ -35,6 +35,8 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
                 let name = e.name.as_deref().filter(|name| is_map_image(name));
                 name.filter(|_| e.node_type == nt::IMAGE).map(str::to_owned)
             });
+            let look = std::mem::take(&mut state.open_to_look);
+            let first_map = first_map.filter(|_| !look);
             if let Some(name) = &first_map {
                 state.map_path = name.clone();
             }
@@ -57,6 +59,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
             state.load_rx = None;
             // 읽지 못한 파일을 치우고 그 전에 보던 파일로 돌아간다.
             state.fail_new_file();
+            state.open_to_look = false;
             state.status = format!("파일을 열지 못했어요: {e}");
             super::open_next(state);
         }
@@ -65,6 +68,7 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
             state.loading = false;
             state.load_rx = None;
             state.fail_new_file();
+            state.open_to_look = false;
             super::open_next(state);
         }
     }
@@ -73,7 +77,12 @@ pub fn poll_load_result(state: &mut AppState, ctx: &egui::Context) {
 pub fn poll_map_images(state: &mut AppState, ctx: &egui::Context) {
     if let Some((_, id, rx)) = &state.map_opening {
         match rx.try_recv() {
-            Ok(Ok(head)) => super::map_loader::show_map(state, head),
+            Ok(Ok(head)) => {
+                super::map_loader::show_map(state, head);
+                if state.map_opening_followed {
+                    state.map_followed = state.map_shown;
+                }
+            }
             Ok(Err(why)) => {
                 state.map_status = format!("맵 {id} 를 열지 못했다: {why}");
                 state.map_trouble = Some(MapTrouble::Map(why));

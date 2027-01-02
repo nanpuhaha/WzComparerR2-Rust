@@ -290,6 +290,7 @@ impl Shell {
                 state.status = format!("원본 마디: {path}");
             } else if !opening {
                 async_io::open_file_dialog_with_path(state, file.clone());
+                state.open_to_look = state.loading;
                 self.reveal = Some(((file, path), true));
             }
         }
@@ -767,6 +768,29 @@ mod tests {
         let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
         assert!(!has(&texts, "고른 맵을 열지 못했어요"), "{texts:?}");
         assert!(has(&texts, "젤리 들판"), "{texts:?}");
+
+        // 그 맵의 원본을 보려고 맵 파일을 열어도 파일의 첫 맵으로 바뀌지 않는다.
+        shell.travel(&mut desk, Go::Screen(Screen::Bench));
+        draw_until(&ctx, &mut shell, &mut desk, |s, d, _| {
+            let selected = d.state.selected.as_deref();
+            s.reveal.is_none() && selected == Some("/100000100.img")
+        });
+        assert!(desk.state.map_opening.is_none());
+        assert_eq!(map_of(&desk), Some(100_000_100));
+
+        // 그림을 보던 중에 다른 기능으로 맵을 올리면 무대에 그 맵이 나온다.
+        pick(&mut shell, &mut desk, "item", 2_000_000);
+        draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
+        assert!(!shell.stage.shows_map());
+        let root = shell.library.root().unwrap().to_path_buf();
+        async_io::open_map(&mut desk.state, root, 100_000_000);
+        draw_until(&ctx, &mut shell, &mut desk, |s, d, _| {
+            map_of(d) == Some(100_000_000) && s.stage.shows_map()
+        });
+        pick(&mut shell, &mut desk, "map", 100_000_100);
+        draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
+            map_of(d) == Some(100_000_100)
+        });
 
         // 다른 데이터 폴더로 바꾸면 같은 번호라도 그 폴더의 것을 다시 올린다.
         let other = dir.path().join("Other/Data");

@@ -1959,6 +1959,7 @@ pub fn open_map(state: &mut AppState, root: std::path::PathBuf, id: i32) {
     let engine = std::sync::Arc::clone(state.ops.engine());
     let (tx, rx) = crossbeam_channel::bounded(1);
     state.map_opening = Some((root.clone(), id, rx));
+    state.map_opening_followed = false;
     state.map_trouble = None;
     state.map_status = format!("맵 {id} 여는 중");
     std::thread::spawn(move || {

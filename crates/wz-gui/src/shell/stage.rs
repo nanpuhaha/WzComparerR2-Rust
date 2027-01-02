@@ -34,6 +34,8 @@ pub struct Stage {
     scene: Scene,
     /// 카메라를 맞춘 맵과 그 데이터 폴더.
     framed: Option<u64>,
+    /// 마지막으로 본 [`AppState::map_shown`].
+    shown: u64,
     /// 맵이 뜨면 가운데에 둘 몬스터.
     focus: Option<i32>,
     /// 발판과 이동 경로 선을 그릴지.
@@ -221,8 +223,13 @@ fn empty(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
     });
 }
 
-/// 고른 대상이 바뀌면 무대를 그것에 맞춘다.
+/// 고른 대상이 바뀌면 무대를 그것에 맞춘다. 맵을 직접 올리면(옆 칸, 월드맵, 맵 파일) 그 맵을 보인다.
 fn follow(shell: &mut Shell, state: &mut AppState) {
+    if std::mem::replace(&mut shell.stage.shown, state.map_shown) != state.map_shown
+        && state.map_followed != state.map_shown
+    {
+        shell.stage.scene = Scene::Map;
+    }
     let Some(subject) = shell.look.subject.clone() else {
         return;
     };
@@ -281,6 +288,7 @@ fn put_map(shell: &mut Shell, state: &mut AppState, id: i32) {
     let opening = opening.map(|(root, id, _)| (Some(root.as_path()), *id));
     if opening.or(here(state)) != Some((Some(root), id)) {
         async_io::open_map(state, root.to_path_buf(), id);
+        state.map_opening_followed = true;
     } else if matches!(state.map_trouble, Some(MapTrouble::Map(_))) {
         // 다른 맵을 열지 못해 가려 둔 맵을 다시 골랐다.
         state.map_trouble = None;
@@ -342,6 +350,13 @@ fn bounds(map: &wz_db::MapData) -> Option<egui::Rect> {
         out = Some(out.map_or(line, |all| all.union(line)));
     }
     out.map(|all| all.expand(200.0))
+}
+
+#[cfg(test)]
+impl Stage {
+    pub fn shows_map(&self) -> bool {
+        matches!(self.scene, Scene::Map)
+    }
 }
 
 /// "이어서"에서 무대를 골랐을 때: 스킬은 맵 위에 띄우고, 장비는 캐릭터에 입히고, 나머지는 다시 올린다.
