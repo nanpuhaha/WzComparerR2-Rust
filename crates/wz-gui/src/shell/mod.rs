@@ -946,6 +946,20 @@ mod tests {
         assert!(desk.state.avatar_loaded_parts.is_empty());
     }
 
+    /// 폴더와 그 아래 폴더의 파일.
+    fn files_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(files_in(&path));
+            } else {
+                files.push(path);
+            }
+        }
+        files
+    }
+
     /// 두 폴더를 견줘 바뀐 것을 늘어놓고, 고른 것의 앞뒤를 보여 주고, 도감과 오간다.
     #[test]
     fn a_patch_is_read_side_by_side() {
@@ -990,7 +1004,14 @@ mod tests {
         shell.travel(&mut desk, Go::Back);
         assert_eq!((shell.side, &shell.look.subject), (Screen::Patch, &None));
 
-        // 지금 폴더의 파일이 바뀐 뒤 다시 견주면 값도 그 파일의 것이다.
+        // 지금 폴더의 파일이 바뀐 뒤 다시 견주면 값도 그 파일의 것이다. Windows 는 읽고 있는 파일을 덮어쓰지
+        // 못하게 하므로, 패치하는 프로그램처럼 옛 파일을 옆으로 옮기고 새로 쓴다.
+        let aside = dir.path().join("aside");
+        std::fs::create_dir(&aside).unwrap();
+        for (i, file) in files_in(&now).into_iter().enumerate() {
+            std::fs::rename(file, aside.join(i.to_string())).unwrap();
+        }
+        std::fs::remove_dir_all(&now).unwrap();
         write_data_root(&now, Edition::Old).unwrap();
         shell.patch.again(&mut shell.library);
         draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
