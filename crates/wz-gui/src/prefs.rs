@@ -47,14 +47,9 @@ impl Prefs {
         let Some(path) = &prefs.path else {
             return (prefs, None);
         };
-        let read = match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| err.to_string()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (prefs, None),
-            Err(err) => Err(err.to_string()),
-        };
-        match read {
+        match read(path) {
             Ok(file) => {
-                prefs.file = file;
+                prefs.file = file.unwrap_or_default();
                 (prefs, None)
             }
             Err(err) => {
@@ -85,10 +80,16 @@ impl Prefs {
 
     /// 값을 바꾸고 저장한다. 그 사이 다른 창이 저장한 값을 지우지 않게, 파일을 다시 읽어 바꾼 값만 얹는다.
     fn change(&mut self, set: impl Fn(&mut PrefsFile)) -> Result<(), String> {
-        if let Some(path) = self.path.as_ref().filter(|_| !self.unreadable) {
-            let saved = std::fs::read(path).ok();
-            if let Some(file) = saved.and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
-                self.file = file;
+        if let Some(path) = &self.path {
+            // 그 사이 읽지 못하게 된 파일도 덮어쓰지 않는다. 고쳐지면 다시 저장한다.
+            match read(path) {
+                Ok(file) => {
+                    self.unreadable = false;
+                    if let Some(file) = file {
+                        self.file = file;
+                    }
+                }
+                Err(_) => self.unreadable = true,
             }
         }
         set(&mut self.file);
@@ -107,6 +108,17 @@ impl Prefs {
         }
         write(path, &self.file)
             .map_err(|err| format!("화면 설정을 저장하지 못했어요 ({}): {err}", path.display()))
+    }
+}
+
+/// 설정 파일을 읽는다. 없으면 `None`.
+fn read(path: &Path) -> Result<Option<PrefsFile>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|err| err.to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -213,5 +225,21 @@ mod tests {
         let (again, _) = Prefs::load(Some(path));
         assert_eq!(again.arrangement(), Arrangement::Beside);
         assert_eq!(again.file.other["later"], 1);
+    }
+
+    /// 켜 둔 동안 읽지 못하게 된 파일을 덮어쓰지 않고, 고쳐지면 다시 저장한다.
+    #[test]
+    fn a_file_broken_while_running_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gui.json");
+        let (mut prefs, _) = Prefs::load(Some(path.clone()));
+        std::fs::write(&path, "{ 고치는 중").unwrap();
+        assert!(prefs.set_arrangement(Arrangement::Beside).is_err());
+        assert_eq!(prefs.arrangement(), Arrangement::Beside);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ 고치는 중");
+
+        std::fs::write(&path, r#"{"later":1}"#).unwrap();
+        prefs.set_arrangement(Arrangement::Beside).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("later"));
     }
 }
