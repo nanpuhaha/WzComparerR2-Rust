@@ -296,6 +296,38 @@ mod tests {
         }
     }
 
+    /// 예전 화면에 있던 기능은 표에서 빠지지 않고, 예전 화면의 순서를 지킨다.
+    #[test]
+    fn the_old_features_are_all_here() {
+        let ids: Vec<&str> = TOOLS.iter().map(|tool| tool.id).collect();
+        let old = [
+            "compare",
+            NODE,
+            "sound",
+            MAP,
+            "minimap",
+            "worldmap",
+            "skill",
+            "strings",
+            "avatar",
+            "catalog",
+            "chara_sim",
+            "overlay",
+            "patcher",
+            "config",
+            "help_tooltip",
+            "query",
+            "world_archive",
+            "skill_export",
+            "updater",
+            "network",
+            UNITY,
+            "lua",
+            VIEWPORT,
+        ];
+        assert_eq!(ids, old);
+    }
+
     /// 새 화면에서 모든 도구에 닿는다: 목록에 나오거나, 화면이 늘 보여 준다.
     #[test]
     fn every_tool_is_reachable_in_the_new_screens() {

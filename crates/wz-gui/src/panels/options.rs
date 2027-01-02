@@ -255,7 +255,9 @@ fn arrangement(ui: &mut egui::Ui, prefs: &mut Prefs, status: &mut String) {
         });
     }
     if picked != prefs.arrangement() {
-        *status = prefs.set_arrangement(picked).err().unwrap_or_default();
+        if let Err(why) = prefs.set_arrangement(picked) {
+            *status = why;
+        }
     }
     ui.small("고르면 바로 바뀌고 기억해요. 열어 둔 파일과 맵은 그대로예요.");
 }
