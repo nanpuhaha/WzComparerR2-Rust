@@ -257,7 +257,7 @@ fn arrangement(ui: &mut egui::Ui, prefs: &mut Prefs, status: &mut String) {
     if picked != prefs.arrangement() {
         *status = prefs.set_arrangement(picked).err().unwrap_or_default();
     }
-    ui.small("고르면 바로 바뀌어요. 열어 둔 파일과 맵은 그대로예요.");
+    ui.small("고르면 바로 바뀌고 기억해요. 열어 둔 파일과 맵은 그대로예요.");
 }
 
 /// 옵션 창. 저장하면 `true`(트리 정렬을 바꿔야 한다).

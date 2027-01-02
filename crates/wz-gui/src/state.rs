@@ -724,7 +724,7 @@ impl Default for AppState {
             viewport_last_pos: None,
             loading: false,
             load_rx: None,
-            status: "WZ 파일을 열어 주세요 (Ctrl+O)".into(),
+            status: "WZ 파일을 열어 주세요".into(),
             search: String::new(),
             tree_sort: None,
             tree_sort_cache: HashMap::new(),

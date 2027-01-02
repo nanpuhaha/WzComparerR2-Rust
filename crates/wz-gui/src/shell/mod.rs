@@ -5,7 +5,7 @@
 
 mod beside;
 mod classic;
-mod menu;
+pub mod menu;
 mod parts;
 pub mod theme;
 
@@ -202,7 +202,14 @@ mod tests {
             for tool in tools::listed(screen) {
                 shell.open_tool(tool.id);
                 let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
-                assert!(has(&texts, tool.name), "{}", tool.id);
+                // 목록의 이름이 아니라 연 도구의 머리인지 본다.
+                let (at, _) = texts
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (t, _))| t == tool.name)
+                    .unwrap_or_else(|| panic!("{}", tool.id));
+                let back = at > 0 && texts[at - 1].0.starts_with('◀');
+                assert!(back || screen == Screen::Program, "{}: {texts:?}", tool.id);
             }
         }
     }
@@ -235,6 +242,7 @@ mod tests {
         assert!(has(&texts, Screen::Patch.question()), "{texts:?}");
 
         shell.open_tool("patcher");
+        desk.state.map_path = "100000000.img".into();
         draw(
             &ctx,
             &mut shell,
@@ -244,5 +252,6 @@ mod tests {
         );
         let texts = draw(&ctx, &mut shell, &mut desk, beside, Vec::new());
         assert!(has(&texts, "패치 파일 적용하기"), "{texts:?}");
+        assert_eq!(desk.state.map_path, "100000000.img");
     }
 }

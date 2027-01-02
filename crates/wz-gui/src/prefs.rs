@@ -80,7 +80,18 @@ impl Prefs {
     ///
     /// 파일을 쓰지 못하면 그 문장.
     pub fn set_arrangement(&mut self, arrangement: Arrangement) -> Result<(), String> {
-        self.file.arrangement = Some(arrangement.id().to_owned());
+        self.change(|file| file.arrangement = Some(arrangement.id().to_owned()))
+    }
+
+    /// 값을 바꾸고 저장한다. 그 사이 다른 창이 저장한 값을 지우지 않게, 파일을 다시 읽어 바꾼 값만 얹는다.
+    fn change(&mut self, set: impl Fn(&mut PrefsFile)) -> Result<(), String> {
+        if let Some(path) = self.path.as_ref().filter(|_| !self.unreadable) {
+            let saved = std::fs::read(path).ok();
+            if let Some(file) = saved.and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+                self.file = file;
+            }
+        }
+        set(&mut self.file);
         self.save()
     }
 
@@ -189,5 +200,18 @@ mod tests {
             std::fs::read(&path).unwrap(),
             "{ 손으로 고치던 중".as_bytes()
         );
+    }
+
+    /// 창 두 개가 저마다 바꿔도 서로의 값을 지우지 않는다.
+    #[test]
+    fn two_windows_keep_each_others_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gui.json");
+        let (mut first, _) = Prefs::load(Some(path.clone()));
+        std::fs::write(&path, r#"{"later":1}"#).unwrap();
+        first.set_arrangement(Arrangement::Beside).unwrap();
+        let (again, _) = Prefs::load(Some(path));
+        assert_eq!(again.arrangement(), Arrangement::Beside);
+        assert_eq!(again.file.other["later"], 1);
     }
 }

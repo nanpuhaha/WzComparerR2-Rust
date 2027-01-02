@@ -76,6 +76,8 @@ pub struct Tool {
 pub const VIEWPORT: &str = "viewport";
 /// 트리에서 고른 마디. 작업대가 트리 옆에 늘 보여 준다.
 pub const NODE: &str = "node";
+/// 지금 맵과 맵 열기. 무대가 비어 있을 때도 연다.
+pub const MAP: &str = "map";
 /// Classic World 폴더.
 pub const UNITY: &str = "unity";
 
@@ -106,7 +108,7 @@ pub const TOOLS: &[Tool] = &[
         show: |ui, desk| inspector::show_sound(ui, &mut desk.state),
     },
     Tool {
-        id: "map",
+        id: MAP,
         screen: Screen::Stage,
         name: "맵 열기",
         about: "열어 둔 파일에서 맵을 골라 무대에 올려요.",

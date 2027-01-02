@@ -53,7 +53,7 @@ pub fn program_window(ctx: &egui::Context, shell: &mut Shell, desk: &mut Desk) {
     };
     let mut open = true;
     egui::Window::new(tool.name)
-        .id(egui::Id::unique("program_tool"))
+        .id(egui::Id::unique(("program_tool", tool.id)))
         .open(&mut open)
         .default_size([520.0, 420.0])
         .vscroll(true)
@@ -252,7 +252,7 @@ pub fn stage(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
                     ui.label("맵이 든 WZ 파일을 연 뒤 맵을 골라 주세요.");
                     ui.add_space(6.0);
                     if primary(ui, "맵 열기").clicked() {
-                        shell.open_tool("map");
+                        shell.open_tool(tools::MAP);
                     }
                 });
                 return;

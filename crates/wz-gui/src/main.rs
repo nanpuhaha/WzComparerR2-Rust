@@ -44,24 +44,19 @@ pub struct SmokeConfig {
 }
 
 fn parse_smoke() -> Option<SmokeConfig> {
-    let args: Vec<String> = std::env::args().collect();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--smoke" && i + 1 < args.len() {
-            let wz = std::path::PathBuf::from(&args[i + 1]);
-            return Some(SmokeConfig { wz_path: wz });
-        }
-        i += 1;
-    }
-    None
+    let mut args = std::env::args_os().skip_while(|arg| arg != "--smoke");
+    args.next()?;
+    let wz_path = std::path::PathBuf::from(args.next()?);
+    Some(SmokeConfig { wz_path })
 }
 
-/// 명령줄에 적은 파일(`wz-gui Mob_000.wz …`, `wz gui -- Mob_000.wz`). 켜질 때 연다.
-fn files_from(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::path::PathBuf> {
+/// 명령줄에 적은 파일(`wz-gui Mob_000.wz …`, `wz gui -- Mob_000.wz`)과, 파일이 아니라 열지 못하는 인자.
+fn files_from(
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
     args.skip(1)
         .map(std::path::PathBuf::from)
-        .filter(|path| path.is_file())
-        .collect()
+        .partition(|path| path.is_file())
 }
 
 fn main() -> eframe::Result<()> {
@@ -91,9 +86,29 @@ fn main() -> eframe::Result<()> {
             if let Some(cfg) = smoke {
                 app.smoke = Some(cfg);
             } else {
-                app.files = files_from(std::env::args_os());
+                let (files, missing) = files_from(std::env::args_os());
+                app.files = files;
+                app.notices.extend(
+                    missing
+                        .iter()
+                        .map(|path| format!("열 수 있는 파일이 아니에요: {}", path.display())),
+                );
             }
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn arguments_split_into_files_and_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Mob_000.wz");
+        std::fs::write(&file, b"").unwrap();
+        let typo = dir.path().join("Mob_00.wz");
+        let args = ["wz-gui".into(), file.clone().into(), typo.clone().into()];
+        let (files, missing) = super::files_from(args.into_iter());
+        assert_eq!((files, missing), (vec![file], vec![typo]));
+    }
 }

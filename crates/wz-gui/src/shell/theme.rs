@@ -33,7 +33,7 @@ const LIGHT: Palette = Palette {
     page: Color32::from_rgb(0xff, 0xff, 0xff),
     bar: Color32::from_rgb(0xbf, 0xe0, 0xf2),
     ink: Color32::from_rgb(0x16, 0x22, 0x2f),
-    mute: Color32::from_rgb(0x52, 0x66, 0x7a),
+    mute: Color32::from_rgb(0x4d, 0x61, 0x75),
     line: Color32::from_rgb(0xdb, 0xe4, 0xec),
     button: Color32::from_rgb(0xe8, 0xef, 0xf5),
     hover: Color32::from_rgb(0xd5, 0xe2, 0xec),
@@ -165,6 +165,7 @@ mod tests {
                 ("ink/stage", p.ink, p.stage),
                 ("mute/page", p.mute, p.page),
                 ("mute/button", p.mute, p.button),
+                ("mute/hover", p.mute, p.hover),
                 ("accent/page", p.accent, p.page),
                 ("on_accent/accent", p.on_accent, p.accent),
             ] {

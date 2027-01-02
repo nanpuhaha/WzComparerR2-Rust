@@ -35,7 +35,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--json" => manifest_json = true,
             "--demo" | "--demo-old" => {
-                let root = PathBuf::from(args.next().ok_or("--demo 에 폴더가 필요합니다")?);
+                let root = args
+                    .next()
+                    .filter(|root| !root.starts_with('-'))
+                    .ok_or(format!("{a} 에 폴더가 필요합니다"))?;
+                if let Some(extra) = args.next() {
+                    return Err(format!("알 수 없는 인자: {extra}").into());
+                }
+                let root = PathBuf::from(root);
                 let edition = if a == "--demo" {
                     corpus_builder::demo::Edition::New
                 } else {
@@ -50,6 +57,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 println!("  합성 WZ 텍스처 코퍼스를 생성한다 (결정적).");
                 println!("corpus-builder --demo <dir> | --demo-old <dir>");
                 println!("  GUI 화면을 확인할 합성 데이터 폴더를 만든다 (새 버전, 옛 버전).");
+                println!("  비어 있거나 전에 이 명령으로 만든 폴더에만 쓴다.");
                 return Ok(());
             }
             other => return Err(format!("알 수 없는 인자: {other}").into()),

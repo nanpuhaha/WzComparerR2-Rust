@@ -888,12 +888,28 @@ pub fn files(edition: Edition) -> Vec<(&'static str, &'static str, Vec<u8>)> {
     ]
 }
 
-/// 데이터 폴더를 만든다. 같은 이름의 파일은 덮어쓴다.
+/// 이 도구가 만든 폴더라는 표식. 있으면 다시 만들 때 덮어써도 된다.
+const MARKER: &str = "corpus-builder-demo.txt";
+
+/// 데이터 폴더를 만든다. 파일 이름이 실제 게임 데이터와 같으므로, 비어 있거나 전에 이 도구가 만든
+/// 폴더에만 쓴다.
 ///
 /// # Errors
 ///
-/// 폴더를 만들거나 파일을 쓰지 못하면 그 오류.
+/// 다른 것이 든 폴더면 [`std::io::ErrorKind::AlreadyExists`]. 폴더를 만들거나 파일을 쓰지 못하면 그 오류.
 pub fn write_data_root(root: &Path, edition: Edition) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    let marker = root.join(MARKER);
+    if !marker.is_file() && std::fs::read_dir(root)?.next().is_some() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "비어 있지 않은 폴더에는 쓰지 않는다(게임 데이터와 파일 이름이 같다): {}",
+                root.display()
+            ),
+        ));
+    }
+    std::fs::write(&marker, "corpus-builder --demo 가 만든 합성 데이터다.\n")?;
     for (folder, name, bytes) in files(edition) {
         let folder = root.join(folder);
         std::fs::create_dir_all(&folder)?;
@@ -905,6 +921,26 @@ pub fn write_data_root(root: &Path, edition: Edition) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 비어 있거나 이 도구가 만든 폴더에만 쓴다. 다른 폴더의 파일은 건드리지 않는다.
+    #[test]
+    fn only_an_empty_or_demo_folder_is_written() {
+        let dir = std::env::temp_dir().join(format!("wz-demo-{}", std::process::id()));
+        let root = dir.join("Data");
+        write_data_root(&root, Edition::Old).unwrap();
+        write_data_root(&root, Edition::New).unwrap();
+        let mob = std::fs::read(root.join("Mob/Mob_000.wz")).unwrap();
+        assert_eq!(mob, mobs(Edition::New));
+
+        let game = dir.join("Game");
+        std::fs::create_dir_all(game.join("Mob")).unwrap();
+        std::fs::write(game.join("Mob/Mob_000.wz"), b"keep").unwrap();
+        let err = write_data_root(&game, Edition::New).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(game.join("Mob/Mob_000.wz")).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(&game).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn every_file_reads_back_and_is_deterministic() {

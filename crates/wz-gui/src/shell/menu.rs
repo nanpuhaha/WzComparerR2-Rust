@@ -4,6 +4,10 @@ use crate::async_io;
 use crate::desk::Desk;
 use crate::panels::{options, unity_panel};
 
+/// 파일 열기 단축키.
+pub const OPEN: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
+
 /// 메뉴에서 여는 창들.
 #[derive(Default)]
 pub struct Dialogs {
@@ -14,7 +18,8 @@ pub struct Dialogs {
 }
 
 pub fn file(ui: &mut egui::Ui, desk: &mut Desk) {
-    if ui.button("WZ / MS 열기 (Ctrl+O)").clicked() {
+    let keys = ui.ctx().format_shortcut(&OPEN);
+    if ui.button(format!("WZ / MS 열기 ({keys})")).clicked() {
         async_io::open_file_dialog(&mut desk.state);
         ui.close();
     }

@@ -2,7 +2,7 @@ use crate::async_io;
 use crate::desk::Desk;
 use crate::panels::{compare, lua_console, lua_editor, options, unity_panel, viewport};
 use crate::prefs::{self, Prefs};
-use crate::shell::{Dialogs, Shell};
+use crate::shell::{menu, Dialogs, Shell};
 
 #[derive(Default)]
 pub struct PocApp {
@@ -14,6 +14,8 @@ pub struct PocApp {
     /// 데몬에 붙기를 시작했는지(한 번). 스모크 모드에서는 붙지 않는다.
     daemon_started: bool,
     pub smoke: Option<crate::SmokeConfig>,
+    /// 켜질 때 알릴 것. 상태줄은 파일을 열면 바뀌므로 창으로 띄운다.
+    pub notices: Vec<String>,
     /// 켜질 때 열 파일(명령줄 인자).
     pub files: Vec<std::path::PathBuf>,
     smoke_phase: u8, // 0=open, 1=wait load, 2=load map, 3=render+save, 4=done
@@ -30,9 +32,7 @@ impl eframe::App for PocApp {
                 self.desk.state.ops.start_daemon();
                 let (prefs, error) = Prefs::load(prefs::default_path());
                 self.prefs = prefs;
-                if let Some(error) = error {
-                    self.desk.state.status = error;
-                }
+                self.notices.extend(error);
                 self.desk.state.open_queue.extend(self.files.drain(..));
                 async_io::open_next(&mut self.desk.state);
             }
@@ -222,8 +222,22 @@ impl eframe::App for PocApp {
             }
         }
 
-        let open = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
-        if ui.input_mut(|i| i.consume_shortcut(&open)) {
+        if !self.notices.is_empty() {
+            let mut open = true;
+            egui::Window::new("알려 드려요")
+                .open(&mut open)
+                .collapsible(false)
+                .show(ui.ctx(), |ui| {
+                    for notice in &self.notices {
+                        ui.add(egui::Label::new(notice).wrap());
+                    }
+                });
+            if !open {
+                self.notices.clear();
+            }
+        }
+
+        if ui.input_mut(|i| i.consume_shortcut(&menu::OPEN)) {
             async_io::open_file_dialog(&mut self.desk.state);
         }
 

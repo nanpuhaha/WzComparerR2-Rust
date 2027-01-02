@@ -15,7 +15,8 @@ pub fn show(ui: &mut egui::Ui, desk: &mut Desk, dialogs: &mut Dialogs) {
             ui.menu_button("도구 (Tools)", |ui| menu::jobs(ui, desk, dialogs));
             ui.menu_button("도움말 (Help)", |ui| menu::help(ui, dialogs));
             ui.separator();
-            if ui.button("열기 (Ctrl+O)").clicked() {
+            let keys = ui.ctx().format_shortcut(&menu::OPEN);
+            if ui.button(format!("열기 ({keys})")).clicked() {
                 async_io::open_file_dialog(&mut desk.state);
             }
             if desk.state.loading {
