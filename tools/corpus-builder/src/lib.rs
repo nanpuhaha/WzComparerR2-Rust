@@ -2195,18 +2195,30 @@ pub fn icon_uol_pkg1(valid: bool) -> Vec<u8> {
 
 /// 이미지 본문 여럿을 루트 디렉터리에 담은 PKG1(`hashVersion` 777) 파일.
 pub fn pkg1_with_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
-    pkg1_with_checksums(bodies, |_| crate::DirEntrySpec::image("", 0).cs32)
+    pkg1_with_checksums(None, bodies, |_| crate::DirEntrySpec::image("", 0).cs32)
+}
+
+/// [`pkg1_with_images`] 이되 이미지가 파일 안의 폴더 `folder` 에 든다.
+pub fn pkg1_with_folder(folder: &str, bodies: &[(&str, &[u8])]) -> Vec<u8> {
+    pkg1_with_checksums(Some(folder), bodies, |_| {
+        crate::DirEntrySpec::image("", 0).cs32
+    })
 }
 
 /// [`pkg1_with_images`] 이되 게임 파일처럼 이미지 바이트의 합을 체크섬으로 적는다.
 pub fn pkg1_with_summed_images(bodies: &[(&str, &[u8])]) -> Vec<u8> {
-    pkg1_with_checksums(bodies, |body| {
+    pkg1_with_checksums(None, bodies, |body| {
         body.iter()
             .fold(0i32, |sum, byte| sum.wrapping_add(i32::from(*byte)))
     })
 }
 
-fn pkg1_with_checksums(bodies: &[(&str, &[u8])], checksum: impl Fn(&[u8]) -> i32) -> Vec<u8> {
+/// `folder` 가 있으면 그 폴더 하나만 든 블록을 앞에 놓고 이미지를 그 안에 둔다.
+fn pkg1_with_checksums(
+    folder: Option<&str>,
+    bodies: &[(&str, &[u8])],
+    checksum: impl Fn(&[u8]) -> i32,
+) -> Vec<u8> {
     use wz_core::offset::OffsetCalc;
     let hv = wz_core::verify::compute_pkg1_hash_version(777);
     let calc = wz_core::offset::Pkg1OffsetCalc::new(60, hv);
@@ -2223,8 +2235,15 @@ fn pkg1_with_checksums(bodies: &[(&str, &[u8])], checksum: impl Fn(&[u8]) -> i32
     let (root_block, positions) =
         crate::dir_block_pkg1_with_positions(&entries, &vec![0; bodies.len()]);
     let base = 60usize;
+    let above = folder.map_or_else(Vec::new, |name| {
+        let entry = [crate::DirEntrySpec::dir(name)];
+        let (empty, at) = crate::dir_block_pkg1_with_positions(&entry, &[0]);
+        let inner = calc.encode_offset((base + at[0]) as u32, (base + empty.len()) as u32);
+        crate::dir_block_pkg1(&entry, &[inner])
+    });
+    let block = base + above.len();
     let mut targets = Vec::with_capacity(bodies.len());
-    let mut cursor = base + root_block.len();
+    let mut cursor = block + root_block.len();
     for (_, body) in bodies {
         targets.push(cursor as u32);
         cursor += body.len();
@@ -2234,13 +2253,14 @@ fn pkg1_with_checksums(bodies: &[(&str, &[u8])], checksum: impl Fn(&[u8]) -> i32
     let hashed: Vec<u32> = positions
         .iter()
         .zip(&targets)
-        .map(|(&pos, &target)| calc.encode_offset((base + pos) as u32, target))
+        .map(|(&pos, &target)| calc.encode_offset((block + pos) as u32, target))
         .collect();
     let (root_block, _) = crate::dir_block_pkg1_with_positions(&entries, &hashed);
 
     let mut file = vec![0u8; cursor];
-    file[base..base + root_block.len()].copy_from_slice(&root_block);
-    let mut at = base + root_block.len();
+    file[base..block].copy_from_slice(&above);
+    file[block..block + root_block.len()].copy_from_slice(&root_block);
+    let mut at = block + root_block.len();
     for (_, body) in bodies {
         file[at..at + body.len()].copy_from_slice(body);
         at += body.len();

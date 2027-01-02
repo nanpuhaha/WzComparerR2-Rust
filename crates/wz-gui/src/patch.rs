@@ -553,10 +553,20 @@ impl Walk<'_> {
         let Ok(mut entries) = entries else {
             return self.unread(dir, path);
         };
-        // 이름이 같으면 단독 이미지(`Mob/0100100.img`)가 파일에 든 것을 이기므로 뒤에 읽는다.
-        entries.sort_by_cached_key(|entry| (is_image(entry), entry.clone()));
-        parents.push(real);
         let own = path.rsplit('/').next().unwrap_or(path);
+        // 이름이 같으면 뒤에 읽은 것이 이긴다. 앱이 데이터 폴더를 읽는 순서(wz-app `dir_child`)와 같다:
+        // 하위 폴더, `Mob/Other.wz`, `Mob/Mob_000.wz`, 단독 이미지.
+        entries.sort_by_cached_key(|entry| {
+            let stem = entry.file_stem().and_then(|stem| stem.to_str());
+            let rank = match () {
+                () if entry.is_dir() => 0,
+                () if is_image(entry) => 3,
+                () if stem.is_some_and(|stem| is_own(stem, own)) => 2,
+                () => 1,
+            };
+            (rank, entry.clone())
+        });
+        parents.push(real);
         for entry in entries {
             let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -574,9 +584,7 @@ impl Walk<'_> {
                 self.file(&entry, path, &format!("{path}/{name}"));
             } else if let Some(stem) = name.strip_suffix(".wz") {
                 // `Mob/Mob_000.wz` 는 `Mob` 의 내용이고, `Mob/Other.wz` 는 `Mob/Other` 의 내용이다.
-                let number = stem.strip_prefix(own).map(|rest| rest.strip_prefix('_'));
-                let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-                if stem == own || number.flatten().is_some_and(digits) {
+                if is_own(stem, own) {
                     self.file(&entry, path, path);
                 } else {
                     let path = format!("{path}/{stem}");
@@ -607,6 +615,13 @@ impl Walk<'_> {
         self.files.unread.push(at.display().to_string());
         self.side.hide(path);
     }
+}
+
+/// 폴더 `own` 의 내용을 나눠 담은 파일(`own.wz`, `own_000.wz` …)의 이름인지.
+fn is_own(stem: &str, own: &str) -> bool {
+    let number = stem.strip_prefix(own).map(|rest| rest.strip_prefix('_'));
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    stem == own || number.flatten().is_some_and(digits)
 }
 
 /// 단독 이미지 파일(`.img`)인지.
@@ -991,6 +1006,42 @@ mod tests {
         corpus_builder::demo::write_data_root(&over, corpus_builder::demo::Edition::Old).unwrap();
         single(&over, 2000, 10);
         assert_eq!(marks(&old, &over), [(100_100, Mark::Changed)]);
+    }
+
+    /// 같은 이미지가 여러 곳에 있으면 앱이 여는 것과 같은 것을 견준다.
+    #[test]
+    fn the_same_image_wins_as_when_it_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (sub, name) = (root.join("Mob/Zeta"), "0100100.img");
+        std::fs::create_dir_all(&sub).unwrap();
+        let single = |level| corpus_builder::pkg1_with_images(&[(name, &mob_image(level, 0))]);
+        let inside =
+            |level| corpus_builder::pkg1_with_folder("Zeta", &[(name, &mob_image(level, 0))]);
+        let path = "Mob/Zeta/0100100.img";
+        // 뒤에 놓은 것이 앞의 것을 이긴다.
+        let steps: [(PathBuf, Vec<u8>); 4] = [
+            (sub.join("Zeta_000.wz"), single(1)),
+            (sub.join(name), mob_image(2, 0)),
+            (root.join("Mob/Zeta.wz"), single(3)),
+            (root.join("Mob/Mob_000.wz"), inside(4)),
+        ];
+        for (level, (file, bytes)) in (1..).zip(steps) {
+            std::fs::write(&file, bytes).unwrap();
+            let engine = wz_app::Engine::default();
+            let opened =
+                wz_app::ops::read_image(&engine, root, path, &AppOps::context()).expect(path);
+            let mut files = Files::default();
+            let side = images(root, "Mob", &mut files);
+            let read = files.image(side.data.get(path).map(|(spot, _)| spot));
+            let of = |root: &Node| {
+                let info = all_children(root).find(|c| &*c.name == "info")?;
+                all_children(info).next()?.value.clone()
+            };
+            let want = Some(wz_core::image::ImageValue::Int(level));
+            assert_eq!(of(&opened), want, "{}", file.display());
+            assert_eq!(of(&read.expect(path).root), want, "{}", file.display());
+        }
     }
 
     /// 개수만 적히는 값은 글자가 같아도 값이고, 크기가 바뀐 그림은 글자가 달라도 그림이다.
