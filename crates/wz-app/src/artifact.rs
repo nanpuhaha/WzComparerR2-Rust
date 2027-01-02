@@ -106,31 +106,37 @@ pub enum ArtifactLocation {
 /// 쓴다(#183).
 ///
 /// # Errors
-/// 형식이 맞지 않거나, 파일을 읽지 못하거나, 길이·해시가 다르면 [`crate::ErrorCode::Internal`].
+/// 형식이 맞지 않거나, 파일을 읽지 못하거나, 길이·해시가 다르면 [`AppError::artifact_io`].
 pub fn read_artifact(value: &serde_json::Value) -> Result<Vec<u8>, AppError> {
     let field = |name: &str| value.get(name);
     let location =
-        field("location").ok_or_else(|| AppError::internal("산출물에 location 이 없다"))?;
+        field("location").ok_or_else(|| AppError::artifact_io("산출물에 location 이 없다"))?;
     let bytes = match location.get("kind").and_then(serde_json::Value::as_str) {
         Some("inline") => location
             .get("base64")
             .and_then(serde_json::Value::as_str)
             .and_then(crate::base64::decode)
-            .ok_or_else(|| AppError::internal("산출물 Base64 를 풀 수 없다"))?,
+            .ok_or_else(|| AppError::artifact_io("산출물 Base64 를 풀 수 없다"))?,
         Some("file") => {
             let path = location
                 .get("path")
                 .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| AppError::internal("산출물 파일 경로가 없다"))?;
+                .ok_or_else(|| AppError::artifact_io("산출물 파일 경로가 없다"))?;
             std::fs::read(path)
-                .map_err(|err| AppError::internal(format!("산출물 {path}: {err}")))?
+                .map_err(|err| AppError::artifact_io(format!("산출물 {path}: {err}")))?
         }
-        other => return Err(AppError::internal(format!("모르는 산출물 위치: {other:?}"))),
+        other => {
+            return Err(AppError::artifact_io(format!(
+                "모르는 산출물 위치: {other:?}"
+            )))
+        }
     };
     let len = field("bytes_len").and_then(serde_json::Value::as_u64);
     let sha = field("sha256").and_then(serde_json::Value::as_str);
     if len != Some(bytes.len() as u64) || sha != Some(hex(&Sha256::digest(&bytes)).as_str()) {
-        return Err(AppError::internal("산출물 길이나 SHA-256 이 맞지 않는다"));
+        return Err(AppError::artifact_io(
+            "산출물 길이나 SHA-256 이 맞지 않는다",
+        ));
     }
     Ok(bytes)
 }

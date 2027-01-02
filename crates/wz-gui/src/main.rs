@@ -16,6 +16,8 @@ mod compose;
 mod daemon_view;
 mod desk;
 mod illuminant;
+mod kinds;
+mod library;
 mod life;
 mod minimap;
 mod offscreen;
@@ -51,11 +53,13 @@ fn parse_smoke() -> Option<SmokeConfig> {
 }
 
 /// 명령줄에 적은 파일(`wz-gui Mob_000.wz …`, `wz gui -- Mob_000.wz`)과, 파일이 아니라 열지 못하는 인자.
+/// 운영 체제나 다른 도구가 붙인 플래그(`-…`)는 어느 쪽도 아니다.
 fn files_from(
     args: impl Iterator<Item = std::ffi::OsString>,
 ) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
     args.skip(1)
         .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file() || !path.as_os_str().as_encoded_bytes().starts_with(b"-"))
         .partition(|path| path.is_file())
 }
 
@@ -107,7 +111,13 @@ mod tests {
         let file = dir.path().join("Mob_000.wz");
         std::fs::write(&file, b"").unwrap();
         let typo = dir.path().join("Mob_00.wz");
-        let args = ["wz-gui".into(), file.clone().into(), typo.clone().into()];
+        let flag = "--help".into();
+        let args = [
+            "wz-gui".into(),
+            file.clone().into(),
+            flag,
+            typo.clone().into(),
+        ];
         let (files, missing) = super::files_from(args.into_iter());
         assert_eq!((files, missing), (vec![file], vec![typo]));
     }

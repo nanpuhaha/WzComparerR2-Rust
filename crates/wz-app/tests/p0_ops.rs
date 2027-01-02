@@ -98,6 +98,26 @@ fn string_lookup_by_id_name_and_kind() {
     .unwrap();
     assert!(names(&out).is_empty());
 
+    // 종류만 주면 그 종류를 ID 순서로 모두 준다. 종류도 없으면 무엇을 찾을지 물어야 한다.
+    let out = call(
+        &engine,
+        "string.lookup",
+        json!({ "root": root, "kind": "mob" }),
+    )
+    .unwrap();
+    let ids: Vec<_> = names(&out).into_iter().map(|(_, id, _)| id).collect();
+    assert!(
+        ids.starts_with(&[100100, 100101]) && ids.is_sorted(),
+        "{ids:?}"
+    );
+    for input in [
+        json!({ "root": root }),
+        json!({ "root": root, "kind": "mob", "name_contains": "" }),
+    ] {
+        let err = call(&engine, "string.lookup", input).unwrap_err();
+        assert_eq!(err.code, wz_app::ErrorCode::InvalidInput);
+    }
+
     // 한 파일을 루트로 열면 path 는 "".
     let file = root.join("String").join("String_000.wz");
     let out = call(

@@ -70,7 +70,8 @@ pub struct LookupInput {
     /// `String` 이미지들이 있는 가상 경로(기본 `String`). 루트가 `String.wz` 파일 하나면 `""`.
     #[serde(default = "default_path")]
     pub path: String,
-    /// 찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다.
+    /// 찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다. `id`·`name_contains`
+    /// 없이 이것만 주면 그 종류를 ID 순서로 `limit` 개까지 준다.
     #[serde(default)]
     pub kind: Option<StringKind>,
     /// 이 ID 하나만 찾는다.
@@ -143,8 +144,11 @@ impl Operation for StringLookup {
             )));
         }
         let needle = input.name_contains.as_ref().map(|n| n.to_lowercase());
-        if input.id.is_none() && needle.as_deref().is_none_or(str::is_empty) {
-            return Err(AppError::invalid_input("id 나 name_contains 가 필요하다"));
+        let whole_kind = input.kind.is_some() && needle.is_none();
+        if input.id.is_none() && !whole_kind && needle.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::invalid_input(
+                "id 나 name_contains 가 필요하다(kind 만 주면 그 종류를 ID 순서로 모두)",
+            ));
         }
         let ws = Workspace::open(input.root.as_ref())?;
         ws.require_wz("string.lookup")?;

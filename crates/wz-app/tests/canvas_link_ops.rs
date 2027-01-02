@@ -306,6 +306,17 @@ fn canvas_export_anim_clips_captures_and_returns_frames() {
         (&json!(1), &json!(1))
     );
 
+    // 미리 보기는 픽셀 합을 묶고, 뺀 것이 있으면 알린다. 원본 프레임은 3x2 와 2x2, 맞춘 것은 3x3 이다.
+    assert_eq!(aligned["truncated"], false);
+    for (max, count) in [(1, 1), (17, 1), (18, 2)] {
+        let some = json!({ "format": "frames", "clip": {}, "max_pixels": max });
+        let some = run(some).unwrap();
+        assert_eq!(sizes(&some).len(), count, "{max}");
+        assert_eq!(some["truncated"] == true, count == 1, "{max}");
+    }
+    let still = run(json!({ "capture_ms": 190, "max_pixels": 1 })).unwrap();
+    assert_eq!(still["captured_frame"], 1);
+
     // 한도를 넘는 캔버스는 잘못된 입력과 가를 수 있다.
     let err = run(json!({ "clip": { "size": [5000, 4] } })).unwrap_err();
     assert!(err.is_over_limit(), "{err:?}");

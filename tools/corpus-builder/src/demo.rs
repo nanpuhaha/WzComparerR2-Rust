@@ -125,7 +125,7 @@ impl Art {
                         inside(x as f32 + (sx + 0.5) / 4.0, y as f32 + (sy + 0.5) / 4.0)
                     })
                     .count();
-                if hits == 0 {
+                if hits == 0 || alpha <= 0.0 {
                     continue;
                 }
                 let a = alpha * hits as f32 / 16.0;
@@ -644,16 +644,18 @@ fn maps(edition: Edition, canvas: bool) -> Vec<u8> {
     if new {
         meadow_lifes.push(("m", "0100102", 60, GROUND, 200));
     }
+    // 언덕은 새 버전에만 있다.
+    let mut meadow_portals = vec![("west", -820, 100_000_000, "east")];
+    if new {
+        meadow_portals.push(("east", 820, 100_000_200, "west"));
+    }
     let meadow = field(
         link("100000100.img"),
         &Field {
             lifes: &meadow_lifes,
             ledges: &[(-380, 240, 2), (120, 180, 3)],
             trees: &[-760, -200, 520],
-            portals: &[
-                ("west", -820, 100_000_000, "east"),
-                ("east", 820, 100_000_200, "west"),
-            ],
+            portals: &meadow_portals,
             town: false,
         },
     );

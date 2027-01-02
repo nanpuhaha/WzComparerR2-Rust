@@ -965,7 +965,7 @@
                   }
                 ],
                 "default": null,
-                "description": "찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다."
+                "description": "찾을 종류. 없으면 item → eqp → skill → map → mob → npc 순서로 모두 본다. `id`·`name_contains`\n없이 이것만 주면 그 종류를 ID 순서로 `limit` 개까지 준다."
               },
               "limit": {
                 "default": 50,
@@ -1355,6 +1355,16 @@
                   "null"
                 ]
               },
+              "max_pixels": {
+                "default": null,
+                "description": "모든 프레임의 픽셀 합을 이만큼으로 묶는다(미리 보기용). 넘으면 앞 프레임만 내보내고\n`truncated` 를 켠다. 한 프레임은 늘 내보낸다.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "번호 프레임(`0`, `1`, …)을 가진 노드나 이미지의 가상 경로(`Mob/0100100.img/stand`).\n번호 프레임이 없으면 그 노드의 첫 캔버스 한 장이다(`wz export-anim` 과 같다).",
                 "type": "string"
@@ -1499,6 +1509,10 @@
                 "description": "정규화된 경로.",
                 "type": "string"
               },
+              "truncated": {
+                "description": "`max_pixels` 를 넘어 뒤 프레임을 뺐다.",
+                "type": "boolean"
+              },
               "width": {
                 "description": "캔버스 크기(origin 을 맞춰 모든 프레임을 덮는다. `clip` 을 주면 그 출력 크기).",
                 "format": "uint32",
@@ -1512,7 +1526,8 @@
               "width",
               "height",
               "delays_ms",
-              "images"
+              "images",
+              "truncated"
             ],
             "title": "ExportAnimOutput",
             "type": "object"

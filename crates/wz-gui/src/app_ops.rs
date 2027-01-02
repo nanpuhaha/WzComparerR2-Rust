@@ -488,6 +488,60 @@ impl AppOps {
         }
     }
 
+    /// 연산 `op` 을 부른다. 데몬에 붙어 있으면 데몬에 맡기고, 아니면 같은 연산을 프로세스 안에서
+    /// 돌린다. 산출물을 내는 연산은 [`Self::call_with`] 로 부른다. UI 스레드에서 부르지 않는다.
+    pub fn call(&self, op: &str, input: &Value) -> Result<Value, AppError> {
+        self.call_with(op, input, |out| Ok(out.clone()))
+    }
+
+    /// [`Self::call`] 이되, 산출물 폴더를 지우기 전에 `read` 가 출력에서 필요한 것을 읽는다
+    /// ([`wz_app::read_artifact`]). 데몬이 쓴 산출물을 읽지 못하면 프로세스 안에서 다시 한다.
+    pub fn call_with<T>(
+        &self,
+        op: &str,
+        input: &Value,
+        read: impl Fn(&Value) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let dir = Self::own_artifact_dir();
+        let relayed = self.read_relayed(op, input, &dir, &read);
+        let result = relayed.unwrap_or_else(|| {
+            let cx = OpContext::new(
+                Arc::new(AtomicBool::new(false)),
+                ArtifactPolicy::new(dir.clone()),
+            );
+            wz_app::Registry::builtin()
+                .dispatch(&self.engine, op, input.clone(), &cx)
+                .and_then(|out| read(&out))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    /// 데몬에 맡기고 출력에서 필요한 것을 읽는다. `None` 이면 프로세스 안에서 한다: 데몬을 쓰지 않을
+    /// 때, 그리고 산출물 파일을 쓰거나 읽지 못했을 때. 연산 자체의 오류는 그대로 돌려준다.
+    fn read_relayed<T>(
+        &self,
+        op: &str,
+        input: &Value,
+        dir: &Path,
+        read: impl Fn(&Value) -> Result<T, AppError>,
+    ) -> Option<Result<T, AppError>> {
+        match self.relay_in(op, input, dir)?.and_then(|out| read(&out)) {
+            Err(err) if err.is_artifact_io() => None,
+            done => Some(done),
+        }
+    }
+
+    /// 이 요청만 쓰는 산출물 폴더.
+    fn own_artifact_dir() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        Self::artifact_dir().join(format!(
+            "export-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
+
     /// 연산을 돌리는 엔진. Unity 패널도 이것을 써서 같은 Classic World 원본(카탈로그·캐시)을
     /// 메인 트리와 나눈다.
     pub fn engine(&self) -> &Arc<Engine> {
@@ -780,33 +834,17 @@ impl AppOps {
 
     /// 파일을 만드는 연산을 데몬에 맡기고 출력 JSON 과 그 `field` 산출물 바이트를 받는다. 데몬은
     /// 산출물(응답 안 Base64 나 파일)로 돌려준다(IPC 로 바이너리를 보내지 않는다). 내보내기마다
-    /// 전용 임시 폴더를 쓰고 읽은 뒤 그 폴더만 지운다.
-    ///
-    /// `None` 이면 프로세스 안에서 만든다: 데몬을 쓰지 않을 때, 그리고 산출물 파일을 쓰거나
-    /// 읽지 못했을 때(변환 자체의 오류 — 없는 경로·캔버스 아님 등 — 는 그대로 돌려준다).
+    /// 전용 임시 폴더를 쓰고 읽은 뒤 그 폴더만 지운다. `None` 은 [`Self::read_relayed`] 와 같다.
     fn artifact_output_via_daemon(
         &self,
         op: &str,
         input: &Value,
         field: &str,
     ) -> Option<Result<(Value, Vec<u8>), AppError>> {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = Self::artifact_dir().join(format!(
-            "export-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let relayed = self.relay_in(op, input, &dir);
-        let done = match relayed {
-            None => None,
-            Some(Ok(out)) => wz_app::read_artifact(&out[field])
-                .ok()
-                .map(|bytes| Ok((out, bytes))),
-            // 데몬이 산출물 파일을 쓰지 못했을 때만 프로세스 안에서 다시 한다. 변환·원본 읽기 오류는
-            // (내부 오류여도) 그대로 돌려준다.
-            Some(Err(err)) if err.is_artifact_io() => None,
-            Some(Err(err)) => Some(Err(err)),
-        };
+        let dir = Self::own_artifact_dir();
+        let done = self.read_relayed(op, input, &dir, |out| {
+            wz_app::read_artifact(&out[field]).map(|bytes| (out.clone(), bytes))
+        });
         let _ = std::fs::remove_dir_all(&dir);
         done
     }
@@ -1341,6 +1379,23 @@ mod tests {
         );
         let err = ops.export_png(&wz, "/canvas.img/canvas").unwrap_err();
         assert_eq!(err.message, "원본 권한 없음");
+        // 산출물은 읽었는데 출력이 쓸 수 없는 것이면 같은 연산을 다시 돌리지 않는다.
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let (ops, _) = fake_daemon(
+            7,
+            Arc::new(|_, op, input, dir| {
+                Some(daemon_answer(&Engine::default(), 7, op, input, dir))
+            }),
+        );
+        let input = json!({ "root": wz.to_string_lossy(), "path": "/canvas.img/canvas" });
+        let err = ops
+            .call_with("canvas.export_png", &input, |_| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err::<(), _>(AppError::not_found("글꼴이 없다"))
+            })
+            .unwrap_err();
+        assert_eq!(err.message, "글꼴이 없다");
+        assert_eq!(reads.into_inner(), 1);
         // 변환 오류는 그대로.
         let (ops, calls) = fake_daemon(7, Arc::new(|_, _, _, _| None));
         let err = ops.export_png(&wz, "/canvas.img/없음").unwrap_err();

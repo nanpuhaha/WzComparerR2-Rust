@@ -779,7 +779,7 @@ pub fn resolve_object_path(
 
 /// `/A/x.img/a/b` 의 이미지 안 경로(`a/b`)가 실제로 있는지 이미지를 읽어 본다. 이미지 안 경로가
 /// 없으면 참이다. 이름은 대소문자를 가리지 않는다.
-fn inner_path_exists(ft: &crate::state::FileTree<'_>, path: &str) -> bool {
+pub fn inner_path_exists(ft: &crate::state::FileTree<'_>, path: &str) -> bool {
     let Some(end) = path.find(".img") else {
         return true;
     };
@@ -856,6 +856,18 @@ pub fn jump_to_string_result(state: &mut AppState, id: i32, full_path: &str) -> 
         format!("({})개 경로", candidates.len())
     };
     Err(format!("열린 파일에서 노드를 찾지 못했다: {shown}"))
+}
+
+/// 이미 열린 `file` 에서 `path`(`/0100100.img/stand`)를 골라 보인다. 열려 있지 않으면 `false`.
+pub fn reveal_in_file(state: &mut AppState, file: &std::path::Path, path: &str) -> bool {
+    if !state.activate_path(file) {
+        return false;
+    }
+    state.select_path(path.to_owned());
+    if let Some(end) = path.find(".img") {
+        load_image_view(state, &path[..end + 4]);
+    }
+    true
 }
 
 fn load_image_view(state: &mut AppState, path: &str) {
