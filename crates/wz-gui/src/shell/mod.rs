@@ -386,7 +386,16 @@ impl Shell {
             format!("이 폴더에서 이름표(String)를 찾지 못했어요: {dir}")
         })?;
         match folder {
-            Folder::Now => prefs.set_data_root(&root),
+            Folder::Now => {
+                prefs.set_data_root(&root)?;
+                // 환경 변수가 고른 폴더를 이긴다. 바뀌지 않는 까닭을 알린다.
+                match async_io::data_root_from_env() {
+                    Some(_) => {
+                        Err("기억했어요. 지금은 환경 변수 WZ_DATA_ROOT의 폴더를 써요.".into())
+                    }
+                    None => Ok(()),
+                }
+            }
             Folder::Before if self.library.root() == Some(&root) => {
                 Err("지금 쓰는 폴더예요. 패치하기 전에 복사해 둔 폴더를 골라 주세요.".into())
             }

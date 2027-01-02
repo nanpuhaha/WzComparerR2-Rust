@@ -20,7 +20,7 @@ use wz_diff::{DiffEngine, DiffItem, DiffType, PngByteSources, PngComparison};
 use crate::app_ops::AppOps;
 use crate::async_io;
 use crate::kinds::{Kind, KINDS};
-use crate::library::{self, Key, Library, Subject};
+use crate::library::{self, is_own, Key, Library, Subject};
 
 /// 바뀐 모양.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,12 +206,13 @@ impl Files {
         packs
     }
 
-    /// 두 이미지의 내용이 같은지.
-    fn same(&mut self, old: &(Spot, Stamp), new: &(Spot, Stamp)) -> bool {
+    /// 두 이미지의 내용이 같은지. 체크섬은 바이트의 합이라 값 둘이 서로 바뀌어도 같으므로, 값이 든
+    /// 이미지는 바이트까지 본다. 그림만 든 `_Canvas` 는 크고 압축돼 있어 체크섬을 믿는다.
+    fn same(&mut self, old: &(Spot, Stamp), new: &(Spot, Stamp), canvas: bool) -> bool {
         if old.1 != new.1 {
             return false;
         }
-        if old.1.of_content {
+        if canvas && old.1.of_content {
             return true;
         }
         let pair = (old.0.file.clone(), new.0.file.clone());
@@ -282,7 +283,7 @@ pub fn changes(
             };
             let (a, b) = (of(&olds), of(&news));
             let same = match (&a, &b) {
-                (Some(a), Some(b)) => files.same(a, b),
+                (Some(a), Some(b)) => files.same(a, b, canvas),
                 (None, None) => true,
                 // 한쪽에만 있는데 다른 쪽을 다 읽지 못했으면, 생겼는지 없어졌는지 알 수 없다.
                 (None, Some(_)) => olds.may_hide(image, canvas),
@@ -345,7 +346,9 @@ fn settle_moved(files: &mut Files, sorted: Vec<Change>) -> Vec<Change> {
         let mut moved = to.clone();
         moved.was.clone_from(&from.path);
         for (pair, before) in moved.pairs.iter_mut().zip(&from.pairs) {
-            pair.old.clone_from(&before.old);
+            // 값만 옮기고 그림은 제자리에 둔 것이면, 그 그림은 옮기기 전 자리의 짝에 있다.
+            pair.old = before.old.clone().or(pair.old.take());
+            pair.new = pair.new.take().or(before.new.clone());
             pair.same = false;
         }
         let [data, pixels] = &moved.pairs;
@@ -571,15 +574,15 @@ impl Walk<'_> {
             let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if entry.is_dir() {
+            if name.starts_with('.') {
+                // 앱도 읽지 않는 숨은 파일과 폴더.
+            } else if entry.is_dir() {
                 let path = format!("{path}/{name}");
                 // 이 종류로 가는 길이거나 그 안인 폴더만 본다.
                 let plain = split_canvas(&path).0;
                 if under(&plain, self.area) || under(self.area, &plain) {
                     self.folder(&entry, &path, parents);
                 }
-            } else if name.starts_with('.') {
-                // 앱도 읽지 않는 숨은 파일.
             } else if is_image(&entry) {
                 self.file(&entry, path, &format!("{path}/{name}"));
             } else if let Some(stem) = name.strip_suffix(".wz") {
@@ -615,13 +618,6 @@ impl Walk<'_> {
         self.files.unread.push(at.display().to_string());
         self.side.hide(path);
     }
-}
-
-/// 폴더 `own` 의 내용을 나눠 담은 파일(`own.wz`, `own_000.wz` …)의 이름인지.
-fn is_own(stem: &str, own: &str) -> bool {
-    let number = stem.strip_prefix(own).map(|rest| rest.strip_prefix('_'));
-    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    stem == own || number.flatten().is_some_and(digits)
 }
 
 /// 단독 이미지 파일(`.img`)인지.
@@ -994,6 +990,9 @@ mod tests {
             root
         };
         let same = root("same", 1000, 10);
+        // 앱이 읽지 않는 숨은 폴더의 것은 견주지 않는다.
+        std::fs::create_dir(same.join("Mob/.backup")).unwrap();
+        std::fs::write(same.join("Mob/.backup/0100200.img"), mob_image(1, 1)).unwrap();
         assert_eq!(marks(&pack, &same), [], "팩에서 꺼낸 것은 바뀐 것이 아니다");
         let value = root("value", 2000, 10);
         assert_eq!(marks(&pack, &value), [(100_100, Mark::Changed)]);
@@ -1062,20 +1061,62 @@ mod tests {
     /// 다른 폴더로 옮긴 것은 없어지고 생긴 것이 아니다. 내용이 같으면 바뀐 것도 아니다.
     #[test]
     fn moved_things_are_compared_with_themselves() {
-        let (_dir, old, new) = roots();
         let mob = crate::kinds::find("mob").unwrap();
-        for root in [&old, &new] {
-            std::fs::remove_dir_all(root.join("Mob/_Canvas")).ok();
+        let (values, pictures) = corpus_builder::outlink_mob_pkg1();
+        let dir = tempfile::tempdir().unwrap();
+        // 그림이 제자리에 남았을 때와, 그림 이미지가 따로 없을 때.
+        for pictures in [Some(pictures), None] {
+            let put = |root: &str, folder: &str| {
+                let mob = dir.path().join(root).join("Mob");
+                let _ = std::fs::remove_dir_all(&mob);
+                let name = folder.rsplit('/').next().unwrap();
+                let home = mob.parent().unwrap().join(folder);
+                std::fs::create_dir_all(&home).unwrap();
+                std::fs::write(home.join(format!("{name}_000.wz")), &values).unwrap();
+                if let Some(pictures) = &pictures {
+                    std::fs::create_dir_all(mob.join("_Canvas")).unwrap();
+                    std::fs::write(mob.join("_Canvas/_Canvas_000.wz"), pictures).unwrap();
+                }
+                dir.path().join(root)
+            };
+            let (old, new) = (put("old", "Mob"), put("new", "Mob/Moved"));
+            for (a, b) in [(&old, &new), (&new, &old)] {
+                let (found, _) = changes(&mut Files::default(), mob, a, b);
+                let found: Vec<_> = found.iter().map(|c| (c.id, c.mark)).collect();
+                assert_eq!(found, []);
+            }
         }
-        std::fs::copy(old.join("Mob/Mob_000.wz"), new.join("Mob/Mob_000.wz")).unwrap();
-        std::fs::create_dir(new.join("Mob/Moved")).unwrap();
-        std::fs::rename(
-            new.join("Mob/Mob_000.wz"),
-            new.join("Mob/Moved/Moved_000.wz"),
-        )
-        .unwrap();
+    }
+
+    /// 값 둘이 서로 바뀌면 길이도 체크섬도 그대로다.
+    #[test]
+    fn swapped_values_are_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str, hp, mp| {
+            let mut b = corpus_builder::WzBuilder::new();
+            let marker = b.root_property_begin();
+            let info = b.property_begin("info");
+            b.value_int("maxHP", hp);
+            b.value_int("maxMP", mp);
+            b.property_end(info, 2);
+            b.root_property_end(marker, 1);
+            let bodies = [("0100100.img", &*b.into_vec())];
+            let root = dir.path().join(name);
+            std::fs::create_dir_all(root.join("Mob")).unwrap();
+            let wz = corpus_builder::pkg1_with_summed_images(&bodies);
+            std::fs::write(root.join("Mob/Mob_000.wz"), wz).unwrap();
+            root
+        };
+        let (old, new) = (root("old", 40, 50), root("new", 50, 40));
+        let mob = crate::kinds::find("mob").unwrap();
+        let stamp = |root: &Path| {
+            let side = images(root, "Mob", &mut Files::default());
+            side.data["Mob/0100100.img"].1
+        };
+        assert_eq!(stamp(&old), stamp(&new));
         let (found, _) = changes(&mut Files::default(), mob, &old, &new);
-        assert!(found.is_empty(), "{}", found.len());
+        let found: Vec<_> = found.iter().map(|c| (c.id, c.mark)).collect();
+        assert_eq!(found, [(100_100, Mark::Changed)]);
     }
 
     /// 폴더 안에서 자기를 가리키는 링크를 끝없이 따라가지 않는다.
