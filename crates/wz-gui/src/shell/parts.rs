@@ -1,6 +1,6 @@
 //! 새 화면들이 함께 쓰는 조각. 배치 모듈은 이것을 놓을 자리만 정한다.
 
-use super::{bench, book, menu, stage, theme, Desk, Dialogs, Go, Screen, Shell};
+use super::{bench, book, changes, menu, stage, theme, Desk, Dialogs, Go, Screen, Shell};
 use crate::tools::{self, Tool};
 
 /// 위쪽 줄: 메뉴, 지금 하는 일, 설정과 데몬.
@@ -70,7 +70,14 @@ fn find_box(ui: &mut egui::Ui, shell: &mut Shell) {
         shell.enter = false;
     }
     if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-        shell.enter = shell.library.wants_hits();
+        if shell.side == Screen::Patch {
+            let first = changes::shown(shell)
+                .first()
+                .map(|i| shell.patch.rows[*i].subject.clone());
+            shell.go = first.map(Go::Change);
+        } else {
+            shell.enter = shell.library.wants_hits();
+        }
     }
     // 아직 찾는 중이면 앞서 찾은 것을 열지 않고 결과를 기다린다.
     if shell.enter && shell.library.is_answered() {
@@ -166,7 +173,8 @@ pub fn screen(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, screen: Scr
         Screen::Bench => bench::show(ui, shell, desk),
         Screen::Stage => stage::show(ui, shell, desk),
         Screen::Book => book::show(ui, shell, desk),
-        Screen::Patch | Screen::Program => shelf(ui, shell, desk, screen),
+        Screen::Patch => changes::show(ui, shell, desk),
+        Screen::Program => shelf(ui, shell, desk, screen),
     }
 }
 

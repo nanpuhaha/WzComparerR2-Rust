@@ -3,7 +3,7 @@
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use super::{book, parts, stage_drawer, theme, Shell};
+use super::{book, stage_drawer, theme, Shell};
 use crate::async_io;
 use crate::desk::Desk;
 use crate::library::{Key, Subject};
@@ -216,9 +216,11 @@ fn empty(ui: &mut egui::Ui, shell: &mut Shell, state: &AppState) {
         }
         ui.heading("아직 올린 것이 없어요");
         ui.label("도감에서 맵이나 몬스터를 고르면 여기에 나와요.");
-        ui.add_space(6.0);
-        if parts::primary(ui, "열어 둔 파일에서 맵 고르기").clicked() {
-            shell.open_tool(tools::MAP);
+        if state.tree.is_some() {
+            ui.add_space(6.0);
+            if ui.button("열어 둔 파일에서 맵 고르기").clicked() {
+                shell.open_tool(tools::MAP);
+            }
         }
     });
 }

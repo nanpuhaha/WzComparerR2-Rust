@@ -145,6 +145,10 @@ crossbeam-channel = "0.5"
 - `shell/`: 화면 방식(`Arrangement`). 배치만 정하고 내용은 `shell/parts.rs` 의 조각을 쓴다.
   옵션 창에서 바꾸며, 바꿔도 `Desk`(열어 둔 파일·맵·입력하던 값)와 `Shell`(연 도구)이 남는다.
   예전 화면(`shell/classic.rs`)도 같은 표를 순서대로 늘어놓은 것이다.
+- `kinds.rs` 의 `KINDS`: 데이터 종류의 표. 찾기, 그림, 값, 패치 비교가 모두 이 표를 읽는다.
+- `shell/offers.rs` 의 `NEXTS`·`SAVES`: 대상을 본 다음에 이어 갈 일과 저장의 표. 할 수 있는 대상에만 나온다.
+- `library.rs`(도감이 읽는 것)와 `patch.rs`(두 데이터 폴더의 비교): 읽는 일은 모두 뒤 스레드에서 한다.
+  패치 비교는 이미지마다 길이와 체크섬을 먼저 견주고, 다른 이미지만 읽어 마디를 견준다.
 - `prefs.rs`: 이 GUI 만의 설정 `gui.json`. 원본과 나눠 쓰는 `Setting.config` 에는 원본에 없는 값을
   넣지 않는다.
 

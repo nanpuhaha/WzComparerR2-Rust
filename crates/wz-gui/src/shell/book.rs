@@ -1,13 +1,14 @@
 //! 도감: 이름이나 번호로 찾고, 하나를 골라 읽는다.
 
-use super::{offers, parts, theme, Go, Look, Shell};
+use super::{offers, parts, theme, Folder, Go, Look, Shell};
 use crate::desk::Desk;
 use crate::kinds::KINDS;
 use crate::library::{ArtState, Library, Subject};
+use crate::patch::Mark;
 use crate::tools::Screen;
 
 /// 목록 한 줄의 높이와 그 안 그림의 한 변.
-const ROW: f32 = 46.0;
+pub const ROW: f32 = 46.0;
 const THUMB: f32 = 34.0;
 /// 이보다 넓으면 그림과 글을 나란히 둔다.
 const TWO_COLUMNS: f32 = 720.0;
@@ -43,6 +44,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
         return;
     }
     if let Some(subject) = shell.look.subject.clone() {
+        let mark = shell.patch.find(subject.key()).map(|row| row.change.mark);
         ui.horizontal(|ui| {
             if ui.button("◀ 목록").clicked() {
                 shell.go = Some(Go::List);
@@ -59,6 +61,7 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
                     &mut shell.look,
                     &mut shell.go,
                     &subject,
+                    mark,
                 );
             });
         return;
@@ -76,7 +79,7 @@ fn no_folder(ui: &mut egui::Ui, shell: &mut Shell) {
     ui.label("게임 데이터 폴더를 고르면 몬스터, 맵, 스킬, 장비를 이름으로 찾을 수 있어요.");
     ui.add_space(4.0);
     if parts::primary(ui, "데이터 폴더 고르기").clicked() {
-        shell.pick_folder();
+        shell.pick = Some(Folder::Now);
     }
     ui.small(
         "메이플스토리가 설치된 폴더 안의 Data 폴더예요. 데이터 폴더 안의 WZ 파일을 열어도 돼요.",
@@ -128,7 +131,7 @@ fn home(ui: &mut egui::Ui, shell: &mut Shell) {
                 ui.add(egui::Label::new(root.display().to_string()).wrap());
             }
             if ui.button("다른 폴더 고르기").clicked() {
-                shell.pick_folder();
+                shell.pick = Some(Folder::Now);
             }
         });
 }
@@ -174,16 +177,29 @@ fn hits(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>) {
 
 /// 그림, 이름, 종류와 번호가 있는 한 줄. 누르면 그 대상을 연다.
 pub fn row(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subject: &Subject) {
+    let sub = match &subject.street {
+        Some(street) => format!("{} · {street}", subject.kind.name),
+        None => format!("{} · {}", subject.kind.name, subject.id),
+    };
+    if row_with(ui, library, subject, &sub).clicked() {
+        *go = Some(Go::Subject(subject.clone()));
+    }
+}
+
+/// 그림과 이름 아래에 `sub` 를 적은 한 줄.
+pub fn row_with(
+    ui: &mut egui::Ui,
+    library: &mut Library,
+    subject: &Subject,
+    sub: &str,
+) -> egui::Response {
     let p = theme::palette(ui.ctx());
     let size = egui::vec2(ui.available_width(), ROW);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, subject.name.as_str()));
-    if response.clicked() {
-        *go = Some(Go::Subject(subject.clone()));
-    }
     if !ui.is_rect_visible(rect) {
-        return;
+        return response;
     }
     if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 6.0, p.hover);
@@ -198,10 +214,6 @@ pub fn row(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subjec
             paint_in(ui, thumb.shrink(2.0), art.size, texture, 1.0);
         }
     }
-    let sub = match &subject.street {
-        Some(street) => format!("{} · {street}", subject.kind.name),
-        None => format!("{} · {}", subject.kind.name, subject.id),
-    };
     let left = thumb.right() + 10.0;
     let width = (rect.right() - left - 6.0).max(10.0);
     let line = |text: &str, size: f32, color| {
@@ -214,11 +226,12 @@ pub fn row(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subjec
         ui.fonts_mut(|f| f.layout_job(job))
     };
     let name = line(&subject.name, 15.0, p.ink);
-    let sub = line(&sub, 12.0, p.mute);
+    let sub = line(sub, 12.0, p.mute);
     let top = rect.center().y - (name.size().y + sub.size().y) / 2.0;
     let under = top + name.size().y;
     ui.painter().galley(egui::pos2(left, top), name, p.ink);
     ui.painter().galley(egui::pos2(left, under), sub, p.mute);
+    response
 }
 
 /// `area` 가운데에 비율을 지켜 그린다. `max_zoom` 배까지만 키우고, 키울 때는 정수 배로 한다.
@@ -248,16 +261,17 @@ pub fn entry(
     look: &mut Look,
     go: &mut Option<Go>,
     subject: &Subject,
+    mark: Option<Mark>,
 ) {
     if ui.available_width() > TWO_COLUMNS {
         ui.columns(2, |columns| {
             picture(&mut columns[0], library, look, subject);
             saves(&mut columns[0], library, look, subject);
-            text(&mut columns[1], library, go, subject);
+            text(&mut columns[1], library, go, subject, mark);
         });
     } else {
         picture(ui, library, look, subject);
-        text(ui, library, go, subject);
+        text(ui, library, go, subject, mark);
         saves(ui, library, look, subject);
     }
     links(ui, library, go, subject);
@@ -350,7 +364,13 @@ pub fn picture_in(
     paint_state(ui, area, state)
 }
 
-fn text(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subject: &Subject) {
+fn text(
+    ui: &mut egui::Ui,
+    library: &mut Library,
+    go: &mut Option<Go>,
+    subject: &Subject,
+    mark: Option<Mark>,
+) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.weak(subject.kind.name);
@@ -373,7 +393,12 @@ fn text(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subject: 
     if let Some(error) = &page.error {
         ui.label(error);
     }
-    nexts(ui, page, go, subject);
+    let asking = offers::Asking {
+        subject,
+        page,
+        mark,
+    };
+    nexts(ui, &asking, go, Screen::Book);
     if !page.detail.facts.is_empty() {
         ui.add_space(8.0);
         egui::Grid::new(("facts", subject.key()))
@@ -394,10 +419,12 @@ fn text(ui: &mut egui::Ui, library: &mut Library, go: &mut Option<Go>, subject: 
     }
 }
 
-fn nexts(ui: &mut egui::Ui, page: &crate::library::Page, go: &mut Option<Go>, subject: &Subject) {
+/// 이어 갈 일. 지금 보는 화면(`here`)으로 가는 것은 뺀다.
+pub fn nexts(ui: &mut egui::Ui, asking: &offers::Asking<'_>, go: &mut Option<Go>, here: Screen) {
     let offers: Vec<(&offers::Next, String)> = offers::NEXTS
         .iter()
-        .filter_map(|next| Some((next, (next.answer)(subject, page)?)))
+        .filter(|next| next.to != here)
+        .filter_map(|next| Some((next, (next.answer)(asking)?)))
         .collect();
     if offers.is_empty() {
         return;

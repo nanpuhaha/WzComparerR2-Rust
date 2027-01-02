@@ -38,6 +38,8 @@ pub struct Subject {
     pub desc: Option<String>,
     /// `String` 안 위치. 대상 마디의 자리를 여기서 정한다.
     pub full_path: String,
+    /// 이미 아는 대상 마디의 가상 경로. 이름표에 없거나 자리가 어긋난 대상에 쓴다.
+    pub at: Option<String>,
 }
 
 /// 대상을 가리키는 열쇠: 종류와 ID.
@@ -58,6 +60,7 @@ impl Subject {
             street: text("street_name"),
             desc: text("desc").map(|d| kinds::plain(&d)),
             full_path: text("full_path").unwrap_or_default(),
+            at: None,
         })
     }
 }
@@ -124,12 +127,12 @@ pub enum ArtKey {
     RawStill(Spot),
     /// 파일 안 마디의 움직이는 그림.
     RawClip(Spot),
-    /// 대상의 그림 한 장.
-    Still(Key),
+    /// 대상의 그림 한 장. 자리를 알고 찾은 것과 모르고 찾은 것은 다르다([`Subject::at`]).
+    Still(Key, Option<String>),
     /// 움직이는 그림(마디의 가상 경로).
     Clip(String),
     /// 게임 안 설명창.
-    Window(Key),
+    Window(Key, Option<String>),
 }
 
 /// 풀어 둔 그림.
@@ -303,6 +306,11 @@ impl Library {
         }
         self.share(ops);
         self.root = root;
+        self.refresh();
+    }
+
+    /// 읽어 둔 것을 버리고 데이터 폴더에서 다시 읽는다. 찾는 말은 그대로다.
+    pub fn refresh(&mut self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.asking = None;
         self.answered = None;
@@ -449,6 +457,12 @@ impl Library {
     /// 대상의 설명. 처음 부를 때 읽기 시작한다.
     pub fn page(&mut self, subject: &Subject) -> &Page {
         let key = subject.key();
+        // 같은 번호라도 다른 자리의 것을 읽어 두었거나 자리를 찾지 못했으면 다시 읽는다.
+        let elsewhere =
+            |page: &Page| !page.loading && subject.at.is_some() && page.path != subject.at;
+        if self.pages.get(&key).is_some_and(elsewhere) {
+            self.pages.remove(&key);
+        }
         if !self.pages.contains_key(&key) {
             let loading = self.root.is_some();
             let page = Page {
@@ -498,10 +512,13 @@ impl Library {
     /// 대상의 그림 한 장.
     pub fn still(&mut self, subject: &Subject) -> &ArtState {
         let wanted = subject.clone();
-        self.paint(ArtKey::Still(subject.key()), move |ops, root| {
-            let path = resolve(ops, root, &wanted)?;
-            one(&still_png(ops, root, wanted.kind, &path)?)
-        })
+        self.paint(
+            ArtKey::Still(subject.key(), subject.at.clone()),
+            move |ops, root| {
+                let path = resolve(ops, root, &wanted)?;
+                one(&still_png(ops, root, wanted.kind, &path)?)
+            },
+        )
     }
 
     /// 움직이는 그림.
@@ -515,10 +532,13 @@ impl Library {
     /// 게임 안 설명창 그림.
     pub fn window(&mut self, subject: &Subject) -> &ArtState {
         let wanted = subject.clone();
-        self.paint(ArtKey::Window(subject.key()), move |ops, root| {
-            let path = resolve(ops, root, &wanted)?;
-            one(&window_png(ops, root, wanted.kind, &path)?)
-        })
+        self.paint(
+            ArtKey::Window(subject.key(), subject.at.clone()),
+            move |ops, root| {
+                let path = resolve(ops, root, &wanted)?;
+                one(&window_png(ops, root, wanted.kind, &path)?)
+            },
+        )
     }
 
     /// 파일 안 마디 하나. 고른 것이 바뀔 때 읽기 시작한다.
@@ -761,6 +781,9 @@ fn lookup(
 
 /// 대상 마디의 가상 경로. 후보를 차례로 열어 본다.
 fn resolve(ops: &AppOps, root: &Path, subject: &Subject) -> Result<String, String> {
+    if let Some(at) = &subject.at {
+        return Ok(at.clone());
+    }
     let exists = |path: &str| {
         let input = json!({ "root": root.to_string_lossy(), "path": path, "depth": 0 });
         ops.call("node.get", &input).is_ok()
@@ -796,6 +819,9 @@ fn resolve(ops: &AppOps, root: &Path, subject: &Subject) -> Result<String, Strin
 }
 
 fn candidates(subject: &Subject) -> Vec<Vec<String>> {
+    if let Some(at) = &subject.at {
+        return vec![at.split('/').map(str::to_owned).collect()];
+    }
     wz_db::tree_nav::object_paths_for_string(&subject.id.to_string(), &subject.full_path)
 }
 
@@ -981,7 +1007,8 @@ fn name_links(ops: &AppOps, root: &Path, detail: &Detail) -> Vec<Links> {
     out
 }
 
-fn by_id(ops: &AppOps, root: &Path, kind: &str, id: i32) -> Option<Subject> {
+/// 이름표에서 번호로 찾은 대상.
+pub fn by_id(ops: &AppOps, root: &Path, kind: &str, id: i32) -> Option<Subject> {
     let input = json!({ "root": root.to_string_lossy(), "kind": kind, "id": id });
     let out = ops.call("string.lookup", &input).ok()?;
     Subject::from_match(&out["matches"][0])
@@ -1003,6 +1030,7 @@ pub fn nameless(kind: &'static Kind, id: i32) -> Subject {
         street: None,
         desc: None,
         full_path: table.to_owned(),
+        at: None,
     }
 }
 

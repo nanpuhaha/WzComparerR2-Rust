@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::{pkg1_with_images, WzBuilder};
+use crate::{pkg1_with_summed_images, WzBuilder};
 
 /// 어느 버전의 데이터인가. 두 버전을 견주는 화면을 확인하려고 몇 값과 그림을 다르게 한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,7 +270,7 @@ fn mobs(edition: Edition) -> Vec<u8> {
     if new {
         images.push(("0100102.img", &red));
     }
-    pkg1_with_images(&images)
+    pkg1_with_summed_images(&images)
 }
 
 fn npcs() -> Vec<u8> {
@@ -285,7 +285,7 @@ fn npcs() -> Vec<u8> {
         ("info", dir([("shop", int(1))])),
         ("stand", dir([("0", frame(acorn, 300))])),
     ]));
-    pkg1_with_images(&[("1002000.img", &body)])
+    pkg1_with_summed_images(&[("1002000.img", &body)])
 }
 
 /// 가운데서 퍼지는 고리. `t` 는 0~1.
@@ -365,7 +365,7 @@ fn skills(edition: Edition) -> Vec<u8> {
         "skill".to_owned(),
         dir([("1001003", guard), ("1001005", wide)]),
     )]);
-    pkg1_with_images(&[("100.img", &body)])
+    pkg1_with_summed_images(&[("100.img", &body)])
 }
 
 fn gear(art: Art, slot: &str, stats: Vec<(String, V)>) -> Vec<u8> {
@@ -426,7 +426,7 @@ fn consumes(edition: Edition) -> Vec<u8> {
         ("02000000", item(potion([222, 70, 66]), price, 50)),
         ("02000001", item(potion([74, 124, 226]), 120, 0)),
     ]));
-    pkg1_with_images(&[("0200.img", &body)])
+    pkg1_with_summed_images(&[("0200.img", &body)])
 }
 
 // ── 맵 ────────────────────────────────────────────────────────────────
@@ -679,7 +679,7 @@ fn maps(edition: Edition, canvas: bool) -> Vec<u8> {
     if new {
         images.push(("100000200.img", &hill));
     }
-    pkg1_with_images(&images)
+    pkg1_with_summed_images(&images)
 }
 
 fn tile_set() -> Vec<u8> {
@@ -699,7 +699,7 @@ fn tile_set() -> Vec<u8> {
         "bsc".to_owned(),
         dir([("0", corner(grass)), ("1", corner(soil))]),
     )]);
-    pkg1_with_images(&[("demoGround.img", &body)])
+    pkg1_with_summed_images(&[("demoGround.img", &body)])
 }
 
 fn object_set() -> Vec<u8> {
@@ -712,7 +712,7 @@ fn object_set() -> Vec<u8> {
         "nature".to_owned(),
         dir([("tree", dir([("0", dir([("0", frame(tree, 0))]))]))]),
     )]);
-    pkg1_with_images(&[("demoObj.img", &body)])
+    pkg1_with_summed_images(&[("demoObj.img", &body)])
 }
 
 fn backdrops() -> Vec<u8> {
@@ -724,7 +724,7 @@ fn backdrops() -> Vec<u8> {
         "back".to_owned(),
         dir([("0", frame(sky, 0)), ("1", frame(hills, 0))]),
     )]);
-    pkg1_with_images(&[("demoSky.img", &body)])
+    pkg1_with_summed_images(&[("demoSky.img", &body)])
 }
 
 fn map_helper() -> Vec<u8> {
@@ -749,7 +749,7 @@ fn map_helper() -> Vec<u8> {
         "portal".to_owned(),
         dir([("game", dir([("pv", dir([("default", pv)]))]))]),
     )]);
-    pkg1_with_images(&[("MapHelper.img", &body)])
+    pkg1_with_summed_images(&[("MapHelper.img", &body)])
 }
 
 fn strings(edition: Edition) -> Vec<u8> {
@@ -805,7 +805,7 @@ fn strings(edition: Edition) -> Vec<u8> {
         ("2000000", described("빨간 견본 물약", "HP 를 50 되돌린다.")),
         ("2000001", described("파란 견본 물약", "MP 를 50 되돌린다.")),
     ]));
-    pkg1_with_images(&[
+    pkg1_with_summed_images(&[
         ("Mob.img", &mob),
         ("Npc.img", &npc),
         ("Map.img", &map),
@@ -829,7 +829,7 @@ fn etc() -> Vec<u8> {
         ("100101", at(&[100_000_100, 100_000_200])),
         ("100102", at(&[100_000_200, 100_000_100])),
     ]));
-    pkg1_with_images(&[("MobLocation.img", &locations)])
+    pkg1_with_summed_images(&[("MobLocation.img", &locations)])
 }
 
 /// 데이터 폴더의 파일: (폴더, 이름, 내용).
@@ -866,12 +866,12 @@ pub fn files(edition: Edition) -> Vec<(&'static str, &'static str, Vec<u8>)> {
         (
             "Character/Weapon",
             "Weapon_000.wz",
-            pkg1_with_images(&[("01302000.img", &weapon)]),
+            pkg1_with_summed_images(&[("01302000.img", &weapon)]),
         ),
         (
             "Character/Cap",
             "Cap_000.wz",
-            pkg1_with_images(&[("01002001.img", &cap)]),
+            pkg1_with_summed_images(&[("01002001.img", &cap)]),
         ),
         ("Item/Consume", "Consume_000.wz", consumes(edition)),
         ("Map", "Map_000.wz", map_helper()),

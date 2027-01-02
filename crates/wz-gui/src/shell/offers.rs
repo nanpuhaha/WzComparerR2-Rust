@@ -9,59 +9,85 @@ use serde_json::{json, Value};
 use crate::app_ops::AppOps;
 use crate::kinds::{self, Kind};
 use crate::library::{Page, Subject};
+use crate::patch::Mark;
 use crate::tools::Screen;
+
+/// 지금 보고 있는 대상에 대해 아는 것.
+pub struct Asking<'a> {
+    pub subject: &'a Subject,
+    pub page: &'a Page,
+    /// 견준 패치에서 바뀐 모양. 바뀌지 않았거나 견주지 않았으면 없다.
+    pub mark: Option<Mark>,
+}
 
 /// 대상을 본 다음에 궁금해질 것. 누르면 `to` 화면이 답을 보여 준다.
 pub struct Next {
     pub ask: &'static str,
     pub to: Screen,
     /// 누르면 무엇이 나오는지. 이 대상에 답이 없으면 `None`.
-    pub answer: fn(&Subject, &Page) -> Option<String>,
+    pub answer: fn(&Asking<'_>) -> Option<String>,
 }
 
 pub static NEXTS: &[Next] = &[
     Next {
         ask: "어디에 나오지?",
         to: Screen::Stage,
-        answer: |subject, page| {
-            let maps = page
+        answer: |a| {
+            let maps = a
+                .page
                 .links
                 .iter()
                 .find(|group| group.title == kinds::PLACES)?;
             let count = maps.subjects.len() + maps.more;
-            (subject.kind.id == "mob").then(|| format!("맵 {count}곳, 무대에 그 자리를 보이기"))
+            (a.subject.kind.id == "mob").then(|| format!("맵 {count}곳, 무대에 그 자리를 보이기"))
         },
     },
     Next {
         ask: "둘러볼까?",
         to: Screen::Stage,
-        answer: |subject, page| {
-            let map = subject.kind.id == "map" && page.path.is_some();
+        answer: |a| {
+            let map = a.subject.kind.id == "map" && a.page.path.is_some();
             map.then(|| "무대에서 맵 전체 보기".to_owned())
         },
     },
     Next {
         ask: "맵 위에서는 어떻게 보이지?",
         to: Screen::Stage,
-        answer: |subject, page| {
-            let skill = subject.kind.id == "skill" && !page.clips.is_empty();
+        answer: |a| {
+            let skill = a.subject.kind.id == "skill" && !a.page.clips.is_empty();
             skill.then(|| "무대의 맵에 이펙트 띄우기".to_owned())
         },
     },
     Next {
         ask: "입으면 어떨까?",
         to: Screen::Stage,
-        answer: |subject, page| {
-            let gear = subject.kind.id == "eqp" && page.path.is_some();
-            let slot = wz_avatar::item_id_to_slot(subject.id).filter(|_| gear);
+        answer: |a| {
+            let gear = a.subject.kind.id == "eqp" && a.page.path.is_some();
+            let slot = wz_avatar::item_id_to_slot(a.subject.id).filter(|_| gear);
             slot.map(|_| "캐릭터에 입혀 보기".to_owned())
+        },
+    },
+    Next {
+        ask: "이번에 뭐가 바뀌었지?",
+        to: Screen::Patch,
+        answer: |a| {
+            a.mark
+                .map(|mark| format!("{}, 이전과 나란히 보기", mark.name()))
+        },
+    },
+    Next {
+        ask: "이건 뭐지?",
+        to: Screen::Book,
+        answer: |a| {
+            let found = a.page.path.is_some();
+            found.then(|| "도감에서 모두 읽기".to_owned())
         },
     },
     Next {
         ask: "원본에는 어떻게 들어 있지?",
         to: Screen::Bench,
-        answer: |_, page| {
-            let found = page.path.is_some();
+        answer: |a| {
+            let found = a.page.path.is_some();
             found.then(|| "작업대에서 원본 마디 보기".to_owned())
         },
     },
@@ -224,6 +250,7 @@ mod tests {
                 street: None,
                 desc: None,
                 full_path: "Mob.img/100100".into(),
+                at: None,
             }),
             path: "Mob/0100100.img".into(),
             clip: Some("Mob/0100100.img/stand".into()),

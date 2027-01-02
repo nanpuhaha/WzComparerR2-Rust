@@ -545,6 +545,9 @@ pub struct AppState {
     pub tree_sort_cache: HashMap<TreeSortKey, (usize, Arc<Vec<usize>>)>,
 }
 
+/// 아무것도 열지 않았을 때의 안내.
+pub const OPEN_A_FILE: &str = "WZ 파일을 열어 주세요";
+
 impl Default for AppState {
     fn default() -> Self {
         Self {
@@ -770,7 +773,7 @@ impl Default for AppState {
             viewport_last_pos: None,
             loading: false,
             load_rx: None,
-            status: "WZ 파일을 열어 주세요".into(),
+            status: OPEN_A_FILE.into(),
             search: String::new(),
             tree_sort: None,
             tree_sort_cache: HashMap::new(),
