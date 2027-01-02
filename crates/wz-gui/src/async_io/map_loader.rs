@@ -1947,6 +1947,12 @@ pub fn load_map_by_path(state: &mut AppState) {
     show_map(state, read_map(data_root, &node, map_id_from_path(&path)));
 }
 
+/// 데이터 폴더에서 맵 `id` 의 가상 경로.
+pub fn map_path(id: i32) -> String {
+    let full = format!("{id:09}");
+    format!("Map/Map/Map{}/{full}.img", &full[..1])
+}
+
 /// 데이터 폴더 `root` 에서 맵 `id` 를 연다. 맵이 든 파일을 열어 두지 않아도 된다. 읽는 일은 뒤
 /// 스레드에서 하고 [`poll_map_images`](super::poll_map_images) 가 받아 보인다.
 pub fn open_map(state: &mut AppState, root: std::path::PathBuf, id: i32) {
@@ -1956,8 +1962,7 @@ pub fn open_map(state: &mut AppState, root: std::path::PathBuf, id: i32) {
     state.map_trouble = None;
     state.map_status = format!("맵 {id} 여는 중");
     std::thread::spawn(move || {
-        let full = format!("{id:09}");
-        let path = format!("Map/Map/Map{}/{full}.img", &full[..1]);
+        let path = map_path(id);
         let result =
             wz_app::ops::read_image(&engine, &root, &path, &crate::app_ops::AppOps::context())
                 .map(|node| read_map(Some(root), &node, Some(id)))

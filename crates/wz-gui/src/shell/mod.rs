@@ -764,6 +764,20 @@ mod tests {
         corpus_builder::demo::write_data_root(&other, corpus_builder::demo::Edition::Old).unwrap();
         desk.state.archive_path = None;
         shell.library.set_root(&desk.state.ops, Some(other.clone()));
+        // 새로 고르기 전에는 무대에 남은 맵을 앞 폴더에서 저장한다.
+        let source = stage_drawer::map_source(&mut shell, &desk.state).unwrap();
+        assert_eq!(source.file, desk.state.map_root);
+        assert_ne!(source.file.as_deref(), shell.library.root());
+        assert!(desk
+            .state
+            .ops
+            .call(
+                "node.get",
+                &serde_json::json!({
+                    "root": source.file.unwrap().to_string_lossy(), "path": source.path, "depth": 0,
+                })
+            )
+            .is_ok());
         pick(&mut shell, &mut desk, "map", 100_000_100);
         draw_until(&ctx, &mut shell, &mut desk, |_, d, _| {
             map_of(d) == Some(100_000_100) && d.state.map_root.as_deref() == Some(&*other)

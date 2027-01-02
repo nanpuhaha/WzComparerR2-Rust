@@ -6,6 +6,7 @@ use super::{book, offers, parts, stage, Shell};
 use crate::desk::Desk;
 use crate::library::{nameless, Subject};
 use crate::panels::avatar_panel;
+use crate::state::AppState;
 use crate::tools::{self, Screen, Tool};
 use crate::{async_io, kinds, sound_player};
 
@@ -67,7 +68,6 @@ fn map(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) {
             *lives.entry((kind, id)).or_default() += 1;
         }
     }
-    let id = map.info.map_id;
 
     if let Some((name, street)) = stage::map_title(shell, state) {
         ui.heading(name);
@@ -120,21 +120,25 @@ fn map(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, tool: &Tool) {
         }
     }
 
-    // 저장은 도감의 맵과 같은 표를 쓴다.
-    if let Some(subject) = id.and_then(|id| subject(shell, "map", id)) {
-        if let Some(path) = shell.library.page(&subject).path.clone() {
-            let source = offers::Source {
-                name: subject.name.clone(),
-                subject: Some(subject),
-                file: None,
-                path,
-                clip: None,
-                still: None,
-            };
-            book::save_row(ui, &mut shell.look, source);
-        }
+    if let Some(source) = map_source(shell, &desk.state) {
+        book::save_row(ui, &mut shell.look, source);
     }
     details(ui, desk, tool, "열어 둔 파일에서 열기, 자세한 값");
+}
+
+/// 저장할 맵. 도감의 맵과 같은 표를 쓰되, 그사이 데이터 폴더를 바꿨어도 무대에 올린 것을 저장한다.
+pub fn map_source(shell: &mut Shell, state: &AppState) -> Option<offers::Source> {
+    let id = state.current_map.as_ref()?.info.map_id?;
+    let root = state.map_root.clone()?;
+    let (name, _) = stage::map_title(shell, state)?;
+    Some(offers::Source {
+        name,
+        subject: Some(nameless(kinds::find("map")?, id)),
+        file: Some(root),
+        path: async_io::map_loader::map_path(id),
+        clip: None,
+        still: None,
+    })
 }
 
 /// 번호로 찾은 대상. 이름을 찾기 전이거나 이름표에 없으면 번호로 보인다.
