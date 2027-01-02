@@ -191,6 +191,14 @@ impl Files {
         }
     }
 
+    /// 이전과 지금의 이미지(없는 쪽은 `None`). 한쪽이라도 읽지 못했으면 생겼는지 바뀌었는지 알 수 없으므로
+    /// 아무것도 주지 않는다. 읽지 못한 것은 [`Self::unread`] 에 남는다.
+    fn both(&mut self, pair: &Pair) -> Option<(Option<Image>, Option<Image>)> {
+        let (old, new) = (self.image(pair.old.as_ref()), self.image(pair.new.as_ref()));
+        let read = old.is_some() == pair.old.is_some() && new.is_some() == pair.new.is_some();
+        read.then_some((old, new))
+    }
+
     /// 데이터 폴더의 팩들. 앱과 같은 순서이고, 같은 이미지가 여럿이면 뒤의 것이 이긴다.
     fn packs(&mut self, root: &Path) -> Vec<Pack> {
         if let Some(packs) = self.packs.get(root) {
@@ -370,14 +378,9 @@ fn settle_moved(files: &mut Files, sorted: Vec<Change>) -> Vec<Change> {
 /// 견줄 값이 달라도(파일 형식이 바뀌면 모두 다르다) 내용이 같으면 바뀐 것이 아니므로 마디를 견준다.
 fn members(files: &mut Files, inside: Option<&str>, pairs: &[Pair; 2]) -> Vec<(String, Mark)> {
     let [data, pixels] = pairs;
-    let (old, new) = (
-        files.image(data.old.as_ref()),
-        files.image(data.new.as_ref()),
-    );
-    // 한쪽을 읽지 못했으면 생겼는지 없어졌는지도 알 수 없다.
-    if old.is_some() != data.old.is_some() || new.is_some() != data.new.is_some() {
+    let Some((old, new)) = files.both(data) else {
         return Vec::new();
-    }
+    };
     let Some(inside) = inside else {
         let mark = match (&old, &new) {
             (None, None) => return Vec::new(),
@@ -471,14 +474,9 @@ fn all_children(node: &Node) -> impl Iterator<Item = &Node> {
 }
 
 fn differences(files: &mut Files, pair: &Pair, inner: &str) -> Vec<DiffItem> {
-    let (old, new) = (
-        files.image(pair.old.as_ref()),
-        files.image(pair.new.as_ref()),
-    );
-    // 한쪽을 읽지 못했으면 무엇이 바뀌었는지 알 수 없다. 읽지 못한 것은 `files` 가 알린다.
-    if old.is_some() != pair.old.is_some() || new.is_some() != pair.new.is_some() {
+    let Some((old, new)) = files.both(pair) else {
         return Vec::new();
-    }
+    };
     compare(old.as_ref(), new.as_ref(), inner)
 }
 
@@ -710,7 +708,7 @@ pub struct Patch {
     /// 끝까지 견주지 못하고 멈췄다.
     pub broken: bool,
     details: HashMap<Key, Details>,
-    details_rx: Vec<Receiver<(Key, Details)>>,
+    details_rx: Vec<(Key, Receiver<Details>)>,
     /// 견주는 스레드를 멈추는 손잡이.
     stop: Arc<AtomicBool>,
 }
@@ -830,12 +828,18 @@ impl Patch {
             }
         }
         let details = &mut self.details;
-        self.details_rx.retain(|rx| match rx.try_recv() {
-            Ok((key, found)) => {
-                details.insert(key, found);
-                false
-            }
-            Err(err) => err == crossbeam_channel::TryRecvError::Empty,
+        self.details_rx.retain(|(key, rx)| {
+            let found = match rx.try_recv() {
+                Ok(found) => found,
+                Err(crossbeam_channel::TryRecvError::Empty) => return true,
+                // 읽던 스레드가 죽었다. 계속 읽는 것처럼 보이지 않게 한다.
+                Err(crossbeam_channel::TryRecvError::Disconnected) => Details {
+                    unread: vec!["값을 읽다가 멈췄어요.".to_owned()],
+                    ..Details::default()
+                },
+            };
+            details.insert(*key, found);
+            false
         });
     }
 
@@ -848,7 +852,7 @@ impl Patch {
         if !self.details.contains_key(&key) {
             let change = self.find(key)?.change.clone();
             let (tx, rx) = crossbeam_channel::bounded(1);
-            self.details_rx.push(rx);
+            self.details_rx.push((key, rx));
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 let (items, unread) = details(&change);
@@ -857,7 +861,7 @@ impl Patch {
                     items,
                     unread,
                 };
-                let _ = tx.send((key, found));
+                let _ = tx.send(found);
                 ctx.request_repaint();
             });
             let loading = Details {
@@ -1145,6 +1149,9 @@ mod tests {
             .collect();
         let gear = |id| (("eqp", id), Mark::Changed);
         assert_eq!(rows, [gear(30_000), gear(1_302_000)]);
+        // 도감은 이름표에 있는 피부를 장비로 찾아 주므로, 그런 것은 바뀌면 여기에도 나온다.
+        let eqp = crate::kinds::find("eqp").unwrap();
+        assert!(eqp.shows(12_000, true) && !eqp.shows(12_000, false));
     }
 
     /// 견주는 스레드가 죽으면 계속 견주는 것처럼 보이지 않는다.
@@ -1159,8 +1166,13 @@ mod tests {
         patch.poll(&egui::Context::default());
         assert!(patch.reading.is_some() && !patch.broken);
         drop(tx);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        drop(tx);
+        patch.details_rx.push((("mob", 1), rx));
         patch.poll(&egui::Context::default());
         assert!(patch.reading.is_none() && patch.broken);
+        let details = &patch.details[&("mob", 1)];
+        assert!(!details.loading && !details.unread.is_empty());
     }
 
     /// 그림 이미지를 읽지 못하면 그림이 바뀌었다고 하지 않고 알리기만 한다.

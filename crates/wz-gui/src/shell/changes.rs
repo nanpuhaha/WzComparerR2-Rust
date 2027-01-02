@@ -43,6 +43,8 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
         ui.heading(&subject.name);
         if shell.patch.reading.is_some() {
             reading(ui, shell);
+        } else if shell.patch.broken {
+            ui.label("견주다가 멈춰서, 바뀌었는지 알 수 없어요. 목록의 \"더 보기\"에서 다시 견줄 수 있어요.");
         } else {
             ui.label("두 폴더에서 똑같아요. 이번에 바뀌지 않았어요.");
         }
@@ -141,7 +143,7 @@ fn list(ui: &mut egui::Ui, shell: &mut Shell) {
         });
     });
     if rows.is_empty() {
-        if shell.patch.reading.is_none() {
+        if shell.patch.reading.is_none() && !shell.patch.broken {
             ui.label(if shell.patch.rows.is_empty() {
                 "두 폴더에서 바뀐 것을 찾지 못했어요."
             } else {
