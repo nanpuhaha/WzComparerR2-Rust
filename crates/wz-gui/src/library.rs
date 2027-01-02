@@ -97,9 +97,33 @@ pub struct Page {
     pub error: Option<String>,
 }
 
+/// 파일 안 마디 하나: 파일과 트리 경로(`/0100100.img/stand`).
+pub type Spot = (PathBuf, String);
+
+/// 작업대에서 고른 마디를 읽은 것.
+#[derive(Debug, Default)]
+pub struct Raw {
+    /// 마디 자신의 값.
+    pub value: Option<String>,
+    /// 자식의 이름과 값.
+    pub rows: Vec<(String, String)>,
+    /// 자식이 너무 많아 보이지 않은 수.
+    pub more: usize,
+    /// 움직이는 그림이 있는 마디의 이름과 경로. 고른 마디 자신이면 이름이 비어 있다.
+    pub clips: Vec<(String, String)>,
+    /// 움직이지 않는 그림이 있는 마디의 경로.
+    pub still: Option<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
 /// 그림 하나를 가리키는 열쇠.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ArtKey {
+    /// 파일 안 마디의 그림 한 장.
+    RawStill(Spot),
+    /// 파일 안 마디의 움직이는 그림.
+    RawClip(Spot),
     /// 대상의 그림 한 장.
     Still(Key),
     /// 움직이는 그림(마디의 가상 경로).
@@ -175,6 +199,10 @@ enum Done {
         key: ArtKey,
         result: Result<Picture, String>,
     },
+    Raw {
+        spot: Spot,
+        raw: Raw,
+    },
     Located(Result<Located, String>),
     Saved {
         out: PathBuf,
@@ -210,6 +238,8 @@ pub struct Library {
     pub search_error: Option<String>,
 
     pages: HashMap<Key, Page>,
+    /// 마지막으로 본 파일 안 마디.
+    raw: Option<(Spot, Raw)>,
     art: HashMap<ArtKey, Slot>,
     tick: u64,
     /// 원본 자리를 찾은 결과. 부르는 쪽이 꺼내 간다.
@@ -238,6 +268,7 @@ impl Default for Library {
             truncated: false,
             search_error: None,
             pages: HashMap::new(),
+            raw: None,
             art: HashMap::new(),
             tick: 0,
             located: None,
@@ -253,12 +284,17 @@ impl Library {
         self.root.as_deref()
     }
 
+    /// 데이터 폴더가 없어도 파일 안 마디는 읽으므로, 읽는 통로를 먼저 맞춘다.
+    pub fn share(&mut self, ops: &AppOps) {
+        self.ops = ops.clone();
+    }
+
     /// 데이터 폴더를 맞춘다. 바뀌면 앞 폴더에서 읽은 것을 모두 버린다.
     pub fn set_root(&mut self, ops: &AppOps, root: Option<PathBuf>) {
         if self.root == root {
             return;
         }
-        self.ops = ops.clone();
+        self.share(ops);
         self.root = root;
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.asking = None;
@@ -267,6 +303,7 @@ impl Library {
         self.truncated = false;
         self.search_error = None;
         self.pages.clear();
+        self.raw = None;
         self.art.clear();
         self.located = None;
         self.locating = false;
@@ -325,6 +362,11 @@ impl Library {
                 };
                 if let Some(slot) = self.art.get_mut(&key) {
                     slot.state = state;
+                }
+            }
+            Done::Raw { spot, raw } => {
+                if self.raw.as_ref().is_some_and(|(at, _)| *at == spot) {
+                    self.raw = Some((spot, raw));
                 }
             }
             Done::Saved { out, result } => {
@@ -444,13 +486,59 @@ impl Library {
         })
     }
 
+    /// 파일 안 마디 하나. 고른 것이 바뀔 때 읽기 시작한다.
+    pub fn raw(&mut self, spot: &Spot) -> &Raw {
+        if self.raw.as_ref().is_none_or(|(at, _)| at != spot) {
+            let at = spot.clone();
+            self.spawn(move |ops| Done::Raw {
+                raw: read_raw(ops, &at),
+                spot: at,
+            });
+        }
+        let raw = self.raw.take().filter(|(at, _)| at == spot);
+        let loading = Raw {
+            loading: true,
+            ..Raw::default()
+        };
+        &self.raw.insert(raw.unwrap_or((spot.clone(), loading))).1
+    }
+
+    /// 파일 안 마디의 그림 한 장.
+    pub fn raw_still(&mut self, spot: &Spot) -> &ArtState {
+        let (file, path) = spot.clone();
+        self.paint_from(
+            Some(file),
+            ArtKey::RawStill(spot.clone()),
+            move |ops, file| one(&ops.export_png(file, &path).map_err(|err| err.message)?),
+        )
+    }
+
+    /// 파일 안 마디의 움직이는 그림.
+    pub fn raw_clip(&mut self, spot: &Spot) -> &ArtState {
+        let (file, path) = spot.clone();
+        self.paint_from(
+            Some(file),
+            ArtKey::RawClip(spot.clone()),
+            move |ops, file| clip(ops, file, &path),
+        )
+    }
+
     fn paint(
         &mut self,
         key: ArtKey,
         make: impl FnOnce(&AppOps, &Path) -> Result<Picture, String> + Send + 'static,
     ) -> &ArtState {
+        self.paint_from(self.root.clone(), key, make)
+    }
+
+    fn paint_from(
+        &mut self,
+        root: Option<PathBuf>,
+        key: ArtKey,
+        make: impl FnOnce(&AppOps, &Path) -> Result<Picture, String> + Send + 'static,
+    ) -> &ArtState {
         if !self.art.contains_key(&key) {
-            let state = match self.root.clone() {
+            let state = match root {
                 Some(root) => {
                     let publish = self.publisher();
                     let (ops, key) = (self.ops.clone(), key.clone());
@@ -485,7 +573,7 @@ impl Library {
                 .art
                 .iter()
                 .filter(|(key, slot)| {
-                    matches!(key, ArtKey::Clip(_)) == clip
+                    matches!(key, ArtKey::Clip(_) | ArtKey::RawClip(_)) == clip
                         && !matches!(slot.state, ArtState::Loading)
                 })
                 .map(|(key, slot)| (slot.used, key.clone()))
@@ -513,13 +601,15 @@ impl Library {
         self.spawn(move |_| Done::Located(locate(&root, &subject)));
     }
 
-    /// 뒤 스레드에서 `make` 로 만든 내용을 `out` 에 쓴다. 결과는 [`Self::saved`] 로 온다.
+    /// 뒤 스레드에서 `make` 로 만든 내용을 `out` 에 쓴다. 결과는 [`Self::saved`] 로 온다. `file` 을
+    /// 주면 데이터 폴더가 아니라 그 파일에서 읽는다.
     pub fn save(
         &mut self,
+        file: Option<PathBuf>,
         out: PathBuf,
         make: impl FnOnce(&AppOps, &Path) -> Result<Vec<u8>, String> + Send + 'static,
     ) {
-        let Some(root) = self.root.clone() else {
+        let Some(root) = file.or_else(|| self.root.clone()) else {
             return;
         };
         self.spawn(move |ops| Done::Saved {
@@ -699,10 +789,91 @@ fn child<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
     children.iter().find(|c| c["name"] == name)
 }
 
-/// 움직이는 그림이 있는 마디. 첫 프레임(`0`)이 그림인 마디를 세 단계까지 찾는다.
-fn clips(ops: &AppOps, root: &Path, kind: &Kind, path: &str) -> Vec<(String, String)> {
+/// 작업대가 한 번에 보이는 자식 수.
+const RAW_ROWS: usize = 500;
+
+fn read_raw(ops: &AppOps, (file, path): &Spot) -> Raw {
+    let path = path.trim_start_matches('/');
+    let input =
+        json!({ "root": file.to_string_lossy(), "path": path, "depth": 3, "max_nodes": 5000 });
+    let node = match ops.call("node.get", &input) {
+        Ok(mut out) => out["node"].take(),
+        Err(err) => {
+            return Raw {
+                error: Some(err.message),
+                ..Raw::default()
+            }
+        }
+    };
+    let under = |name: &str| format!("{path}/{name}").trim_end_matches('/').to_owned();
+    let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+    let count = node["child_count"].as_u64().unwrap_or(0) as usize;
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let names = match is_canvas(child(&node, "0")) {
+        true => vec![String::new()],
+        false => clip_names(&node),
+    };
+    let still = is_canvas(Some(&node))
+        .then(String::new)
+        .or_else(|| canvas_name(&node));
+    Raw {
+        value: node.get("value").map(|_| raw_value(&node)),
+        rows: children
+            .iter()
+            .take(RAW_ROWS)
+            .map(|c| (text(&c["name"]), raw_value(c)))
+            .collect(),
+        more: count.saturating_sub(children.len().min(RAW_ROWS)),
+        clips: names
+            .into_iter()
+            .map(|name| (name.clone(), under(&name)))
+            .collect(),
+        still: still.map(|name| under(&name)),
+        loading: false,
+        error: None,
+    }
+}
+
+/// 마디의 값을 읽을 수 있는 한 줄로.
+fn raw_value(node: &Value) -> String {
+    let (value, inside) = (&node["value"], node["child_count"].as_u64().unwrap_or(0));
+    let number = |key: &str| value[key].as_i64().unwrap_or(0);
+    match node["value_type"].as_str() {
+        Some("Canvas") => format!("그림 {}×{}", number("width"), number("height")),
+        Some("Vector") => format!("{}, {}", number("x"), number("y")),
+        Some("Sound") => "소리".to_owned(),
+        Some("Property") | None if inside > 0 => format!("안에 {inside}개"),
+        // 이미지와 폴더는 열어 보기 전에는 수를 모른다.
+        None => String::new(),
+        Some(kind) => match value {
+            Value::String(text) if kind == "Uol" => format!("→ {text}"),
+            Value::String(text) => text.clone(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        },
+    }
+}
+
+fn is_canvas(node: Option<&Value>) -> bool {
+    node.is_some_and(|node| node["value_type"] == "Canvas")
+}
+
+/// 처음 나오는 그림 마디의 이름(`info/icon`).
+fn canvas_name(node: &Value) -> Option<String> {
+    let children = node["children"].as_array()?;
+    children.iter().find_map(|c| {
+        let name = c["name"].as_str()?;
+        if is_canvas(Some(c)) {
+            return Some(name.to_owned());
+        }
+        canvas_name(c).map(|inner| format!("{name}/{inner}"))
+    })
+}
+
+/// 첫 프레임(`0`)이 그림인 마디의 이름(`stand`, `hit/0`).
+fn clip_names(node: &Value) -> Vec<String> {
     fn walk(node: &Value, name: &str, out: &mut Vec<String>) {
-        if child(node, "0").is_some_and(|c| c["value_type"] == "Canvas") && !name.is_empty() {
+        if is_canvas(child(node, "0")) && !name.is_empty() {
             out.push(name.to_owned());
             return;
         }
@@ -721,6 +892,13 @@ fn clips(ops: &AppOps, root: &Path, kind: &Kind, path: &str) -> Vec<(String, Str
             walk(c, &inner, out);
         }
     }
+    let mut out = Vec::new();
+    walk(node, "", &mut out);
+    out
+}
+
+/// 대상에서 움직이는 그림이 있는 마디. 세 단계까지 찾는다.
+fn clips(ops: &AppOps, root: &Path, kind: &Kind, path: &str) -> Vec<(String, String)> {
     if !kind.moves {
         return Vec::new();
     }
@@ -729,8 +907,7 @@ fn clips(ops: &AppOps, root: &Path, kind: &Kind, path: &str) -> Vec<(String, Str
         let Some((node, linked)) = contents(ops, root, &at) else {
             break;
         };
-        let mut names = Vec::new();
-        walk(&node, "", &mut names);
+        let names = clip_names(&node);
         if !names.is_empty() {
             return names
                 .into_iter()

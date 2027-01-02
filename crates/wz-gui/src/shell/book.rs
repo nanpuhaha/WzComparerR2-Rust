@@ -271,7 +271,6 @@ fn picture(ui: &mut egui::Ui, library: &mut Library, look: &mut Look, subject: &
     let size = egui::vec2(ui.available_width(), 210.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect_filled(rect, 8.0, p.stage);
-    let time = ui.input(|i| i.time);
     // 움직이는 그림이 준비될 때까지 한 장짜리를 보여 준다.
     let clip = look
         .clip
@@ -281,49 +280,60 @@ fn picture(ui: &mut egui::Ui, library: &mut Library, look: &mut Look, subject: &
         Some(clip) => library.clip(clip),
         None => library.still(subject),
     };
-    let mut cut = false;
+    if paint_state(ui, rect.shrink(8.0), state) {
+        ui.small(CUT);
+    }
+    clip_chips(ui, &clips, &mut look.clip);
+}
+
+/// 그림이 너무 커서 앞부분만 풀었을 때의 안내.
+pub const CUT: &str = "그림이 아주 커서 앞부분만 보여 드려요. 저장하면 전부 들어가요.";
+
+/// 움직이는 그림 고르기. 하나뿐이면 나오지 않는다.
+pub fn clip_chips(ui: &mut egui::Ui, clips: &[(String, String)], picked: &mut Option<String>) {
+    if clips.len() < 2 {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (name, path) in clips {
+            let label = ACTIONS.iter().find(|(id, _)| id == name);
+            let label = label.map_or(name.as_str(), |(_, label)| *label);
+            let on = picked.as_ref() == Some(path);
+            let chip = egui::Button::selectable(on, label);
+            if ui.add(chip).on_hover_text(name).clicked() {
+                *picked = Some(path.clone());
+            }
+        }
+    });
+}
+
+/// 그림을 `area` 가운데에 그린다. 없으면 까닭을 적는다. 너무 커서 앞부분만 풀었으면 참.
+pub fn paint_state(ui: &mut egui::Ui, area: egui::Rect, state: &ArtState) -> bool {
+    let p = theme::palette(ui.ctx());
     match state {
         ArtState::Loading => {
-            let small = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(20.0));
+            let small = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(20.0));
             ui.put(small, egui::Spinner::new());
+            false
         }
         ArtState::Missing(why) => {
             let font = egui::FontId::proportional(13.0);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                why,
-                font,
-                p.mute,
-            );
+            let center = egui::Align2::CENTER_CENTER;
+            ui.painter().text(area.center(), center, why, font, p.mute);
+            false
         }
         ArtState::Ready(art) => {
-            cut = art.cut;
+            let time = ui.input(|i| i.time);
             if let Some((texture, next)) = art.frame_at(time) {
-                paint_in(ui, rect.shrink(8.0), art.size, texture, 3.0);
+                paint_in(ui, area, art.size, texture, 3.0);
                 if let Some(next) = next {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_secs_f64(next));
+                    let wait = std::time::Duration::from_secs_f64(next);
+                    ui.ctx().request_repaint_after(wait);
                 }
             }
+            art.cut
         }
-    }
-    if cut {
-        ui.small("그림이 아주 커서 앞부분만 보여 드려요. 저장하면 전부 들어가요.");
-    }
-    if clips.len() > 1 {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (name, path) in &clips {
-                let label = ACTIONS.iter().find(|(id, _)| id == name);
-                let label = label.map_or(name.as_str(), |(_, label)| *label);
-                let on = look.clip.as_ref() == Some(path);
-                let chip = egui::Button::selectable(on, label);
-                if ui.add(chip).on_hover_text(name).clicked() {
-                    look.clip = Some(path.clone());
-                }
-            }
-        });
     }
 }
 
@@ -393,16 +403,24 @@ fn saves(ui: &mut egui::Ui, library: &mut Library, look: &mut Look, subject: &Su
         return;
     };
     let source = offers::Source {
-        subject: subject.clone(),
+        name: subject.name.clone(),
+        subject: Some(subject.clone()),
+        file: None,
         path,
         clip: look.clip.clone(),
+        still: None,
     };
+    save_row(ui, look, source);
+}
+
+/// 할 수 있는 저장을 단추로 늘어놓는다.
+pub fn save_row(ui: &mut egui::Ui, look: &mut Look, source: offers::Source) {
     ui.add_space(6.0);
     ui.strong("저장");
     ui.horizontal_wrapped(|ui| {
         for save in offers::SAVES.iter().filter(|s| (s.when)(&source)) {
             if ui.button(save.name).clicked() {
-                look.save = Some(save);
+                look.save = Some((save, source.clone()));
             }
         }
     });

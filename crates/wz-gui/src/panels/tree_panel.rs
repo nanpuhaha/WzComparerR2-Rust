@@ -42,7 +42,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             state.activate_path(&path);
         }
     }
-    ui.text_edit_singleline(&mut state.search);
+    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("이 트리에서 이름으로 거르기"));
     ui.separator();
 
     if state.tree.is_none() && state.unity_tree.is_none() {

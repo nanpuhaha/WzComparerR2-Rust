@@ -1,8 +1,6 @@
 //! 새 화면들이 함께 쓰는 조각. 배치 모듈은 이것을 놓을 자리만 정한다.
 
-use super::{book, menu, theme, Desk, Dialogs, Go, Screen, Shell};
-use crate::async_io;
-use crate::panels::tree_panel;
+use super::{bench, book, menu, theme, Desk, Dialogs, Go, Screen, Shell};
 use crate::tools::{self, Tool};
 
 /// 위쪽 줄: 메뉴, 지금 하는 일, 설정과 데몬.
@@ -151,63 +149,10 @@ pub fn tool_shelf(ui: &mut egui::Ui, shell: &mut Shell, screen: Screen) {
         .show(ui, |ui| tool_list(ui, shell, screen));
 }
 
-/// 작업대: 위에 트리, 아래에 고른 마디나 연 도구. 도구는 대개 트리에서 고른 것을 쓰므로 둘을 함께 둔다.
-fn bench(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk) {
-    if desk.state.tree.is_none() && desk.state.unity_tree.is_none() && !desk.state.loading {
-        ui.heading(Screen::Bench.question());
-        ui.label("WZ 파일을 열면 안에 든 것이 그대로 나와요.");
-        ui.add_space(4.0);
-        if primary(ui, "WZ 파일 열기").clicked() {
-            async_io::open_file_dialog(&mut desk.state);
-        }
-        ui.add_space(10.0);
-        if shell.open_in(Screen::Bench).is_none() {
-            tool_shelf(ui, shell, Screen::Bench);
-            return;
-        }
-    }
-    let height = ui.available_height();
-    egui::Panel::bottom("bench_lower")
-        .resizable(true)
-        .default_size(height * 0.45)
-        .size_range(120.0..=(height - 140.0).max(160.0))
-        .frame(egui::Frame::new().inner_margin(egui::Margin {
-            top: 8,
-            ..egui::Margin::ZERO
-        }))
-        .show(ui, |ui| {
-            if let Some(tool) = shell.open_in(Screen::Bench) {
-                tool_page(ui, shell, desk, tool, "고른 마디");
-                return;
-            }
-            let node = tools::find(tools::NODE);
-            ui.horizontal(|ui| {
-                ui.strong(node.map_or("", |t| t.name));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("이것으로 할 일", |ui| {
-                        ui.set_min_width(300.0);
-                        tool_list(ui, shell, Screen::Bench);
-                    });
-                });
-            });
-            egui::ScrollArea::both()
-                .id_salt("bench_node")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if let Some(tool) = node {
-                        (tool.show)(ui, desk);
-                    }
-                });
-        });
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new())
-        .show(ui, |ui| tree_panel::show(ui, &mut desk.state));
-}
-
 /// 화면 하나의 내용. 무대는 [`stage`] 가 따로 그린다.
 pub fn screen(ui: &mut egui::Ui, shell: &mut Shell, desk: &mut Desk, screen: Screen) {
     match screen {
-        Screen::Bench => bench(ui, shell, desk),
+        Screen::Bench => bench::show(ui, shell, desk),
         Screen::Stage => stage(ui, shell, desk),
         Screen::Book => book::show(ui, shell, desk),
         Screen::Patch | Screen::Program => shelf(ui, shell, desk, screen),

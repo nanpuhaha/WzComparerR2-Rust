@@ -3,6 +3,7 @@
 //! 방식을 더할 때는 [`Arrangement`] 에 한 줄과 배치 모듈 하나를 더한다. 화면 내용([`parts`])은 다시
 //! 만들지 않는다.
 
+mod bench;
 mod beside;
 mod book;
 mod classic;
@@ -81,7 +82,7 @@ pub struct Look {
     /// 보고 있는 움직이는 그림의 가상 경로.
     pub clip: Option<String>,
     /// 누른 저장. 프레임 끝에 대화상자를 연다.
-    save: Option<&'static offers::Save>,
+    save: Option<(&'static offers::Save, offers::Source)>,
 }
 
 /// 기억하는 지나온 대상 수.
@@ -100,6 +101,8 @@ pub struct Shell {
     library: Library,
     /// 지금 보는 대상. 화면 넷이 함께 쓴다.
     look: Look,
+    /// 작업대에서 보고 있는 움직이는 그림의 경로.
+    raw_clip: Option<String>,
     /// 지나온 대상(목록은 `None`).
     past: Vec<Option<Subject>>,
     /// 이번 프레임에 내용이 부탁한 이동.
@@ -119,6 +122,7 @@ impl Default for Shell {
             drawer: false,
             library: Library::default(),
             look: Look::default(),
+            raw_clip: None,
             past: Vec::new(),
             go: None,
             reveal: None,
@@ -230,6 +234,7 @@ impl Shell {
     /// 뒤에서 끝난 일(찾기, 그림, 원본 자리, 저장)을 받는다.
     fn settle(&mut self, ctx: &egui::Context, desk: &mut Desk, prefs: &Prefs) {
         let state = &mut desk.state;
+        self.library.share(&state.ops);
         let root = async_io::data_root_from_env()
             .or_else(|| prefs.data_root().filter(|dir| dir.is_dir()))
             .or_else(|| async_io::find_data_root(state.archive_path.as_deref()))
@@ -279,19 +284,8 @@ impl Shell {
                 }
             }
         }
-        let Some(save) = self.look.save.take() else {
+        let Some((save, source)) = self.look.save.take() else {
             return;
-        };
-        let Some(subject) = self.look.subject.clone() else {
-            return;
-        };
-        let Some(path) = self.library.page(&subject).path.clone() else {
-            return;
-        };
-        let source = offers::Source {
-            subject,
-            path,
-            clip: self.look.clip.clone(),
         };
         let mut dialog = rfd::FileDialog::new()
             .add_filter(save.extension.to_uppercase(), &[save.extension])
@@ -303,7 +297,9 @@ impl Shell {
             desk.state.remember_save_dir(&out);
             desk.state.status = format!("저장하는 중이에요: {}", out.display());
             self.library
-                .save(out, move |ops, root| (save.make)(ops, root, &source));
+                .save(source.file.clone(), out, move |ops, root| {
+                    (save.make)(ops, root, &source)
+                });
         }
     }
 
@@ -556,6 +552,13 @@ mod tests {
             .as_deref()
             .unwrap()
             .ends_with("Mob/Mob_000.wz"));
+
+        // 고른 마디는 그림과 읽을 수 있는 값으로 나오고, 파일 안 자리는 펼쳐야 나온다.
+        let texts = draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "걷기"));
+        assert!(has(&texts, "GIF로 저장"), "{texts:?}");
+        assert!(!texts.iter().any(|(t, _)| t.starts_with("data_len")));
+        desk.state.select_path("/0100100.img/info".to_owned());
+        draw_until(&ctx, &mut shell, &mut desk, |_, t| has(t, "maxHP"));
     }
 
     #[test]

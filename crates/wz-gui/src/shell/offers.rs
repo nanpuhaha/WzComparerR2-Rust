@@ -7,6 +7,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::app_ops::AppOps;
+use crate::kinds::Kind;
 use crate::library::{Page, Subject};
 use crate::tools::Screen;
 
@@ -29,12 +30,26 @@ pub static NEXTS: &[Next] = &[Next {
 }];
 
 /// 저장할 대상.
+#[derive(Clone)]
 pub struct Source {
-    pub subject: Subject,
+    /// 저장할 파일 이름의 첫머리.
+    pub name: String,
+    /// 도감의 대상. 작업대에서 고른 마디면 없다.
+    pub subject: Option<Subject>,
+    /// 데이터 폴더가 아니라 이 파일에서 읽는다.
+    pub file: Option<std::path::PathBuf>,
     /// 대상 마디의 가상 경로.
     pub path: String,
     /// 보고 있는 움직이는 그림의 가상 경로.
     pub clip: Option<String>,
+    /// 작업대에서 고른 마디의 그림 한 장.
+    pub still: Option<String>,
+}
+
+impl Source {
+    fn kind(&self) -> Option<&'static Kind> {
+        self.subject.as_ref().map(|s| s.kind)
+    }
 }
 
 /// 저장 한 가지.
@@ -53,17 +68,18 @@ pub static SAVES: &[Save] = &[
         name: "맵 그림 저장",
         extension: "png",
         suffix: "맵",
-        when: |s| s.subject.kind.id == "map",
+        when: |s| s.kind().is_some_and(|k| k.id == "map"),
         make: |ops, root, s| artifact(ops, "map.render", root, &s.path, json!({}), "/png"),
     },
     Save {
         name: "PNG로 저장",
         extension: "png",
         suffix: "",
-        when: |_| true,
-        make: |ops, root, s| match &s.clip {
-            Some(clip) => ops.export_png(root, clip).map_err(|err| err.message),
-            None => crate::library::still_png(ops, root, s.subject.kind, &s.path),
+        when: |s| s.kind().is_some() || s.clip.is_some() || s.still.is_some(),
+        make: |ops, root, s| match (s.clip.as_ref().or(s.still.as_ref()), s.kind()) {
+            (Some(path), _) => ops.export_png(root, path).map_err(|err| err.message),
+            (None, Some(kind)) => crate::library::still_png(ops, root, kind, &s.path),
+            (None, None) => Err("그림이 없어요.".into()),
         },
     },
     Save {
@@ -84,8 +100,11 @@ pub static SAVES: &[Save] = &[
         name: "설명창 그림 저장",
         extension: "png",
         suffix: "설명창",
-        when: |s| s.subject.kind.window.is_some(),
-        make: |ops, root, s| crate::library::window_png(ops, root, s.subject.kind, &s.path),
+        when: |s| s.kind().is_some_and(|k| k.window.is_some()),
+        make: |ops, root, s| match s.kind() {
+            Some(kind) => crate::library::window_png(ops, root, kind, &s.path),
+            None => Err("설명창이 없어요.".into()),
+        },
     },
     Save {
         name: "원본 마디를 XML로",
@@ -120,7 +139,7 @@ fn artifact(
 
 /// 저장 대화상자에 처음 적어 둘 이름. 파일 이름에 못 쓰는 글자는 뺀다.
 pub fn file_name(save: &Save, source: &Source) -> String {
-    let mut parts = vec![source.subject.name.clone()];
+    let mut parts = vec![source.name.clone()];
     if let Some(clip) = &source.clip {
         let action = clip.strip_prefix(source.path.as_str()).unwrap_or_default();
         parts.push(action.trim_matches('/').replace('/', "_"));
@@ -145,14 +164,17 @@ mod tests {
         let root = dir.path().join("Data");
         corpus_builder::demo::write_data_root(&root, corpus_builder::demo::Edition::New).unwrap();
         let source = Source {
-            subject: Subject {
+            name: "풀잎: 젤리?".into(),
+            file: None,
+            still: None,
+            subject: Some(Subject {
                 kind: kinds::find("mob").unwrap(),
                 id: 100_100,
                 name: "풀잎: 젤리?".into(),
                 street: None,
                 desc: None,
                 full_path: "Mob.img/100100".into(),
-            },
+            }),
             path: "Mob/0100100.img".into(),
             clip: Some("Mob/0100100.img/stand".into()),
         };
@@ -179,7 +201,7 @@ mod tests {
     #[test]
     fn a_map_is_saved_as_a_picture() {
         let (_dir, root, mut source) = source();
-        source.subject.kind = kinds::find("map").unwrap();
+        source.subject.as_mut().unwrap().kind = kinds::find("map").unwrap();
         source.path = "Map/Map/Map1/100000100.img".into();
         source.clip = None;
         let save = SAVES.iter().find(|s| (s.when)(&source)).unwrap();
