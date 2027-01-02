@@ -306,6 +306,11 @@ impl Library {
         }
         self.share(ops);
         self.root = root;
+        self.refresh();
+    }
+
+    /// 읽어 둔 것을 버리고 데이터 폴더에서 다시 읽는다. 찾는 말은 그대로다.
+    pub fn refresh(&mut self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.asking = None;
         self.answered = None;
@@ -452,6 +457,15 @@ impl Library {
     /// 대상의 설명. 처음 부를 때 읽기 시작한다.
     pub fn page(&mut self, subject: &Subject) -> &Page {
         let key = subject.key();
+        // 같은 번호라도 다른 자리의 것을 읽어 두었으면 버린다.
+        let elsewhere = |page: &Page| {
+            let read = page.path.as_ref().filter(|_| !page.loading);
+            matches!((read, &subject.at), (Some(path), Some(at)) if path != at)
+        };
+        if self.pages.get(&key).is_some_and(elsewhere) {
+            self.pages.remove(&key);
+            self.art.remove(&ArtKey::Still(key));
+        }
         if !self.pages.contains_key(&key) {
             let loading = self.root.is_some();
             let page = Page {

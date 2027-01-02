@@ -259,6 +259,13 @@ pub fn values_equal_with_sources(
                     let new_src = sources
                         .new
                         .ok_or(PngCompareError::MissingSource { side: PngSide::New })?;
+                    // 압축된 바이트가 같으면 푼 픽셀도 같다.
+                    if a.data_len == b.data_len
+                        && a.pages == b.pages
+                        && a.extract_raw_bytes(old_src)? == b.extract_raw_bytes(new_src)?
+                    {
+                        return Ok(true);
+                    }
                     // 주의: `PngRef` 가 완전히 같아도 서로 다른 아카이브일 수
                     // 있다. (두 버전이 같은 오프셋/길이를 쓰면서 내용만 다를 수
                     // 있으므로) 서술자 동일성으로 건너뛰면 안 된다.

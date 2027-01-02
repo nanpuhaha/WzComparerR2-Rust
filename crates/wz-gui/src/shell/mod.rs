@@ -299,8 +299,13 @@ impl Shell {
         }
         let old = prefs
             .old_root()
-            .filter(|dir| dir.is_dir())
-            .or_else(|| self.patch.old.root().map(std::path::Path::to_path_buf));
+            .or_else(|| self.patch.old.root().map(std::path::Path::to_path_buf))
+            // 프레임마다 보므로 팩은 열지 않는다. 고를 때 이미 [`data_folder`] 가 확인했다.
+            .filter(|dir| {
+                ["String", "String.wz", "Packs"]
+                    .iter()
+                    .any(|n| dir.join(n).exists())
+            });
         self.patch.old.set_root(&state.ops, old);
         self.patch.poll(ctx);
         match self.library.located.take() {
@@ -941,6 +946,7 @@ mod tests {
         write_data_root(&new, Edition::New).unwrap();
         let ctx = egui::Context::default();
         let (mut shell, mut desk) = (Shell::default(), Desk::default());
+        let now = new.clone();
         shell.library.set_root(&desk.state.ops, Some(new));
         shell.side = Screen::Patch;
         let texts = draw(&ctx, &mut shell, &mut desk, Arrangement::Beside, Vec::new());
@@ -960,6 +966,8 @@ mod tests {
             has(t, "40") && has(t, "48")
         });
         assert!(has(&texts, "이전") && has(&texts, "지금"), "{texts:?}");
+        let x = |text: &str| at(&texts, text).x;
+        assert!(x("40") < x("48") && x("이전") < x("지금"), "{texts:?}");
 
         // 같은 대상을 도감에서 읽고, 도감에서도 바뀐 것을 안다.
         let mob = shell.look.subject.clone().unwrap();
@@ -971,6 +979,18 @@ mod tests {
         shell.travel(&mut desk, Go::Screen(Screen::Patch));
         shell.travel(&mut desk, Go::Back);
         assert_eq!((shell.side, &shell.look.subject), (Screen::Patch, &None));
+
+        // 지금 폴더의 파일이 바뀐 뒤 다시 견주면 값도 그 파일의 것이다.
+        write_data_root(&now, Edition::Old).unwrap();
+        shell.patch.again(&mut shell.library);
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            s.patch.reading.is_none() && s.patch.rows.is_empty()
+        });
+        shell.library.page(&mob);
+        draw_until(&ctx, &mut shell, &mut desk, |s, _, _| {
+            let page = s.library.page(&mob);
+            !page.loading && page.detail.facts.iter().any(|(_, value)| value == "40")
+        });
     }
 
     #[test]

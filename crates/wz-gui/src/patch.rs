@@ -1,15 +1,18 @@
 //! 두 버전의 데이터 폴더를 견줘 바뀐 대상을 종류별로 찾는다.
 //!
-//! 먼저 이미지마다 길이와 체크섬(디렉터리에 적힌 값)만 견주므로 이미지를 모두 읽지 않는다. 스킬이나
-//! 아이템처럼 한 이미지에 여럿이 든 것만 바뀐 이미지를 읽어 대상별로 나눈다. 픽셀은 `_Canvas` 팩에
-//! 따로 있으므로, 값은 그대로인데 그림만 바뀐 것도 찾는다.
+//! 먼저 이미지마다 길이와 체크섬(디렉터리에 적힌 값)만 견주므로 이미지를 모두 읽지 않는다. 팩(`.ms`,
+//! `.mn`)의 체크섬은 내용이 아니라 자리와 열쇠로 만든 값이라, 같으면 팩의 바이트까지 견준다. 스킬이나
+//! 아이템처럼 한 이미지에 여럿이 든 것은 바뀐 이미지를 읽어 대상별로 나눈다. 픽셀은 `_Canvas` 에 따로
+//! 있으므로, 값은 그대로인데 그림만 바뀐 것도 찾는다.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crossbeam_channel::Receiver;
-use wz_core::dirtree::node_type as nt;
+use wz_core::dirtree::{node_type as nt, DirTree};
 use wz_core::image::Node;
 use wz_core::WzArchive;
 use wz_diff::{DiffEngine, DiffItem, DiffType, PngByteSources, PngComparison};
@@ -58,11 +61,65 @@ struct Pair {
     same: bool,
 }
 
-/// 이미지가 같은지 견주는 값: 길이와 체크섬.
-type Stamp = (i32, i32);
+/// 이미지가 같은지 먼저 견주는 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: i32,
+    sum: i32,
+    /// 체크섬이 내용에서 나온 것인지. 팩의 것은 아니다.
+    of_content: bool,
+}
 
-/// 폴더 하나에서 읽은 이미지들: 가상 경로 → (자리, 견줄 값).
+/// 이미지들: 가상 경로 → (자리, 견줄 값).
 type Images = BTreeMap<String, (Spot, Stamp)>;
+
+/// 폴더 하나에서 한 종류가 든 이미지들.
+#[derive(Default)]
+struct Side {
+    /// 값이 든 이미지.
+    data: Images,
+    /// `_Canvas` 의 이미지. 경로에서 `_Canvas` 는 뺐다.
+    pixels: Images,
+    /// 읽지 못해 무엇이 있는지 모르는 자리. (가상 경로, `_Canvas` 인지)
+    blind: Vec<(String, bool)>,
+}
+
+impl Side {
+    /// 이 폴더에 `image` 가 없는 까닭이 읽지 못해서일 수 있는지.
+    fn may_hide(&self, image: &str, canvas: bool) -> bool {
+        let mut blind = self.blind.iter();
+        blind.any(|(at, only_canvas)| (canvas || !only_canvas) && under(image, at))
+    }
+
+    fn add(&mut self, area: &str, path: &str, image: (Spot, Stamp)) {
+        let (path, canvas) = split_canvas(path);
+        if under(&path, area) {
+            let images = if canvas {
+                &mut self.pixels
+            } else {
+                &mut self.data
+            };
+            images.insert(path, image);
+        }
+    }
+
+    fn hide(&mut self, path: &str) {
+        self.blind.push(split_canvas(path));
+    }
+}
+
+/// 가상 경로 `path` 가 `dir` 이거나 그 안인지.
+fn under(path: &str, dir: &str) -> bool {
+    dir.is_empty() || (path.strip_prefix(dir)).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// 경로에서 `_Canvas` 를 뺀 것과, 있었는지.
+fn split_canvas(path: &str) -> (String, bool) {
+    let parts: Vec<&str> = path.split('/').filter(|part| *part != "_Canvas").collect();
+    let plain = parts.join("/");
+    let canvas = plain.len() != path.len();
+    (plain, canvas)
+}
 
 /// 바뀐 대상 하나.
 #[derive(Clone)]
@@ -70,8 +127,10 @@ pub struct Change {
     pub kind: &'static Kind,
     pub id: i32,
     pub mark: Mark,
-    /// 대상 마디의 가상 경로.
+    /// 대상 마디의 가상 경로. 없어진 것이면 이전 폴더에서의 경로다.
     pub path: String,
+    /// 이전 폴더에서의 가상 경로.
+    pub was: String,
     /// 이미지 안에서 대상 마디의 경로.
     inner: String,
     /// 값이 든 이미지와 `_Canvas` 의 이미지.
@@ -84,14 +143,27 @@ impl Change {
     }
 }
 
-/// 폴더 둘을 견주는 동안 연 파일과 읽지 못한 것.
+/// 팩 하나와 그 안의 이미지 목록(읽지 못했으면 없다).
+type Pack = (PathBuf, Option<Arc<DirTree>>);
+
+/// 폴더 둘을 견주는 동안 읽은 것과 읽지 못한 것.
 #[derive(Default)]
-struct Files {
+pub struct Files {
     open: HashMap<PathBuf, Option<Arc<WzArchive>>>,
+    /// 데이터 폴더마다 `Packs` 의 팩들. 종류마다 다시 읽지 않는다.
+    packs: HashMap<PathBuf, Vec<Pack>>,
+    /// 바이트가 같은지 견준 팩의 짝.
+    twins: HashMap<(PathBuf, PathBuf), bool>,
     unread: Vec<String>,
+    /// 켜지면 하던 일을 그만둔다.
+    stop: Arc<AtomicBool>,
 }
 
 impl Files {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     fn archive(&mut self, path: &Path) -> Option<Arc<WzArchive>> {
         if !self.open.contains_key(path) {
             let archive = WzArchive::open(path).ok().map(Arc::new);
@@ -115,30 +187,114 @@ impl Files {
             }
         }
     }
+
+    /// 데이터 폴더의 팩들. 앱과 같은 순서이고, 같은 이미지가 여럿이면 뒤의 것이 이긴다.
+    fn packs(&mut self, root: &Path) -> Vec<Pack> {
+        if let Some(packs) = self.packs.get(root) {
+            return packs.clone();
+        }
+        let packs = match wz_core::packs::files(root) {
+            Ok(files) => {
+                let stop = || self.stopped();
+                let trees = wz_core::packs::read_trees(&files, &stop).unwrap_or_default();
+                let trees = trees.into_iter().map(|tree| tree.ok().map(Arc::new));
+                files.into_iter().zip(trees).collect()
+            }
+            Err(_) => vec![(root.join("Packs"), None)],
+        };
+        self.packs.insert(root.to_path_buf(), packs.clone());
+        packs
+    }
+
+    /// 두 이미지의 내용이 같은지.
+    fn same(&mut self, old: &(Spot, Stamp), new: &(Spot, Stamp)) -> bool {
+        if old.1 != new.1 {
+            return false;
+        }
+        if old.1.of_content {
+            return true;
+        }
+        let pair = (old.0.file.clone(), new.0.file.clone());
+        let twins = *(self.twins.entry(pair)).or_insert_with(|| {
+            old.0.offset == new.0.offset && same_bytes(&old.0.file, &new.0.file)
+        });
+        twins
+            || match (self.bytes(old), self.bytes(new)) {
+                (Some(old), Some(new)) => old == new,
+                // 읽지 못하면 뒤에서 이미지를 읽다가 알린다.
+                _ => false,
+            }
+    }
+
+    /// 이미지의 풀린 바이트.
+    fn bytes(&mut self, (spot, stamp): &(Spot, Stamp)) -> Option<Vec<u8>> {
+        let archive = self.archive(&spot.file)?;
+        let mut bytes = vec![0; usize::try_from(stamp.len).ok()?];
+        archive.source().read_at(spot.offset, &mut bytes).ok()?;
+        Some(bytes)
+    }
+}
+
+/// 두 파일의 바이트가 모두 같은지. 읽지 못하면 다른 것으로 본다.
+fn same_bytes(old: &Path, new: &Path) -> bool {
+    let compare = || -> std::io::Result<bool> {
+        let (mut a, mut b) = (std::fs::File::open(old)?, std::fs::File::open(new)?);
+        if a.metadata()?.len() != b.metadata()?.len() {
+            return Ok(false);
+        }
+        let (mut left, mut right) = (vec![0; 1 << 20], vec![0; 1 << 20]);
+        loop {
+            let n = a.read(&mut left)?;
+            if n == 0 {
+                return Ok(true);
+            }
+            b.read_exact(&mut right[..n])?;
+            if left[..n] != right[..n] {
+                return Ok(false);
+            }
+        }
+    };
+    compare().unwrap_or(false)
 }
 
 /// 한 종류에서 바뀐 대상(ID 순서)과 읽지 못한 파일·이미지.
-pub fn changes(kind: &'static Kind, old: &Path, new: &Path) -> (Vec<Change>, Vec<String>) {
-    let mut files = Files::default();
-    let olds = images(old, kind.area, &mut files);
-    let news = images(new, kind.area, &mut files);
+pub fn changes(
+    files: &mut Files,
+    kind: &'static Kind,
+    old: &Path,
+    new: &Path,
+) -> (Vec<Change>, Vec<String>) {
+    let olds = images(old, kind.area, files);
+    let news = images(new, kind.area, files);
     let names: BTreeSet<&String> = [&olds, &news]
         .iter()
-        .flat_map(|side| side.0.keys().chain(side.1.keys()))
+        .flat_map(|side| side.data.keys().chain(side.pixels.keys()))
         .collect();
     let mut out = Vec::new();
     for image in names {
-        let pair = |old: &Images, new: &Images| {
-            let (a, b) = (old.get(image), new.get(image));
-            let same = a.map(|(_, s)| s) == b.map(|(_, s)| s);
-            Pair {
-                old: a.map(|(at, _)| at.clone()),
-                new: b.map(|(at, _)| at.clone()),
-                same,
-            }
+        if files.stopped() {
+            break;
+        }
+        let mut pair = |canvas: bool| {
+            let of = |side: &Side| {
+                let images = if canvas { &side.pixels } else { &side.data };
+                images.get(image).cloned()
+            };
+            let (a, b) = (of(&olds), of(&news));
+            let same = match (&a, &b) {
+                (Some(a), Some(b)) => files.same(a, b),
+                (None, None) => true,
+                // 한쪽에만 있는데 다른 쪽을 다 읽지 못했으면, 생겼는지 없어졌는지 알 수 없다.
+                (None, Some(_)) => olds.may_hide(image, canvas),
+                (Some(_), None) => news.may_hide(image, canvas),
+            };
+            let (old, new) = (a.map(|(at, _)| at), b.map(|(at, _)| at));
+            let unknown = same && old.is_some() != new.is_some();
+            (Pair { old, new, same }, unknown)
         };
-        let pairs = [pair(&olds.0, &news.0), pair(&olds.1, &news.1)];
-        if pairs.iter().all(|pair| pair.same) {
+        let ((data, unknown), (pixels, _)) = (pair(false), pair(true));
+        let pairs = [data, pixels];
+        if unknown || pairs.iter().all(|pair| pair.same) {
             continue;
         }
         let stem = image.rsplit('/').next().unwrap_or(image);
@@ -148,28 +304,61 @@ pub fn changes(kind: &'static Kind, old: &Path, new: &Path) -> (Vec<Change>, Vec
         if inside.is_none() && number.parse::<i32>().is_err() {
             continue;
         }
-        for (name, mark) in members(&mut files, inside, &pairs) {
+        for (name, mark) in members(files, inside, &pairs) {
             let Ok(id) = (if name.is_empty() { number } else { &name }).parse() else {
                 continue;
             };
             let inner = [inside.unwrap_or(""), name.as_str()].join("/");
             let inner = inner.trim_matches('/').to_owned();
             let path = [image.as_str(), inner.as_str()].join("/");
+            let path = path.trim_end_matches('/').to_owned();
             out.push(Change {
                 kind,
                 id,
                 mark,
-                path: path.trim_end_matches('/').to_owned(),
+                was: path.clone(),
+                path,
                 inner,
                 pairs: pairs.clone(),
             });
         }
     }
-    out.sort_by_key(|change| change.id);
-    out.dedup_by_key(|change| change.id);
-    files.unread.sort();
-    files.unread.dedup();
-    (out, files.unread)
+    out.sort_by_key(|change: &Change| change.id);
+    let out = settle_moved(files, out);
+    files.open.clear();
+    let mut unread = std::mem::take(&mut files.unread);
+    unread.sort();
+    unread.dedup();
+    (out, unread)
+}
+
+/// 같은 번호가 한 이미지에서 없어지고 다른 이미지에 생겼으면 자리를 옮긴 것이다. 내용이 같으면 바뀐
+/// 것이 아니다. 번호마다 하나만 남긴다.
+fn settle_moved(files: &mut Files, sorted: Vec<Change>) -> Vec<Change> {
+    let mut out: Vec<Change> = Vec::new();
+    for group in sorted.chunk_by(|a, b| a.id == b.id) {
+        let of = |mark| group.iter().find(|change| change.mark == mark);
+        let (Some(from), Some(to)) = (of(Mark::Removed), of(Mark::Added)) else {
+            out.extend(group.first().cloned());
+            continue;
+        };
+        let mut moved = to.clone();
+        moved.was.clone_from(&from.path);
+        for (pair, before) in moved.pairs.iter_mut().zip(&from.pairs) {
+            pair.old.clone_from(&before.old);
+            pair.same = false;
+        }
+        let [data, pixels] = &moved.pairs;
+        let values = differences(files, data, &moved.inner);
+        let redrawn = !differences(files, pixels, &moved.inner).is_empty();
+        moved.mark = match values.iter().any(is_value) {
+            true => Mark::Changed,
+            false if redrawn || !values.is_empty() => Mark::Redrawn,
+            false => continue,
+        };
+        out.push(moved);
+    }
+    out
 }
 
 /// 이미지에서 바뀐 대상의 이름과 바뀐 모양. 이미지 하나가 대상 하나면(`inside` 가 없으면) 이름이 비어 있다.
@@ -291,7 +480,7 @@ fn compare(old: Option<&Image>, new: Option<&Image>, inner: &str) -> Vec<DiffIte
         old.and_then(|image| image.at(inner)),
         new.and_then(|image| image.at(inner)),
         "",
-        PngComparison::SizeAndDataLength,
+        PngComparison::Pixel,
         PngByteSources::new(
             old.map(|image| image.archive.source()),
             new.map(|image| image.archive.source()),
@@ -309,92 +498,117 @@ pub fn is_value(item: &DiffItem) -> bool {
     value && !PICTURE_REFS.contains(&name)
 }
 
-/// `root` 아래 `area` 폴더의 이미지들. (값이 든 팩, `_Canvas` 팩).
-fn images(root: &Path, area: &str, files: &mut Files) -> (Images, Images) {
-    let (mut data, mut pixels) = (Images::new(), Images::new());
-    let (base, rest) = area.split_once('/').unwrap_or((area, ""));
-    folder(files, &root.join(area), area, false, &mut data, &mut pixels);
-    // 한 파일짜리 옛 배치(`Mob.wz`)와, 이름이 전체 경로인 팩(`Packs/Mob_00000.ms`).
+/// 데이터 폴더 `root` 에서 `area` 안의 이미지들. 파일 배치와 겹칠 때의 순서는 앱의 가상 경로와 같다.
+fn images(root: &Path, area: &str, files: &mut Files) -> Side {
+    let mut side = Side::default();
+    let base = area.split('/').next().unwrap_or(area);
+    let mut walk = Walk {
+        files,
+        side: &mut side,
+        area,
+    };
+    walk.folder(&root.join(base), base, &mut Vec::new());
+    // 한 파일짜리 옛 배치(`Mob.wz`).
     let old = root.join(format!("{base}.wz"));
     if old.is_file() {
-        file(files, &old, base, &mut |path, at, stamp| {
-            let inside = path[base.len() + 1..].starts_with(rest);
-            if inside {
-                data.insert(path, (at, stamp));
-            }
-        });
+        walk.file(&old, base);
     }
-    let Ok(packs) = std::fs::read_dir(root.join("Packs")) else {
-        return (data, pixels);
-    };
-    for pack in packs.flatten().map(|e| e.path()) {
-        let name = pack.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !name.starts_with(base) {
-            continue;
-        }
-        file(files, &pack, "", &mut |path, at, stamp| {
-            let path = path.trim_start_matches('/').to_owned();
-            if !path.starts_with(area) {
-                return;
+    for (pack, tree) in files.packs(root) {
+        // 팩의 이름은 안에 든 것과 다를 수 있으므로 안의 경로로 고른다.
+        let Some(tree) = tree else {
+            let at = wz_core::packs::folder_of(&pack).unwrap_or_default();
+            if under(area, at) {
+                files.unread.push(pack.display().to_string());
+                side.hide(at);
             }
-            // 같은 이미지가 폴더에도 있으면 팩의 것이 이긴다(`wz_app` 의 가상 경로와 같다).
-            if path.contains("/_Canvas/") {
-                pixels.insert(path.replace("/_Canvas/", "/"), (at, stamp));
-            } else {
-                data.insert(path, (at, stamp));
-            }
-        });
-    }
-    (data, pixels)
-}
-
-fn folder(
-    files: &mut Files,
-    dir: &Path,
-    path: &str,
-    canvas: bool,
-    data: &mut Images,
-    pixels: &mut Images,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten().map(|e| e.path()) {
-        let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if entry.is_dir() {
-            if name == "_Canvas" {
-                folder(files, &entry, path, true, data, pixels);
-            } else {
-                folder(
-                    files,
-                    &entry,
-                    &format!("{path}/{name}"),
-                    canvas,
-                    data,
-                    pixels,
-                );
-            }
-        } else if name.to_lowercase().ends_with(".wz") {
-            let out: &mut Images = if canvas { pixels } else { data };
-            file(files, &entry, path, &mut |path, at, stamp| {
-                out.insert(path, (at, stamp));
-            });
+        entries(&pack, &tree, "", false, &mut |path, image| {
+            side.add(area, path, image);
+        });
+    }
+    side
+}
+
+/// 폴더에서 한 종류의 이미지를 모은다.
+struct Walk<'a> {
+    files: &'a mut Files,
+    side: &'a mut Side,
+    area: &'a str,
+}
+
+impl Walk<'_> {
+    /// `path` 는 `dir` 의 가상 경로, `parents` 는 지나온 실제 폴더(링크로 되돌아오지 않게).
+    fn folder(&mut self, dir: &Path, path: &str, parents: &mut Vec<PathBuf>) {
+        let real = match std::fs::canonicalize(dir) {
+            Ok(real) => real,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => return self.unread(dir, path),
+        };
+        if parents.contains(&real) {
+            return;
         }
+        let entries: std::io::Result<Vec<PathBuf>> =
+            std::fs::read_dir(dir).and_then(|dir| dir.map(|e| e.map(|e| e.path())).collect());
+        let Ok(mut entries) = entries else {
+            return self.unread(dir, path);
+        };
+        entries.sort();
+        parents.push(real);
+        let own = path.rsplit('/').next().unwrap_or(path);
+        for entry in entries {
+            let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if entry.is_dir() {
+                let path = format!("{path}/{name}");
+                // 이 종류로 가는 길이거나 그 안인 폴더만 본다.
+                let plain = split_canvas(&path).0;
+                if under(&plain, self.area) || under(self.area, &plain) {
+                    self.folder(&entry, &path, parents);
+                }
+            } else if let Some(stem) = name.strip_suffix(".wz") {
+                // `Mob/Mob_000.wz` 는 `Mob` 의 내용이고, `Mob/Other.wz` 는 `Mob/Other` 의 내용이다.
+                let number = stem.strip_prefix(own).map(|rest| rest.strip_prefix('_'));
+                let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+                if stem == own || number.flatten().is_some_and(digits) {
+                    self.file(&entry, path);
+                } else {
+                    self.file(&entry, &format!("{path}/{stem}"));
+                }
+            }
+        }
+        parents.pop();
+    }
+
+    fn file(&mut self, file: &Path, path: &str) {
+        let Some(archive) = self.files.archive(file) else {
+            return self.side.hide(path);
+        };
+        let Ok(tree) = archive.read_tree() else {
+            return self.unread(file, path);
+        };
+        let (side, area) = (&mut *self.side, self.area);
+        entries(file, &tree, path, true, &mut |path, image| {
+            side.add(area, path, image);
+        });
+    }
+
+    fn unread(&mut self, at: &Path, path: &str) {
+        self.files.unread.push(at.display().to_string());
+        self.side.hide(path);
     }
 }
 
-/// 파일 하나의 이미지를 모두 `add(가상 경로, 자리, 견줄 값)` 에 넘긴다.
-fn file(files: &mut Files, path: &Path, prefix: &str, add: &mut impl FnMut(String, Spot, Stamp)) {
-    let Some(archive) = files.archive(path) else {
-        return;
-    };
-    let Ok(tree) = archive.read_tree() else {
-        files.unread.push(path.display().to_string());
-        return;
-    };
-    let blocks = async_io::dir_block_map(&tree);
+/// 파일 하나의 이미지를 모두 `add(가상 경로, 이미지)` 에 넘긴다.
+fn entries(
+    file: &Path,
+    tree: &DirTree,
+    prefix: &str,
+    of_content: bool,
+    add: &mut impl FnMut(&str, (Spot, Stamp)),
+) {
+    let blocks = async_io::dir_block_map(tree);
     let mut waiting = vec![(String::new(), &tree.root)];
     while let Some((dir, block)) = waiting.pop() {
         for entry in &block.entries {
@@ -407,11 +621,20 @@ fn file(files: &mut Files, path: &Path, prefix: &str, add: &mut impl FnMut(Strin
                     waiting.push((at, block));
                 }
             } else if name.ends_with(".img") {
-                let offset = entry.offset.unwrap_or(entry.file_pos);
-                let file = path.to_path_buf();
-                let stamp = (entry.data_len, entry.cs32);
-                let name = name.to_owned();
-                add(format!("{prefix}{at}"), Spot { file, offset, name }, stamp);
+                let spot = Spot {
+                    file: file.to_path_buf(),
+                    offset: entry.offset.unwrap_or(entry.file_pos),
+                    name: name.to_owned(),
+                };
+                let stamp = Stamp {
+                    len: entry.data_len,
+                    sum: entry.cs32,
+                    of_content,
+                };
+                add(
+                    format!("{prefix}{at}").trim_start_matches('/'),
+                    (spot, stamp),
+                );
             }
         }
     }
@@ -454,6 +677,8 @@ pub struct Patch {
     pub unread: Vec<String>,
     details: HashMap<Key, Details>,
     details_rx: Vec<Receiver<(Key, Details)>>,
+    /// 견주는 스레드를 멈추는 손잡이.
+    stop: Arc<AtomicBool>,
 }
 
 impl Patch {
@@ -466,6 +691,12 @@ impl Patch {
         if self.asked.as_ref() == Some(&asked) {
             return;
         }
+        self.stop.store(true, Ordering::Relaxed);
+        self.stop = Arc::default();
+        let mut files = Files {
+            stop: Arc::clone(&self.stop),
+            ..Files::default()
+        };
         let (tx, rx) = crossbeam_channel::unbounded();
         self.rx = Some(rx);
         self.rows.clear();
@@ -486,7 +717,7 @@ impl Patch {
                 if !send(News::Reading(kind)) {
                     return;
                 }
-                let (found, unread) = changes(kind, &old, &new);
+                let (found, unread) = changes(&mut files, kind, &old, &new);
                 let rows = found.into_iter().map(|change| {
                     let root = if change.mark == Mark::Removed {
                         &old
@@ -506,9 +737,11 @@ impl Patch {
         });
     }
 
-    /// 폴더를 다시 고른 것처럼 처음부터 견준다.
-    pub fn again(&mut self) {
+    /// 폴더를 다시 고른 것처럼 처음부터 견준다. 읽어 둔 그림과 값도 다시 읽는다.
+    pub fn again(&mut self, now: &mut Library) {
         self.asked = None;
+        self.old.refresh();
+        now.refresh();
     }
 
     /// 뒤 스레드가 보낸 것을 받는다. 매 프레임 부른다.
@@ -519,7 +752,12 @@ impl Patch {
                 News::Reading(kind) => self.reading = Some(kind),
                 News::Found(rows, unread) => {
                     self.rows.extend(rows);
-                    self.unread.extend(unread);
+                    // 팩 하나를 읽지 못하면 여러 종류가 알린다.
+                    for file in unread {
+                        if !self.unread.contains(&file) {
+                            self.unread.push(file);
+                        }
+                    }
                 }
                 News::Done => {
                     self.reading = None;
@@ -585,7 +823,7 @@ mod tests {
         let kinds = crate::kinds::KINDS.iter();
         kinds
             .flat_map(|kind| {
-                let (found, unread) = changes(kind, old, new);
+                let (found, unread) = changes(&mut Files::default(), kind, old, new);
                 assert_eq!(unread, [""; 0]);
                 found
             })
@@ -639,7 +877,73 @@ mod tests {
         assert!(broken.is_file());
         std::fs::write(&broken, b"PKG1").unwrap();
         let npc = crate::kinds::find("npc").unwrap();
-        let (_, unread) = changes(npc, &old, &new);
+        let (found, unread) = changes(&mut Files::default(), npc, &old, &new);
         assert_eq!(unread, [broken.display().to_string()]);
+        assert!(found.is_empty(), "{:?}", found.len());
+    }
+
+    /// 이미지 하나(`Mob/0100100.img`)를 든 `Packs/Anything.ms` 만 있는 데이터 폴더.
+    fn packed(root: &Path, level: i32, color: u8) {
+        use corpus_builder::WzBuilder;
+        let mut b = WzBuilder::new();
+        let marker = b.root_property_begin();
+        let info = b.property_begin("info");
+        b.value_int("level", level);
+        b.property_end(info, 1);
+        b.canvas_plain("icon", 2, 2, 2, 0, 1, &[color; 16]);
+        b.root_property_end(marker, 2);
+        let body = b.into_vec();
+        let pack = corpus_builder::ms_v2_pack("Anything.ms", &[("Mob/0100100.img", &body)]);
+        std::fs::create_dir_all(root.join("Packs")).unwrap();
+        std::fs::write(root.join("Packs/Anything.ms"), pack).unwrap();
+    }
+
+    /// 팩은 이름이 안에 든 것과 달라도 읽고, 길이와 체크섬이 그대로여도 바뀐 내용을 찾는다.
+    #[test]
+    fn packs_are_compared_by_their_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str, level, color| {
+            let root = dir.path().join(name);
+            packed(&root, level, color);
+            root
+        };
+        let old = root("old", 1000, 10);
+        let mob = crate::kinds::find("mob").unwrap();
+        let marks = |new: &Path| -> Vec<(i32, Mark)> {
+            let (found, unread) = changes(&mut Files::default(), mob, &old, new);
+            assert_eq!(unread, [""; 0]);
+            found.iter().map(|c| (c.id, c.mark)).collect()
+        };
+        assert_eq!(marks(&root("same", 1000, 10)), []);
+        assert_eq!(marks(&root("value", 2000, 10)), [(100_100, Mark::Changed)]);
+        assert_eq!(marks(&root("color", 1000, 20)), [(100_100, Mark::Redrawn)]);
+    }
+
+    /// 다른 폴더로 옮긴 것은 없어지고 생긴 것이 아니다. 내용이 같으면 바뀐 것도 아니다.
+    #[test]
+    fn moved_things_are_compared_with_themselves() {
+        let (_dir, old, new) = roots();
+        let mob = crate::kinds::find("mob").unwrap();
+        for root in [&old, &new] {
+            std::fs::remove_dir_all(root.join("Mob/_Canvas")).ok();
+        }
+        std::fs::copy(old.join("Mob/Mob_000.wz"), new.join("Mob/Mob_000.wz")).unwrap();
+        std::fs::create_dir(new.join("Mob/Moved")).unwrap();
+        std::fs::rename(
+            new.join("Mob/Mob_000.wz"),
+            new.join("Mob/Moved/Moved_000.wz"),
+        )
+        .unwrap();
+        let (found, _) = changes(&mut Files::default(), mob, &old, &new);
+        assert!(found.is_empty(), "{}", found.len());
+    }
+
+    /// 폴더 안에서 자기를 가리키는 링크를 끝없이 따라가지 않는다.
+    #[cfg(unix)]
+    #[test]
+    fn links_back_to_a_parent_are_not_followed() {
+        let (_dir, old, new) = roots();
+        std::os::unix::fs::symlink(new.join("Mob"), new.join("Mob/Loop")).unwrap();
+        assert!(all(&old, &new).iter().any(|c| c.key() == ("mob", 100_102)));
     }
 }

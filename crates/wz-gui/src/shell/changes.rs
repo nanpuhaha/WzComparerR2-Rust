@@ -126,7 +126,7 @@ fn list(ui: &mut egui::Ui, shell: &mut Shell) {
                 }
                 if parts::two_line(ui, "다시 견주기", "폴더 안의 파일이 바뀌었을 때").clicked()
                 {
-                    shell.patch.again();
+                    shell.patch.again(&mut shell.library);
                     ui.close();
                 }
                 ui.separator();
@@ -221,7 +221,7 @@ fn unread(ui: &mut egui::Ui, files: &[String]) {
         return;
     }
     egui::CollapsingHeader::new(format!(
-        "파일 {}개를 읽지 못해서, 그 안의 것은 빠졌거나 틀릴 수 있어요",
+        "파일 {}개를 읽지 못해서, 그 안의 것은 견주지 못했어요",
         files.len()
     ))
     .id_salt("patch_unread")
@@ -262,8 +262,13 @@ fn change(ui: &mut egui::Ui, shell: &mut Shell, row: &Row) {
     });
     ui.add(egui::Label::new(egui::RichText::new(&subject.name).heading()).wrap());
     ui.add_space(4.0);
-    pictures(ui, shell, subject, mark);
-    values(ui, shell, subject, mark);
+    // 이전 폴더에서는 다른 자리에 있었을 수 있다.
+    let was = Subject {
+        at: Some(row.change.was.clone()),
+        ..subject.clone()
+    };
+    pictures(ui, shell, [&was, subject], mark);
+    values(ui, shell, [&was, subject], mark);
     raw_values(ui, shell, subject);
     let page = shell.library.page(subject);
     if mark != Mark::Removed {
@@ -277,14 +282,14 @@ fn change(ui: &mut egui::Ui, shell: &mut Shell, row: &Row) {
 }
 
 /// 이전과 지금의 그림을 나란히.
-fn pictures(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject, mark: Mark) {
+fn pictures(ui: &mut egui::Ui, shell: &mut Shell, [was, now]: [&Subject; 2], mark: Mark) {
     let p = theme::palette(ui.ctx());
     let mut clips = match mark {
         Mark::Removed => Vec::new(),
-        _ => shell.library.page(subject).clips.clone(),
+        _ => shell.library.page(now).clips.clone(),
     };
     if mark != Mark::Added {
-        for clip in shell.patch.old.page(subject).clips.clone() {
+        for clip in shell.patch.old.page(was).clips.clone() {
             if !clips.contains(&clip) {
                 clips.push(clip);
             }
@@ -314,6 +319,7 @@ fn pictures(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject, mark: Mark)
                 continue;
             }
             let library = side(shell, before);
+            let subject = if before { was } else { now };
             let page = library.page(subject);
             let here = |clip: &&str| page.clips.iter().any(|(_, path)| path == clip);
             let clip = clip.as_deref();
@@ -328,16 +334,16 @@ fn pictures(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject, mark: Mark)
 }
 
 /// 도감이 보이는 값 가운데 바뀐 것.
-fn values(ui: &mut egui::Ui, shell: &mut Shell, subject: &Subject, mark: Mark) {
-    let facts = |library: &mut Library, there: bool| {
+fn values(ui: &mut egui::Ui, shell: &mut Shell, [was, now]: [&Subject; 2], mark: Mark) {
+    let facts = |library: &mut Library, subject: &Subject, there: bool| {
         if !there {
             return (Vec::new(), false);
         }
         let page = library.page(subject);
         (page.detail.facts.clone(), page.loading)
     };
-    let (old, old_loading) = facts(&mut shell.patch.old, mark != Mark::Added);
-    let (new, new_loading) = facts(&mut shell.library, mark != Mark::Removed);
+    let (old, old_loading) = facts(&mut shell.patch.old, was, mark != Mark::Added);
+    let (new, new_loading) = facts(&mut shell.library, now, mark != Mark::Removed);
     ui.add_space(8.0);
     if old_loading || new_loading {
         ui.spinner();
